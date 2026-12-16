@@ -132,3 +132,57 @@ fn zup_mat4_conjugation_matches_direct_transform_conversion() {
     let p2 = t_mat + q_mat * (s_mat * v_bevy);
     assert!(p1.distance(p2) < 1e-6);
 }
+
+#[test]
+fn tangent_mask_preserves_other_streams_and_defaults_missing_slots_to_full() {
+    let mut surface = mesh_grid(3., 1., 4, 2)
+        .store_attribute(
+            "point",
+            AttrColumn::Float((0..8).map(|i| i as f32).collect()),
+        )
+        .store_attribute("override", AttrColumn::Float(vec![42.; 8]))
+        .store_attribute_on(
+            AttrDomainIr::Corner,
+            "override",
+            AttrColumn::Int((0..12).collect()),
+        )
+        .store_attribute_on(
+            AttrDomainIr::Face,
+            "unsupported",
+            AttrColumn::Int(vec![4; 3]),
+        )
+        .store_attribute("_extrude_top", AttrColumn::Bool(vec![true; 8]));
+    surface.points.face_materials = vec![2, 0, 1];
+    surface.points.face_smooth = vec![true, false, true];
+    for space in [CoordSpace::BevyYUp, CoordSpace::AuthoringZUp] {
+        let expected = surface.triangulate_by_material(space);
+        let masked = surface.triangulate_with_tangent_mask(space, &[false, true]);
+        assert_eq!(masked.len(), 3);
+        for (part, full) in masked.iter().zip(&expected) {
+            assert_eq!(part.material_index, full.material_index);
+            assert_eq!(part.positions, full.positions);
+            assert_eq!(part.normals, full.normals);
+            assert_eq!(part.uvs, full.uvs);
+            assert_eq!(part.indices, full.indices);
+            assert_eq!(part.custom_vec3_attrs, full.custom_vec3_attrs);
+            assert_eq!(full.tangents.len(), full.positions.len());
+            if part.material_index == 0 {
+                assert_eq!(part.tangents.len(), 0);
+            } else {
+                assert_eq!(part.tangents, full.tangents);
+            }
+            assert_eq!(part.custom_vec3_attrs.len(), 3);
+            let start = [4, 8, 0][usize::from(part.material_index)];
+            for (name, data) in &part.custom_vec3_attrs {
+                assert_eq!(data.len(), part.positions.len());
+                for (i, attr) in data.iter().enumerate() {
+                    let value =
+                        surface
+                            .points
+                            .attr_on_domain(AttrDomainIr::Corner, name, start + i);
+                    assert_eq!(*attr, value.as_vec3().to_array());
+                }
+            }
+        }
+    }
+}

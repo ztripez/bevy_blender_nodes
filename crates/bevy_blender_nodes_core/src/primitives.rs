@@ -58,7 +58,8 @@ pub struct TriangulatedMeshPart {
     pub normals: Vec<[f32; 3]>,
     /// Primary UV0 coordinates (top-down V when [`CoordSpace::BevyYUp`]).
     pub uvs: Vec<[f32; 2]>,
-    /// Orthogonal vertex tangents `[tx, ty, tz, sign]`.
+    /// Orthogonal vertex tangents `[tx, ty, tz, sign]`, or empty when the material
+    /// explicitly opts out via [`GeoData::triangulate_with_tangent_mask`].
     pub tangents: Vec<[f32; 4]>,
     /// Named custom vertex attributes interpolated onto triangulated corners (`Float32x3`).
     pub custom_vec3_attrs: BTreeMap<String, Vec<[f32; 3]>>,
@@ -893,10 +894,39 @@ fn generate_uv_tangents(part: &mut TriangulatedMeshPart, coord_space: CoordSpace
     }
 }
 
+// Match PointTable::attr_on_domain(Corner): exact corner values override point data,
+// and names from unsupported source domains retain the original zero-filled stream.
+fn corner_sources(pt: &PointTable) -> BTreeMap<&str, Option<(AttrDomainIr, &AttrColumn)>> {
+    let mut sources = BTreeMap::new();
+    for ((domain, name), column) in &pt.attributes {
+        if matches!(name.as_str(), "_extrude_top" | "_extrude_side") {
+            continue;
+        }
+        let source = sources.entry(name.as_str()).or_insert(None);
+        if *domain == AttrDomainIr::Corner || (*domain == AttrDomainIr::Point && source.is_none()) {
+            *source = Some((*domain, column));
+        }
+    }
+    sources
+}
+
 impl GeoData {
     /// Fan-triangulates all polygon faces partitioned by `material_index`, transforming positions,
     /// smooth/flat normals, tangents, UVs, and named attributes into `coord_space`.
     pub fn triangulate_by_material(&self, coord_space: CoordSpace) -> Vec<TriangulatedMeshPart> {
+        self.triangulate_with_tangent_mask(coord_space, &[])
+    }
+
+    /// As [`Self::triangulate_by_material`], with optional per-material tangent generation.
+    ///
+    /// A `false` entry at a material index omits the tangent stream for that part. Missing
+    /// entries retain MikkTSpace generation, including the fallback for degenerate UVs.
+    /// Use this when the shader's vertex requirements are known before mesh construction.
+    pub fn triangulate_with_tangent_mask(
+        &self,
+        coord_space: CoordSpace,
+        tangent_mask: &[bool],
+    ) -> Vec<TriangulatedMeshPart> {
         let pt = &self.points;
         let fc = pt.face_count();
         if fc == 0 {
@@ -911,14 +941,7 @@ impl GeoData {
             CoordSpace::BevyYUp => blender_dir_to_bevy(v),
             CoordSpace::AuthoringZUp => v,
         };
-        let attr_names: Vec<String> = pt
-            .attributes
-            .keys()
-            .filter(|(_, name)| !matches!(name.as_str(), "_extrude_top" | "_extrude_side"))
-            .map(|(_, name)| name.clone())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let attrs = corner_sources(pt);
 
         for f in 0..fc {
             let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
@@ -928,42 +951,49 @@ impl GeoData {
             }
             let mat = pt.face_materials.get(f).copied().unwrap_or(0);
             let smooth = pt.face_smooth.get(f).copied().unwrap_or(false);
-            let flat_n = map_dir(polygon_normal(&pt.positions, corners)).normalize_or_zero();
+            let flat_n = (!smooth)
+                .then(|| map_dir(polygon_normal(&pt.positions, corners)).normalize_or_zero());
             let part = by_mat.entry(mat).or_insert_with(|| TriangulatedMeshPart {
                 material_index: mat,
                 positions: Vec::new(),
                 normals: Vec::new(),
                 uvs: Vec::new(),
                 tangents: Vec::new(),
-                custom_vec3_attrs: BTreeMap::new(),
+                custom_vec3_attrs: attrs
+                    .keys()
+                    .map(|name| ((*name).to_owned(), Vec::new()))
+                    .collect(),
                 indices: Vec::new(),
             });
             let base = part.positions.len() as u32;
             for (k, &vi) in corners.iter().enumerate() {
                 part.positions
                     .push(map_pos(pt.positions[vi as usize]).to_array());
-                let nrm = if smooth {
+                let nrm = flat_n.unwrap_or_else(|| {
                     map_dir(pt.normals.get(vi as usize).copied().unwrap_or(Vec3::Z))
                         .normalize_or_zero()
-                } else {
-                    flat_n
-                };
+                });
                 part.normals.push(nrm.to_array());
-                part.tangents.push(ortho_tangent(nrm));
                 let raw_uv = pt.corner_uvs.get(s + k).copied().unwrap_or([0.0, 0.0]);
                 let uv = match coord_space {
                     CoordSpace::BevyYUp => [raw_uv[0], 1.0 - raw_uv[1]],
                     CoordSpace::AuthoringZUp => raw_uv,
                 };
                 part.uvs.push(uv);
-                for aname in &attr_names {
-                    let av = pt
-                        .attr_on_domain(AttrDomainIr::Corner, aname, s + k)
-                        .as_vec3();
-                    part.custom_vec3_attrs
-                        .entry(aname.clone())
-                        .or_default()
-                        .push(av.to_array());
+            }
+            // Both maps are built from the same sorted keys. Resolve columns once per mesh
+            // and append an entire face at a time without allocating names per corner.
+            for (dest, source) in part.custom_vec3_attrs.values_mut().zip(attrs.values()) {
+                match source {
+                    Some((AttrDomainIr::Corner, col)) => {
+                        dest.extend((s..e).map(|i| col.get(i).as_vec3().to_array()));
+                    }
+                    Some((AttrDomainIr::Point, col)) => dest.extend(
+                        corners
+                            .iter()
+                            .map(|&vi| col.get(vi as usize).as_vec3().to_array()),
+                    ),
+                    _ => dest.resize(dest.len() + corners.len(), [0.; 3]),
                 }
             }
             for k in 1..(corners.len() as u32 - 1) {
@@ -974,7 +1004,18 @@ impl GeoData {
         by_mat
             .into_values()
             .map(|mut part| {
-                generate_uv_tangents(&mut part, coord_space);
+                if tangent_mask
+                    .get(usize::from(part.material_index))
+                    .copied()
+                    .unwrap_or(true)
+                {
+                    part.tangents = part
+                        .normals
+                        .iter()
+                        .map(|&n| ortho_tangent(n.into()))
+                        .collect();
+                    generate_uv_tangents(&mut part, coord_space);
+                }
                 part
             })
             .collect()

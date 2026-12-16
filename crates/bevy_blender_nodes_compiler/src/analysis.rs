@@ -95,6 +95,33 @@ pub struct CompiledMaterialEntry {
     pub uses_baked_ao: bool,
 }
 
+impl CompiledMaterialEntry {
+    /// Whether procedural geometry needs a UV tangent frame for this material.
+    ///
+    /// Check both normal layers and the whole expression arena. A tangent-space normal map
+    /// can feed a world-space bump expression even when the final port uses world space.
+    pub fn requires_tangents(&self) -> bool {
+        let surface = &self.surface;
+        let uses_frame = |input: &Input<[f32; 3]>, space| {
+            space == openpbr_core::NormalSpace::Tangent
+                && !matches!(input, Input::Constant([0., 0., 1.]))
+        };
+        self.tex_bindings.std_normal_map.is_some()
+            || uses_frame(&surface.geometry_normal, surface.geometry_normal_space)
+            || uses_frame(
+                &surface.geometry_coat_normal,
+                surface.geometry_coat_normal_space,
+            )
+            || !matches!(surface.geometry_tangent, Input::Constant([1., 0., 0.]))
+            || !matches!(surface.specular_roughness_anisotropy, Input::Constant(0.))
+            || self
+                .expressions
+                .nodes
+                .iter()
+                .any(|e| matches!(e, ExprNode::TangentNormalMap { .. }))
+    }
+}
+
 /// Asset-wide GPU shader layout shared across `MaterialExt`, `vertex.wesl`, and `fragment.wesl`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GpuShaderLayout {

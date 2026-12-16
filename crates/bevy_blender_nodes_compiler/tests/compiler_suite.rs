@@ -491,6 +491,9 @@ fn archetype_1_hard_surface_crate_hoists_vertex_offset_and_bakes_static_uv_norma
     if let Ok(files) = generated {
         assert_eq!(files.baked_png_files.len(), 1);
         assert!(bundle.materials[0].tex_bindings.std_normal_map.is_some());
+        assert!(bundle.materials[0].requires_tangents());
+        assert!(!bundle.materials[1].requires_tangents());
+        assert!(files.lib_rs.contains("&[true, false]"));
         assert!(
             files
                 .static_asset_json
@@ -1331,4 +1334,29 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
         );
         assert!(generate_bevy_plugin_crate(&bundle, "modes", Path::new(".")).is_err());
     }
+}
+
+#[test]
+fn tangent_requirements_cover_coat_anisotropy_and_nested_normal_maps() {
+    use openpbr_core::{Input, NormalSpace, expr::ExprNode};
+    let mut project = armored_crate_fixture();
+    project.materials.remove(0);
+    let mut bundle = analyze_project(&project);
+    let material = &mut bundle.materials[0];
+    assert!(!material.requires_tangents());
+    material.surface.specular_roughness_anisotropy = Input::Constant(0.5);
+    assert!(material.requires_tangents());
+    material.surface.specular_roughness_anisotropy = Input::Constant(0.);
+    material.surface.geometry_coat_normal = Input::Constant([0., 1., 0.]);
+    assert!(material.requires_tangents());
+    material.surface.geometry_coat_normal_space = NormalSpace::BlenderWorld;
+    assert!(!material.requires_tangents());
+    let color = material.expressions.const_vec3([0.75, 0.5, 1.]);
+    let strength = material.expressions.const_f32(0.75);
+    let mapped = material
+        .expressions
+        .push(ExprNode::TangentNormalMap { color, strength });
+    material.surface.geometry_normal_space = NormalSpace::BlenderWorld;
+    material.surface.geometry_normal = Input::Expression(mapped);
+    assert!(material.requires_tangents());
 }

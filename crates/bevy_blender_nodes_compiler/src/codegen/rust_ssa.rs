@@ -2,7 +2,7 @@
 //! [`DriverExprIr`] expressions into native, zero-overhead Rust source code.
 
 use crate::{
-    analysis::CompiledAssetBundle,
+    analysis::{CompiledAssetBundle, CompiledMaterialEntry},
     geo_lower::{
         AttrStorageType, CurveResampleMode, DomainSizeComponent, GeoInstr, GeoReg, GeoSsaProgram,
         RandomDataType, SampleCurveOutput, SplineParamKind, StatisticKind, SwitchValueType,
@@ -247,9 +247,14 @@ pub fn emit_evaluate_dynamic_body(bundle: &CompiledAssetBundle) -> String {
         out,
         "        let param_lookup = |name: &str| -> f32 {{ self.lookup_param(dynamic, name) }};"
     );
+    let tangent_mask: Vec<_> = bundle
+        .materials
+        .iter()
+        .map(CompiledMaterialEntry::requires_tangents)
+        .collect();
     let _ = writeln!(
         out,
-        "        ctx.assemble_scene_output((*reg_{final_idx}).clone(), &param_lookup, Self::MORPH_TARGET_NAMES)"
+        "        ctx.assemble_scene_output_with_tangent_mask((*reg_{final_idx}).clone(), &param_lookup, Self::MORPH_TARGET_NAMES, &{tangent_mask:?})"
     );
     out
 }

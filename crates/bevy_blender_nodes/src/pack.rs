@@ -255,6 +255,24 @@ impl StaticAssetContext {
         param_lookup: &dyn Fn(&str) -> f32,
         morph_target_names: &[&str],
     ) -> EvaluatedSceneOutput {
+        self.assemble_scene_output_with_tangent_mask(
+            output_geo,
+            param_lookup,
+            morph_target_names,
+            &[],
+        )
+    }
+
+    /// Assembles a generated scene using per-material tangent requirements for procedural
+    /// geometry, including inline instances. Missing material entries request full tangents.
+    /// Packed prototypes retain their authored vertex data.
+    pub fn assemble_scene_output_with_tangent_mask(
+        &self,
+        output_geo: GeoData,
+        param_lookup: &dyn Fn(&str) -> f32,
+        morph_target_names: &[&str],
+        tangent_mask: &[bool],
+    ) -> EvaluatedSceneOutput {
         let Some(root_mat4) = self.eval_root_mat4(param_lookup) else {
             return EvaluatedSceneOutput {
                 procedural_meshes: Vec::new(),
@@ -306,6 +324,7 @@ impl StaticAssetContext {
                         geo_arc,
                         inst_mat4,
                         &attrs,
+                        tangent_mask,
                         &mut inline_cache,
                         &mut procedural_meshes,
                         &mut placed_parts,
@@ -323,7 +342,8 @@ impl StaticAssetContext {
 
         if output_geo.points.face_count() > 0 {
             let (tf, vis) = mat4_to_bevy_transform_vis(root_mat4);
-            for part in output_geo.triangulate_by_material(CoordSpace::BevyYUp) {
+            for part in output_geo.triangulate_with_tangent_mask(CoordSpace::BevyYUp, tangent_mask)
+            {
                 let mat_idx = u32::from(part.material_index);
                 let proc_idx = procedural_meshes.len();
                 procedural_meshes.push(part);
@@ -365,6 +385,7 @@ fn append_inline_geo_instance(
     geo_arc: &Arc<GeoData>,
     inst_mat4: Mat4,
     inst_attrs: &BTreeMap<String, AttrValue>,
+    tangent_mask: &[bool],
     inline_cache: &mut BTreeMap<usize, Vec<(usize, u32)>>,
     procedural_meshes: &mut Vec<TriangulatedMeshPart>,
     placed_parts: &mut Vec<EvaluatedPartInstance>,
@@ -373,7 +394,7 @@ fn append_inline_geo_instance(
     let slices = inline_cache
         .entry(key)
         .or_insert_with(|| {
-            let parts = geo_arc.triangulate_by_material(CoordSpace::BevyYUp);
+            let parts = geo_arc.triangulate_with_tangent_mask(CoordSpace::BevyYUp, tangent_mask);
             let mut indices = Vec::with_capacity(parts.len());
             for p in parts {
                 let mat_idx = u32::from(p.material_index);
@@ -774,6 +795,38 @@ fn build_bevy_image(
 mod tests {
     use super::*;
     use bevy_blender_nodes_core::mesh_line;
+
+    #[test]
+    fn inline_and_direct_geometry_use_the_same_material_requirements() {
+        let context = StaticAssetContext::default();
+        let tile = bevy_blender_nodes_core::mesh_grid(1., 1., 2, 2);
+        let instances = mesh_line(2, Vec3::ZERO, Vec3::X).instance_on_points(
+            Some(&tile),
+            |_, _| true,
+            false,
+            |_, _| 0,
+            |_, _| Vec3::ZERO,
+            |_, _| Vec3::ONE,
+        );
+        let mut scene = tile;
+        scene.instances = instances.instances;
+        let eager = context.assemble_scene_output(scene.clone(), &|_| 0., &[]);
+        let masked = context.assemble_scene_output_with_tangent_mask(scene, &|_| 0., &[], &[false]);
+        for output in [&eager, &masked] {
+            assert_eq!(output.placed_parts.len(), 3);
+            assert_eq!(output.procedural_meshes.len(), 2);
+        }
+        for (full, part) in eager
+            .procedural_meshes
+            .iter()
+            .zip(&masked.procedural_meshes)
+        {
+            assert_eq!(full.positions, part.positions);
+            assert_eq!(full.indices, part.indices);
+            assert_eq!(full.tangents.len(), 4);
+            assert_eq!(part.tangents.len(), 0);
+        }
+    }
 
     #[test]
     fn collection_children_can_be_grouped_or_picked_with_wrapped_indices() -> anyhow::Result<()> {
