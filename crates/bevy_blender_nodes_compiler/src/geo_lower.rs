@@ -2119,7 +2119,7 @@ fn eval_geo_node_out(
             node: node.name.clone(),
             bl_idname: node.bl_idname.clone(),
             message: format!(
-                "unsupported Geometry Node `{}` in 0.1.0 profile",
+                "unsupported Geometry Node `{}` in the supported profile",
                 node.bl_idname
             ),
         });

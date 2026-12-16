@@ -666,7 +666,7 @@ fn eval_node_output(
             node: node.name.clone(),
             bl_idname: node.bl_idname.clone(),
             message: format!(
-                "unsupported Shader Node `{}` in 0.1.0 profile",
+                "unsupported Shader Node `{}` in the supported profile",
                 node.bl_idname
             ),
         });

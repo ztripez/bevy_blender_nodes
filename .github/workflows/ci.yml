@@ -29,6 +29,7 @@ jobs:
                   ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
           PYTHON
       - run: cargo fmt --all -- --check
+      - run: rustfmt --edition 2024 --check tools/fixtures/transfer_deck/consumer.rs
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo doc --locked --workspace --no-deps
@@ -53,4 +54,9 @@ jobs:
         run: |
           python3 tools/check_blender_plugin.py \
             --work-dir "$RUNNER_TEMP/blender-to-bevy" \
+            --blender "$RUNNER_TEMP/blender-5.2.0-linux-x64/blender"
+      - name: Test the static Linux CLI and TransferDeck through Blender's export operators
+        run: |
+          python3 tools/check_transfer_deck.py \
+            --work-dir "$RUNNER_TEMP/transfer-deck" \
             --blender "$RUNNER_TEMP/blender-5.2.0-linux-x64/blender"

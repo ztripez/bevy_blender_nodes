@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,6 +42,7 @@ def main():
     shutil.copyfile(ROOT / "tools/fixtures/panel_consumer.rs", app / "src/main.rs")
     shutil.copyfile(source / "grid-reference.json", app / "grid-reference.json")
     source.rename(work / "moved-export")
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     manifest = f"""[package]
 name = "export-acceptance"
 version = "0.0.0"
@@ -49,7 +51,7 @@ publish = false
 
 [dependencies]
 bevy = {{ version = "0.20.1", default-features = false }}
-bevy_blender_nodes = "0.1.0"
+bevy_blender_nodes = "{version}"
 panel = {{ path = "../panel" }}
 tiles = {{ path = "../tiles" }}
 serde = {{ version = "1", features = ["derive"] }}

@@ -2,11 +2,13 @@
 
 Compile Blender Geometry Nodes and Shader Nodes into native Bevy plugins. An artist exposes inputs on a Blender object. The compiler generates a Rust crate with a Bevy plugin and components for those inputs. A game can change the components to regenerate geometry or update materials without launching Blender.
 
-The 0.1.0 workspace targets Bevy 0.20.x and is tested with 0.20.1. Graph support is partial. Start with a small graph and check its evaluated output before bringing it into a game. The generic exporter and compiler use version 2 of the project format. Re-export assets created with the earlier prototype from their original Blender files.
+The 0.1.1 workspace targets Bevy 0.20.x and is tested with 0.20.1. Graph support is partial. Start with a small graph and check its evaluated output before bringing it into a game. The generic exporter and compiler use version 2 of the project format. Re-export assets created with the earlier prototype from their original Blender files.
+
+**Upgrading from 0.1.0.** Recompile your schema 2 exports with the new CLI. Regeneration fixes drivers on nodes with repeated socket labels and enables per-material tangent generation. Updating the runtime alone leaves the old generated expressions in place. Re-export the Blender file if an existing bundle contains ambiguous driver names or missing socket identifiers.
 
 ## Try the full path
 
-You need Python 3, Blender 5.x, Rust 1.97.1 or later and Cargo. From this checkout, choose an external directory with space for a Bevy build and the generated asset. For example, after checking the available space on your home filesystem, run the following in a shell.
+You need Python 3.11 or later, Blender 5.x, Rust 1.97.1 or later and Cargo. From this checkout, choose an external directory with space for a Bevy build and the generated asset. For example, after checking the available space on your home filesystem, run the following in a shell.
 
 ```sh
 df -h "$HOME" "${TMPDIR:-/tmp}"
@@ -17,7 +19,20 @@ mkdir -p "$WORK"
 python3 tools/check_blender_plugin.py --work-dir "$WORK/example"
 ```
 
-The check creates two objects in Blender. It compares a panel’s vertex positions and polygon indices through three changes to its column count, then loads a textured tile and changes its driven shape key in the same Bevy app. Give it a fresh empty work directory. Use `--blender /path/to/blender` for a standalone installation or `--flatpak` for the Blender Flatpak. The Flatpak check runs Blender inside its sandbox and Cargo on the host. For your own asset, give Blender access to the source file, exporter and output directory, then run the CLI on the host.
+The check creates two objects in Blender. It compares a panel’s vertex positions and polygon indices through three changes to its column count, then loads a textured tile and changes its driven shape key in the same Bevy app. Give it a fresh empty work directory. Use `--blender /path/to/blender` for a standalone installation or `--flatpak` for the Blender Flatpak. The Flatpak check runs Blender inside its sandbox and Cargo on the host. The [TransferDeck conveyor test](tools/fixtures/transfer_deck/README.md) also exercises **Save as Bevy 0.20 Plugin** inside Blender.
+
+## Linux x86-64 and Blender Flatpak
+
+The Linux archive contains a static CLI. Extract it to a location Blender can read. Install the matching exporter ZIP with **Edit → Preferences → Get Extensions → Install from Disk**. The following example starts Blender with the CLI on its search path for this session. Replace `$RELEASE` with the directory containing the release files.
+
+```sh
+tar -xzf "$RELEASE/bevy-blender-nodes-0.1.1-linux-x86_64.tar.gz" -C "$WORK"
+CLI_DIR="$WORK/bevy-blender-nodes-linux-x86_64"
+"$CLI_DIR/bevy-blender-nodes" --version
+flatpak run --filesystem="${CLI_DIR}:ro" --env=PATH="${CLI_DIR}:/app/bin:/usr/bin" org.blender.Blender
+```
+
+Open the source file, select the object with the Geometry Nodes modifier, and use the node editor’s **Bevy** panel. Choose a plugin output directory writable by the sandbox. The resulting Rust crate can be built on the host without Blender. For a standalone Blender installation, add `$CLI_DIR` to the process’s `PATH`. To build the same archive locally, see the [CLI packaging instructions](crates/bevy_blender_nodes_cli/README.md).
 
 ## Compile your own object
 
@@ -39,7 +54,7 @@ bevy-blender-nodes compile "$WORK/cable/cable.bbn.json" \
 cargo check --manifest-path "$WORK/cable-plugin/Cargo.toml"
 ```
 
-`--workspace-root` points the generated crate at the local runtime source during development. The source checkout works before registry publication. Omitting `--workspace-root` generates a dependency on `bevy_blender_nodes = "0.1.0"` and requires that crate to be available in the consumer’s Cargo registry. To install the extension in Blender, build its archive from this checkout.
+`--workspace-root` points the generated crate at the local runtime source during development. The source checkout works before registry publication. Omitting `--workspace-root` generates a dependency on `bevy_blender_nodes = "0.1.1"` and requires that crate to be available in the consumer’s Cargo registry. To install the extension in Blender, build its archive from this checkout.
 
 ```sh
 blender --command extension build \
@@ -52,7 +67,7 @@ For a plugin shared between artists and game developers before registry publicat
 
 ```toml
 [patch.crates-io]
-bevy_blender_nodes = { path = "../bevy_blender_nodes-0.1.0/crates/bevy_blender_nodes" }
+bevy_blender_nodes = { path = "../bevy_blender_nodes-0.1.1/crates/bevy_blender_nodes" }
 ```
 
 Add the output directory as a path dependency of your game. For `Cable` the default crate name is `bevy_cable_plugin`. The plugin registers the generated component types and Bevy systems. An application can create the asset like this.
@@ -76,6 +91,8 @@ Provide a camera and lighting in your host scene. The generated crate's `src/lib
 ## Scope and verification
 
 The CPU geometry kernel includes primitives, curves, field evaluation, mesh edits and instancing. Shader lowering produces expressions for supported Principled BSDF inputs, targeting Bevy's native PBR lighting. For example, Collection Info supports original-space transforms, with Reset Children disabled. Triangulate supports graphs whose upstream geometry is known to contain only triangles and quads and whose quad mode selects a supported diagonal. The CLI's `validate` command reports diagnosed node and mode errors with their graph location. Numerical equivalence, shader behavior and support for a particular input mode require an independent Blender comparison.
+
+The [TransferDeck regression](tools/fixtures/transfer_deck/README.md) checks an industrial roller conveyor with 13 geometry and weather configurations. Six surface finishes use both operand orders of a driven Multiply node. The test compares 30 material samples against Cycles, including three intermediate rain levels. It checks mesh reuse during weather updates and independence between two ECS roots.
 
 The compiler tests exercise extruded meshes, curve arrays and repeated scatter using Rust-constructed graphs. The Blender-to-Bevy check above exercises file extraction and a native consumer. The separate Lingonberry harness checks deterministic socket generation, pose transforms and shape key weights against an independently evaluated master asset. Its reference data and GLBs are supplied by the asset owner. [Compiler tests](crates/bevy_blender_nodes_compiler/tests/compiler_suite.rs) · [Lingonberry parity instructions](tools/asset-bench/README.md)
 

@@ -1,5 +1,5 @@
 //! Command-line compiler, validator, stage inspector, and MaterialX importer for
-//! `bevy_blender_nodes` (`0.1.0`) targeting Bevy `0.20.1`.
+//! `bevy_blender_nodes` targeting Bevy `0.20.1`.
 
 use anyhow::{Context, bail};
 use bevy_blender_nodes_compiler::{StageAnalysisReport, analyze_project, generate_plugin};
@@ -30,7 +30,7 @@ enum Commands {
         /// Path to the extracted `.bbn.json` project bundle.
         ir: PathBuf,
     },
-    /// Validate a `.bbn.json` IR bundle against the `0.1.0` Geometry Nodes and OpenPBR profile.
+    /// Validate a `.bbn.json` IR bundle against the supported Geometry Nodes and OpenPBR profile.
     Validate {
         /// Path to the extracted `.bbn.json` project bundle.
         ir: PathBuf,

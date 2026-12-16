@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Bevy Blender Nodes",
     "author": "bevy_blender_nodes",
-    "version": (0, 1, 0),
+    "version": (0, 1, 1),
     "blender": (5, 0, 0),
     "location": "Geometry / Shader Node Editor > Sidebar > Bevy",
     "description": "Compile Blender Geometry and Shader Nodes into native Bevy 0.20.1 plugins",

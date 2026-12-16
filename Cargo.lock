@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "asset-bench"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "bevy",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_blender_nodes"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "bevy",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_blender_nodes_cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "bevy_blender_nodes_compiler",
@@ -439,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_blender_nodes_compiler"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "bevy_blender_nodes_core",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_blender_nodes_core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bevy_blender_nodes_ir",
  "bevy_math",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_blender_nodes_ir"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "openpbr-core",
@@ -2666,7 +2666,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openpbr-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bevy_math",
  "roxmltree",

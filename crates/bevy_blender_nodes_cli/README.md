@@ -1,6 +1,6 @@
 # `bevy_blender_nodes_cli`
 
-Command-line compiler, validator, and MaterialX inspector for [`bevy_blender_nodes`](https://github.com/Ztripez/bevy_blender_nodes) (`0.1.0`) targeting **Bevy `0.20.1`**.
+Command-line compiler, validator, and MaterialX inspector for [`bevy_blender_nodes`](https://github.com/Ztripez/bevy_blender_nodes) (`0.1.1`) targeting **Bevy `0.20.1`**.
 
 ## Subcommands
 
@@ -15,6 +15,22 @@ bevy-blender-nodes import-mtlx <material.mtlx>  [--material <name>]
 - **`validate`** — Analyzes the reachable geometry and surface graphs and reports node, driver and interface diagnostics. A compiler error returns a failing exit status.
 - **`compile`** — Generates a standalone, publishable Bevy `0.20.1` plugin crate containing native Rust SSA evaluation, WESL vertex and OpenPBR `1.1.2` fragment shaders, and compile-time baked textures.
 - **`import-mtlx`** — Imports a MaterialX `1.39` (`open_pbr_surface`) XML document into `openpbr-core` and summarizes its surface inputs and expression graph.
+
+## Linux x86-64 archive
+
+The archive ships a stripped static executable. Extract it and add the directory containing `bevy-blender-nodes` to Blender’s `PATH`. The Flatpak sandbox also needs read access to that directory. The CLI works inside the Freedesktop 25.08 Blender 5.2 sandbox with glibc 2.42.
+
+To build from the workspace source on Linux x86-64, install the Rust GNU target, GNU binutils, static libc development libraries and Python 3.11 or later. Choose an external build directory with enough free space.
+
+```sh
+df -h "$HOME"
+export WORK="$HOME/.cache/bevy-blender-nodes-release"
+export CARGO_TARGET_DIR="$WORK/target"
+export PYTHONDONTWRITEBYTECODE=1
+python3 tools/package_linux.py --output-dir "$WORK/archives"
+```
+
+The packaging script compiles for `x86_64-unknown-linux-gnu` with `crt-static`, checks for an ELF interpreter and shared library dependencies, and runs the stripped binary’s version command. The TransferDeck acceptance test runs the archived binary through Blender’s plugin export operator.
 
 ## License
 
