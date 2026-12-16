@@ -6,6 +6,8 @@ The 0.1.1 workspace targets Bevy 0.20.x and is tested with 0.20.1. Graph support
 
 **Upgrading from 0.1.0.** Recompile your schema 2 exports with the new CLI. Regeneration fixes drivers on nodes with repeated socket labels and enables per-material tangent generation. Updating the runtime alone leaves the old generated expressions in place. Re-export the Blender file if an existing bundle contains ambiguous driver names or missing socket identifiers.
 
+**Using this checkout with an existing asset.** Recompile a schema 2 export for linked collection inputs, Domain Size, duplication, component conversion or sorting. Re-export from Blender for relative guide transforms, the saved frame and frame rate, per-channel colour drivers, nonzero collection offsets, local edits on separated children or access to packed polygons. Use the exporter, CLI and runtime from the same checkout.
+
 ## Try the full path
 
 You need Python 3.11 or later, Blender 5.x, Rust 1.97.1 or later and Cargo. From this checkout, choose an external directory with space for a Bevy build and the generated asset. For example, after checking the available space on your home filesystem, run the following in a shell.
@@ -19,7 +21,11 @@ mkdir -p "$WORK"
 python3 tools/check_blender_plugin.py --work-dir "$WORK/example"
 ```
 
-The check creates two objects in Blender. It compares a panel’s vertex positions and polygon indices through three changes to its column count, then loads a textured tile and changes its driven shape key in the same Bevy app. Give it a fresh empty work directory. Use `--blender /path/to/blender` for a standalone installation or `--flatpak` for the Blender Flatpak. The Flatpak check runs Blender inside its sandbox and Cargo on the host. The [TransferDeck conveyor test](tools/fixtures/transfer_deck/README.md) also exercises **Save as Bevy 0.20 Plugin** inside Blender.
+The check compares a panel at three, five and three columns with Blender's evaluated vertices and faces. It also checks grouped, picked and locally scaled tiles with driven locations and shape keys. A rack fixture opens only the middle of three racks at depths zero through three and with Realize All enabled. The test compares child origins and order, site attributes and indexed polygons.
+
+The Sites fixture joins a mesh and two point clouds. It separates the components, converts selected points into vertices, duplicates them with a field-driven count and sorts the results. Stepping Scene Time through frames 1 → 3 → 1 reproduces Blender's 21 → 33 → 21 rows, including positions, named attributes and Duplicate Index.
+
+Give it a fresh empty work directory. Use `--blender /path/to/blender` for a standalone installation or `--flatpak` for the Blender Flatpak. The Flatpak check runs Blender inside its sandbox and Cargo on the host. The [TransferDeck conveyor test](tools/fixtures/transfer_deck/README.md) also exercises **Save as Bevy 0.20 Plugin** inside Blender.
 
 ## Linux x86-64 and Blender Flatpak
 
@@ -88,14 +94,28 @@ fn main() {
 
 Provide a camera and lighting in your host scene. The generated crate's `src/lib.rs` lists the exact fields on the creation and dynamic components. Changing creation parameters rebuilds the asset. The dynamic component supplies inputs used by the downstream pose and material stages.
 
+**Driving a timeline.** If the output uses Scene Time, the plugin exposes a floating-point `scene_frame` input. Set it on each asset to drive growth or replay a saved frame. Fractional frames work. Seconds uses the Blender scene's effective frame rate. A graph that changes copy counts or element order with time places the frame on the creation component, so advancing it rebuilds geometry. The host application controls when it advances.
+
 ## Scope and verification
 
-The CPU geometry kernel includes primitives, curves, field evaluation, mesh edits and instancing. Shader lowering produces expressions for supported Principled BSDF inputs, targeting Bevy's native PBR lighting. For example, Collection Info supports original-space transforms, with Reset Children disabled. Triangulate supports graphs whose upstream geometry is known to contain only triangles and quads and whose quad mode selects a supported diagonal. The CLI's `validate` command reports diagnosed node and mode errors with their graph location. Numerical equivalence, shader behavior and support for a particular input mode require an independent Blender comparison.
+The [Blender 5.2 node matrix](docs/NODE_MATRIX.md) lists each Geometry and Shader node, its Blender source, known compiler limits and the number of passing fixtures that contain it. The [parity report](docs/PARITY_REPORT.md) lists individual passes and comparison failures.
+
+The CPU geometry kernel includes primitives, curves, field evaluation, mesh edits and instancing. Shader lowering produces expressions for supported Principled BSDF inputs, targeting Bevy's native PBR lighting. Triangulate supports graphs whose upstream geometry is known to contain only triangles and quads and whose quad mode selects a supported diagonal. The CLI's `validate` command reports diagnosed node and mode errors with their graph location.
+
+**Drawing placement sites.** Separate Components keeps loose mesh vertices distinct from cloud points. Connect its Point Cloud output to Points to Vertices, join the result with Mesh, then use Duplicate Elements with a linked Amount. Store Duplicate Index on the output to identify each copy. Sort Elements orders the selected slots by Group ID and Sort Weight. [Component and field semantics](docs/ARCHITECTURE.md#components-and-fields)
+
+**Guide curves.** Object Info accepts a mesh or curve through a linked group input. In Relative space, the exporter captures the guide's transform in the host object's coordinates. Use Sample Index on the spline domain with Spline Length to read the length or control-point count for each guide.
+
+**Collection Info** accepts collections passed through modifier and group sockets, reroutes and collection switches. Bind the library in Blender. An empty optional input emits no instances. Use Original space with Reset Children off.
+
+**Realize Instances** evaluates Selection, Realize All and Depth on the incoming instances. To scale each child around its own pivot, enable Separate Children, place the collection with Pick Instance off, then turn Realize All off and set Depth to 1. Scale Instances can now read the placement attributes on each child. Keep driven objects instanced. Opening a static mesh requires the original polygon data from the exporter. See [collection handling](docs/ARCHITECTURE.md#collection-inputs-and-realization) for the supported boundaries.
 
 The [TransferDeck regression](tools/fixtures/transfer_deck/README.md) checks an industrial roller conveyor with 13 geometry and weather configurations. Six surface finishes use both operand orders of a driven Multiply node. The test compares 30 material samples against Cycles, including three intermediate rain levels. It checks mesh reuse during weather updates and independence between two ECS roots.
 
 The compiler tests exercise extruded meshes, curve arrays and repeated scatter using Rust-constructed graphs. The Blender-to-Bevy check above exercises file extraction and a native consumer. The separate Lingonberry harness checks deterministic socket generation, pose transforms and shape key weights against an independently evaluated master asset. Its reference data and GLBs are supplied by the asset owner. [Compiler tests](crates/bevy_blender_nodes_compiler/tests/compiler_suite.rs) · [Lingonberry parity instructions](tools/asset-bench/README.md)
 
 With the Blender 5.3 master, seeds 47 → 703 → 47 produced 29 → 33 → 29 leaves and restored the original socket data exactly. The generated plugin matched all 147 visible instances and 45 shape weights at rest and in the tested bent pose. Across 12 Cycles wetness probes, linear RGB differed by at most 1.49 × 10⁻⁸ and the roughness, metallic and droplets channels matched at every probe. The harness also includes matched-camera Cycles and Bevy renders for comparing the lit appearance.
+
+The [studio comparison](tools/asset-bench/README.md#compare-studio-captures) checks snow coverage and its distribution during thaw. With the updated compiler and runtime, seed 47 produced 1,885 bright foreground pixels on a Radeon RX 6800 and 1,864 in Cycles. The 0.1.1 release produced 6,313 on the same GPU. To use the fix, regenerate the plugin with this checkout's CLI and `--workspace-root` as shown above.
 
 For a map of the crates and the execution stages, see the [architecture guide](docs/ARCHITECTURE.md). Release history belongs in the [changelog](CHANGELOG.md). The Rust workspace is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

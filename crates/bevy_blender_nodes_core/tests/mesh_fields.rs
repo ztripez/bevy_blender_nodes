@@ -1,0 +1,49 @@
+//! Mesh inputs must be evaluated on their source domain before interpolation.
+use bevy_blender_nodes_core::{domain::MeshField as M, mesh_cube, mesh_grid};
+use bevy_blender_nodes_ir::AttrDomainIr::{Corner, Edge, Face, Point};
+use bevy_math::Vec3;
+
+#[test]
+fn shared_edges_and_face_neighbors() {
+    let mut m = mesh_grid(4., 2., 3, 2).points;
+    m.face_materials = vec![2, 6];
+    m.face_smooth = vec![true, false];
+    let read = |field: M, domain, i| field.read(&m, domain, i, |_| 0.001);
+    let common = (0..m.edges.len())
+        .find(|&e| read(M::EdgeFaces, Edge, e).as_i32() == 2)
+        .unwrap_or_else(|| panic!("missing interior edge"));
+    let [a, b] = m.edges[common];
+    assert_eq!(read(M::EdgeVertex(false), Edge, common).as_i32(), a as i32);
+    assert_eq!(
+        read(M::EdgePosition(true), Edge, common).as_vec3(),
+        m.positions[b as usize]
+    );
+    assert_eq!(read(M::VertexEdges, Point, a as usize).as_i32(), 3);
+    assert_eq!(read(M::VertexFaces, Point, b as usize).as_i32(), 2);
+    assert_eq!(read(M::FaceArea, Face, 0).as_f32(), 4.);
+    assert_eq!(read(M::FaceSize, Face, 0).as_i32(), 4);
+    assert_eq!(read(M::FaceNeighbors, Face, 0).as_i32(), 1);
+    assert_eq!(read(M::MaterialIndex, Point, a as usize).as_i32(), 4);
+    assert_eq!(read(M::MaterialIndex, Corner, 5).as_i32(), 6);
+    assert!(read(M::MaterialSelection(6), Point, a as usize).as_bool());
+    assert!(read(M::FaceSmooth, Face, 0).as_bool());
+    assert!(!read(M::FaceSmooth, Face, 1).as_bool());
+    assert_eq!(read(M::EdgeAngle(false), Edge, common).as_f32(), 0.);
+    assert!(read(M::Planar, Face, 0).as_bool());
+    m.positions[a as usize].z = 1.;
+    assert!(!M::Planar.read(&m, Face, 0, |_| 0.001).as_bool());
+    assert!(M::Planar.read(&m, Face, 0, |_| 10.).as_bool());
+}
+
+#[test]
+fn convex_box_edges_are_positive() {
+    let m = mesh_cube(Vec3::ONE, 2, 2, 2).points;
+    assert_eq!(m.edges.len(), 12);
+    for e in 0..m.edges.len() {
+        let angle = M::EdgeAngle(true).read(&m, Edge, e, |_| 0.).as_f32();
+        assert!(
+            (angle - std::f32::consts::FRAC_PI_2).abs() < 1e-5,
+            "edge {e}: {angle}"
+        );
+    }
+}

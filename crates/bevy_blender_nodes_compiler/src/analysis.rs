@@ -8,11 +8,11 @@
 
 use crate::{
     geo_lower::{GeoInstr, GeoReg, GeoSsaProgram, lower_geometry_project},
-    shader_lower::{CompiledBakedTexture, lower_blender_material},
+    shader_lower::{CompiledBakedTexture, DisplacementSpace, lower_material_with_clock},
 };
 use bevy_blender_nodes_ir::{
     AlphaModeIr, AssetInputIr, CompilerDiagnostic, ExecStage, MaterialIr, MaterialTextureSlotIr,
-    ProjectIr,
+    ProjectIr, ValueType,
 };
 use openpbr_core::{
     Input, OpenPbrSurface, TextureBinding, TextureEncoding, TextureSwizzle, WrapMode,
@@ -93,6 +93,10 @@ pub struct CompiledMaterialEntry {
     pub fragment_params: BTreeSet<String>,
     /// Whether this material reads [`GeometryInput::BakedAmbientOcclusion`].
     pub uses_baked_ao: bool,
+    /// Fixed world hemisphere for AO against other instances of this asset.
+    pub directional_ao: Option<bevy_blender_nodes_ir::DirectionalOcclusion>,
+    /// Coordinate space in which to apply the surface height.
+    pub displacement_space: DisplacementSpace,
 }
 
 impl CompiledMaterialEntry {
@@ -224,13 +228,24 @@ pub struct CompiledAssetBundle {
 }
 
 fn validate_asset_inputs(project: &ProjectIr, diagnostics: &mut Vec<CompilerDiagnostic>) {
-    use bevy_blender_nodes_ir::ValueType;
     let mut names = BTreeSet::new();
     let mut fields = BTreeSet::new();
     for input in &project.inputs {
-        let issue = if !matches!(
+        let issue = if matches!(input.value_type, ValueType::Collection | ValueType::Object)
+            && (!matches!(
+                input.source,
+                bevy_blender_nodes_ir::InputSourceIr::ModifierSocket { .. }
+            ) || input.default_value.as_str().is_none())
+        {
+            "expected an object or collection datablock on a modifier socket".into()
+        } else if !matches!(
             input.value_type,
-            ValueType::Float | ValueType::Int | ValueType::Bool | ValueType::Vec3
+            ValueType::Float
+                | ValueType::Int
+                | ValueType::Bool
+                | ValueType::Vec3
+                | ValueType::Collection
+                | ValueType::Object
         ) {
             format!("unsupported exposed parameter type {:?}", input.value_type)
         } else if !names.insert(&input.name) {
@@ -283,7 +298,8 @@ fn validate_attribute_layout(
 /// and OpenPBR materials across the 4 execution stages by pure dataflow.
 pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
     let (geo_ssa, mut diagnostics) = lower_geometry_project(project);
-    validate_asset_inputs(project, &mut diagnostics);
+    let mut resolved = project.clone();
+    let clock = crate::geo_lower::scene_time::frame_input(project);
 
     // 1. Identify pure creation parameters by checking all topology/stochastic creation anchors:
     let full_reachable = geo_ssa.reachable_from(geo_ssa.final_output);
@@ -321,7 +337,22 @@ pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
         shader_attributes,
         needs_baked_ao,
         total_baked_textures,
-    ) = lower_all_project_materials(project, &mut diagnostics);
+    ) = lower_all_project_materials(project, clock.as_ref(), &mut diagnostics);
+
+    // Keep shader and geometry time on a single caller-controlled frame.
+    // Disconnected clocks must not change the generated plugin API.
+    if let Some(frame) = clock
+        && !resolved.inputs.iter().any(|i| i.source == frame.source)
+        && (all_vtx_disp_params.contains(&frame.name)
+            || all_frag_params.contains(&frame.name)
+            || geo_ssa
+                .param_dependencies(geo_ssa.final_output)
+                .contains(&frame.name))
+    {
+        resolved.inputs.push(frame);
+    }
+    let project = &resolved;
+    validate_asset_inputs(project, &mut diagnostics);
 
     // 5. Collect F-Curve driver parameter & morph-target dependencies across root & collection parts:
     let (driver_params, morph_targets) = collect_object_and_morph_drivers(project);
@@ -383,7 +414,7 @@ pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
     };
 
     CompiledAssetBundle {
-        project: project.clone(),
+        project: resolved,
         geo_ssa,
         cpu_final_output,
         hoisted_vertex_offset,
@@ -401,6 +432,7 @@ pub fn default_param_map(project: &ProjectIr) -> BTreeMap<String, f32> {
     project
         .inputs
         .iter()
+        .filter(|i| !matches!(i.value_type, ValueType::Collection | ValueType::Object))
         .map(|i| (i.name.clone(), i.default_value.as_f32()))
         .collect()
 }
@@ -549,14 +581,19 @@ fn collect_non_boundary_helpers(
 fn lower_and_classify_material(
     mat: &MaterialIr,
     project: &ProjectIr,
+    clock: Option<&AssetInputIr>,
     diagnostics: &mut Vec<CompilerDiagnostic>,
 ) -> CompiledMaterialEntry {
+    let mut directional_ao = None;
+    let mut displacement_space = DisplacementSpace::World;
     let (mut surface, expressions, baked_textures) =
         if let (Some(opbr), Some(exprs)) = (&mat.openpbr, &mat.expressions) {
             (opbr.clone(), exprs.clone(), Vec::new())
         } else if mat.raw_blender_tree.is_some() {
-            let lowered = lower_blender_material(mat, &project.shader_groups);
+            let lowered = lower_material_with_clock(mat, &project.shader_groups, clock);
             diagnostics.extend(lowered.diagnostics);
+            directional_ao = lowered.directional_ao;
+            displacement_space = lowered.displacement_space;
             (lowered.surface, lowered.expressions, lowered.baked_textures)
         } else {
             let mut s = OpenPbrSurface::new(&mat.name);
@@ -611,6 +648,8 @@ fn lower_and_classify_material(
         vertex_displacement_params: vdisp_deps.params,
         fragment_params: frag_params,
         uses_baked_ao,
+        directional_ao,
+        displacement_space,
     }
 }
 
@@ -891,6 +930,7 @@ type LoweredProjectMaterials = (
 
 fn lower_all_project_materials(
     project: &ProjectIr,
+    clock: Option<&AssetInputIr>,
     diagnostics: &mut Vec<CompilerDiagnostic>,
 ) -> LoweredProjectMaterials {
     let mut materials = Vec::with_capacity(project.materials.len());
@@ -901,7 +941,7 @@ fn lower_all_project_materials(
     let mut total_baked_textures = 0usize;
 
     for mat in &project.materials {
-        let entry = lower_and_classify_material(mat, project, diagnostics);
+        let entry = lower_and_classify_material(mat, project, clock, diagnostics);
         total_baked_textures += entry.baked_textures.len();
         if entry.uses_baked_ao {
             needs_baked_ao = true;

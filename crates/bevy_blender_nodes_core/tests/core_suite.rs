@@ -11,6 +11,24 @@ use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
 
 #[test]
+fn curve_domain_counts_survive_sampling_and_local_edits() {
+    let path = EvaluatedCurve::bezier_segment(7, Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ONE);
+    assert_eq!(path.splines[0].polyline.len(), 8);
+    assert_eq!(path.control_point_count(), 2);
+    let circle = EvaluatedCurve::circle(7, 1.);
+    assert_eq!(circle.splines[0].polyline.len(), 8);
+    assert_eq!(circle.control_point_count(), 7);
+    let mut both = path;
+    both.splines.extend(circle.splines);
+    let edited = both
+        .reverse()
+        .with_tilts(|_, _, t| t)
+        .with_radii(|_, _, t| 1. + t);
+    assert_eq!(edited.control_point_count(), 9);
+    assert_eq!(edited.resample_count(5).control_point_count(), 10);
+}
+
+#[test]
 fn curve_to_mesh_sweeps_closed_profile_with_caps() {
     let path = EvaluatedCurve::bezier_segment(
         16,

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Added Duplicate Elements with field-driven Selection, Amount and Duplicate Index. Copies carry named attributes. ID and Random Value use the geometry's integer ID when one exists.
+- Added Separate Components, Points to Vertices and component-aware field evaluation. A mesh of loose vertices and a point cloud can travel through one graph without losing their identities.
+- Added Sort Elements and a per-asset Scene Time input with subframe precision and exported frame rate.
+- Added linked Object Info geometry in Original and Relative space, Spline Length and spline-domain Sample Index. Corrected sampled curve tangents and radius values.
+- Added independent RGB and XYZ channel drivers on shader inputs. Undriven components keep their authored values.
+
+- Added linked Collection Info inputs through group calls, reroutes, modifier bindings and collection switches. Unassigned slots produce no geometry. Separate Children can follow a linked value.
+- Added per-instance Selection, Realize All and Depth. Opening a placement preserves child pivots, attributes and live drivers. Deeper realization can convert static packed objects to indexed meshes.
+- Fixed Collection Info placement for nonzero instance offsets. Grouped and picked parts keep the referenced collection's origin. Local transforms on separated children use the child collection's pivot or the object's driven transform.
+- Added Blender's `GeometryNodeAttributeDomainSize` identifier and retained `GeometryNodeDomainSize` for older graphs. Curve Point Count counts control points. Unsupported count outputs now produce an error.
+- Fixed excessive snow on sheltered leaves during Lingonberry thaw. For a non-local Ambient Occlusion node with a fixed, linked normal, packed instances now account for nearby parts in the same asset.
+- Corrected object-space displacement under scaled transforms. The displacement pass evaluates ambient occlusion as fully exposed, matching the Cycles displacement stage.
+- Added seeded studio captures and a comparison tool for foreground color, silhouettes and the amount and location of thaw highlights.
+
+Re-export from Blender for relative object transforms, saved timeline settings, indexed shader drivers, nonzero collection offsets, local edits on separated children or realization that opens packed objects or subcollections. Recompile existing schema 2 bundles for linked collections, Domain Size or thaw fixes alone. Use the matching runtime and pass `--workspace-root` to point generated plugins at this checkout. The prototype pack format is unchanged.
+
+Rust callers constructing records directly need to supply `PrototypeEntryIr::pivot`, `local_edits` on `InstanceSource::CollectionEntry` and `EvaluatedSpline::control_point_count`. Use `None` for legacy pivots and empty edits. The spline constructors set the count automatically. For the previous full realization behavior, set `selection`, `realize_all` and `depth` on `GeoInstr::RealizeInstances` to `None`.
+
 ## 0.1.1 · 2026-12-16
 
 - Fixed driver aliasing on sockets with repeated labels. A driven Multiply now preserves its other operand in either order. Links, groups, modifier drivers and dynamic Blender items keep their identifiers. The compiler reports missing or ambiguous bindings.

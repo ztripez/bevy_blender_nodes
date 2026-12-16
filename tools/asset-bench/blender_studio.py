@@ -67,12 +67,16 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--samples", type=int, default=32)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--seed", type=int, help="Override the master's Geometry Nodes seed")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     args.out.mkdir(parents=True, exist_ok=True)
     root = bpy.data.objects["Lingonberry"]
     mod = next(m for m in root.modifiers if m.type == "NODES" and m.node_group)
     export = mod.node_group.interface.items_tree["Export sockets"].identifier
     getattr(mod.properties.inputs, export).value = False
+    if args.seed is not None:
+        seed = mod.node_group.interface.items_tree["Seed"].identifier
+        getattr(mod.properties.inputs, seed).value = args.seed
     scene = studio(root)
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"

@@ -432,9 +432,13 @@ version = "0.1.1"
 dependencies = [
  "anyhow",
  "bevy_blender_nodes_compiler",
+ "bevy_blender_nodes_core",
  "bevy_blender_nodes_ir",
+ "bevy_math",
  "clap",
  "openpbr-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -38,7 +38,9 @@ pub fn curve_to_mesh(
             if prof_sp.polyline.len() < 2 {
                 continue;
             }
+            let start = pt.len();
             sweep_single_spline_pair(&mut pt, path_sp, prof_sp, scale_mul, fill_caps);
+            path_sp.append_attributes(&mut pt, start);
         }
     }
 
@@ -48,11 +50,11 @@ pub fn curve_to_mesh(
     let fc = pt.face_count();
     pt.face_materials.resize(fc, 0);
     pt.face_smooth.resize(fc, true);
+    crate::primitives::complete_edges(&mut pt);
     recompute_vertex_normals(&mut pt);
     GeoData {
         points: pt,
-        curves: None,
-        instances: Vec::new(),
+        ..GeoData::default()
     }
 }
 
@@ -60,19 +62,22 @@ fn curve_to_wire_mesh(path: &EvaluatedCurve) -> GeoData {
     let mut pt = PointTable::default();
     for sp in &path.splines {
         let base = pt.positions.len() as u32;
-        for (i, &p) in sp.polyline.iter().enumerate() {
+        let count = sp.evaluated_point_count();
+        for (i, &p) in sp.polyline.iter().take(count).enumerate() {
             pt.positions.push(p);
             pt.normals
                 .push(sp.normals.get(i).copied().unwrap_or(Vec3::Z));
-            if i + 1 < sp.polyline.len() {
+            if i + 1 < count {
                 pt.edges.push([base + i as u32, base + i as u32 + 1]);
+            } else if sp.cyclic && count > 1 {
+                pt.edges.push([base + i as u32, base]);
             }
         }
+        sp.append_attributes(&mut pt, base as usize);
     }
     GeoData {
         points: pt,
-        curves: None,
-        instances: Vec::new(),
+        ..GeoData::default()
     }
 }
 
@@ -83,7 +88,7 @@ fn sweep_single_spline_pair(
     scale_mul: f32,
     fill_caps: bool,
 ) {
-    let n_path = path_sp.polyline.len();
+    let n_path = path_sp.evaluated_point_count();
     let prof_closed = prof_sp.cyclic
         || (prof_sp.polyline.len() >= 3 && prof_sp.polyline.first() == prof_sp.polyline.last());
     let n_prof = if prof_closed && prof_sp.polyline.first() == prof_sp.polyline.last() {
@@ -109,15 +114,17 @@ fn sweep_single_spline_pair(
     }
 
     let seg_j = if prof_closed { n_prof } else { n_prof - 1 };
-    for i in 0..(n_path - 1) {
-        let v0 = (i as f32) / ((n_path - 1) as f32);
-        let v1 = ((i + 1) as f32) / ((n_path - 1) as f32);
+    let segments = n_path - usize::from(!path_sp.cyclic);
+    for i in 0..segments {
+        let next = (i + 1) % n_path;
+        let v0 = (i as f32) / (segments as f32);
+        let v1 = ((i + 1) as f32) / (segments as f32);
         for j in 0..seg_j {
             let jn = (j + 1) % n_prof;
             let a = base_v + (i * n_prof + j) as u32;
             let b = base_v + (i * n_prof + jn) as u32;
-            let c = base_v + ((i + 1) * n_prof + jn) as u32;
-            let d = base_v + ((i + 1) * n_prof + j) as u32;
+            let c = base_v + (next * n_prof + jn) as u32;
+            let d = base_v + (next * n_prof + j) as u32;
             pt.face_corners.extend_from_slice(&[a, b, c, d]);
             pt.face_offsets.push(pt.face_corners.len() as u32);
             let u0 = (j as f32) / (seg_j as f32);
@@ -159,32 +166,35 @@ pub fn curve_to_points(
         curve.clone()
     };
 
-    let mut positions = Vec::new();
+    let mut points = PointTable {
+        is_point_cloud: true,
+        ..PointTable::default()
+    };
     let mut normals = Vec::new();
     let mut tangents = Vec::new();
     let mut rotations = Vec::new();
     let mut radii = Vec::new();
 
     for sp in &working.splines {
-        for i in 0..sp.polyline.len() {
+        let start = points.len();
+        for i in 0..sp.evaluated_point_count() {
             let t = sp.tangents[i];
-            positions.push(sp.polyline[i]);
+            points.positions.push(sp.polyline[i]);
             normals.push(sp.normals[i]);
             tangents.push(t);
             rotations.push(quat_to_euler_xyz(align_rotation_to_vector_z_auto(t)));
             radii.push(sp.radii[i]);
         }
+        sp.append_attributes(&mut points, start);
     }
 
     GeoData {
         points: PointTable {
-            positions,
             normals: normals.clone(),
             radii: radii.clone(),
-            ..PointTable::default()
+            ..points
         },
-        curves: None,
-        instances: Vec::new(),
+        ..GeoData::default()
     }
     .store_attribute("tangent", AttrColumn::Vec3(tangents))
     .store_attribute("normal", AttrColumn::Vec3(normals))
@@ -194,30 +204,127 @@ pub fn curve_to_points(
 
 /// Converts mesh vertices or face centroids into a point cloud (`GeometryNodeMeshToPoints`).
 pub fn mesh_to_points(geo: &GeoData, domain: AttrDomainIr, radius: f32) -> GeoData {
-    let pt = &geo.points;
-    let count = pt.domain_len(domain);
-    let mut positions = Vec::with_capacity(count);
-    let mut normals = Vec::with_capacity(count);
-    for i in 0..count {
-        positions.push(pt.domain_position(domain, i));
-        let n = if domain == AttrDomainIr::Face && i < pt.face_count() {
-            let (s, e) = (pt.face_offsets[i] as usize, pt.face_offsets[i + 1] as usize);
-            polygon_normal(&pt.positions, &pt.face_corners[s..e])
-        } else {
-            pt.normals.get(i).copied().unwrap_or(Vec3::Z)
+    geo.mesh_to_points_with_fields(domain, |g, i| {
+        Some((g.points.domain_position(domain, i), radius))
+    })
+}
+
+impl GeoData {
+    /// Selects mesh elements and computes point position and radius in the source field context.
+    #[must_use]
+    pub fn mesh_to_points_with_fields(
+        &self,
+        domain: AttrDomainIr,
+        field: impl Fn(&Self, usize) -> Option<(Vec3, f32)>,
+    ) -> Self {
+        if self.instances.is_empty() {
+            return self.mesh_points_direct(domain, &field);
+        }
+        self.clone()
+            .map_inline_geometry(|g| g.mesh_points_direct(domain, &field))
+    }
+
+    fn mesh_points_direct(
+        &self,
+        domain: AttrDomainIr,
+        field: &impl Fn(&Self, usize) -> Option<(Vec3, f32)>,
+    ) -> Self {
+        let Some(pt) = self.mesh_points() else {
+            return Self::default();
         };
-        normals.push(n);
-    }
-    GeoData {
-        points: PointTable {
-            positions,
-            normals,
-            radii: vec![radius.max(0.0); count],
+        let count = pt.domain_len(domain);
+        let mut indices = Vec::with_capacity(count);
+        let mut points = PointTable {
+            is_point_cloud: true,
+            positions: Vec::with_capacity(count),
+            normals: Vec::with_capacity(count),
+            radii: Vec::with_capacity(count),
             ..PointTable::default()
-        },
-        curves: None,
-        instances: Vec::new(),
+        };
+        for i in 0..count {
+            let Some((position, radius)) = field(self, i) else {
+                continue;
+            };
+            indices.push(i);
+            points.positions.push(position);
+            points.radii.push(radius.max(0.0));
+            let normal = if domain == AttrDomainIr::Face && i < pt.face_count() {
+                let (s, e) = (pt.face_offsets[i] as usize, pt.face_offsets[i + 1] as usize);
+                polygon_normal(&pt.positions, &pt.face_corners[s..e])
+            } else {
+                pt.normals.get(i).copied().unwrap_or(Vec3::Z)
+            };
+            points.normals.push(normal);
+        }
+        let mut face_neighbors = None;
+        let mut edge_neighbors = None;
+        let mut endpoints = None;
+        for ((source, name), col) in &pt.attributes {
+            if name == "radius" {
+                continue;
+            }
+            let values = if *source == domain {
+                col.gather(&indices)
+            } else if *source == AttrDomainIr::Point && domain == AttrDomainIr::Corner {
+                col.gather(
+                    &indices
+                        .iter()
+                        .map(|&i| pt.face_corners[i] as usize)
+                        .collect::<Vec<_>>(),
+                )
+            } else if *source == AttrDomainIr::Point && domain == AttrDomainIr::Edge {
+                let pairs = endpoints.get_or_insert_with(|| {
+                    pt.edges
+                        .iter()
+                        .map(|&[a, b]| vec![a as usize, b as usize])
+                        .collect::<Vec<_>>()
+                });
+                col.adapted_column(domain, pairs, &indices)
+            } else if *source == AttrDomainIr::Edge && domain == AttrDomainIr::Point {
+                let adjacent = edge_neighbors.get_or_insert_with(|| {
+                    let mut edges = vec![Vec::new(); pt.len()];
+                    for (i, &[a, b]) in pt.edges.iter().enumerate() {
+                        edges[a as usize].push(i);
+                        edges[b as usize].push(i);
+                    }
+                    edges
+                });
+                col.adapted_column(domain, adjacent, &indices)
+            } else if matches!(
+                (*source, domain),
+                (AttrDomainIr::Point, AttrDomainIr::Face)
+                    | (AttrDomainIr::Face, AttrDomainIr::Point)
+            ) {
+                let adjacent =
+                    face_neighbors.get_or_insert_with(|| point_face_neighbors(pt, domain));
+                col.adapted_column(domain, adjacent, &indices)
+            } else {
+                continue;
+            };
+            points
+                .attributes
+                .insert((AttrDomainIr::Point, name.clone()), values);
+        }
+        Self {
+            points,
+            ..Self::default()
+        }
     }
+}
+
+// Compute the point/face incidence once, even when many named attributes cross domains.
+fn point_face_neighbors(pt: &PointTable, target: AttrDomainIr) -> Vec<Vec<usize>> {
+    let mut neighbors = vec![Vec::new(); pt.domain_len(target)];
+    for (face, range) in pt.face_offsets.windows(2).enumerate() {
+        for &vertex in &pt.face_corners[range[0] as usize..range[1] as usize] {
+            if target == AttrDomainIr::Face {
+                neighbors[face].push(vertex as usize);
+            } else {
+                neighbors[vertex as usize].push(face);
+            }
+        }
+    }
+    neighbors
 }
 
 /// Deterministically scatters points across selected polygon faces (`GeometryNodeDistributePointsOnFaces`),
@@ -298,12 +405,12 @@ where
 
     GeoData {
         points: PointTable {
+            is_point_cloud: true,
             positions,
             normals: normals.clone(),
             ..PointTable::default()
         },
-        curves: None,
-        instances: Vec::new(),
+        ..GeoData::default()
     }
     .store_attribute("normal", AttrColumn::Vec3(normals))
     .store_attribute("rotation", AttrColumn::Vec3(rotations))

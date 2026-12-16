@@ -3,7 +3,7 @@
 
 use bevy_blender_nodes_ir::{
     CompilerDiagnostic, DiagnosticSeverity, GraphNodeIr, InputSourceIr, ModifierInputDriverIr,
-    NodeLinkIr, NodeSocketIr, ProjectIr, RawShaderTreeIr, ShaderSocketDriverIr,
+    NodeLinkIr, NodeSocketIr, ProjectIr, RawShaderTreeIr, ShaderSocketDriverIr, SocketValue,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -141,10 +141,65 @@ pub(super) fn modifier_drivers<'a>(
 #[derive(Clone, Copy)]
 pub(super) enum ShaderDriver<'a> {
     Expression(&'a ShaderSocketDriverIr),
+    Channels([Option<&'a ShaderSocketDriverIr>; 3]),
     Parameter(&'a str),
 }
 
 pub(super) type ShaderDrivers<'a> = BTreeMap<(&'a str, &'a str), ShaderDriver<'a>>;
+
+fn bind_shader_input<'a>(
+    bindings: &mut ShaderDrivers<'a>,
+    tree: &RawShaderTreeIr,
+    node: &'a str,
+    id: &'a str,
+    driver: ShaderDriver<'a>,
+) -> Result<(), String> {
+    let key = (node, id);
+    if let ShaderDriver::Expression(expr) = driver
+        && let Some(index) = expr.array_index
+    {
+        let socket = tree
+            .nodes
+            .iter()
+            .find(|n| n.name == node)
+            .and_then(|n| n.inputs.iter().find(|s| s.identifier == id));
+        if !socket.is_some_and(|s| {
+            (s.bl_idname.starts_with("NodeSocketColor")
+                || s.bl_idname.starts_with("NodeSocketVector"))
+                && matches!(
+                    s.default_value,
+                    Some(SocketValue::Vec3(_) | SocketValue::Vec4(_))
+                )
+        }) {
+            return Err(format!(
+                "channel driver requires a color or vector input with defaults at {id:?}"
+            ));
+        }
+        if index >= 3 {
+            return Err(format!(
+                "unsupported driver channel {index} for input socket {id:?}, expected RGB or XYZ"
+            ));
+        }
+        let ShaderDriver::Channels(channels) = bindings
+            .entry(key)
+            .or_insert(ShaderDriver::Channels([None; 3]))
+        else {
+            return Err(format!("duplicate driver for input socket {id:?}"));
+        };
+        let channel = &mut channels[usize::from(index)];
+        if channel.is_some() {
+            return Err(format!(
+                "duplicate driver for input socket {id:?} channel {index}"
+            ));
+        }
+        *channel = Some(expr);
+    } else if let std::collections::btree_map::Entry::Vacant(slot) = bindings.entry(key) {
+        slot.insert(driver);
+    } else {
+        return Err(format!("duplicate driver for input socket {id:?}"));
+    }
+    Ok(())
+}
 
 pub(super) fn shader_drivers<'a>(
     tree: &'a RawShaderTreeIr,
@@ -152,12 +207,11 @@ pub(super) fn shader_drivers<'a>(
 ) -> ShaderDrivers<'a> {
     let mut bindings = BTreeMap::new();
     let mut bind = |node: &'a str, target: Result<&'a str, String>, driver| {
-        let message = match target {
-            Ok(id) if bindings.insert((node, id), driver).is_none() => return,
-            Ok(id) => format!("duplicate driver for input socket {id:?}"),
-            Err(msg) => msg,
-        };
-        diagnostics.push(error(&tree.name, node, "ShaderSocketDriver", message));
+        if let Err(message) =
+            target.and_then(|id| bind_shader_input(&mut bindings, tree, node, id, driver))
+        {
+            diagnostics.push(error(&tree.name, node, "ShaderSocketDriver", message));
+        }
     };
     for driver in &tree.drivers {
         let ports = tree
@@ -194,4 +248,80 @@ pub(super) fn shader_drivers<'a>(
         bind(node, target, ShaderDriver::Parameter(parameter));
     }
     bindings
+}
+
+/// Function input nodes store their editable value on the node. Their output
+/// socket defaults can be unrelated (e.g. gray 0.8 for an authored color).
+pub(super) fn function_literal(node: &GraphNodeIr) -> Option<&SocketValue> {
+    let property = match node.bl_idname.as_str() {
+        "FunctionNodeInputBool" => "boolean",
+        "FunctionNodeInputInt" => "integer",
+        "FunctionNodeInputVector" => "vector",
+        "FunctionNodeInputRotation" => "rotation_euler",
+        "FunctionNodeInputColor" => "value",
+        _ => return None,
+    };
+    node.properties.get(property)
+}
+
+/// Resolve the exported enum label to a stable item identifier. The visible
+/// ordering and active editing index do not determine the selected value.
+pub(super) fn selected_menu_item<'a>(
+    node: &'a GraphNodeIr,
+    nodes: &[GraphNodeIr],
+    links: &[NodeLinkIr],
+) -> Result<&'a NodeSocketIr, &'static str> {
+    let menu = input(node, "Menu").ok_or("missing Menu socket")?;
+    let mut name = &node.name;
+    let mut key = menu.identifier.as_str();
+    let mut visited = BTreeSet::new();
+    let choice = loop {
+        if !visited.insert(name) {
+            return Err("cyclic menu source");
+        }
+        let Some(link) = links
+            .iter()
+            .find(|l| &l.to_node == name && l.to_socket == key)
+        else {
+            if name != &node.name {
+                return Err("unconnected menu reroute");
+            }
+            break menu.default_value.as_ref().and_then(SocketValue::as_str);
+        };
+        let source = nodes
+            .iter()
+            .find(|n| n.name == link.from_node)
+            .ok_or("missing menu source")?;
+        match source.bl_idname.as_str() {
+            "FunctionNodeInputMenu" => {
+                break source
+                    .properties
+                    .get("value")
+                    .and_then(SocketValue::as_str)
+                    .or_else(|| {
+                        source
+                            .outputs
+                            .iter()
+                            .find(|s| s.identifier == link.from_socket)?
+                            .default_value
+                            .as_ref()?
+                            .as_str()
+                    });
+            }
+            "NodeReroute" => {
+                name = &source.name;
+                key = "Input";
+            }
+            _ => return Err("Menu Switch requires a constant menu selection"),
+        }
+    }
+    .ok_or("missing menu selection")?;
+    let mut items = node.dynamic_items.iter().filter(|item| item.name == choice);
+    let (Some(item), None) = (items.next(), items.next()) else {
+        return Err("Menu Switch requires a unique selected item");
+    };
+    node.inputs
+        .iter()
+        .find(|s| s.identifier == item.identifier)
+        .ok_or("missing selected menu input")
 }

@@ -2,18 +2,26 @@
 //! multi-output topology/attribute nodes, `RepeatZone` loops, and modifier F-Curve drivers)
 //! into a flat, topologically ordered SSA instruction list ([`GeoSsaProgram`]).
 
+mod arc_star;
+mod collections;
+mod compare;
+mod curve_fields;
+mod duplicate;
+mod mesh_fields;
 mod options;
+pub(crate) mod scene_time;
+mod strings;
 
 use crate::sockets;
 use bevy_blender_nodes_core::{
     AlignAxis, AlignPivot, BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CircleFillType,
-    CompareOp, DeleteMode, IntegerMathOp, VectorRotateMode,
+    CompareOp, DeleteMode, GeometryComponent, IntegerMathOp, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, CompilerDiagnostic, CurveMapIr, DiagnosticSeverity, DriverExprIr,
     GeoTreeIr, GraphNodeIr, InputSourceIr, NodeSocketIr, ProjectIr, SocketValue, ValueType,
 };
-use openpbr_core::expr::{GradientKind, MapRangeInterp, WaveKind, WaveProfile};
+use openpbr_core::expr::{ColorBlendMode, GradientKind, MapRangeInterp, WaveKind, WaveProfile};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,6 +68,30 @@ pub enum SwitchValueType {
     Vec3,
     /// Quaternion rotation `Quat`.
     Quat,
+    /// Collection references are specialized into geometry branches during lowering.
+    Collection,
+    /// Object references are specialized into geometry branches during lowering.
+    Object,
+}
+
+/// Inputs specific to one of the two Arc construction modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArcDefinition {
+    /// Radius, start angle and sweep angle.
+    Radius(GeoReg, GeoReg, GeoReg),
+    /// Start, middle, end and offset angle.
+    Points([GeoReg; 3], GeoReg),
+}
+
+/// Non-geometry output of a three-point Arc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArcMeasurement {
+    /// Circumcenter.
+    Center,
+    /// Z-up plane normal.
+    Normal,
+    /// Circumradius.
+    Radius,
 }
 
 /// Selected output socket of `GeometryNodeSampleCurve`.
@@ -71,6 +103,8 @@ pub enum SampleCurveOutput {
     Tangent,
     /// Minimum-twist frame normal along spline.
     Normal,
+    /// Interpolated radius on a spline sampled through the Value socket.
+    Radius,
 }
 
 /// Selected output socket of `GeometryNodeSplineParameter`.
@@ -84,6 +118,10 @@ pub enum SplineParamKind {
     Index,
 }
 
+const fn default_keep_last_segment() -> bool {
+    true
+}
+
 /// Resampling mode for `GeometryNodeResampleCurve` and `GeometryNodeCurveToPoints`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CurveResampleMode {
@@ -95,11 +133,15 @@ pub enum CurveResampleMode {
     Evaluated,
 }
 
-/// Selected output socket of `GeometryNodeDomainSize`.
+/// Selected output socket of Blender's `GeometryNodeAttributeDomainSize`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DomainSizeComponent {
-    /// Vertex / point count.
+    /// Vertex count of the mesh component.
     PointCount,
+    /// Point count of the point-cloud component.
+    CloudPointCount,
+    /// Control point count across all curve splines.
+    CurvePointCount,
     /// Edge count.
     EdgeCount,
     /// Polygon face count.
@@ -133,9 +175,24 @@ pub enum StatisticKind {
     Variance,
 }
 
+/// Rounding rule for Blender's Float to Integer node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IntegerRounding {
+    /// Nearest, with ties away from zero.
+    Round,
+    /// Toward negative infinity.
+    Floor,
+    /// Toward positive infinity.
+    Ceil,
+    /// Toward zero.
+    Truncate,
+}
+
 /// One typed SSA instruction in a lowered [`GeoSsaProgram`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum GeoInstr {
+    /// Convert a float field to a signed integer after rounding.
+    FloatToInt(GeoReg, IntegerRounding),
     /// Root modifier's base input geometry (`NodeGroupInput.Geometry`).
     InputGeometry,
     /// Exposed modifier parameter read by canonical name.
@@ -175,10 +232,17 @@ pub enum GeoInstr {
     ConstBool(bool),
     /// Compile-time `Vec3` literal.
     ConstVec3([f32; 3]),
+    /// Datablock bound at export time. An unset socket has no datablock.
+    ConstCollection(Option<String>),
+    /// Exported object binding, or an unset Object socket.
+    ConstObject(Option<String>),
     /// External curve or mesh object loaded via `GeometryNodeObjectInfo`.
     ObjectInfoGeometry {
         /// Blender object name.
         object_name: String,
+        /// Column-major object-to-host transform, absent for ORIGINAL geometry.
+        #[serde(default)]
+        relative_transform: Option<[f32; 16]>,
     },
     /// Collection reference loaded via `GeometryNodeCollectionInfo`.
     CollectionInfo {
@@ -189,12 +253,54 @@ pub enum GeoInstr {
     },
     /// Current element `Position` field.
     FieldPosition,
+    /// Instance Rotation as a quaternion.
+    InstanceRotation,
+    /// Signed lengths of the instance axes.
+    InstanceScale,
     /// Current element `Normal` field.
     FieldNormal,
     /// Current element `Index` / `ID` field.
     FieldIndex,
+    /// Integer `id` attribute or element index for `GeometryNodeInputID`.
+    FieldId,
     /// Current point/curve `Radius` field.
     FieldRadius,
+    /// Built-in mesh field or topology query.
+    MeshInput {
+        /// Blender output to evaluate.
+        field: bevy_blender_nodes_core::domain::MeshField,
+        /// Field result type.
+        ty: AttrStorageType,
+        /// Per-face threshold for Is Face Planar.
+        threshold: Option<GeoReg>,
+    },
+    /// Evaluated arc length of the current spline, including its closing segment.
+    SplineLength,
+    /// Number of control points in the current spline.
+    SplinePointCount,
+    /// Point-domain endpoint selection with spline-domain sizes.
+    CurveEndpointSelection {
+        /// Number of leading controls.
+        start: GeoReg,
+        /// Number of trailing controls.
+        end: GeoReg,
+    },
+    /// Control point to spline lookup.
+    CurveOfPoint {
+        /// Global point index.
+        point: GeoReg,
+        /// Select Index in Curve instead of Curve Index.
+        local: bool,
+    },
+    /// Neighboring control point lookup.
+    OffsetPointInCurve {
+        /// Global point index.
+        point: GeoReg,
+        /// Signed offset in controls.
+        offset: GeoReg,
+        /// Select Is Valid Offset instead of Point Index.
+        validity: bool,
+    },
     /// Spline parameter (`Factor`, `Length`, `Index`).
     SplineParameter {
         /// Selected spline parameter component.
@@ -241,6 +347,30 @@ pub enum GeoInstr {
         b: GeoReg,
         /// Third operand.
         c: GeoReg,
+    },
+    /// Exact integer comparison.
+    CompareInt {
+        /// Comparison relation.
+        op: CompareOp,
+        /// First integer.
+        a: GeoReg,
+        /// Second integer.
+        b: GeoReg,
+    },
+    /// Vector or RGB comparison.
+    CompareVector {
+        /// Comparison relation.
+        op: CompareOp,
+        /// Reduction used before comparing.
+        mode: bevy_blender_nodes_core::math_ops::VectorCompareMode,
+        /// First vector.
+        a: GeoReg,
+        /// Second vector.
+        b: GeoReg,
+        /// C for dot product or Angle for direction.
+        threshold: GeoReg,
+        /// Equality tolerance.
+        epsilon: GeoReg,
     },
     /// `FunctionNodeCompare` boolean comparison.
     CompareScalar {
@@ -294,7 +424,29 @@ pub enum GeoInstr {
         /// Clamp factor to `[0, 1]`.
         clamp_factor: bool,
     },
-    /// `ShaderNodeMix` (`VECTOR` / `RGBA` linear mix).
+    /// Vector Mix with a separate weight per axis.
+    MixVector {
+        /// Three independent blend weights.
+        factor: GeoReg,
+        /// First vector.
+        a: GeoReg,
+        /// Second vector.
+        b: GeoReg,
+        /// Clamp each weight to the unit interval.
+        clamp_factor: bool,
+    },
+    /// Quaternion interpolation along the shortest arc.
+    MixRotation {
+        /// Scalar interpolation factor.
+        factor: GeoReg,
+        /// Starting rotation.
+        a: GeoReg,
+        /// Ending rotation.
+        b: GeoReg,
+        /// Clamp factor to the unit interval.
+        clamp_factor: bool,
+    },
+    /// `ShaderNodeMix` (`VECTOR` / `RGBA`) and `ShaderNodeMixRGB`.
     MixVec3 {
         /// Blend factor.
         factor: GeoReg,
@@ -304,6 +456,12 @@ pub enum GeoInstr {
         b: GeoReg,
         /// Clamp factor to `[0, 1]`.
         clamp_factor: bool,
+        /// RGB blending operator. Vectors always use Mix.
+        #[serde(default)]
+        mode: ColorBlendMode,
+        /// Saturate blended RGB channels.
+        #[serde(default)]
+        clamp_result: bool,
     },
     /// `ShaderNodeValToRGB` color ramp evaluation.
     ColorRamp {
@@ -311,6 +469,13 @@ pub enum GeoInstr {
         factor: GeoReg,
         /// Extracted color ramp stops and interpolation mode.
         ramp: ColorRampIr,
+    },
+    /// Per-channel gamma correction with Blender's handling of non-positive inputs.
+    Gamma {
+        /// RGB input.
+        color: GeoReg,
+        /// Scalar exponent.
+        gamma: GeoReg,
     },
     /// `ShaderNodeFloatCurve` 1D curve mapping.
     FloatCurve {
@@ -379,6 +544,17 @@ pub enum GeoInstr {
         angle: GeoReg,
         /// Extrinsic `XYZ` Euler vector (for `EULER_XYZ`).
         rotation: GeoReg,
+    },
+    /// `FunctionNodeAxesToRotation`.
+    AxesToRotation {
+        /// Local axis constrained to the primary direction.
+        primary_axis: AlignAxis,
+        /// Local axis aligned with the perpendicular part of the secondary direction.
+        secondary_axis: AlignAxis,
+        /// Primary direction field.
+        primary: GeoReg,
+        /// Secondary direction field.
+        secondary: GeoReg,
     },
     /// `FunctionNodeAlignRotationToVector` (all primary and pivot axes + factor).
     AlignRotationToVector {
@@ -568,6 +744,9 @@ pub enum GeoInstr {
         value_field: GeoReg,
         /// Element index expression.
         index_field: GeoReg,
+        /// Clamp an out-of-range index to the first or last element.
+        #[serde(default)]
+        clamp: bool,
     },
     /// `GeometryNodeSampleNearest` returning nearest element index on `target_geo`.
     SampleNearest {
@@ -576,7 +755,7 @@ pub enum GeoInstr {
         /// Query position (`None` = current `Position`).
         sample_position: Option<GeoReg>,
     },
-    /// `GeometryNodeDomainSize` scalar count.
+    /// `GeometryNodeAttributeDomainSize` scalar count.
     DomainSize {
         /// Target geometry.
         geo: GeoReg,
@@ -611,10 +790,12 @@ pub enum GeoInstr {
         /// Value storage type.
         ty: AttrStorageType,
     },
-    /// `GeometryNodeRemoveNamedAttribute`.
+    /// `GeometryNodeRemoveAttribute`.
     RemoveNamedAttribute {
         /// Input geometry.
         geo: GeoReg,
+        /// Whether to interpret a single star as a wildcard.
+        wildcard: bool,
         /// Attribute name to remove.
         name: String,
     },
@@ -640,6 +821,37 @@ pub enum GeoInstr {
         /// Scale vector.
         scale: GeoReg,
     },
+    /// Make referenced static meshes available to component edits inside instances.
+    EditableGeometry {
+        /// Preserve the source's hierarchy and the local frame of each child.
+        geo: GeoReg,
+    },
+    /// Stable `GeometryNodeSortElements` permutation within the selected slots.
+    SortElements {
+        /// Geometry whose element order changes.
+        geo: GeoReg,
+        /// Domain on which selection and sort keys are evaluated.
+        domain: AttrDomainIr,
+        /// Optional selection field. Unselected elements keep their index.
+        selection: Option<GeoReg>,
+        /// Primary integer grouping field.
+        group: GeoReg,
+        /// Secondary floating-point sort key.
+        weight: GeoReg,
+    },
+    /// Selected, independent copies produced by `GeometryNodeDuplicateElements`.
+    DuplicateElements {
+        /// Site geometry before duplication.
+        geo: GeoReg,
+        /// Source and duplicate index domain.
+        domain: AttrDomainIr,
+        /// Optional selection field, defaulting to all elements.
+        selection: Option<GeoReg>,
+        /// Copy count per selected source element.
+        amount: GeoReg,
+        /// Anonymous attribute backing the Duplicate Index output when consumed.
+        index_name: Option<String>,
+    },
     /// `GeometryNodeDeleteGeometry` across domains and modes.
     DeleteGeometry {
         /// Input geometry.
@@ -662,22 +874,65 @@ pub enum GeoInstr {
         /// `true` for the `Inverted` output socket.
         inverted: bool,
     },
+    /// Wrap each multi-input link in a separate identity instance.
+    GeometryToInstance {
+        /// Geometry registers in Blender's socket order.
+        inputs: Vec<GeoReg>,
+    },
     /// `GeometryNodeJoinGeometry`.
     JoinGeometry {
         /// Ordered input geometry registers.
         inputs: Vec<GeoReg>,
     },
-    /// `GeometryNodeBoundingBox` `Bounding Box` mesh output.
+    /// `GeometryNodeBoundBox` `Bounding Box` mesh output.
     BoundingBoxMesh {
+        /// Include point cloud and curve radii.
+        use_radius: GeoReg,
         /// Input geometry.
         geo: GeoReg,
     },
-    /// `GeometryNodeBoundingBox` `Min` or `Max` vector output.
+    /// `GeometryNodeBoundBox` `Min` or `Max` vector output.
     BoundingBoxBound {
+        /// Include point cloud and curve radii.
+        use_radius: GeoReg,
         /// Input geometry.
         geo: GeoReg,
         /// `true` for `Max`; `false` for `Min`.
         is_max: bool,
+    },
+    /// `GeometryNodeSeparateComponents` extracts one output of a geometry set.
+    SeparateComponents {
+        /// Input geometry.
+        geo: GeoReg,
+        /// Requested component.
+        component: GeometryComponent,
+    },
+    /// `GeometryNodePointsToVertices` creates a mesh of loose vertices.
+    PointsToVertices {
+        /// Geometry with a point-cloud component.
+        points: GeoReg,
+        /// Optional selection evaluated on that component.
+        selection: Option<GeoReg>,
+    },
+    /// Set Point Radius, scoped to point clouds.
+    SetPointRadius {
+        /// Source geometry.
+        points: GeoReg,
+        /// Optional selection field.
+        selection: Option<GeoReg>,
+        /// New point radius.
+        radius: GeoReg,
+    },
+    /// Instances to Points, operating on outer instances only.
+    InstancesToPoints {
+        /// Source geometry.
+        instances: GeoReg,
+        /// Optional selection field.
+        selection: Option<GeoReg>,
+        /// Position field or instance origins.
+        position: Option<GeoReg>,
+        /// New point radius.
+        radius: GeoReg,
     },
     /// `GeometryNodePoints` point-cloud primitive.
     PointsPrimitive {
@@ -694,6 +949,10 @@ pub enum GeoInstr {
         mesh: GeoReg,
         /// Source domain (`Point` or `Face`).
         domain: AttrDomainIr,
+        /// Optional source selection.
+        selection: Option<GeoReg>,
+        /// Optional point position override.
+        position: Option<GeoReg>,
         /// Point radius.
         radius: GeoReg,
     },
@@ -766,6 +1025,15 @@ pub enum GeoInstr {
     RealizeInstances {
         /// Input geometry.
         geo: GeoReg,
+        /// Instance-domain selection. Missing means selected.
+        #[serde(default)]
+        selection: Option<GeoReg>,
+        /// Optional per-instance override of a finite depth.
+        #[serde(default)]
+        realize_all: Option<GeoReg>,
+        /// Instance-domain depth. Missing means all levels.
+        #[serde(default)]
+        depth: Option<GeoReg>,
     },
     /// `GeometryNodeCurvePrimitiveLine`.
     CurveLine {
@@ -780,6 +1048,39 @@ pub enum GeoInstr {
         resolution: GeoReg,
         /// Circle radius.
         radius: GeoReg,
+    },
+    /// `GeometryNodeCurveStar` with an optional anonymous outer-point selection.
+    CurveStar {
+        /// Point count on each ring.
+        points: GeoReg,
+        /// Inner radius.
+        inner: GeoReg,
+        /// Outer radius.
+        outer: GeoReg,
+        /// Inner ring angular offset.
+        twist: GeoReg,
+        /// Storage name for the selection, empty when unlinked.
+        selection: String,
+    },
+    /// `GeometryNodeCurveArc` in radius or three-point mode.
+    CurveArc {
+        /// Number of sampled points.
+        resolution: GeoReg,
+        /// Arc construction parameters.
+        definition: ArcDefinition,
+        /// Append the center and close the spline.
+        connect: GeoReg,
+        /// Select the opposite arc.
+        invert: GeoReg,
+    },
+    /// Additional scalar or vector output of a three-point arc.
+    ArcMeasure {
+        /// At resolution two Blender constructs a line.
+        resolution: GeoReg,
+        /// Start, middle and end.
+        points: [GeoReg; 3],
+        /// Selected measurement.
+        output: ArcMeasurement,
     },
     /// `GeometryNodeCurvePrimitiveQuadrilateral`.
     CurveQuadrilateral {
@@ -833,6 +1134,12 @@ pub enum GeoInstr {
     ResampleCurve {
         /// Input curves.
         curves: GeoReg,
+        /// Spline-domain selection. Absent selects all splines.
+        #[serde(default)]
+        selection: Option<GeoReg>,
+        /// Retain the endpoints of splines shorter than a nonzero step.
+        #[serde(default = "default_keep_last_segment")]
+        keep_last_segment: bool,
         /// Resampling mode (`Count`, `Length`, `Evaluated`).
         mode: CurveResampleMode,
         /// Sample count (for `Count`).
@@ -840,24 +1147,36 @@ pub enum GeoInstr {
         /// Arc-length step (for `Length`).
         length: GeoReg,
     },
-    /// `GeometryNodeTrimCurve` (`FACTOR` mode).
+    /// `GeometryNodeTrimCurve` in factor or length mode.
     TrimCurve {
         /// Input curves.
         curves: GeoReg,
-        /// Start factor in `[0, 1]`.
+        /// Optional selection field, defaulting to all elements.
+        #[serde(default)]
+        selection: Option<GeoReg>,
+        /// Whether both inputs are distances instead of factors.
+        #[serde(default)]
+        use_length: bool,
+        /// Start of the interval.
         start: GeoReg,
-        /// End factor in `[0, 1]`.
+        /// End of the interval.
         end: GeoReg,
     },
     /// `GeometryNodeReverseCurve`.
     ReverseCurve {
         /// Input curves.
         curves: GeoReg,
+        /// Optional selection field, defaulting to all elements.
+        #[serde(default)]
+        selection: Option<GeoReg>,
     },
     /// `GeometryNodeSetCurveRadius`.
     SetCurveRadius {
         /// Input curves.
         curves: GeoReg,
+        /// Optional selection field, defaulting to all elements.
+        #[serde(default)]
+        selection: Option<GeoReg>,
         /// Radius scalar.
         radius: GeoReg,
     },
@@ -865,8 +1184,31 @@ pub enum GeoInstr {
     SetCurveTilt {
         /// Input curves.
         curves: GeoReg,
+        /// Optional selection field, defaulting to all elements.
+        #[serde(default)]
+        selection: Option<GeoReg>,
         /// Tilt angle in radians.
         tilt: GeoReg,
+    },
+    /// `GeometryNodeSetSplineCyclic`.
+    SetSplineCyclic {
+        /// Input curves.
+        curves: GeoReg,
+        /// Optional selection field, defaulting to all elements.
+        #[serde(default)]
+        selection: Option<GeoReg>,
+        /// Whether to close each selected spline.
+        cyclic: GeoReg,
+    },
+    /// `GeometryNodeSetSplineResolution`.
+    SetSplineResolution {
+        /// Input curves.
+        curves: GeoReg,
+        /// Optional selection field, defaulting to all elements.
+        #[serde(default)]
+        selection: Option<GeoReg>,
+        /// Evaluated segments between consecutive controls.
+        resolution: GeoReg,
     },
     /// `GeometryNodeCurveToMesh`.
     CurveToMesh {
@@ -1134,10 +1476,18 @@ impl GeoInstr {
                 | Self::RemoveNamedAttribute { .. }
                 | Self::SetPosition { .. }
                 | Self::TransformGeometry { .. }
+                | Self::EditableGeometry { .. }
+                | Self::SortElements { .. }
+                | Self::DuplicateElements { .. }
                 | Self::DeleteGeometry { .. }
                 | Self::SeparateGeometry { .. }
+                | Self::GeometryToInstance { .. }
                 | Self::JoinGeometry { .. }
                 | Self::BoundingBoxMesh { .. }
+                | Self::SeparateComponents { .. }
+                | Self::PointsToVertices { .. }
+                | Self::InstancesToPoints { .. }
+                | Self::SetPointRadius { .. }
                 | Self::PointsPrimitive { .. }
                 | Self::MeshToPoints { .. }
                 | Self::DistributePointsOnFaces { .. }
@@ -1148,6 +1498,8 @@ impl GeoInstr {
                 | Self::RealizeInstances { .. }
                 | Self::CurveLine { .. }
                 | Self::CurveCircle { .. }
+                | Self::CurveStar { .. }
+                | Self::CurveArc { .. }
                 | Self::CurveQuadrilateral { .. }
                 | Self::CurveSpiral { .. }
                 | Self::CurveQuadraticBezier { .. }
@@ -1157,6 +1509,8 @@ impl GeoInstr {
                 | Self::ReverseCurve { .. }
                 | Self::SetCurveRadius { .. }
                 | Self::SetCurveTilt { .. }
+                | Self::SetSplineCyclic { .. }
+                | Self::SetSplineResolution { .. }
                 | Self::CurveToMesh { .. }
                 | Self::CurveToPoints { .. }
                 | Self::MeshCube { .. }
@@ -1186,16 +1540,24 @@ impl GeoInstr {
         matches!(
             self,
             Self::RandomValue { .. }
+                | Self::SortElements { .. }
                 | Self::SampleCurve { .. }
                 | Self::CurveLength { .. }
+                | Self::DuplicateElements { .. }
                 | Self::StoreNamedAttribute { .. }
                 | Self::RemoveNamedAttribute { .. }
+                | Self::SeparateComponents { .. }
+                | Self::PointsToVertices { .. }
+                | Self::InstancesToPoints { .. }
+                | Self::SetPointRadius { .. }
                 | Self::PointsPrimitive { .. }
                 | Self::MeshToPoints { .. }
                 | Self::DistributePointsOnFaces { .. }
                 | Self::RealizeInstances { .. }
                 | Self::CurveLine { .. }
                 | Self::CurveCircle { .. }
+                | Self::CurveStar { .. }
+                | Self::CurveArc { .. }
                 | Self::CurveQuadrilateral { .. }
                 | Self::CurveSpiral { .. }
                 | Self::CurveQuadraticBezier { .. }
@@ -1205,6 +1567,8 @@ impl GeoInstr {
                 | Self::ReverseCurve { .. }
                 | Self::SetCurveRadius { .. }
                 | Self::SetCurveTilt { .. }
+                | Self::SetSplineCyclic { .. }
+                | Self::SetSplineResolution { .. }
                 | Self::CurveToMesh { .. }
                 | Self::CurveToPoints { .. }
                 | Self::MeshCube { .. }
@@ -1228,6 +1592,7 @@ impl GeoInstr {
     /// Direct SSA operand registers read by this instruction.
     pub fn operand_regs(&self) -> Vec<GeoReg> {
         match self {
+            Self::MeshInput { threshold, .. } => threshold.iter().copied().collect(),
             Self::InputGeometry
             | Self::InputParam { .. }
             | Self::VectorParam { .. }
@@ -1235,19 +1600,37 @@ impl GeoInstr {
             | Self::ConstFloat(_)
             | Self::ConstInt(_)
             | Self::ConstBool(_)
+            | Self::ConstCollection(_)
+            | Self::ConstObject(_)
             | Self::ConstVec3(_)
             | Self::ObjectInfoGeometry { .. }
             | Self::CollectionInfo { .. }
+            | Self::InstanceRotation
+            | Self::InstanceScale
             | Self::FieldPosition
             | Self::FieldNormal
             | Self::FieldIndex
+            | Self::FieldId
             | Self::FieldRadius
             | Self::SplineParameter { .. }
+            | Self::SplineLength
+            | Self::SplinePointCount
             | Self::FieldNamedAttribute { .. }
             | Self::RepeatLoopGeo { .. }
             | Self::RepeatLoopIteration { .. } => Vec::new(),
+            Self::FloatToInt(input, _) => vec![*input],
             Self::Math { a, b, c, .. } | Self::IntegerMath { a, b, c, .. } => vec![*a, *b, *c],
-            Self::BooleanMath { a, b, .. } => vec![*a, *b],
+            Self::CurveEndpointSelection { start, end } => vec![*start, *end],
+            Self::CurveOfPoint { point, .. } => vec![*point],
+            Self::OffsetPointInCurve { point, offset, .. } => vec![*point, *offset],
+            Self::BooleanMath { a, b, .. } | Self::CompareInt { a, b, .. } => vec![*a, *b],
+            Self::CompareVector {
+                a,
+                b,
+                threshold,
+                epsilon,
+                ..
+            } => vec![*a, *b, *threshold, *epsilon],
             Self::CompareScalar { a, b, epsilon, .. } => vec![*a, *b, *epsilon],
             Self::MapRangeScalar {
                 value,
@@ -1261,9 +1644,13 @@ impl GeoInstr {
             Self::ClampScalar {
                 value, min, max, ..
             } => vec![*value, *min, *max],
-            Self::MixFloat { factor, a, b, .. } | Self::MixVec3 { factor, a, b, .. } => {
+            Self::MixFloat { factor, a, b, .. }
+            | Self::MixVector { factor, a, b, .. }
+            | Self::MixRotation { factor, a, b, .. }
+            | Self::MixVec3 { factor, a, b, .. } => {
                 vec![*factor, *a, *b]
             }
+            Self::Gamma { color, gamma } => vec![*color, *gamma],
             Self::ColorRamp { factor, .. } => vec![*factor],
             Self::FloatCurve { factor, value, .. } => vec![*factor, *value],
             Self::VecMathVector { a, b, c, scale, .. }
@@ -1278,6 +1665,9 @@ impl GeoInstr {
                 rotation,
                 ..
             } => vec![*vector, *center, *axis, *angle, *rotation],
+            Self::AxesToRotation {
+                primary, secondary, ..
+            } => vec![*primary, *secondary],
             Self::AlignRotationToVector {
                 rotation,
                 factor,
@@ -1400,7 +1790,7 @@ impl GeoInstr {
 
     fn query_and_attr_operand_regs(&self) -> Vec<GeoReg> {
         match self {
-            Self::CurveLength { curves } | Self::ReverseCurve { curves } => vec![*curves],
+            Self::CurveLength { curves } => vec![*curves],
             Self::SampleIndex {
                 target_geo,
                 value_field,
@@ -1417,11 +1807,21 @@ impl GeoInstr {
                 }
                 v
             }
-            Self::DomainSize { geo, .. }
-            | Self::RemoveNamedAttribute { geo, .. }
-            | Self::BoundingBoxMesh { geo }
-            | Self::BoundingBoxBound { geo, .. }
-            | Self::RealizeInstances { geo } => vec![*geo],
+            Self::DomainSize { geo, .. } | Self::RemoveNamedAttribute { geo, .. } => vec![*geo],
+            Self::BoundingBoxMesh { geo, use_radius }
+            | Self::BoundingBoxBound {
+                geo, use_radius, ..
+            } => vec![*geo, *use_radius],
+            Self::RealizeInstances {
+                geo,
+                selection,
+                realize_all,
+                depth,
+            } => {
+                let mut regs = vec![*geo];
+                regs.extend([*selection, *realize_all, *depth].into_iter().flatten());
+                regs
+            }
             Self::AttributeStatistic {
                 geo,
                 selection,
@@ -1446,11 +1846,11 @@ impl GeoInstr {
                 }
                 v
             }
-            _ => self.mesh_and_curve_operand_regs(),
+            _ => self.mesh_edit_operand_regs(),
         }
     }
 
-    fn mesh_and_curve_operand_regs(&self) -> Vec<GeoReg> {
+    fn mesh_edit_operand_regs(&self) -> Vec<GeoReg> {
         match self {
             Self::SetPosition {
                 geo,
@@ -1468,15 +1868,71 @@ impl GeoInstr {
                 rotation,
                 scale,
             } => vec![*geo, *translation, *rotation, *scale],
+            Self::SortElements {
+                geo,
+                selection,
+                group,
+                weight,
+                ..
+            } => {
+                let mut regs = vec![*geo, *group, *weight];
+                regs.extend(*selection);
+                regs
+            }
+            Self::DuplicateElements {
+                geo,
+                amount,
+                selection,
+                ..
+            } => {
+                let mut operands = vec![*geo, *amount];
+                operands.extend(*selection);
+                operands
+            }
             Self::DeleteGeometry { geo, selection, .. }
             | Self::SeparateGeometry { geo, selection, .. } => vec![*geo, *selection],
-            Self::JoinGeometry { inputs } => inputs.clone(),
+            Self::JoinGeometry { inputs } | Self::GeometryToInstance { inputs } => inputs.clone(),
+            _ => self.point_and_instance_operand_regs(),
+        }
+    }
+
+    fn point_and_instance_operand_regs(&self) -> Vec<GeoReg> {
+        match self {
+            Self::InstancesToPoints {
+                instances,
+                selection,
+                position,
+                radius,
+            } => [*instances, *radius]
+                .into_iter()
+                .chain(*selection)
+                .chain(*position)
+                .collect(),
+            Self::SetPointRadius {
+                points,
+                selection,
+                radius,
+            } => [*points, *radius].into_iter().chain(*selection).collect(),
             Self::PointsPrimitive {
                 count,
                 position,
                 radius,
             } => vec![*count, *position, *radius],
-            Self::MeshToPoints { mesh, radius, .. } => vec![*mesh, *radius],
+            Self::EditableGeometry { geo } | Self::SeparateComponents { geo, .. } => vec![*geo],
+            Self::PointsToVertices { points, selection } => {
+                std::iter::once(*points).chain(*selection).collect()
+            }
+            Self::MeshToPoints {
+                mesh,
+                selection,
+                position,
+                radius,
+                ..
+            } => [*mesh, *radius]
+                .into_iter()
+                .chain(*selection)
+                .chain(*position)
+                .collect(),
             Self::DistributePointsOnFaces {
                 mesh,
                 selection,
@@ -1540,6 +1996,31 @@ impl GeoInstr {
         match self {
             Self::CurveLine { start, end } => vec![*start, *end],
             Self::CurveCircle { resolution, radius } => vec![*resolution, *radius],
+            Self::CurveStar {
+                points,
+                inner,
+                outer,
+                twist,
+                ..
+            } => vec![*points, *inner, *outer, *twist],
+            Self::CurveArc {
+                resolution,
+                definition,
+                connect,
+                invert,
+            } => {
+                let mut deps = vec![*resolution, *connect, *invert];
+                match *definition {
+                    ArcDefinition::Radius(r, start, sweep) => deps.extend([r, start, sweep]),
+                    ArcDefinition::Points([a, b, c], offset) => deps.extend([a, b, c, offset]),
+                }
+                deps
+            }
+            Self::ArcMeasure {
+                resolution,
+                points: [a, b, c],
+                ..
+            } => vec![*resolution, *a, *b, *c],
             Self::CurveQuadrilateral { width, height } => vec![*width, *height],
             Self::CurveSpiral {
                 resolution,
@@ -1565,22 +2046,61 @@ impl GeoInstr {
             } => vec![*resolution, *start, *start_handle, *end_handle, *end],
             Self::ResampleCurve {
                 curves,
+                selection,
                 count,
                 length,
                 ..
+            } => {
+                let mut deps = vec![*curves, *count, *length];
+                deps.extend(selection);
+                deps
             }
-            | Self::CurveToPoints {
+            Self::CurveToPoints {
                 curves,
                 count,
                 length,
                 ..
             } => vec![*curves, *count, *length],
-            Self::TrimCurve { curves, start, end } => vec![*curves, *start, *end],
+            Self::TrimCurve {
+                curves,
+                selection,
+                start,
+                end,
+                ..
+            } => {
+                let mut deps = vec![*curves, *start, *end];
+                deps.extend(selection);
+                deps
+            }
+            Self::ReverseCurve { curves, selection } => {
+                let mut deps = vec![*curves];
+                deps.extend(selection);
+                deps
+            }
             Self::SetCurveRadius {
                 curves,
+                selection,
                 radius: val,
             }
-            | Self::SetCurveTilt { curves, tilt: val } => vec![*curves, *val],
+            | Self::SetCurveTilt {
+                curves,
+                selection,
+                tilt: val,
+            }
+            | Self::SetSplineCyclic {
+                curves,
+                selection,
+                cyclic: val,
+            }
+            | Self::SetSplineResolution {
+                curves,
+                selection,
+                resolution: val,
+            } => {
+                let mut deps = vec![*curves, *val];
+                deps.extend(selection);
+                deps
+            }
             Self::CurveToMesh {
                 curves,
                 profile_curve,
@@ -1742,7 +2262,23 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
         let InputSourceIr::ModifierSocket { identifier } = &inp.source else {
             continue;
         };
-        let reg = if let Some(drv) = drivers.get(identifier.as_str()) {
+        let reg = if matches!(inp.value_type, ValueType::Collection | ValueType::Object) {
+            if drivers.contains_key(identifier.as_str()) {
+                diagnostics.push(CompilerDiagnostic {
+                    severity: DiagnosticSeverity::Error,
+                    tree: root_tree.name.clone(),
+                    node: inp.name.clone(),
+                    bl_idname: "NodeTreeInterface".into(),
+                    message: "datablock bindings cannot be driven by a numeric F-Curve".into(),
+                });
+            }
+            let socket = if inp.value_type == ValueType::Object {
+                "NodeSocketObject"
+            } else {
+                "NodeSocketCollection"
+            };
+            literal_to_reg(&inp.default_value, socket, &mut prog)
+        } else if let Some(drv) = drivers.get(identifier.as_str()) {
             prog.push(GeoInstr::DrivenParam {
                 variables: drv.variables.clone(),
                 expr: drv.expr.clone(),
@@ -1771,10 +2307,12 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
         diagnostics: &mut diagnostics,
         next_repeat_slot: 0,
         active_groups: BTreeSet::new(),
+        collection_reads: Vec::new(),
     };
 
     let final_reg = lower_tree_output(root_tree, &root_bindings, None, &mut lctx, 0);
-    prog.final_output = final_reg;
+    lctx.prog.final_output = final_reg;
+    collections::validate_sources(&mut lctx);
     (prog, diagnostics)
 }
 
@@ -1784,6 +2322,7 @@ struct GeoLowerCtx<'a> {
     diagnostics: &'a mut Vec<CompilerDiagnostic>,
     next_repeat_slot: u32,
     active_groups: BTreeSet<String>,
+    collection_reads: Vec<collections::SourceRead>,
 }
 
 struct TreeScope<'a> {
@@ -1975,6 +2514,12 @@ fn eval_geo_socket(
     if sock.bl_idname == "NodeSocketGeometry" {
         return ctx.prog.push(GeoInstr::JoinGeometry { inputs: Vec::new() });
     }
+    if sock.bl_idname == "NodeSocketCollection" {
+        return ctx.prog.push(GeoInstr::ConstCollection(None));
+    }
+    if sock.bl_idname == "NodeSocketObject" {
+        return ctx.prog.push(GeoInstr::ConstObject(None));
+    }
     ctx.prog.push(GeoInstr::ConstFloat(0.0))
 }
 
@@ -1993,7 +2538,17 @@ fn eval_geo_idx(
 }
 
 fn literal_to_reg(val: &SocketValue, bl_idname: &str, prog: &mut GeoSsaProgram) -> GeoReg {
-    if bl_idname.contains("Vector") || bl_idname.contains("Rotation") || bl_idname.contains("Color")
+    if bl_idname == "NodeSocketObject"
+        && let SocketValue::Str(name) = val
+    {
+        collections::object_binding(prog, name)
+    } else if bl_idname == "NodeSocketCollection"
+        && let SocketValue::Str(name) = val
+    {
+        collections::binding(prog, name)
+    } else if bl_idname.contains("Vector")
+        || bl_idname.contains("Rotation")
+        || bl_idname.contains("Color")
     {
         prog.push(GeoInstr::ConstVec3(val.as_vec3()))
     } else if bl_idname.contains("Int") {
@@ -2020,9 +2575,10 @@ fn node_prop_str<'a>(node: &'a GraphNodeIr, key: &str, default: &'a str) -> &'a 
 
 fn parse_domain(s: &str) -> AttrDomainIr {
     match s {
-        "EDGE" => AttrDomainIr::Edge,
+        "EDGE" | "EDGES" => AttrDomainIr::Edge,
         "FACE" | "FACES" => AttrDomainIr::Face,
-        "CORNER" => AttrDomainIr::Corner,
+        "CORNER" | "CORNERS" => AttrDomainIr::Corner,
+        "CURVE" => AttrDomainIr::Curve,
         "INSTANCE" | "INSTANCES" => AttrDomainIr::Instance,
         _ => AttrDomainIr::Point,
     }
@@ -2043,6 +2599,8 @@ fn parse_switch_value_type(s: &str) -> SwitchValueType {
         "BOOLEAN" => SwitchValueType::Bool,
         "VECTOR" | "RGBA" => SwitchValueType::Vec3,
         "ROTATION" => SwitchValueType::Quat,
+        "COLLECTION" => SwitchValueType::Collection,
+        "OBJECT" => SwitchValueType::Object,
         _ => SwitchValueType::Float,
     }
 }
@@ -2085,11 +2643,23 @@ fn eval_geo_node_out(
         return ctx.prog.push(GeoInstr::ConstFloat(0.0));
     };
     let out_name = match node.bl_idname.as_str() {
-        // A captured value can itself be named "Geometry".
-        "GeometryNodeCaptureAttribute" => out_ident,
+        kind if kind.starts_with("GeometryNodeInputMesh") => out_ident,
+        // A captured value can itself be named "Geometry". Domain Size also
+        // has stable identifiers independent of the displayed socket names.
+        "GeometryNodeDuplicateElements"
+        | "GeometryNodeCaptureAttribute"
+        | "GeometryNodeAttributeDomainSize"
+        | "GeometryNodeSplineLength"
+        | "GeometryNodeCurveOfPoint"
+        | "GeometryNodeOffsetPointInCurve"
+        | "GeometryNodeSeparateComponents"
+        | "GeometryNodeMenuSwitch"
+        | "GeometryNodeInputSceneTime" => out_ident,
         _ => output.name.as_str(),
     };
-    let reg = if let Err(message) = options::validate(node, scope.tree, ctx.project, out_name) {
+    let result = options::validate(node, scope.tree, out_name)
+        .and_then(|()| strings::query(scope.tree, node, out_ident));
+    let reg = if let Err(message) = result {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
             tree: scope.tree.name.clone(),
@@ -2098,7 +2668,11 @@ fn eval_geo_node_out(
             message,
         });
         ctx.prog.push(GeoInstr::ConstFloat(0.0))
+    } else if let Ok(Some(value)) = result {
+        ctx.prog.push(value)
     } else if let Some(r) = lower_group_or_io_node(node, out_ident, scope, ctx, depth) {
+        r
+    } else if let Some(r) = curve_fields::lower(node, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = lower_attribute_or_query_node(node, out_name, scope, ctx, depth) {
         r
@@ -2176,70 +2750,34 @@ fn lower_group_or_io_node(
                 Some(ctx.prog.push(GeoInstr::InputGeometry))
             }
         }
-        "GeometryNodeObjectInfo" => {
-            let obj_name = sockets::input(node, "Object")
-                .and_then(|s| s.default_value.as_ref())
-                .and_then(SocketValue::as_str)
-                .or_else(|| {
-                    node.properties
-                        .get("object_name")
-                        .and_then(SocketValue::as_str)
-                })
-                .unwrap_or("")
-                .to_string();
-            Some(ctx.prog.push(GeoInstr::ObjectInfoGeometry {
-                object_name: obj_name,
-            }))
+        "FunctionNodeInputBool"
+        | "FunctionNodeInputInt"
+        | "FunctionNodeInputVector"
+        | "FunctionNodeInputRotation"
+        | "FunctionNodeInputColor"
+        | "ShaderNodeValue" => {
+            let socket = node.outputs.iter().find(|s| s.identifier == out_ident)?;
+            let value = if node.bl_idname == "ShaderNodeValue" {
+                socket.default_value.as_ref()
+            } else {
+                sockets::function_literal(node)
+            }?;
+            Some(literal_to_reg(value, &socket.bl_idname, ctx.prog))
         }
-        "GeometryNodeCollectionInfo" => lower_collection_info(node, scope, ctx),
+        "GeometryNodeInputObject" => Some(collections::object_binding(
+            ctx.prog,
+            node_prop_str(node, "object", ""),
+        )),
+        "GeometryNodeInputCollection" => Some(collections::binding(
+            ctx.prog,
+            node_prop_str(node, "collection", ""),
+        )),
+        "GeometryNodeCollectionInfo" | "GeometryNodeObjectInfo" => {
+            Some(collections::lower_info(node, scope, ctx, depth))
+        }
         "GeometryNodeRepeatOutput" => Some(lower_repeat_zone(node, scope, ctx, depth)),
         _ => None,
     }
-}
-
-fn lower_collection_info(
-    node: &GraphNodeIr,
-    scope: &TreeScope<'_>,
-    ctx: &mut GeoLowerCtx<'_>,
-) -> Option<GeoReg> {
-    let literal = |name| sockets::input(node, name).and_then(|s| s.default_value.as_ref());
-    if node
-        .inputs
-        .iter()
-        .any(|s| has_incoming_link(scope.tree, &node.name, &s.identifier))
-    {
-        return unsupported_operation("linked Collection Info options", node, scope, ctx);
-    }
-    if literal("Reset Children").is_some_and(SocketValue::as_bool)
-        || node_prop_str(node, "transform_space", "ORIGINAL") != "ORIGINAL"
-    {
-        return unsupported_operation(
-            "Reset Children or relative Collection Info transforms",
-            node,
-            scope,
-            ctx,
-        );
-    }
-    let name = literal("Collection")
-        .and_then(SocketValue::as_str)
-        .or_else(|| {
-            node.properties
-                .get("collection_name")
-                .and_then(SocketValue::as_str)
-        })
-        .unwrap_or_default();
-    if !ctx.project.collections.contains_key(name) {
-        return unsupported_operation(
-            &format!("missing exported collection {name:?}"),
-            node,
-            scope,
-            ctx,
-        );
-    }
-    Some(ctx.prog.push(GeoInstr::CollectionInfo {
-        collection_name: name.to_string(),
-        separate_children: literal("Separate Children").is_some_and(SocketValue::as_bool),
-    }))
 }
 
 fn lower_repeat_zone(
@@ -2332,13 +2870,26 @@ fn lower_attribute_or_query_node(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> Option<GeoReg> {
+    if let Some(reg) = mesh_fields::lower(node, out_name, scope, ctx, depth) {
+        return Some(reg);
+    }
     match node.bl_idname.as_str() {
+        "GeometryNodeInputSceneTime" => Some(scene_time::lower(node, out_name, scope, ctx)),
+        "GeometryNodeInputInstanceRotation" => Some(ctx.prog.push(GeoInstr::InstanceRotation)),
+        "GeometryNodeInputInstanceScale" => Some(ctx.prog.push(GeoInstr::InstanceScale)),
         "GeometryNodeInputPosition" => Some(ctx.prog.push(GeoInstr::FieldPosition)),
         "GeometryNodeInputNormal" => Some(ctx.prog.push(GeoInstr::FieldNormal)),
-        "GeometryNodeInputIndex" | "GeometryNodeInputID" => {
-            Some(ctx.prog.push(GeoInstr::FieldIndex))
+        "GeometryNodeInputIndex" => Some(ctx.prog.push(GeoInstr::FieldIndex)),
+        "GeometryNodeInputID" => Some(ctx.prog.push(GeoInstr::FieldId)),
+        "GeometryNodeDuplicateElements" => {
+            Some(duplicate::lower(node, out_name, scope, ctx, depth))
         }
         "GeometryNodeInputRadius" => Some(ctx.prog.push(GeoInstr::FieldRadius)),
+        "GeometryNodeSplineLength" => Some(ctx.prog.push(if out_name == "Point Count" {
+            GeoInstr::SplinePointCount
+        } else {
+            GeoInstr::SplineLength
+        })),
         "GeometryNodeSplineParameter" => {
             let kind = match out_name {
                 "Length" => SplineParamKind::Length,
@@ -2348,11 +2899,10 @@ fn lower_attribute_or_query_node(
             Some(ctx.prog.push(GeoInstr::SplineParameter { kind }))
         }
         "GeometryNodeInputNamedAttribute" => {
-            let attr_name = sockets::input(node, "Name")
-                .and_then(|s| s.default_value.as_ref())
-                .and_then(SocketValue::as_str)
-                .unwrap_or("")
-                .to_string();
+            let attr_name = match strings::input(scope.tree, node, "Name") {
+                Ok(name) => name,
+                Err(message) => return unsupported_operation(&message, node, scope, ctx),
+            };
             let ty = parse_attr_storage_type(node_prop_str(node, "data_type", "FLOAT"));
             Some(ctx.prog.push(GeoInstr::FieldNamedAttribute {
                 name: attr_name,
@@ -2363,11 +2913,10 @@ fn lower_attribute_or_query_node(
         "GeometryNodeStoreNamedAttribute" => {
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-            let attr_name = sockets::input(node, "Name")
-                .and_then(|s| s.default_value.as_ref())
-                .and_then(SocketValue::as_str)
-                .unwrap_or("")
-                .to_string();
+            let attr_name = match strings::input(scope.tree, node, "Name") {
+                Ok(name) => name,
+                Err(message) => return unsupported_operation(&message, node, scope, ctx),
+            };
             let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
             let ty = parse_attr_storage_type(node_prop_str(node, "data_type", "FLOAT"));
             let value = eval_geo_socket_in(node, "Value", 3, scope, ctx, depth + 1);
@@ -2441,14 +2990,22 @@ fn lower_capture_or_spatial_query_node(
                 }))
             }
         }
-        "GeometryNodeRemoveNamedAttribute" => {
+        "GeometryNodeRemoveAttribute" | "GeometryNodeRemoveNamedAttribute" => {
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-            let name = sockets::input(node, "Name")
+            let geo = collections::editable_input(geo, AttrDomainIr::Point, node, scope, ctx);
+            let name = match strings::input(scope.tree, node, "Name") {
+                Ok(name) => name,
+                Err(message) => return unsupported_operation(&message, node, scope, ctx),
+            };
+            let wildcard = sockets::input(node, "Pattern Mode")
                 .and_then(|s| s.default_value.as_ref())
                 .and_then(SocketValue::as_str)
-                .unwrap_or("")
-                .to_string();
-            Some(ctx.prog.push(GeoInstr::RemoveNamedAttribute { geo, name }))
+                .is_some_and(|mode| mode.eq_ignore_ascii_case("wildcard"));
+            Some(ctx.prog.push(GeoInstr::RemoveNamedAttribute {
+                geo,
+                name,
+                wildcard,
+            }))
         }
         _ => lower_spatial_or_stat_query_node(node, out_name, scope, ctx, depth),
     }
@@ -2467,12 +3024,18 @@ fn lower_spatial_or_stat_query_node(
             let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
             let value_field = eval_geo_socket_in(node, "Value", 1, scope, ctx, depth + 1);
             let index_field = eval_geo_socket_in(node, "Index", 2, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::SampleIndex {
-                target_geo,
-                domain,
-                value_field,
-                index_field,
-            }))
+            Some(
+                ctx.prog.push(GeoInstr::SampleIndex {
+                    target_geo,
+                    domain,
+                    value_field,
+                    index_field,
+                    clamp: node
+                        .properties
+                        .get("clamp")
+                        .is_some_and(SocketValue::as_bool),
+                }),
+            )
         }
         "GeometryNodeSampleNearest" => {
             let target_geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
@@ -2483,16 +3046,33 @@ fn lower_spatial_or_stat_query_node(
                 sample_position,
             }))
         }
-        "GeometryNodeDomainSize" => {
-            let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-            let component = match out_name {
-                "Edge Count" => DomainSizeComponent::EdgeCount,
-                "Face Count" => DomainSizeComponent::FaceCount,
-                "Face Corner Count" => DomainSizeComponent::CornerCount,
-                "Spline Count" => DomainSizeComponent::SplineCount,
-                "Instance Count" => DomainSizeComponent::InstanceCount,
-                _ => DomainSizeComponent::PointCount,
+        // Retain the earlier spelling for existing hand-authored graphs.
+        "GeometryNodeAttributeDomainSize" | "GeometryNodeDomainSize" => {
+            // Older graphs may omit the component and only specify the output.
+            let source = node_prop_str(node, "component", "");
+            let component = match (source, out_name) {
+                ("CURVE", "Point Count") => DomainSizeComponent::CurvePointCount,
+                ("POINTCLOUD", "Point Count") => DomainSizeComponent::CloudPointCount,
+                ("" | "MESH", "Point Count") => DomainSizeComponent::PointCount,
+                ("" | "MESH", "Edge Count") => DomainSizeComponent::EdgeCount,
+                ("" | "MESH", "Face Count") => DomainSizeComponent::FaceCount,
+                ("" | "MESH", "Face Corner Count") => DomainSizeComponent::CornerCount,
+                ("" | "CURVE", "Spline Count") => DomainSizeComponent::SplineCount,
+                ("" | "INSTANCES", "Instance Count") => DomainSizeComponent::InstanceCount,
+                _ => {
+                    ctx.diagnostics.push(CompilerDiagnostic {
+                        severity: DiagnosticSeverity::Error,
+                        tree: scope.tree.name.clone(),
+                        node: node.name.clone(),
+                        bl_idname: node.bl_idname.clone(),
+                        message: format!(
+                            "unsupported Domain Size output `{out_name}` for component `{source}`"
+                        ),
+                    });
+                    return Some(ctx.prog.push(GeoInstr::ConstInt(0)));
+                }
             };
+            let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
             Some(ctx.prog.push(GeoInstr::DomainSize { geo, component }))
         }
         "GeometryNodeAttributeStatistic" => {
@@ -2804,7 +3384,7 @@ fn only_triangle_quad_faces(ctx: &GeoLowerCtx<'_>, output: GeoReg) -> bool {
             | GeoInstr::TriangulateMesh { .. }
             | GeoInstr::BoundingBoxMesh { .. } => {}
             GeoInstr::InputGeometry if ctx.project.input_mesh.as_ref().is_none_or(small_mesh) => {}
-            GeoInstr::ObjectInfoGeometry { object_name }
+            GeoInstr::ObjectInfoGeometry { object_name, .. }
                 if ctx
                     .project
                     .referenced_meshes
@@ -2812,6 +3392,7 @@ fn only_triangle_quad_faces(ctx: &GeoLowerCtx<'_>, output: GeoReg) -> bool {
                     .is_some_and(small_mesh) => {}
             GeoInstr::SetPosition { geo, .. }
             | GeoInstr::TransformGeometry { geo, .. }
+            | GeoInstr::SortElements { geo, .. }
             | GeoInstr::RemoveNamedAttribute { geo, .. }
             | GeoInstr::StoreNamedAttribute { geo, .. }
             | GeoInstr::SetMaterialIndex { mesh: geo, .. }
@@ -2829,6 +3410,27 @@ fn only_triangle_quad_faces(ctx: &GeoLowerCtx<'_>, output: GeoReg) -> bool {
         }
     }
     true
+}
+
+fn lower_sort_elements(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
+    let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
+    let geo = collections::editable_input(geo, domain, node, scope, ctx);
+    let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+    let group = eval_geo_socket_in(node, "Group ID", 2, scope, ctx, depth + 1);
+    let weight = eval_geo_socket_in(node, "Sort Weight", 3, scope, ctx, depth + 1);
+    ctx.prog.push(GeoInstr::SortElements {
+        geo,
+        domain,
+        selection,
+        group,
+        weight,
+    })
 }
 
 fn lower_mesh_material_or_filter_node(
@@ -2870,6 +3472,7 @@ fn lower_mesh_material_or_filter_node(
                 material_index,
             }))
         }
+        "GeometryNodeSortElements" => Some(lower_sort_elements(node, scope, ctx, depth)),
         "GeometryNodeDeleteGeometry" => {
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
             let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
@@ -2898,7 +3501,7 @@ fn lower_mesh_material_or_filter_node(
                 inverted,
             }))
         }
-        "GeometryNodeJoinGeometry" => {
+        "GeometryNodeJoinGeometry" | "GeometryNodeGeometryToInstance" => {
             let mut incoming: Vec<_> = scope
                 .tree
                 .links
@@ -2916,21 +3519,36 @@ fn lower_mesh_material_or_filter_node(
                     depth + 1,
                 ));
             }
-            Some(ctx.prog.push(GeoInstr::JoinGeometry { inputs }))
+            Some(
+                ctx.prog
+                    .push(if node.bl_idname == "GeometryNodeGeometryToInstance" {
+                        GeoInstr::GeometryToInstance { inputs }
+                    } else {
+                        GeoInstr::JoinGeometry { inputs }
+                    }),
+            )
         }
-        "GeometryNodeBoundingBox" => {
+        "GeometryNodeBoundBox" | "GeometryNodeBoundingBox" => {
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-            match out_name {
-                "Min" => Some(
-                    ctx.prog
-                        .push(GeoInstr::BoundingBoxBound { geo, is_max: false }),
-                ),
-                "Max" => Some(
-                    ctx.prog
-                        .push(GeoInstr::BoundingBoxBound { geo, is_max: true }),
-                ),
-                _ => Some(ctx.prog.push(GeoInstr::BoundingBoxMesh { geo })),
-            }
+            let use_radius = if sockets::input(node, "Use Radius").is_some() {
+                eval_geo_socket_in(node, "Use Radius", 0, scope, ctx, depth + 1)
+            } else {
+                ctx.prog.push(GeoInstr::ConstBool(
+                    node.bl_idname == "GeometryNodeBoundBox",
+                ))
+            };
+            let instr = match out_name {
+                "Min" | "Max" => GeoInstr::BoundingBoxBound {
+                    geo,
+                    use_radius,
+                    is_max: out_name == "Max",
+                },
+                _ => GeoInstr::BoundingBoxMesh {
+                    geo: collections::editable_input(geo, AttrDomainIr::Point, node, scope, ctx),
+                    use_radius,
+                },
+            };
+            Some(ctx.prog.push(instr))
         }
         _ => None,
     }
@@ -2954,6 +3572,8 @@ fn lower_curve_node(
             let radius = eval_geo_socket_in(node, "Radius", 4, scope, ctx, depth + 1);
             Some(ctx.prog.push(GeoInstr::CurveCircle { resolution, radius }))
         }
+        "GeometryNodeCurveArc" => arc_star::arc(node, out_name, scope, ctx, depth + 1),
+        "GeometryNodeCurveStar" => Some(arc_star::star(node, out_name, scope, ctx, depth + 1)),
         "GeometryNodeCurvePrimitiveQuadrilateral" => {
             let width = eval_geo_socket_in(node, "Width", 0, scope, ctx, depth + 1);
             let height = eval_geo_socket_in(node, "Height", 1, scope, ctx, depth + 1);
@@ -3022,15 +3642,38 @@ fn lower_curve_edit_or_sweep_node(
     match node.bl_idname.as_str() {
         "GeometryNodeResampleCurve" => {
             let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
-            let mode = match node_prop_str(node, "mode", "COUNT") {
-                "LENGTH" => CurveResampleMode::Length,
-                "EVALUATED" => CurveResampleMode::Evaluated,
-                _ => CurveResampleMode::Count,
+            let mode_name = sockets::input(node, "Mode")
+                .and_then(|socket| socket.default_value.as_ref())
+                .and_then(SocketValue::as_str)
+                .unwrap_or_else(|| node_prop_str(node, "mode", "COUNT"));
+            let mode = match mode_name {
+                "Length" | "LENGTH" => CurveResampleMode::Length,
+                "Evaluated" | "EVALUATED" => CurveResampleMode::Evaluated,
+                "Count" | "COUNT" => CurveResampleMode::Count,
+                _ => return unsupported_operation(mode_name, node, scope, ctx),
             };
-            let count = eval_geo_socket_in(node, "Count", 2, scope, ctx, depth + 1);
-            let length = eval_geo_socket_in(node, "Length", 3, scope, ctx, depth + 1);
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            let keep_last_segment = node
+                .properties
+                .get("keep_last_segment")
+                .is_none_or(SocketValue::as_bool);
+            // Disabled inputs can retain links to unrelated graphs in Blender.
+            let count =
+                if mode == CurveResampleMode::Count && sockets::input(node, "Count").is_some() {
+                    eval_geo_socket_in(node, "Count", 3, scope, ctx, depth + 1)
+                } else {
+                    ctx.prog.push(GeoInstr::ConstInt(10))
+                };
+            let length =
+                if mode == CurveResampleMode::Length && sockets::input(node, "Length").is_some() {
+                    eval_geo_socket_in(node, "Length", 4, scope, ctx, depth + 1)
+                } else {
+                    ctx.prog.push(GeoInstr::ConstFloat(0.1))
+                };
             Some(ctx.prog.push(GeoInstr::ResampleCurve {
                 curves,
+                selection,
+                keep_last_segment,
                 mode,
                 count,
                 length,
@@ -3048,6 +3691,20 @@ fn lower_curve_edit_or_sweep_node(
             let output = match out_name {
                 "Tangent" => SampleCurveOutput::Tangent,
                 "Normal" => SampleCurveOutput::Normal,
+                "Value" => {
+                    let value = eval_geo_socket_in(node, "Value", 1, scope, ctx, depth + 1);
+                    match ctx.prog.instructions[value.0 as usize] {
+                        GeoInstr::FieldRadius => SampleCurveOutput::Radius,
+                        _ => {
+                            return unsupported_operation(
+                                "Sample Curve Value other than Radius",
+                                node,
+                                scope,
+                                ctx,
+                            );
+                        }
+                    }
+                }
                 _ => SampleCurveOutput::Position,
             };
             Some(ctx.prog.push(GeoInstr::SampleCurve {
@@ -3074,25 +3731,56 @@ fn lower_curve_trim_or_sweep_node(
     depth: usize,
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
-        "GeometryNodeTrimCurve" => {
+        "GeometryNodeTrimCurve"
+        | "GeometryNodeReverseCurve"
+        | "GeometryNodeSetSplineCyclic"
+        | "GeometryNodeSetSplineResolution"
+        | "GeometryNodeSetCurveRadius"
+        | "GeometryNodeSetCurveTilt" => {
             let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
-            let start = eval_geo_socket_in(node, "Start", 2, scope, ctx, depth + 1);
-            let end = eval_geo_socket_in(node, "End", 3, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::TrimCurve { curves, start, end }))
-        }
-        "GeometryNodeReverseCurve" => {
-            let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::ReverseCurve { curves }))
-        }
-        "GeometryNodeSetCurveRadius" => {
-            let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
-            let radius = eval_geo_socket_in(node, "Radius", 2, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::SetCurveRadius { curves, radius }))
-        }
-        "GeometryNodeSetCurveTilt" => {
-            let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
-            let tilt = eval_geo_socket_in(node, "Tilt", 2, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::SetCurveTilt { curves, tilt }))
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            let mut field =
+                |name, index| eval_geo_socket_in(node, name, index, scope, ctx, depth + 1);
+            let edit = match node.bl_idname.as_str() {
+                "GeometryNodeTrimCurve" => {
+                    let use_length = node_prop_str(node, "mode", "FACTOR") == "LENGTH";
+                    let (start, end) = if use_length && sockets::input(node, "Start_001").is_some()
+                    {
+                        (field("Start_001", 4), field("End_001", 5))
+                    } else {
+                        (field("Start", 2), field("End", 3))
+                    };
+                    GeoInstr::TrimCurve {
+                        curves,
+                        selection,
+                        use_length,
+                        start,
+                        end,
+                    }
+                }
+                "GeometryNodeReverseCurve" => GeoInstr::ReverseCurve { curves, selection },
+                "GeometryNodeSetSplineCyclic" => GeoInstr::SetSplineCyclic {
+                    curves,
+                    selection,
+                    cyclic: field("Cyclic", 2),
+                },
+                "GeometryNodeSetSplineResolution" => GeoInstr::SetSplineResolution {
+                    curves,
+                    selection,
+                    resolution: field("Resolution", 2),
+                },
+                "GeometryNodeSetCurveRadius" => GeoInstr::SetCurveRadius {
+                    curves,
+                    selection,
+                    radius: field("Radius", 2),
+                },
+                _ => GeoInstr::SetCurveTilt {
+                    curves,
+                    selection,
+                    tilt: field("Tilt", 2),
+                },
+            };
+            Some(ctx.prog.push(edit))
         }
         "GeometryNodeCurveToMesh" => {
             let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
@@ -3158,6 +3846,50 @@ fn lower_instance_or_point_node(
     depth: usize,
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
+        "GeometryNodeSeparateComponents" => {
+            let component = match out_name {
+                "Mesh" => GeometryComponent::Mesh,
+                "Point Cloud" => GeometryComponent::PointCloud,
+                "Curve" => GeometryComponent::Curve,
+                "Instances" => GeometryComponent::Instances,
+                _ => return None,
+            };
+            let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
+            Some(
+                ctx.prog
+                    .push(GeoInstr::SeparateComponents { geo, component }),
+            )
+        }
+        "GeometryNodePointsToVertices" => {
+            let points = eval_geo_socket_in(node, "Points", 0, scope, ctx, depth + 1);
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            Some(
+                ctx.prog
+                    .push(GeoInstr::PointsToVertices { points, selection }),
+            )
+        }
+        "GeometryNodeInstancesToPoints" | "GeometryNodeSetPointRadius" => {
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            let radius = eval_geo_socket_in(node, "Radius", 2, scope, ctx, depth + 1);
+            let instr = if node.bl_idname == "GeometryNodeSetPointRadius" {
+                let points = eval_geo_socket_in(node, "Points", 0, scope, ctx, depth + 1);
+                GeoInstr::SetPointRadius {
+                    points,
+                    selection,
+                    radius,
+                }
+            } else {
+                let instances = eval_geo_socket_in(node, "Instances", 0, scope, ctx, depth + 1);
+                let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1);
+                GeoInstr::InstancesToPoints {
+                    instances,
+                    selection,
+                    position,
+                    radius,
+                }
+            };
+            Some(ctx.prog.push(instr))
+        }
         "GeometryNodePoints" => {
             let count = eval_geo_socket_in(node, "Count", 0, scope, ctx, depth + 1);
             let position = eval_geo_socket_in(node, "Position", 1, scope, ctx, depth + 1);
@@ -3171,10 +3903,15 @@ fn lower_instance_or_point_node(
         "GeometryNodeMeshToPoints" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
             let domain = parse_domain(node_prop_str(node, "mode", "VERTICES"));
+            let mesh = collections::editable_input(mesh, domain, node, scope, ctx);
             let radius = eval_geo_socket_in(node, "Radius", 3, scope, ctx, depth + 1);
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1);
             Some(ctx.prog.push(GeoInstr::MeshToPoints {
                 mesh,
                 domain,
+                selection,
+                position,
                 radius,
             }))
         }
@@ -3299,7 +4036,7 @@ fn lower_instance_transform_node(
                 local_space,
             }))
         }
-        "GeometryNodeRealizeInstances" => lower_realize_instances(node, scope, ctx, depth),
+        "GeometryNodeRealizeInstances" => Some(lower_realize_instances(node, scope, ctx, depth)),
         _ => None,
     }
 }
@@ -3309,30 +4046,64 @@ fn lower_realize_instances(
     scope: &mut TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
-) -> Option<GeoReg> {
+) -> GeoReg {
     let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-    if ctx.prog.reachable_from(geo).iter().any(|r| {
+    let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+    if selection.is_some_and(|s| {
         matches!(
-            ctx.prog.instructions[r.0 as usize],
-            GeoInstr::CollectionInfo { .. }
+            ctx.prog.instructions[s.0 as usize],
+            GeoInstr::ConstBool(false)
         )
     }) {
-        return unsupported_operation("Realize Instances on a packed collection", node, scope, ctx);
+        return geo;
     }
-    for option in ["Selection", "Realize All"] {
-        if let Some(socket) = sockets::input(node, option)
-            && (has_incoming_link(scope.tree, &node.name, &socket.identifier)
-                || socket.default_value.as_ref().is_some_and(|v| !v.as_bool()))
+
+    // Older exports have neither Realize All nor Depth. Don't visit a disabled
+    // Depth input when the node is unconditionally realizing all levels.
+    let all = sockets::input(node, "Realize All")
+        .map(|s| eval_geo_socket(node, s, scope, ctx, depth + 1));
+    let (realize_all, limit) = match all {
+        None => (None, None),
+        Some(r)
+            if matches!(
+                ctx.prog.instructions[r.0 as usize],
+                GeoInstr::ConstBool(true)
+            ) =>
         {
-            return unsupported_operation(
-                "selective or depth-limited Realize Instances",
-                node,
-                scope,
-                ctx,
-            );
+            (None, None)
         }
-    }
-    Some(ctx.prog.push(GeoInstr::RealizeInstances { geo }))
+        Some(r) => {
+            let Some(socket) = sockets::input(node, "Depth") else {
+                ctx.diagnostics.push(CompilerDiagnostic {
+                    severity: DiagnosticSeverity::Error,
+                    tree: scope.tree.name.clone(),
+                    node: node.name.clone(),
+                    bl_idname: node.bl_idname.clone(),
+                    message: "depth-limited Realize Instances requires a Depth input".into(),
+                });
+                return geo;
+            };
+            let limit = eval_geo_socket(node, socket, scope, ctx, depth + 1);
+            let dynamic = !matches!(
+                ctx.prog.instructions[r.0 as usize],
+                GeoInstr::ConstBool(false)
+            );
+            if !dynamic
+                && matches!(ctx.prog.instructions[limit.0 as usize], GeoInstr::ConstInt(n) if n <= 0)
+            {
+                return geo;
+            }
+            (dynamic.then_some(r), Some(limit))
+        }
+    };
+    let result = ctx.prog.push(GeoInstr::RealizeInstances {
+        geo,
+        selection,
+        realize_all,
+        depth: limit,
+    });
+    collections::record_read(result, node, scope, ctx);
+    result
 }
 
 fn lower_math_or_rotation_node(
@@ -3343,6 +4114,23 @@ fn lower_math_or_rotation_node(
     depth: usize,
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
+        "GeometryNodeMenuSwitch" => {
+            let item = match sockets::selected_menu_item(node, &scope.tree.nodes, &scope.tree.links)
+            {
+                Ok(item) => item,
+                Err(message) => return unsupported_operation(message, node, scope, ctx),
+            };
+            if out_name == "Output" {
+                Some(eval_geo_socket(node, item, scope, ctx, depth + 1))
+            } else if node.dynamic_items.iter().any(|i| i.identifier == out_name) {
+                Some(
+                    ctx.prog
+                        .push(GeoInstr::ConstBool(item.identifier == out_name)),
+                )
+            } else {
+                unsupported_operation(out_name, node, scope, ctx)
+            }
+        }
         "ShaderNodeMath" => {
             let op_str = node_prop_str(node, "operation", "ADD");
             let Some(op) = BlenderMathOp::from_blender_str(op_str) else {
@@ -3374,49 +4162,49 @@ fn lower_math_or_rotation_node(
         }
         "FunctionNodeIntegerMath" => {
             let op_str = node_prop_str(node, "operation", "ADD");
-            let op = IntegerMathOp::from_blender_str(op_str)
-                .or_else(|| unsupported_operation(op_str, node, scope, ctx))?;
             let a = eval_geo_idx(node, 0, scope, ctx, depth + 1);
             let b = eval_geo_idx(node, 1, scope, ctx, depth + 1);
             let c = eval_geo_idx(node, 2, scope, ctx, depth + 1);
+            if op_str == "MULTIPLY_ADD" {
+                // Both backends already implement wrapping integer multiply and add.
+                let product = ctx.prog.push(GeoInstr::IntegerMath {
+                    op: IntegerMathOp::Multiply,
+                    a,
+                    b,
+                    c,
+                });
+                return Some(ctx.prog.push(GeoInstr::IntegerMath {
+                    op: IntegerMathOp::Add,
+                    a: product,
+                    b: c,
+                    c,
+                }));
+            }
+            let op = IntegerMathOp::from_blender_str(op_str)
+                .or_else(|| unsupported_operation(op_str, node, scope, ctx))?;
             Some(ctx.prog.push(GeoInstr::IntegerMath { op, a, b, c }))
         }
-        "FunctionNodeCompare" => {
-            let op_str = node_prop_str(node, "operation", "GREATER_THAN");
-            let op = CompareOp::from_blender_str(op_str)
-                .or_else(|| unsupported_operation(op_str, node, scope, ctx))?;
-            let a = eval_geo_socket_in(node, "A", 0, scope, ctx, depth + 1);
-            let b = eval_geo_socket_in(node, "B", 1, scope, ctx, depth + 1);
-            let epsilon = eval_geo_socket_in(node, "Epsilon", 12, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::CompareScalar { op, a, b, epsilon }))
-        }
-        "ShaderNodeMapRange" => {
-            let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
-            let from_min = eval_geo_socket_in(node, "From Min", 1, scope, ctx, depth + 1);
-            let from_max = eval_geo_socket_in(node, "From Max", 2, scope, ctx, depth + 1);
-            let to_min = eval_geo_socket_in(node, "To Min", 3, scope, ctx, depth + 1);
-            let to_max = eval_geo_socket_in(node, "To Max", 4, scope, ctx, depth + 1);
-            let steps = eval_geo_socket_in(node, "Steps", 5, scope, ctx, depth + 1);
-            let interpolation = match node_prop_str(node, "interpolation_type", "LINEAR") {
-                "STEPPED" => MapRangeInterp::Stepped,
-                "SMOOTHSTEP" => MapRangeInterp::Smoothstep,
-                "SMOOTHERSTEP" => MapRangeInterp::Smootherstep,
-                _ => MapRangeInterp::Linear,
+        "FunctionNodeFloatToInt" => {
+            let rule = match node_prop_str(node, "rounding_mode", "ROUND") {
+                "ROUND" => IntegerRounding::Round,
+                "FLOOR" => IntegerRounding::Floor,
+                "CEILING" => IntegerRounding::Ceil,
+                "TRUNCATE" => IntegerRounding::Truncate,
+                mode => return unsupported_operation(mode, node, scope, ctx),
             };
-            let clamp = node
-                .properties
-                .get("clamp")
-                .is_none_or(SocketValue::as_bool);
-            Some(ctx.prog.push(GeoInstr::MapRangeScalar {
-                value,
-                from_min,
-                from_max,
-                to_min,
-                to_max,
-                steps,
-                interpolation,
-                clamp,
-            }))
+            let input = eval_geo_socket_in(node, "Float", 0, scope, ctx, depth + 1);
+            Some(ctx.prog.push(GeoInstr::FloatToInt(input, rule)))
+        }
+        "FunctionNodeBitMath" => compare::bits(node, scope, ctx, depth + 1),
+        "FunctionNodeCompare" => compare::compare(node, scope, ctx, depth + 1),
+        "ShaderNodeMapRange" => {
+            let map = match crate::map_range::MapRange::parse(node) {
+                Ok(map) => map,
+                Err(mode) => return unsupported_operation(mode, node, scope, ctx),
+            };
+            let inputs =
+                map.inputs(|id, index| eval_geo_socket_in(node, id, index, scope, ctx, depth + 1));
+            Some(map.geometry(inputs, ctx.prog))
         }
         "ShaderNodeClamp" => {
             let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
@@ -3458,30 +4246,58 @@ fn lower_mix_or_ramp_node(
     depth: usize,
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
-        "ShaderNodeMix" => {
-            let dt = node_prop_str(node, "data_type", "FLOAT");
-            let clamp_factor = node
-                .properties
-                .get("clamp_factor")
-                .is_none_or(SocketValue::as_bool);
-            let factor = eval_geo_socket_in(node, "Factor", 0, scope, ctx, depth + 1);
-            let a = eval_geo_socket_in(node, "A", 2, scope, ctx, depth + 1);
-            let b = eval_geo_socket_in(node, "B", 3, scope, ctx, depth + 1);
-            if dt == "VECTOR" || dt == "RGBA" {
-                Some(ctx.prog.push(GeoInstr::MixVec3 {
+        "ShaderNodeMix" | "ShaderNodeMixRGB" => {
+            use crate::mix::{Mix, MixKind};
+            let mix = match Mix::parse(node) {
+                Ok(mix) => mix,
+                Err(message) => {
+                    ctx.diagnostics.push(CompilerDiagnostic {
+                        severity: DiagnosticSeverity::Error,
+                        tree: scope.tree.name.clone(),
+                        node: node.name.clone(),
+                        bl_idname: node.bl_idname.clone(),
+                        message,
+                    });
+                    return Some(ctx.prog.push(GeoInstr::ConstVec3([0.0; 3])));
+                }
+            };
+            let [fac, first, second] = mix.ports;
+            let factor = eval_geo_socket_in(node, fac, 0, scope, ctx, depth + 1);
+            let a = eval_geo_socket_in(node, first, 1, scope, ctx, depth + 1);
+            let b = eval_geo_socket_in(node, second, 2, scope, ctx, depth + 1);
+            let clamp_factor = mix.clamp_factor;
+            Some(ctx.prog.push(match mix.kind {
+                MixKind::Float => GeoInstr::MixFloat {
                     factor,
                     a,
                     b,
                     clamp_factor,
-                }))
-            } else {
-                Some(ctx.prog.push(GeoInstr::MixFloat {
+                },
+                MixKind::Rotation => GeoInstr::MixRotation {
                     factor,
                     a,
                     b,
                     clamp_factor,
-                }))
-            }
+                },
+                MixKind::VectorFactor => GeoInstr::MixVector {
+                    factor,
+                    a,
+                    b,
+                    clamp_factor,
+                },
+                MixKind::Vector | MixKind::Color(_) => GeoInstr::MixVec3 {
+                    factor,
+                    a,
+                    b,
+                    clamp_factor,
+                    mode: if let MixKind::Color(mode) = mix.kind {
+                        mode
+                    } else {
+                        ColorBlendMode::Mix
+                    },
+                    clamp_result: mix.clamp_result,
+                },
+            }))
         }
         "ShaderNodeValToRGB" => {
             let factor = eval_geo_socket_in(node, "Fac", 0, scope, ctx, depth + 1);
@@ -3491,18 +4307,34 @@ fn lower_mix_or_ramp_node(
             });
             Some(ctx.prog.push(GeoInstr::ColorRamp { factor, ramp }))
         }
-        "ShaderNodeFloatCurve" => {
-            let factor = eval_geo_socket_in(node, "Factor", 0, scope, ctx, depth + 1);
-            let value = eval_geo_socket_in(node, "Value", 1, scope, ctx, depth + 1);
-            let curve = node
-                .curve_map
-                .clone()
-                .unwrap_or_else(|| CurveMapIr { curves: Vec::new() });
-            Some(ctx.prog.push(GeoInstr::FloatCurve {
-                factor,
-                value,
-                curve,
-            }))
+        "ShaderNodeGamma" => {
+            let color = eval_geo_socket_in(node, "Color", 0, scope, ctx, depth + 1);
+            let gamma = eval_geo_socket_in(node, "Gamma", 1, scope, ctx, depth + 1);
+            Some(ctx.prog.push(GeoInstr::Gamma { color, gamma }))
+        }
+        "ShaderNodeFloatCurve" | "ShaderNodeRGBCurve" | "ShaderNodeVectorCurve" => {
+            use crate::curves::CurveBuilder;
+            let (fac, input) = match node.bl_idname.as_str() {
+                "ShaderNodeFloatCurve" => ("Factor", "Value"),
+                "ShaderNodeVectorCurve" => ("Fac", "Vector"),
+                _ => ("Fac", "Color"),
+            };
+            let factor = eval_geo_socket_in(node, fac, 0, scope, ctx, depth + 1);
+            let value = eval_geo_socket_in(node, input, 1, scope, ctx, depth + 1);
+            Some(
+                ctx.prog
+                    .lower_curves(node, factor, value)
+                    .unwrap_or_else(|message| {
+                        ctx.diagnostics.push(CompilerDiagnostic {
+                            severity: DiagnosticSeverity::Error,
+                            tree: scope.tree.name.clone(),
+                            node: node.name.clone(),
+                            bl_idname: node.bl_idname.clone(),
+                            message,
+                        });
+                        value
+                    }),
+            )
         }
         _ => None,
     }
@@ -3592,6 +4424,20 @@ fn lower_quat_rotation_node(
     depth: usize,
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
+        "FunctionNodeAxesToRotation" => {
+            let primary_axis =
+                AlignAxis::from_blender_str(node_prop_str(node, "primary_axis", "Z"));
+            let secondary_axis =
+                AlignAxis::from_blender_str(node_prop_str(node, "secondary_axis", "X"));
+            let primary = eval_geo_socket_in(node, "Primary Axis", 0, scope, ctx, depth + 1);
+            let secondary = eval_geo_socket_in(node, "Secondary Axis", 1, scope, ctx, depth + 1);
+            Some(ctx.prog.push(GeoInstr::AxesToRotation {
+                primary_axis,
+                secondary_axis,
+                primary,
+                secondary,
+            }))
+        }
         "FunctionNodeAlignRotationToVector" => {
             let axis = AlignAxis::from_blender_str(node_prop_str(node, "axis", "Z"));
             let pivot = AlignPivot::from_blender_str(node_prop_str(node, "pivot_axis", "AUTO"));
@@ -3746,6 +4592,7 @@ fn lower_gradient_or_switch_node(
                 "QUADRATIC" => GradientKind::Quadratic,
                 "EASING" => GradientKind::Easing,
                 "DIAGONAL" => GradientKind::Diagonal,
+                "RADIAL" => GradientKind::Radial,
                 "SPHERICAL" => GradientKind::Spherical,
                 "QUADRATIC_SPHERE" => GradientKind::QuadraticSphere,
                 _ => GradientKind::Linear,
@@ -3777,7 +4624,7 @@ fn lower_gradient_or_switch_node(
                 }))
             }
         }
-        "GeometryNodeIndexSwitch" | "GeometryNodeMenuSwitch" => {
+        "GeometryNodeIndexSwitch" => {
             let dt = node_prop_str(node, "data_type", "GEOMETRY");
             let index = eval_geo_idx(node, 0, scope, ctx, depth + 1);
             let mut branches = Vec::new();

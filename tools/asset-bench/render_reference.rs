@@ -17,11 +17,19 @@ use lingonberry_candidate::{
 use std::{path::PathBuf, sync::mpsc::channel, time::Duration};
 
 fn main() {
-    let output = PathBuf::from(
-        std::env::args_os()
-            .nth(1)
-            .expect("supply a capture directory"),
-    );
+    let mut args = std::env::args_os().skip(1);
+    let output = PathBuf::from(args.next().expect("supply a capture directory"));
+    let mut creation = LingonberryCreationParams::default();
+    if let Some(flag) = args.next() {
+        assert_eq!(flag, "--seed");
+        creation.seed = args
+            .next()
+            .expect("supply a seed")
+            .to_string_lossy()
+            .parse()
+            .expect("expected an integer seed");
+        assert!(args.next().is_none(), "unexpected arguments after --seed");
+    }
     std::fs::create_dir_all(&output).unwrap();
     let mut app = App::new();
     app.insert_resource(ClearColor(Color::srgb(0.13, 0.14, 0.14)));
@@ -67,10 +75,7 @@ fn main() {
     }
     let entity = app
         .world_mut()
-        .spawn((
-            LingonberryCreationParams::default(),
-            LingonberryDynamicParams::default(),
-        ))
+        .spawn((creation, LingonberryDynamicParams::default()))
         .id();
     for (name, water, beads, ice, snow) in [
         ("dry", 0.0, 0.0, 0.0, 0.0),

@@ -1,0 +1,233 @@
+//! Mesh and point cloud components must stay independent until explicitly converted.
+
+use bevy_blender_nodes_core::{
+    AttrColumn, AttrValue, EvaluatedCurve, GeoData, GeometryComponent, mesh_grid, mesh_line,
+    mesh_to_points,
+};
+use bevy_blender_nodes_ir::AttrDomainIr;
+use bevy_math::Vec3;
+use std::sync::Arc;
+
+#[test]
+fn mixed_join_preserves_topology_and_does_not_confuse_loose_vertices_with_clouds() {
+    let square = mesh_grid(1., 1., 2, 2);
+    let loose = mesh_line(1, Vec3::Z, Vec3::ZERO);
+    let curve = GeoData::from_curves(Arc::new(EvaluatedCurve::line(Vec3::Y, Vec3::X)));
+    let instances = GeoData::from_collection_ref("parts");
+    let cloud = mesh_to_points(&loose, AttrDomainIr::Point, 0.125);
+    let set = GeoData::join(&[cloud, square, curve, instances, loose]);
+    let mesh = set.component(GeometryComponent::Mesh);
+    assert_eq!(mesh.points.len(), 5);
+    assert_eq!(mesh.points.face_count(), 1);
+    assert_eq!(mesh.points.edges.len(), 4);
+    assert!(mesh.cloud_points().is_none() && mesh.curves.is_none() && mesh.instances.is_empty());
+    assert!(mesh.points_to_vertices(|_, _| true).points.is_empty());
+    let points = set.component(GeometryComponent::PointCloud);
+    assert!(points.mesh_points().is_none());
+    assert_eq!(points.points.radii, [0.125]);
+    assert!(
+        mesh_to_points(&points, AttrDomainIr::Point, 1.)
+            .points
+            .is_empty()
+    );
+    let curves = set.component(GeometryComponent::Curve);
+    assert!(curves.curves.is_some_and(|c| c.control_point_count() == 2));
+    assert!(curves.instances.is_empty() && curves.points.is_empty());
+    let refs = set.component(GeometryComponent::Instances);
+    assert_eq!(refs.instances.len(), 1);
+    assert!(refs.curves.is_none() && refs.points.is_empty());
+}
+
+#[test]
+fn conversion_gathers_only_selected_cloud_ids_and_color_alpha_in_link_order() {
+    let line = mesh_line(4, Vec3::ZERO, Vec3::X)
+        .store_attribute("id", AttrColumn::Int(vec![0, 3, 5, 9]))
+        .store_attribute("ink", AttrColumn::Color(vec![[0.25, 0.5, 0.75, 0.125]; 4]));
+    let cloud = line.mesh_to_points_with_fields(AttrDomainIr::Point, |g, i| {
+        (i != 1).then(|| (g.points.positions[i] + Vec3::Y, i as f32 * 0.25))
+    });
+    let head = GeoData::from_point_fields(1, |_, _| (Vec3::Z, 0.75));
+    let mixed = GeoData::join(&[head, line, cloud]);
+    let vertices = mixed.points_to_vertices(|g, i| i == 0 || g.points.attr_i32("id", i) >= 5);
+    assert_eq!(
+        vertices.points.positions,
+        [Vec3::Z, 2. * Vec3::X + Vec3::Y, 3. * Vec3::X + Vec3::Y]
+    );
+    assert_eq!(
+        [0, 1, 2].map(|i| vertices.points.attr_i32("id", i)),
+        [0, 5, 9]
+    );
+    assert_eq!(
+        vertices.points.attr("ink", 1),
+        AttrValue::Color([0.25, 0.5, 0.75, 0.125])
+    );
+    assert!(vertices.points.edges.is_empty() && vertices.points.radii.is_empty());
+    assert!(vertices.cloud_points().is_none());
+    assert!(mixed.points_to_vertices(|_, _| false).points.is_empty());
+}
+
+#[test]
+fn filtering_and_realization_use_component_local_indices_and_instance_attributes() {
+    let mesh = mesh_line(2, Vec3::ZERO, Vec3::X);
+    let cloud = GeoData::from_point_fields(3, |_, i| (Vec3::Y * i as f32, 1.));
+    let mixed = GeoData::join(&[mesh, cloud]);
+    let (tail, first) = mixed.separate_geometry(AttrDomainIr::Point, |_, i| i > 0);
+    assert_eq!(first.points.len(), 1);
+    assert_eq!(
+        first.component(GeometryComponent::PointCloud).points.len(),
+        1
+    );
+    let origin =
+        mesh_line(1, Vec3::Z, Vec3::ZERO).store_attribute("group", AttrColumn::Int(vec![42]));
+    let result = origin
+        .instance_on_points(
+            Some(&tail),
+            |_, _| true,
+            false,
+            |_, _| 0,
+            |_, _| Vec3::ZERO,
+            |_, _| Vec3::ONE,
+        )
+        .realize_inline_instances();
+    assert_eq!(result.points.positions, [Vec3::X + Vec3::Z]);
+    assert_eq!(result.points.attr_i32("group", 0), 42);
+    let cloud = result.component(GeometryComponent::PointCloud);
+    assert_eq!(
+        cloud.points.positions,
+        [Vec3::Y + Vec3::Z, 2. * Vec3::Y + Vec3::Z]
+    );
+    assert_eq!(cloud.points.attr_i32("group", 1), 42);
+}
+
+#[test]
+fn nested_conversion_preserves_empty_references_and_shares_prototypes() {
+    use bevy_blender_nodes_core::InstanceSource;
+    let sites = mesh_line(3, Vec3::ZERO, Vec3::Z);
+    let prototype = GeoData::from_point_fields(2, |_, i| (Vec3::X * i as f32, 1.));
+    let placed = sites.instance_on_points(
+        Some(&prototype),
+        |_, _| true,
+        false,
+        |_, _| 0,
+        |_, _| Vec3::ZERO,
+        |_, _| Vec3::ONE,
+    );
+    let converted = placed.points_to_vertices(|_, i| i == 1);
+    let [
+        InstanceSource::InlineGeometry(a),
+        InstanceSource::InlineGeometry(b),
+    ] = [
+        &converted.instances[0].source,
+        &converted.instances[1].source,
+    ]
+    else {
+        panic!("expected inline references");
+    };
+    assert!(Arc::ptr_eq(a, b));
+    assert_eq!(a.points.normals, [Vec3::X]);
+    let realized = converted.realize_inline_instances();
+    assert_eq!(
+        realized.points.positions,
+        [Vec3::X, Vec3::X + Vec3::Z, Vec3::X + 2. * Vec3::Z]
+    );
+    let empty = placed.points_to_vertices(|_, _| false);
+    assert_eq!(empty.instances.len(), 3);
+    assert!(empty.realize_inline_instances().points.is_empty());
+}
+
+#[test]
+fn mesh_to_points_projects_integer_and_boolean_columns_like_blender() {
+    // Measured on Blender's 3-by-2 grid. Shared vertices average both faces,
+    // while booleans use any face at a point and all points on a face.
+    let grid = mesh_grid(1., 1., 3, 2)
+        .store_attribute("sites", AttrColumn::Int((0..6).collect()))
+        .store_attribute(
+            "mask",
+            AttrColumn::Bool(vec![false, true, true, true, true, true]),
+        )
+        .store_attribute_on(AttrDomainIr::Face, "patch", AttrColumn::Int(vec![0, 1]))
+        .store_attribute_on(
+            AttrDomainIr::Face,
+            "selected",
+            AttrColumn::Bool(vec![false, true]),
+        );
+    let faces = mesh_to_points(&grid, AttrDomainIr::Face, 1.);
+    assert_eq!([0, 1].map(|i| faces.points.attr_i32("sites", i)), [2, 4]);
+    assert_eq!(
+        [0, 1].map(|i| faces.points.attr_bool("mask", i)),
+        [false, true]
+    );
+    let points = mesh_to_points(&grid, AttrDomainIr::Point, 1.);
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5].map(|i| points.points.attr_i32("patch", i)),
+        [0, 0, 1, 1, 1, 1]
+    );
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5].map(|i| points.points.attr_bool("selected", i)),
+        [false, false, true, true, true, true]
+    );
+}
+
+#[test]
+fn nested_set_delete_and_mesh_to_points_use_prototype_indices() {
+    let sites = mesh_line(3, Vec3::ZERO, Vec3::Z);
+    let prototype =
+        mesh_line(2, Vec3::ZERO, Vec3::X).store_attribute("id", AttrColumn::Int(vec![3, 4]));
+    let placed = sites.instance_on_points(
+        Some(&prototype),
+        |_, _| true,
+        false,
+        |_, _| 0,
+        |_, _| Vec3::ZERO,
+        |_, _| Vec3::ONE,
+    );
+    let shifted = placed
+        .set_position_with_fields(|g, i| g.points.positions[i] + 5. * Vec3::Y)
+        .delete_points(|_, i| i == 0);
+    let clouds = mesh_to_points(&shifted, AttrDomainIr::Point, 0.25);
+    let realized = clouds.realize_inline_instances();
+    assert!(realized.points.is_point_cloud);
+    let base = Vec3::X + 5. * Vec3::Y;
+    assert_eq!(
+        realized.points.positions,
+        [base, base + Vec3::Z, base + 2. * Vec3::Z]
+    );
+    assert_eq!(
+        [0, 1, 2].map(|i| realized.points.attr_i32("id", i)),
+        [4, 4, 4]
+    );
+}
+
+#[test]
+fn spline_resolution_stays_on_the_curve() {
+    let path = EvaluatedCurve::bezier_segment(8, Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ONE);
+    let profile = EvaluatedCurve::circle(4, 0.1);
+    for sweep in [None, Some(&profile)] {
+        let mesh = bevy_blender_nodes_core::curve_to_mesh(&path, sweep, 1., false);
+        assert_eq!(mesh.points.edges.len(), if sweep.is_some() { 68 } else { 8 });
+        assert!(
+            !mesh
+                .points
+                .attributes
+                .keys()
+                .any(|(_, name)| name == "resolution")
+        );
+    }
+}
+
+#[test]
+fn mesh_to_points_transfers_vertex_values_to_edges_and_corners() {
+    let mesh = mesh_grid(2., 2., 3, 2)
+        .store_attribute("weight", AttrColumn::Float(vec![0., 2., 4., 6., 8., 10.]));
+    for domain in [AttrDomainIr::Edge, AttrDomainIr::Corner] {
+        let cloud = mesh_to_points(&mesh, domain, 0.2);
+        assert_eq!(cloud.points.len(), mesh.points.domain_len(domain));
+        for (i, p) in cloud.points.positions.iter().enumerate() {
+            assert_eq!(*p, mesh.points.domain_position(domain, i));
+            assert_eq!(
+                cloud.points.attr_f32("weight", i),
+                mesh.points.attr_on_domain(domain, "weight", i).as_f32()
+            );
+        }
+    }
+}

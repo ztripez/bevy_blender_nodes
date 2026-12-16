@@ -19,6 +19,7 @@ fn value(id: &str, name: &str, default: f32) -> NodeSocketIr {
 
 fn driver(id: &str, param: &str) -> ShaderSocketDriverIr {
     ShaderSocketDriverIr {
+        array_index: None,
         node_name: "Math.001".into(),
         socket_name: "Value".into(),
         socket_identifier: id.into(),
@@ -119,6 +120,116 @@ fn math_operands_are_independent_for_both_driver_formats() {
     edge.to_socket_name = "Value".into();
     tree.links.push(edge);
     check_coat(tree, &BTreeMap::new(), 0.375);
+}
+
+fn pigment_via_group() -> (RawShaderTreeIr, BTreeMap<String, RawShaderTreeIr>) {
+    let mut tree = multiply();
+    let color = |name| {
+        sock(
+            name,
+            "NodeSocketColor",
+            Some(SocketValue::Vec4([0.1, 0.375, 0.7, 1.])),
+        )
+    };
+    let mut pigment = color("Pigment");
+    pigment.identifier = "Socket_3".into();
+    let output = color("Albedo");
+    tree.nodes[0] = node(
+        "Group.001",
+        "ShaderNodeGroup",
+        &[("node_tree", SocketValue::Str("Leaf".into()))],
+        vec![pigment.clone()],
+        vec![output.clone()],
+    );
+    tree.nodes[1].inputs = vec![color("Base Color")];
+    tree.links[0] = link("Group.001", "Albedo", "BSDF", "Base Color", 0);
+    let group = RawShaderTreeIr {
+        name: "Leaf".into(),
+        nodes: vec![
+            node("Input", "NodeGroupInput", &[], vec![], vec![pigment]),
+            node("Output", "NodeGroupOutput", &[], vec![output], vec![]),
+        ],
+        links: vec![link("Input", "Socket_3", "Output", "Albedo", 0)],
+        interface_inputs: vec![],
+        interface_outputs: vec![],
+        drivers: vec![],
+        driven_inputs: BTreeMap::new(),
+    };
+    (tree, BTreeMap::from([("Leaf".into(), group)]))
+}
+
+#[test]
+fn color_drivers_combine_independent_channels_and_preserve_defaults() -> anyhow::Result<()> {
+    let (mut tree, groups) = pigment_via_group();
+    let channel = |index: u8, expression: &str| {
+        serde_json::from_value(serde_json::json!({
+            "node_name": "Group.001", "socket_identifier": "Socket_3", "socket_name": "Pigment",
+            "array_index": index, "variables": {"s": "Senescence"}, "expr": expression
+        }))
+    };
+    tree.drivers = vec![channel(2, "1 - s")?, channel(0, "s * 0.5")?];
+    for drive_green in [false, true] {
+        if drive_green {
+            tree.drivers.push(channel(1, "s")?);
+        }
+        let result = lower_blender_material(&material(tree.clone()), &groups);
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        for s in [0., 0.25, 0.5, 0.75, 1.] {
+            let ctx = SurfaceSampleCtx {
+                params: BTreeMap::from([("Senescence".into(), s)]),
+                ..Default::default()
+            };
+            let actual = evaluate_openpbr(&result.surface, &result.expressions, &ctx).base_color;
+            let green = if drive_green { s } else { 0.375 };
+            let expected = bevy_math::Vec3::new(s * 0.5, green, 1. - s);
+            assert!(
+                actual.abs_diff_eq(expected, 1e-6),
+                "{actual:?} != {expected:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn shader_channels_reject_duplicates_alpha_scalar_and_whole_socket_conflicts() {
+    let (mut tree, groups) = pigment_via_group();
+    let mut channel = driver("Socket_3", "Senescence");
+    channel.node_name = "Group.001".into();
+    channel.array_index = Some(0);
+    let mut whole = channel.clone();
+    whole.array_index = None;
+    let mut alpha = channel.clone();
+    alpha.array_index = Some(3);
+    for (drivers, reason) in [
+        (vec![channel.clone(), channel.clone()], "duplicate"),
+        (vec![whole.clone(), channel.clone()], "duplicate"),
+        (vec![channel.clone(), whole], "duplicate"),
+        (vec![alpha], "channel 3"),
+    ] {
+        tree.drivers = drivers;
+        let result = lower_blender_material(&material(tree.clone()), &groups);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains(reason)),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+    let mut scalar = multiply();
+    scalar.drivers.push(ShaderSocketDriverIr {
+        array_index: Some(0),
+        ..driver("Value", "Rain")
+    });
+    let result = lower_blender_material(&material(scalar), &groups);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("color or vector"))
+    );
 }
 
 #[test]

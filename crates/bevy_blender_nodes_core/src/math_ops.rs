@@ -2,6 +2,10 @@
 //! `FunctionNodeIntegerMath`, and `FunctionNodeCompare`.
 
 use bevy_math::Vec3;
+use openpbr_core::{
+    expr::VecTernaryOp,
+    math::{eval_vector_ternary, vector_power, vector_sign, vector_snap},
+};
 use serde::{Deserialize, Serialize};
 
 /// All scalar operations supported by Blender 5.x `ShaderNodeMath`.
@@ -357,6 +361,12 @@ pub enum BlenderVecMathOp {
     Tangent,
     /// Component-wise absolute value.
     Absolute,
+    /// Component-wise power.
+    Power,
+    /// Component-wise sign.
+    Sign,
+    /// Round each component with ties toward positive infinity.
+    Round,
 }
 
 impl BlenderVecMathOp {
@@ -390,6 +400,9 @@ impl BlenderVecMathOp {
             "COSINE" => Self::Cosine,
             "TANGENT" => Self::Tangent,
             "ABSOLUTE" => Self::Absolute,
+            "POWER" => Self::Power,
+            "SIGN" => Self::Sign,
+            "ROUND" => Self::Round,
             _ => return None,
         })
     }
@@ -430,19 +443,13 @@ pub fn eval_blender_vec_math(
             let n = b.normalize_or_zero();
             (a - 2.0 * a.dot(n) * n, 0.0)
         }
-        BlenderVecMathOp::Refract => {
-            let n = b.normalize_or_zero();
-            let i = a.normalize_or_zero();
-            let cosi = n.dot(i);
-            let k = 1.0 - scale * scale * (1.0 - cosi * cosi);
-            let r = if k < 0.0 {
-                Vec3::ZERO
-            } else {
-                i * scale - n * (scale * cosi + k.sqrt())
-            };
-            (r, 0.0)
+        BlenderVecMathOp::Refract => (
+            eval_vector_ternary(VecTernaryOp::Refract, a, b, Vec3::splat(scale)),
+            0.0,
+        ),
+        BlenderVecMathOp::Faceforward => {
+            (eval_vector_ternary(VecTernaryOp::Faceforward, a, b, c), 0.0)
         }
-        BlenderVecMathOp::Faceforward => (if c.dot(b) < 0.0 { a } else { -a }, 0.0),
         BlenderVecMathOp::DotProduct => (Vec3::ZERO, a.dot(b)),
         BlenderVecMathOp::Distance => (Vec3::ZERO, a.distance(b)),
         BlenderVecMathOp::Length => (Vec3::ZERO, a.length()),
@@ -461,22 +468,11 @@ pub fn eval_blender_vec_math(
             ),
             0.0,
         ),
-        BlenderVecMathOp::Wrap => (
-            Vec3::new(
-                eval_blender_math(BlenderMathOp::Wrap, a.x, b.x, c.x, false),
-                eval_blender_math(BlenderMathOp::Wrap, a.y, b.y, c.y, false),
-                eval_blender_math(BlenderMathOp::Wrap, a.z, b.z, c.z, false),
-            ),
-            0.0,
-        ),
-        BlenderVecMathOp::Snap => (
-            Vec3::new(
-                eval_blender_math(BlenderMathOp::Snap, a.x, b.x, 0.0, false),
-                eval_blender_math(BlenderMathOp::Snap, a.y, b.y, 0.0, false),
-                eval_blender_math(BlenderMathOp::Snap, a.z, b.z, 0.0, false),
-            ),
-            0.0,
-        ),
+        BlenderVecMathOp::Wrap => (eval_vector_ternary(VecTernaryOp::Wrap, a, b, c), 0.0),
+        BlenderVecMathOp::Snap => (vector_snap(a, b), 0.0),
+        BlenderVecMathOp::Power => (vector_power(a, b), 0.0),
+        BlenderVecMathOp::Sign => (vector_sign(a), 0.0),
+        BlenderVecMathOp::Round => ((a + Vec3::splat(0.5)).floor(), 0.0),
         BlenderVecMathOp::Sine => (Vec3::new(a.x.sin(), a.y.sin(), a.z.sin()), 0.0),
         BlenderVecMathOp::Cosine => (Vec3::new(a.x.cos(), a.y.cos(), a.z.cos()), 0.0),
         BlenderVecMathOp::Tangent => (Vec3::new(a.x.tan(), a.y.tan(), a.z.tan()), 0.0),
@@ -540,7 +536,7 @@ pub const fn eval_boolean_math(op: BooleanMathOp, a: bool, b: bool) -> bool {
     }
 }
 
-/// Integer arithmetic operations supported by Blender 5.x `FunctionNodeIntegerMath`.
+/// Integer arithmetic and bit operations shared by Blender's Integer Math and Bit Math.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IntegerMathOp {
     /// `a + b`
@@ -577,6 +573,18 @@ pub enum IntegerMathOp {
     Lcm,
     /// `-a`
     Negate,
+    /// Bitwise intersection.
+    BitAnd,
+    /// Bitwise union.
+    BitOr,
+    /// Bitwise exclusive or.
+    BitXor,
+    /// Invert all 32 bits.
+    BitNot,
+    /// Logical shift, left for positive amounts and right for negative.
+    BitShift,
+    /// Rotate the 32-bit pattern by a signed amount.
+    BitRotate,
 }
 
 impl IntegerMathOp {
@@ -685,6 +693,15 @@ pub fn eval_integer_math(op: IntegerMathOp, a: i32, b: i32) -> i32 {
             }
         }
         IntegerMathOp::Negate => a.wrapping_neg(),
+        IntegerMathOp::BitAnd => a & b,
+        IntegerMathOp::BitOr => a | b,
+        IntegerMathOp::BitXor => a ^ b,
+        IntegerMathOp::BitNot => !a,
+        IntegerMathOp::BitShift if b < 0 => {
+            (a as u32).checked_shr(b.unsigned_abs()).unwrap_or(0) as i32
+        }
+        IntegerMathOp::BitShift => a.checked_shl(b as u32).unwrap_or(0),
+        IntegerMathOp::BitRotate => a.rotate_left(b.rem_euclid(32) as u32),
     }
 }
 
@@ -727,7 +744,78 @@ pub fn eval_compare_f32(op: CompareOp, a: f32, b: f32, epsilon: f32) -> bool {
         CompareOp::LessEqual => a <= b,
         CompareOp::GreaterThan => a > b,
         CompareOp::GreaterEqual => a >= b,
-        CompareOp::Equal => (a - b).abs() <= epsilon.max(0.0),
-        CompareOp::NotEqual => (a - b).abs() > epsilon.max(0.0),
+        CompareOp::Equal => (a - b).abs() <= epsilon,
+        CompareOp::NotEqual => (a - b).abs() > epsilon,
     }
+}
+
+/// Compare integer sockets without first rounding to single precision.
+pub const fn eval_compare_i32(op: CompareOp, a: i32, b: i32) -> bool {
+    match op {
+        CompareOp::LessThan => a < b,
+        CompareOp::LessEqual => a <= b,
+        CompareOp::GreaterThan => a > b,
+        CompareOp::GreaterEqual => a >= b,
+        CompareOp::Equal => a == b,
+        CompareOp::NotEqual => a != b,
+    }
+}
+
+/// Blender Compare modes for vector and color sockets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VectorCompareMode {
+    /// Compare each corresponding pair.
+    Element,
+    /// Compare magnitudes.
+    Length,
+    /// Compare the component averages.
+    Average,
+    /// Compare the dot product against C.
+    DotProduct,
+    /// Compare the angle in radians against Angle.
+    Direction,
+    /// Compare scene-linear RGB luminance.
+    Luminance,
+}
+
+/// Evaluate Compare using Blender's element, reduction or threshold convention.
+pub fn eval_compare_vector(
+    mode: VectorCompareMode,
+    op: CompareOp,
+    a: Vec3,
+    b: Vec3,
+    threshold: f32,
+    epsilon: f32,
+) -> bool {
+    let (lhs, rhs) = match mode {
+        VectorCompareMode::Element => {
+            let matches = |i: usize| eval_compare_f32(op, a[i], b[i], epsilon);
+            return if op == CompareOp::NotEqual {
+                (0..3).any(matches)
+            } else {
+                (0..3).all(matches)
+            };
+        }
+        VectorCompareMode::Length => (a.length(), b.length()),
+        VectorCompareMode::Average => (a.element_sum() / 3.0, b.element_sum() / 3.0),
+        VectorCompareMode::DotProduct => (a.dot(b), threshold),
+        VectorCompareMode::Direction => {
+            // Blender's angle_normalized_v3v3 uses the half-chord for stability near 0 and pi.
+            let u = a.normalize_or_zero();
+            let v = b.normalize_or_zero();
+            let angle = |v| 2.0 * (u.distance(v) * 0.5).min(1.0).asin();
+            let result = if u.dot(v) < 0.0 {
+                std::f32::consts::PI - angle(-v)
+            } else {
+                angle(v)
+            };
+            (result, threshold)
+        }
+        VectorCompareMode::Luminance => {
+            // Blender's default scene-linear Rec.709 working space.
+            let weights = Vec3::new(0.2126, 0.7152, 0.0722);
+            (a.dot(weights), b.dot(weights))
+        }
+    };
+    eval_compare_f32(op, lhs, rhs, epsilon)
 }

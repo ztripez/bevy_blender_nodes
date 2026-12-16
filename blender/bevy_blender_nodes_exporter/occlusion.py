@@ -20,6 +20,7 @@ class Bake:
     samples: int
     normal: tuple | None
     inside: bool
+    only_local: bool
 
 
 def material_bake(material):
@@ -51,7 +52,8 @@ def material_bake(material):
                 return None
         if distance.default_value <= 0 or node.samples <= 0:
             return None
-        bakes.add(Bake(distance.default_value, node.samples, direction, node.inside))
+        # A single corner channel cannot represent both local and assembled visibility.
+        bakes.add(Bake(distance.default_value, node.samples, direction, node.inside, node.only_local))
     return next(iter(bakes)) if len(bakes) == 1 else None
 
 

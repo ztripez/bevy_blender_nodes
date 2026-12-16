@@ -443,6 +443,8 @@ fn format_param_structs(bundle: &CompiledAssetBundle) -> FormattedParamStructs {
         let ident = &cls.input.rust_ident;
         let name = &cls.input.name;
         let (ty_str, def_lit, as_f32_expr) = match cls.input.value_type {
+            // Collection datablocks have already been bound in the generated graph.
+            ValueType::Collection | ValueType::Object => continue,
             ValueType::Vec3 => {
                 let [x, y, z] = cls.input.default_value.as_vec3();
                 (
@@ -526,11 +528,13 @@ use bevy_blender_nodes::{
     core::{
         AlignAxis, AlignPivot, AttrColumn, AttrValue, BlenderMathOp, BlenderVecMathOp,
         BooleanMathOp, CircleFillType, CompareOp, CoordSpace, DeleteMode, EvaluatedCurve, GeoData,
-        IntegerMathOp, PointTable, VectorRotateMode, align_rotation_to_vector, curve_to_mesh,
+        IntegerMathOp, PointTable, VectorRotateMode, align_rotation_to_vector, axes_to_rotation,
+        curve_to_mesh,
         curve_to_points, distribute_points_on_faces, euler_xyz_to_quat, eval_blender_math,
         eval_blender_vec_math, eval_boolean_math, eval_compare_f32, eval_integer_math,
+        math_ops::{eval_compare_i32, eval_compare_vector, VectorCompareMode},
         extrude_faces, flip_faces, merge_by_distance, mesh_circle, mesh_cone, mesh_cube,
-        mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_to_points, mesh_uv_sphere,
+        mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere,
         perlin_fbm_3d, perlin_fbm_color_3d, polygon_normal, quat_to_euler_xyz, random_value_bool,
         random_value_float, random_value_int, random_value_vec3, rotate_rotation,
         scale_elements_faces, set_material_index, set_shade_smooth, subdivide_mesh, vector_rotate,
@@ -578,6 +582,30 @@ fn dynamic_geometry_comparison(bundle: &CompiledAssetBundle) -> String {
     geometry_changes.join(" || ")
 }
 
+// Emit a typed trait item only for assets that require this runtime feature.
+// An older runtime would silently ignore an unknown field in the JSON payload.
+fn emit_occlusion_queries(bundle: &CompiledAssetBundle) -> String {
+    if !bundle.materials.iter().any(|m| m.directional_ao.is_some()) {
+        return String::new();
+    }
+    let mut table = String::from(
+        "const DIRECTIONAL_OCCLUSION: &'static [Option<bevy_blender_nodes::ir::DirectionalOcclusion>] = &[\n",
+    );
+    for mat in &bundle.materials {
+        if let Some(q) = mat.directional_ao {
+            let _ = writeln!(
+                table,
+                "Some(bevy_blender_nodes::ir::DirectionalOcclusion {{ direction: {:?}, distance: {:?}, samples: {} }}),",
+                q.direction, q.distance, q.samples
+            );
+        } else {
+            table.push_str("None,\n");
+        }
+    }
+    table.push_str("];");
+    table
+}
+
 fn emit_plugin_lib_rs(
     bundle: &CompiledAssetBundle,
     pascal: &str,
@@ -609,6 +637,7 @@ fn emit_plugin_lib_rs(
     let build_mat_ext_body = emit_build_material_ext_body(bundle, pascal);
     let asset_name = &bundle.project.asset_name;
     let geometry_changes = dynamic_geometry_comparison(bundle);
+    let occlusion_queries = emit_occlusion_queries(bundle);
     let display_name = asset_name.replace(['\r', '\n'], " ");
 
     format!(
@@ -666,6 +695,7 @@ impl CompiledNodeAsset for {creation_struct} {{
     const FRAGMENT_WESL: &'static str = FRAGMENT_WESL_SOURCE;
     const EXTRA_VERTEX_ATTRIBUTES: &'static [ExtraVertexAttrSpec] = EXTRA_VERTEX_ATTRIBUTES;
     const MORPH_TARGET_NAMES: &'static [&'static str] = MORPH_TARGET_NAMES;
+    {occlusion_queries}
 
     fn dynamic_geometry_changed(previous: &Self::DynamicParams, current: &Self::DynamicParams) -> bool {{
         {geometry_changes}

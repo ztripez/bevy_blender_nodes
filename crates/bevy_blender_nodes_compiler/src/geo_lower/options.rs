@@ -1,6 +1,6 @@
 //! Validates authoring modes and sockets for which a kernel implements only a subset.
 
-use super::{GeoTreeIr, GraphNodeIr, ProjectIr, SocketValue, has_incoming_link, node_prop_str};
+use super::{GeoTreeIr, GraphNodeIr, SocketValue, has_incoming_link, node_prop_str};
 
 struct Options<'a> {
     node: &'a GraphNodeIr,
@@ -8,19 +8,60 @@ struct Options<'a> {
 }
 
 impl Options<'_> {
-    fn object_info(&self, project: &ProjectIr, out: &str) -> Result<(), String> {
+    fn delete_geometry(&self) -> Result<(), String> {
+        let domain = node_prop_str(self.node, "domain", "POINT");
+        let mode = node_prop_str(self.node, "mode", "ALL");
+        if matches!(
+            (domain, mode),
+            ("POINT" | "INSTANCE", "ALL") | ("FACE", "ONLY_FACE")
+        ) {
+            return Ok(());
+        }
+        Err(format!(
+            "unsupported Delete Geometry domain `{domain}` and mode `{mode}`"
+        ))
+    }
+
+    fn instances(&self) -> Result<(), String> {
+        let origin = SocketValue::Vec3([0.0; 3]);
+        let local = SocketValue::Bool(true);
+        match self.node.bl_idname.as_str() {
+            "GeometryNodeCollectionInfo" => {
+                self.property("transform_space", "ORIGINAL", &["ORIGINAL"])?;
+                self.fixed("Reset Children", &SocketValue::Bool(false))?;
+            }
+            "GeometryNodeInstanceOnPoints" => {
+                self.literal("Pick Instance")?;
+            }
+            "GeometryNodeRealizeInstances" => {
+                self.fixed("Preserve Normals", &SocketValue::Bool(false))?;
+            }
+            "GeometryNodeTranslateInstances" => {
+                self.literal("Local Space")?;
+            }
+            "GeometryNodeRotateInstances" => {
+                self.fixed("Pivot Point", &origin)?;
+                self.fixed("Local Space", &local)?;
+            }
+            "GeometryNodeScaleInstances" => {
+                self.fixed("Center", &origin)?;
+                self.fixed("Local Space", &local)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn object_info(&self, out: &str) -> Result<(), String> {
         output(out, &["Geometry"])?;
-        self.property("transform_space", "ORIGINAL", &["ORIGINAL"])?;
+        self.property("transform_space", "ORIGINAL", &["ORIGINAL", "RELATIVE"])?;
         self.fixed("As Instance", &SocketValue::Bool(false))?;
-        let object = self
-            .literal("Object")?
-            .and_then(SocketValue::as_str)
-            .unwrap_or_else(|| node_prop_str(self.node, "object_name", ""));
-        if !project.referenced_curves.contains_key(object)
-            && !project.referenced_meshes.contains_key(object)
+        if crate::sockets::input(self.node, "Object").is_none()
+            && !self.node.properties.contains_key("object_name")
         {
             return Err(format!(
-                "Object Info requires an exported mesh or curve for `{object}`"
+                "{} Object Info requires an Object socket",
+                node_prop_str(self.node, "transform_space", "ORIGINAL")
             ));
         }
         Ok(())
@@ -65,17 +106,23 @@ fn output(actual: &str, supported: &[&str]) -> Result<(), String> {
     }
 }
 
-pub(super) fn validate(
-    node: &GraphNodeIr,
-    tree: &GeoTreeIr,
-    project: &ProjectIr,
-    out: &str,
-) -> Result<(), String> {
+pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Result<(), String> {
     let opts = Options { node, tree };
     let yes = SocketValue::Bool(true);
     let origin = SocketValue::Vec3([0.0; 3]);
     match node.bl_idname.as_str() {
-        "GeometryNodeObjectInfo" => opts.object_info(project, out)?,
+        "GeometryNodeMaterialSelection" => {
+            opts.literal("Material")?;
+        }
+        "GeometryNodeInputSceneTime" => output(out, &["Seconds", "Frame"])?,
+        "GeometryNodeObjectInfo" => opts.object_info(out)?,
+        "GeometryNodeTrimCurve" => opts.property("mode", "FACTOR", &["FACTOR", "LENGTH"])?,
+        "GeometryNodeResampleCurve" => {
+            opts.literal("Mode")?;
+        }
+        "GeometryNodeCurveOfPoint" => output(out, &["Curve Index", "Index in Curve"])?,
+        "GeometryNodeOffsetPointInCurve" => output(out, &["Point Index", "Is Valid Offset"])?,
+        "GeometryNodeSplineLength" => output(out, &["Length", "Point Count"])?,
         "GeometryNodeRepeatOutput" => {
             let mut items = node.inputs.iter().filter(|s| s.identifier != "__extend__");
             if items
@@ -95,49 +142,54 @@ pub(super) fn validate(
             opts.property("mode", "FACES", &["FACES"])?;
             opts.fixed("Individual", &yes)?;
         }
-        "GeometryNodeDeleteGeometry" => {
-            let domain = node_prop_str(node, "domain", "POINT");
-            let mode = node_prop_str(node, "mode", "ALL");
-            if !matches!(
-                (domain, mode),
-                ("POINT" | "INSTANCE", "ALL") | ("FACE", "ONLY_FACE")
-            ) {
-                return Err(format!(
-                    "unsupported Delete Geometry domain `{domain}` and mode `{mode}`"
-                ));
+        "GeometryNodeSortElements" => {
+            opts.property(
+                "domain",
+                "POINT",
+                &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
+            )?;
+        }
+        "GeometryNodeDuplicateElements" => {
+            opts.property(
+                "domain",
+                "POINT",
+                &["POINT", "EDGE", "FACE", "SPLINE", "CURVE", "INSTANCE"],
+            )?;
+            output(out, &["Geometry", "Duplicate Index"])?;
+        }
+        "GeometryNodeRemoveAttribute" | "GeometryNodeRemoveNamedAttribute" => {
+            let mode = opts
+                .literal("Pattern Mode")?
+                .and_then(SocketValue::as_str)
+                .unwrap_or("Exact");
+            let name = super::strings::input(tree, node, "Name")?;
+            if mode.eq_ignore_ascii_case("wildcard") {
+                if name.matches('*').count() > 1 {
+                    return Err("Remove Named Attribute allows only one wildcard".into());
+                }
+            } else if !mode.eq_ignore_ascii_case("exact") {
+                return Err(format!("unsupported attribute pattern mode `{mode}`"));
             }
         }
+        "GeometryNodeDeleteGeometry" => opts.delete_geometry()?,
         "GeometryNodeSeparateGeometry" => {
             opts.property("domain", "POINT", &["POINT", "INSTANCE"])?;
-        }
-        "GeometryNodeInstanceOnPoints" => {
-            opts.literal("Pick Instance")?;
-        }
-        "GeometryNodeTranslateInstances" => {
-            opts.literal("Local Space")?;
-        }
-        "GeometryNodeRotateInstances" => {
-            opts.fixed("Pivot Point", &origin)?;
-            opts.fixed("Local Space", &yes)?;
-        }
-        "GeometryNodeScaleInstances" => {
-            opts.fixed("Center", &origin)?;
-            opts.fixed("Local Space", &yes)?;
         }
         "GeometryNodeTransform" => {
             opts.fixed("Mode", &SocketValue::Str("Components".into()))?;
         }
+        "GeometryNodeSeparateComponents" => {
+            output(out, &["Mesh", "Point Cloud", "Curve", "Instances"])?;
+        }
         "GeometryNodeMeshToPoints" => {
-            opts.property("mode", "VERTICES", &["VERTICES", "FACES"])?;
-            opts.fixed("Selection", &yes)?;
-            opts.fixed("Position", &origin)?;
+            opts.property(
+                "mode",
+                "VERTICES",
+                &["VERTICES", "EDGES", "FACES", "CORNERS"],
+            )?;
         }
         "GeometryNodeInputNamedAttribute" => {
             output(out, &["Attribute"])?;
-            opts.literal("Name")?;
-        }
-        "GeometryNodeStoreNamedAttribute" => {
-            opts.literal("Name")?;
         }
         "GeometryNodeSetShadeSmooth" => opts.property("domain", "FACE", &["FACE"])?,
         "GeometryNodeScaleElements" => {
@@ -166,7 +218,7 @@ pub(super) fn validate(
                 opts.fixed("Density Factor", &SocketValue::Float(1.0))?;
             }
         }
-        _ => {}
+        _ => opts.instances()?,
     }
     Ok(())
 }

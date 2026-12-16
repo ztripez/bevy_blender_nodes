@@ -37,6 +37,61 @@ impl AlignAxis {
     }
 }
 
+/// Constructs a rotation from two axis directions, giving priority to the primary
+/// direction. Degenerate inputs use Blender's deterministic perpendicular choices.
+pub fn axes_to_rotation(
+    primary_axis: AlignAxis,
+    secondary_axis: AlignAxis,
+    primary: Vec3,
+    secondary: Vec3,
+) -> Quat {
+    fn perpendicular(v: Vec3) -> Vec3 {
+        if v.x != -v.y {
+            Vec3::new(-v.y, v.x, 0.)
+        } else if v.x != -v.z {
+            Vec3::new(-v.z, 0., v.x)
+        } else {
+            Vec3::new(0., -v.z, v.y)
+        }
+    }
+
+    if primary_axis == secondary_axis {
+        return Quat::IDENTITY;
+    }
+    let mut p = primary.normalize_or_zero();
+    let mut s = secondary;
+    let t = match (p == Vec3::ZERO, s == Vec3::ZERO) {
+        (true, true) => return Quat::IDENTITY,
+        (true, false) => {
+            s = s.normalize_or_zero();
+            p = perpendicular(s).normalize_or_zero();
+            p.cross(s)
+        }
+        (false, true) => {
+            s = perpendicular(p).normalize_or_zero();
+            p.cross(s)
+        }
+        (false, false) => {
+            let cross = p.cross(s);
+            let normal = if cross == Vec3::ZERO {
+                perpendicular(p)
+            } else {
+                cross
+            }
+            .normalize_or_zero();
+            s = normal.cross(p);
+            normal
+        }
+    };
+    let a = primary_axis as usize;
+    let b = secondary_axis as usize;
+    let mut axes = [Vec3::ZERO; 3];
+    axes[a] = p;
+    axes[b] = s;
+    axes[3 - a - b] = if (b + 1) % 3 == a { -t } else { t };
+    Quat::from_mat3(&Mat3::from_cols(axes[0], axes[1], axes[2])).normalize()
+}
+
 /// Pivot axis constraint for `FunctionNodeAlignRotationToVector`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum AlignPivot {

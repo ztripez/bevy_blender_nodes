@@ -2,13 +2,45 @@
 
 from pathlib import Path
 import json
+import math
 import sys
 
 import bpy
+from mathutils import Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bevy_blender_nodes_exporter import extractor, graphs
+
+
+def check_curve_mappings():
+    """Compare exported channel tables against Blender inside and outside the mapping range."""
+    tree = bpy.data.node_groups.new("Curve lookups", "GeometryNodeTree")
+    for kind, count in (("ShaderNodeFloatCurve", 1), ("ShaderNodeVectorCurve", 3),
+                        ("ShaderNodeRGBCurve", 4)):
+        node = tree.nodes.new(kind)
+        mapping = node.mapping
+        mapping.initialize()
+        mapping.curves[0].points.new(0.35, 0.65)
+        mapping.update()
+        record = graphs.node_record(node)["curve_map"]
+        assert len(record["tables"]) == count
+        for curve, table in zip(mapping.curves, record["tables"]):
+            lo, hi = table["range"]
+            ys = table["samples"]
+            assert len(ys) == 257
+            assert bool(table["clip"]) == (count == 1 and mapping.use_clip)
+            for x in (-1.25, 0.257, 0.491, 0.85, 1.27):
+                u = (x - lo) * 256 / (hi - lo)
+                i = min(max(int(u), 0), 255)
+                if x < lo:
+                    y = ys[0] + (x - lo) * table["slopes"][0]
+                elif x > hi:
+                    y = ys[-1] + (x - hi) * table["slopes"][1]
+                else:
+                    y = ys[i] + (u - i) * (ys[i+1] - ys[i])
+                assert abs(y - mapping.evaluate(curve, x)) < 2e-6, (kind, x, y)
+    bpy.data.node_groups.remove(tree)
 
 
 def check_dynamic_sockets():
@@ -24,6 +56,53 @@ def check_dynamic_sockets():
     record = graphs.node_record(switch)
     assert [item["identifier"] for item in record["dynamic_items"]] == ["Item_1", "Item_2"]
     bpy.data.node_groups.remove(tree)
+
+
+def check_shader_channels():
+    """Keep distinct F-curves sharing one node socket and reject an unsupported alpha channel."""
+    root = bpy.data.objects.new("Pigment controls", None)
+    root["Season"] = 0.25
+    tree = bpy.data.node_groups.new("Seasonal finish", "ShaderNodeTree")
+    group = bpy.data.node_groups.new("Pigment", "ShaderNodeTree")
+    group.interface.new_socket(name="Tint", in_out="INPUT", socket_type="NodeSocketColor")
+    group.interface.new_socket(name="Offset", in_out="INPUT", socket_type="NodeSocketVector")
+    group.interface.new_socket(name="Weight", in_out="INPUT", socket_type="NodeSocketFloat")
+    node = tree.nodes.new("ShaderNodeGroup")
+    node.node_tree = group
+
+    def drive(socket, channel, expression):
+        driver = socket.driver_add("default_value", channel).driver
+        variable = driver.variables.new()
+        variable.name = "s"
+        variable.targets[0].id = root
+        variable.targets[0].data_path = '["Season"]'
+        driver.expression = expression
+
+    tint, offset, weight = node.inputs
+    drive(tint, 2, "1 - s")
+    drive(tint, 0, "s * 0.5")
+    drive(tint, 1, "s")
+    drive(offset, 1, "s * 2")
+    drive(weight, -1, "s")
+    drivers = graphs.shader_tree(tree, root, {})["drivers"]
+    assert all(d["variables"] == {"s": "Season"} for d in drivers)
+    assert {(d["socket_identifier"], d.get("array_index")): d["expr"] for d in drivers} == {
+        (tint.identifier, 0): "s * 0.5",
+        (tint.identifier, 1): "s",
+        (tint.identifier, 2): "1 - s",
+        (offset.identifier, 1): "s * 2",
+        (weight.identifier, None): "s",
+    }
+    drive(tint, 3, "s")
+    try:
+        graphs.shader_tree(tree, root, {})
+    except ValueError as exc:
+        assert "channel 3" in str(exc)
+    else:
+        raise AssertionError("alpha driver was ignored")
+    bpy.data.node_groups.remove(tree)
+    bpy.data.node_groups.remove(group)
+    bpy.data.objects.remove(root)
 
 
 def make_graph(name):
@@ -43,11 +122,23 @@ def grid_fixture(directory):
     columns = tree.interface.new_socket(name="Columns", in_out="INPUT", socket_type="NodeSocketInt")
     columns.default_value, columns.min_value, columns.max_value = 3, 2, 100
     grid = tree.nodes.new("GeometryNodeMeshGrid")
-    grid.inputs["Vertices Y"].default_value = 2
     grid.inputs["Size X"].default_value = 2
-    grid.inputs["Size Y"].default_value = 1
+    grid.inputs["Vertices Y"].default_value = 2
     group = tree.nodes.new("NodeGroupInput")
-    tree.links.new(group.outputs["Columns"], grid.inputs["Vertices X"])
+    line = tree.nodes.new("GeometryNodeMeshLine")
+    size = tree.nodes.new("GeometryNodeAttributeDomainSize")
+    size.component = "MESH"
+    tree.links.new(group.outputs["Columns"], line.inputs["Count"])
+    tree.links.new(line.outputs["Mesh"], size.inputs["Geometry"])
+    tree.links.new(size.outputs["Point Count"], grid.inputs["Vertices X"])
+    # A Bézier segment has two control points even when sampled more finely.
+    segment = tree.nodes.new("GeometryNodeCurvePrimitiveBezierSegment")
+    segment.inputs["Resolution"].default_value = 7
+    curve_size = tree.nodes.new("GeometryNodeAttributeDomainSize")
+    curve_size.component = "CURVE"
+    tree.links.new(segment.outputs["Curve"], curve_size.inputs["Geometry"])
+    # Measure the extent so a zero count cannot pass via the grid's two-row minimum.
+    tree.links.new(curve_size.outputs["Point Count"], grid.inputs["Size Y"])
     mat = bpy.data.materials.new("Enamel")
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     bsdf.inputs["Base Color"].default_value = (0.6, 0.05, 0.03, 1)
@@ -66,12 +157,145 @@ def grid_fixture(directory):
         snapshots.append({"columns": value, "positions": [list(v.co) for v in evaluated.vertices],
                           "faces": [list(f.vertices) for f in evaluated.polygons]})
     assert [len(s["faces"]) for s in snapshots] == [2, 4, 2]
+    assert {v[1] for v in snapshots[0]["positions"]} == {-1, 1}
     assert snapshots[0] == snapshots[2]
     (directory / "grid-reference.json").write_text(json.dumps(snapshots))
     ir = extractor.extract_project(obj, directory / "grid.bbn.json")
     assert ir["inputs"][0]["default_value"] == 3
     assert [m["name"] for m in ir["materials"]] == ["Enamel"]
     return obj
+
+
+def tile_binding():
+    """Unwrap only the placement, then scale each promoted child at its own pivot."""
+    tree = bpy.data.node_groups.new("Bind tiles", "GeometryNodeTree")
+    tree.interface.new_socket(name="Parts", in_out="INPUT", socket_type="NodeSocketCollection")
+    tree.interface.new_socket(name="Instances", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    new, link = tree.nodes.new, tree.links.new
+    info = new("GeometryNodeCollectionInfo")
+    info.inputs["Separate Children"].default_value = True
+    reroute = new("NodeReroute")
+    link(new("NodeGroupInput").outputs["Parts"], reroute.inputs[0])
+    link(reroute.outputs[0], info.inputs["Collection"])
+    line = new("GeometryNodeMeshLine")
+    line.inputs["Count"].default_value = 2
+    line.inputs["Start Location"].default_value = (12, -3, 0)
+    line.inputs["Offset"].default_value = (4, 0, 0)
+    factor = new("ShaderNodeMath")
+    factor.operation = "ADD"
+    link(new("GeometryNodeInputIndex").outputs[0], factor.inputs[0])
+    factor.inputs[1].default_value = 0.25
+    store = new("GeometryNodeStoreNamedAttribute")
+    store.domain, store.data_type = "POINT", "FLOAT"
+    store.inputs["Name"].default_value = "size"
+    link(line.outputs[0], store.inputs["Geometry"])
+    link(factor.outputs[0], store.inputs["Value"])
+    place = new("GeometryNodeInstanceOnPoints")
+    place.inputs["Rotation"].default_value = (0.25, 0.5, 0)
+    place.inputs["Scale"].default_value = (2, 1, 0.75)
+    link(store.outputs[0], place.inputs["Points"])
+    link(info.outputs[0], place.inputs["Instance"])
+    realize = new("GeometryNodeRealizeInstances")
+    realize.inputs["Realize All"].default_value = False
+    realize.inputs["Depth"].default_value = 1
+    link(place.outputs[0], realize.inputs["Geometry"])
+    size = new("GeometryNodeInputNamedAttribute")
+    size.data_type = "FLOAT"
+    size.inputs["Name"].default_value = "size"
+    scale = new("GeometryNodeScaleInstances")
+    scale.inputs["Local Space"].default_value = True
+    link(realize.outputs[0], scale.inputs["Instances"])
+    link(size.outputs["Attribute"], scale.inputs["Scale"])
+    link(scale.outputs[0], new("NodeGroupOutput").inputs["Instances"])
+    return tree
+
+
+def tile_instances(obj, tree, output, tile):
+    """Use one library both as a group and as individually picked children."""
+    collection = bpy.data.collections.new("Tile Library")
+    collection.instance_offset = (1.25, -0.75, 0.5)
+    collection.objects.link(tile)
+    tile.location = (1.75, -0.25, 0.125)
+    tile.rotation_euler.z = math.pi / 2
+    tile.scale = (0.75, 1, 1.25)
+    driver = tile.driver_add("location", 1).driver
+    variable = driver.variables.new()
+    variable.name, variable.type = "v", "SINGLE_PROP"
+    variable.targets[0].id = obj
+    variable.targets[0].data_path = '["Lift"]'
+    driver.expression = "-v"
+
+    nested = bpy.data.collections.new("Tile Subassembly")
+    nested.instance_offset = (0.25, 1.75, -0.5)
+    collection.children.link(nested)
+    other = bpy.data.objects.new("Second Tile", tile.data)
+    other.location = (0.5, 0.25, 1.75)
+    nested.objects.link(other)
+
+    join = tree.nodes.new("GeometryNodeJoinGeometry")
+    library = tree.nodes.new("GeometryNodeInputCollection")
+    library.collection = collection
+    grouped = tree.nodes.new("GeometryNodeCollectionInfo")
+    tree.links.new(library.outputs[0], grouped.inputs["Collection"])
+    tree.links.new(grouped.outputs["Instances"], join.inputs["Geometry"])
+    separate = tree.nodes.new("GeometryNodeCollectionInfo")
+    tree.links.new(library.outputs[0], separate.inputs["Collection"])
+    separate.inputs["Separate Children"].default_value = True
+    # Quarter turns keep the basis orthogonal under nonuniform scales.
+    turn = tree.nodes.new("GeometryNodeRotateInstances")
+    turn.inputs["Rotation"].default_value = (0, 0, math.pi / 2)
+    tree.links.new(separate.outputs["Instances"], turn.inputs["Instances"])
+    resize = tree.nodes.new("GeometryNodeScaleInstances")
+    resize.inputs["Scale"].default_value = (0.5, 1.25, 0.75)
+    tree.links.new(turn.outputs["Instances"], resize.inputs["Instances"])
+    shift = tree.nodes.new("GeometryNodeTranslateInstances")
+    shift.inputs["Local Space"].default_value = True
+    shift.inputs["Translation"].default_value = (0.5, -0.25, 0.125)
+    tree.links.new(resize.outputs["Instances"], shift.inputs["Instances"])
+    size = tree.nodes.new("GeometryNodeAttributeDomainSize")
+    size.component = "INSTANCES"
+    tree.links.new(separate.outputs["Instances"], size.inputs["Geometry"])
+    line = tree.nodes.new("GeometryNodeMeshLine")
+    line.inputs["Start Location"].default_value = (4, 1, 0)
+    line.inputs["Offset"].default_value = (3, 0, 0)
+    tree.links.new(size.outputs["Instance Count"], line.inputs["Count"])
+    place = tree.nodes.new("GeometryNodeInstanceOnPoints")
+    place.inputs["Pick Instance"].default_value = True
+    place.inputs["Rotation"].default_value = (0.3, -0.6, 0.2)
+    place.inputs["Scale"].default_value = (1.5, 0.75, 2)
+    tree.links.new(line.outputs["Mesh"], place.inputs["Points"])
+    tree.links.new(shift.outputs["Instances"], place.inputs["Instance"])
+    tree.links.new(tree.nodes.new("GeometryNodeInputIndex").outputs["Index"], place.inputs["Instance Index"])
+    tree.links.new(place.outputs["Instances"], join.inputs["Geometry"])
+    # Reuse the same group with a linked collection and an unassigned optional slot.
+    binding = tile_binding()
+    for bound in (True, False):
+        call = tree.nodes.new("GeometryNodeGroup")
+        call.node_tree = binding
+        if bound:
+            tree.links.new(library.outputs[0], call.inputs["Parts"])
+        tree.links.new(call.outputs[0], join.inputs["Geometry"])
+    tree.links.new(join.outputs["Geometry"], output.inputs["Geometry"])
+    # A disconnected conversion branch must not force duplication of the library.
+    preview = tree.nodes.new("GeometryNodeRealizeInstances")
+    tree.links.new(join.outputs["Geometry"], preview.inputs["Geometry"])
+
+
+def tile_reference(obj, lift):
+    """Record the evaluated origins and basis points in Bevy Y-up coordinates."""
+    obj["Lift"] = lift
+    obj.update_tag()
+    bpy.context.view_layer.update()
+    parts = []
+    for inst in bpy.context.evaluated_depsgraph_get().object_instances:
+        if inst.is_instance and inst.parent and inst.parent.original == obj:
+            points = []
+            for p in ((0, 0, 0), (1, 0, 0), (0, 0, 1), (0, -1, 0)):
+                x, y, z = inst.matrix_world @ Vector(p)
+                points.append([x, z, -y])
+            parts.append({"name": inst.object.original.name, "points": points})
+    assert len(parts) == 8
+    return {"lift": lift, "parts": parts}
 
 
 def collection_fixture(directory):
@@ -103,25 +327,230 @@ def collection_fixture(directory):
     tex.name, tex.image = "Hand painted", image
     mat.node_tree.links.new(tex.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
     proto.materials.append(mat)
-    collection = bpy.data.collections.new("Tile Library")
-    collection.objects.link(tile)
-    node = tree.nodes.new("GeometryNodeCollectionInfo")
-    node.inputs["Collection"].default_value = collection
-    node.inputs["Separate Children"].default_value = True
-    tree.links.new(node.outputs["Instances"], output.inputs["Geometry"])
+    tile_instances(obj, tree, output, tile)
+    snapshots = [tile_reference(obj, lift) for lift in (0.25, 0.375, 0.25)]
+    assert snapshots[0] == snapshots[-1]
+    (directory / "tiles-reference.json").write_text(json.dumps(snapshots))
     ir = extractor.extract_project(obj, directory / "tiles.bbn.json")
+    assert not ir["referenced_meshes"], "Unwrapping the placement must not duplicate packed meshes"
     part = ir["collections"]["Tile Library"]["entries"][0]["parts"][0]
     assert part["shape_key_drivers"][0]["expr"] == "v * 2"
     assert (directory / "prototypes.pack").read_bytes()[:8] == b"BBNDPK02"
     assert (directory / ir["materials"][0]["textures"][0]["relative_path"]).is_file()
 
 
+def rack_fixture(directory):
+    """Compare partial realization of mixed mesh and subcollection entries with Blender."""
+    directory.mkdir()
+    obj, modifier, tree, output = make_graph("Racks")
+    library = bpy.data.collections.new("Rack Parts")
+    library.instance_offset = (1, 0.5, 0)
+    shelf = bpy.data.collections.new("A Shelf")
+    shelf.instance_offset = (-0.5, 0.25, 2)
+    library.children.link(shelf)
+    mesh = bpy.data.meshes.new("Two panels")
+    mesh.from_pydata([(x, y, 0) for y in range(2) for x in range(3)], [],
+                     [(0, 1, 4, 3), (1, 2, 5, 4)])
+    mesh.update()
+    mesh.materials.append(bpy.data.materials.new("Coating"))
+    for name, pos, parent in (("Back", (2, -1, 1), library), ("Top", (0.25, 0.5, 4), shelf)):
+        piece = bpy.data.objects.new(name, mesh)
+        piece.location = pos
+        parent.objects.link(piece)
+
+    def port(name, kind):
+        socket = tree.interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocket" + kind)
+        return socket.identifier
+
+    port("Geometry", "Geometry")
+    parts = port("Parts", "Collection")
+    levels = port("Levels", "Int")
+    full = port("Full", "Bool")
+    reorder = port("Reorder", "Bool")
+    getattr(modifier.properties.inputs, parts).value = library
+    new, link = tree.nodes.new, tree.links.new
+    inputs = new("NodeGroupInput")
+    info = new("GeometryNodeCollectionInfo")
+    info.inputs["Separate Children"].default_value = True
+    link(inputs.outputs["Parts"], info.inputs["Collection"])
+    line = new("GeometryNodeMeshLine")
+    line.inputs["Count"].default_value = 3
+    line.inputs["Offset"].default_value = (10, 0, 0)
+    store = new("GeometryNodeStoreNamedAttribute")
+    store.domain, store.data_type = "POINT", "INT"
+    store.inputs["Name"].default_value = "slot"
+    index = new("GeometryNodeInputIndex")
+    link(index.outputs[0], store.inputs["Value"])
+    link(line.outputs[0], store.inputs["Geometry"])
+    place = new("GeometryNodeInstanceOnPoints")
+    place.inputs["Scale"].default_value = (2, 1, 0.5)
+    link(store.outputs[0], place.inputs["Points"])
+    link(info.outputs[0], place.inputs["Instance"])
+    middle = new("FunctionNodeCompare")
+    middle.data_type, middle.operation = "INT", "EQUAL"
+    a, b = [s for s in middle.inputs if s.enabled]
+    b.default_value = 1
+    link(index.outputs[0], a)
+    realize = new("GeometryNodeRealizeInstances")
+    realize.inputs["Realize All"].default_value = False
+    # Sort inside the referenced objects before realization. The unsorted
+    # branch still exercises packed references at every depth.
+    reverse = new("ShaderNodeMath")
+    reverse.operation = "MULTIPLY"
+    reverse.inputs[1].default_value = -1
+    link(index.outputs[0], reverse.inputs[0])
+    sort = new("GeometryNodeSortElements")
+    sort.domain = "POINT"
+    link(place.outputs[0], sort.inputs["Geometry"])
+    link(reverse.outputs[0], sort.inputs["Sort Weight"])
+    choose = new("GeometryNodeSwitch")
+    choose.input_type = "GEOMETRY"
+    link(inputs.outputs["Reorder"], choose.inputs["Switch"])
+    link(place.outputs[0], choose.inputs["False"])
+    link(sort.outputs[0], choose.inputs["True"])
+    link(choose.outputs[0], realize.inputs["Geometry"])
+    link(middle.outputs[0], realize.inputs["Selection"])
+    link(inputs.outputs["Levels"], realize.inputs["Depth"])
+    link(inputs.outputs["Full"], realize.inputs["Realize All"])
+
+    # Read the instance domain as points in a temporary observation branch.
+    to_points = new("GeometryNodeInstancesToPoints")
+    to_mesh = new("GeometryNodePointsToVertices")
+    link(realize.outputs[0], to_points.inputs[0])
+    link(to_points.outputs[0], to_mesh.inputs[0])
+
+    def sample(source):
+        link(source, output.inputs[0])
+        obj.update_tag()
+        bpy.context.view_layer.update()
+        data = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        slots = [p.value for p in data.attributes["slot"].data] if data.vertices else []
+        return {"positions": [list(v.co) for v in data.vertices], "slots": slots,
+                "faces": [list(f.vertices) for f in data.polygons]}
+
+    snapshots = []
+    cases = [(depth, False, False) for depth in range(4)]
+    cases.extend([(0, True, False), (2, False, True), (3, False, True), (0, False, False)])
+    for depth, all_levels, editing in cases:
+        getattr(modifier.properties.inputs, levels).value = depth
+        getattr(modifier.properties.inputs, full).value = all_levels
+        getattr(modifier.properties.inputs, reorder).value = editing
+        snapshots.append({"depth": depth, "full": all_levels, "reorder": editing,
+                          "children": sample(to_mesh.outputs[0]), "mesh": sample(realize.outputs[0])})
+    assert [len(s["children"]["slots"]) for s in snapshots] == [3, 4, 3, 2, 2, 3, 2, 3]
+    assert [len(s["mesh"]["faces"]) for s in snapshots] == [0, 0, 2, 4, 4, 2, 4, 0]
+    assert snapshots[5]["mesh"]["positions"] == snapshots[2]["mesh"]["positions"][::-1]
+    assert snapshots[5]["children"] == snapshots[2]["children"]
+    assert snapshots[0] == snapshots[-1]
+    tree.nodes.remove(to_mesh)
+    tree.nodes.remove(to_points)
+    (directory / "racks-reference.json").write_text(json.dumps(snapshots))
+    ir = extractor.extract_project(obj, directory / "racks.bbn.json")
+    assert set(ir["referenced_meshes"]) == {"Back", "Top"}
+    assert "A Shelf" in ir["collections"]
+
+
+def points_fixture(directory):
+    """Combine independent point domains and retain each duplicate's index through sorting."""
+    directory.mkdir()
+    obj, _, tree, output = make_graph("Sites")
+    new, link = tree.nodes.new, tree.links.new
+    index = new("GeometryNodeInputIndex").outputs["Index"]
+
+    def store(source, name, field, kind="INT"):
+        node = new("GeometryNodeStoreNamedAttribute")
+        node.domain, node.data_type = "POINT", kind
+        node.inputs["Name"].default_value = name
+        link(source, node.inputs["Geometry"])
+        link(field, node.inputs["Value"])
+        return node.outputs["Geometry"]
+
+    def join(*sources):
+        node = new("GeometryNodeJoinGeometry")
+        for source in reversed(sources):
+            link(source, node.inputs["Geometry"])
+        return node.outputs["Geometry"]
+
+    line = new("GeometryNodeMeshLine")
+    line.inputs["Count"].default_value = 3
+    line.inputs["Offset"].default_value = (0, 0, 1)
+    copy = new("GeometryNodeMeshToPoints")
+    link(line.outputs["Mesh"], copy.inputs["Mesh"])
+    link(index, copy.inputs["Selection"])
+    move = new("GeometryNodeSetPosition")
+    move.inputs["Offset"].default_value = (0, 4, 0)
+    link(copy.outputs["Points"], move.inputs["Geometry"])
+    cloud = new("GeometryNodePoints")
+    cloud.inputs["Count"].default_value = 2
+    position = new("ShaderNodeCombineXYZ")
+    position.inputs["Y"].default_value = 10
+    link(index, position.inputs["X"])
+    link(position.outputs[0], cloud.inputs["Position"])
+    mixed = join(move.outputs[0], line.outputs[0], cloud.outputs[0])
+    mixed = store(mixed, "local_index", index)
+    split = new("GeometryNodeSeparateComponents")
+    link(mixed, split.inputs["Geometry"])
+    convert = new("GeometryNodePointsToVertices")
+    link(split.outputs["Point Cloud"], convert.inputs["Points"])
+    link(index, convert.inputs["Selection"])
+    sites = store(join(split.outputs["Mesh"], convert.outputs["Mesh"]), "site", index)
+    for component in ("MESH", "POINTCLOUD"):
+        size = new("GeometryNodeAttributeDomainSize")
+        size.component = component
+        link(mixed, size.inputs["Geometry"])
+        sites = store(sites, component.lower(), size.outputs["Point Count"])
+
+    clock = new("GeometryNodeInputSceneTime")
+    amount = new("FunctionNodeIntegerMath")
+    amount.operation = "ADD"
+    link(index, amount.inputs[0])
+    link(clock.outputs["Frame"], amount.inputs[1])
+    duplicate = new("GeometryNodeDuplicateElements")
+    duplicate.domain = "POINT"
+    link(sites, duplicate.inputs["Geometry"])
+    link(amount.outputs[0], duplicate.inputs["Amount"])
+    descending = new("ShaderNodeMath")
+    descending.operation = "MULTIPLY"
+    descending.inputs[1].default_value = -1
+    link(index, descending.inputs[0])
+    sort = new("GeometryNodeSortElements")
+    sort.domain = "POINT"
+    link(duplicate.outputs["Geometry"], sort.inputs["Geometry"])
+    link(duplicate.outputs["Duplicate Index"], sort.inputs["Group ID"])
+    link(descending.outputs[0], sort.inputs["Sort Weight"])
+    ordered = store(sort.outputs["Geometry"], "member", duplicate.outputs["Duplicate Index"])
+    ordered = store(ordered, "elapsed", clock.outputs["Seconds"], "FLOAT")
+    link(ordered, output.inputs[0])
+
+    scene = bpy.context.scene
+    scene.render.fps = 30
+    snapshots = []
+    for frame in (1, 3, 1):
+        scene.frame_set(frame)
+        obj.update_tag()
+        bpy.context.view_layer.update()
+        mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        values = {name: [v.value for v in mesh.attributes[name].data]
+                  for name in ("local_index", "site", "member", "mesh", "pointcloud", "elapsed")}
+        assert set(values["mesh"]) == {3} and set(values["pointcloud"]) == {4}
+        assert set(values["local_index"]) == {0, 1, 2, 3}
+        snapshots.append({"frame": frame, "positions": [list(v.co) for v in mesh.vertices], **values})
+    assert [len(row["site"]) for row in snapshots] == [21, 33, 21]
+    assert snapshots[0] == snapshots[-1]
+    (directory / "sites-reference.json").write_text(json.dumps(snapshots))
+    extractor.extract_project(obj, directory / "sites.bbn.json")
+
+
 def main():
     out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
     out.mkdir(exist_ok=True, parents=True)
     check_dynamic_sockets()
+    check_curve_mappings()
+    check_shader_channels()
     grid_fixture(out)
     collection_fixture(out)
+    rack_fixture(out / "racks")
+    points_fixture(out / "sites")
     print(f"Blender export fixtures written to {out}")
 
 

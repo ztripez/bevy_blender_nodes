@@ -4,7 +4,8 @@ Asset-agnostic **Bevy `0.20.1`** runtime for procedural assets compiled from Ble
 
 ## Features
 
-- **`CompiledNodeAsset` & `CompiledNodePlugin<A>`**: Generic Bevy `0.20.1` plugin and trait separating seed/topology rebuilds (`Changed<A>`) from sub-millisecond dynamic pose, F-Curve driver, vertex displacement, and OpenPBR material uniform updates (`Changed<A::DynamicParams>`).
+- **`CompiledNodeAsset` and `CompiledNodePlugin<A>`** separate seed and topology rebuilds (`Changed<A>`) from dynamic pose, F-Curve driver, vertex displacement and OpenPBR material updates (`Changed<A::DynamicParams>`).
+- **Directional ambient occlusion** estimates shelter from sibling parts at four points per packed instance. Assets that request this feature reserve `MeshTag` on managed children and incur an extra CPU pass after geometry or orientation changes. Translation and material-only updates reuse visibility.
 - **Per-Asset WESL Shaders & `ExtendedMaterial`**: Registers each asset's generated WESL vertex and OpenPBR `1.1.2` fragment shaders under unique shader handles, allowing arbitrarily many compiled procedural plugins to coexist in the same Bevy `App`.
 - **Uniform Custom Vertex Layouts**: Populates custom vertex attributes and shape-key morph target deltas (`@location(8..)`) across both `BBNDPK02` binary mesh packs and runtime-triangulated procedural meshes.
 - **Zero Botanical or Asset-Specific Logic**: Handles direct procedural polygon meshes, inline instanced procedural geometry, and multi-entry `CollectionInfo` prototype banks uniformly.

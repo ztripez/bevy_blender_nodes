@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod curve;
 pub mod cycles;
 pub mod expr;
 pub mod layers;

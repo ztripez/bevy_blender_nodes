@@ -1,6 +1,8 @@
 //! Command-line compiler, validator, stage inspector, and MaterialX importer for
 //! `bevy_blender_nodes` targeting Bevy `0.20.1`.
 
+mod eval;
+
 use anyhow::{Context, bail};
 use bevy_blender_nodes_compiler::{StageAnalysisReport, analyze_project, generate_plugin};
 use bevy_blender_nodes_ir::{DiagnosticSeverity, ProjectIr};
@@ -57,6 +59,31 @@ enum Commands {
         #[arg(long)]
         material: Option<String>,
     },
+    /// Evaluate a `.bbn.json` Geometry Nodes bundle on CPU and write evaluated geometry as JSON.
+    Eval {
+        /// Path to the extracted `.bbn.json` project bundle.
+        ir: PathBuf,
+        /// Destination JSON path for evaluated geometry.
+        #[arg(long)]
+        out: PathBuf,
+        /// Realize remaining instances into mesh geometry (mirrors Blender modifier apply).
+        #[arg(long)]
+        realize_instances: bool,
+        /// Also verify that two-stage creation/dynamic evaluation matches single-pass evaluation.
+        #[arg(long)]
+        check_two_stage: bool,
+    },
+    /// Evaluate lowered shader expressions at probe coordinates and write sampled channels as JSON.
+    EvalShader {
+        /// Path to the extracted `.bbn.json` project bundle.
+        ir: PathBuf,
+        /// Path to the input JSON file listing probe coordinates.
+        #[arg(long)]
+        probes: PathBuf,
+        /// Destination JSON path for sampled shader outputs.
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -71,6 +98,13 @@ fn main() -> anyhow::Result<()> {
             workspace_root,
         } => cmd_compile(&ir, &out, crate_name.as_deref(), workspace_root.as_deref()),
         Commands::ImportMtlx { file, material } => cmd_import_mtlx(&file, material.as_deref()),
+        Commands::Eval {
+            ir,
+            out,
+            realize_instances,
+            check_two_stage,
+        } => eval::cmd_eval(&ir, &out, realize_instances, check_two_stage),
+        Commands::EvalShader { ir, probes, out } => eval::cmd_eval_shader(&ir, &probes, &out),
     }
 }
 

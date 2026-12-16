@@ -147,6 +147,8 @@ pub enum InputSourceIr {
     /// Custom property defined on the root object and referenced by F-Curve drivers.
     #[default]
     CustomProperty,
+    /// Per-asset Blender timeline frame, introduced for a reachable Scene Time node.
+    SceneFrame,
 }
 
 /// Exposed parameter on a procedural asset (from a Geometry Nodes modifier interface
@@ -233,11 +235,14 @@ pub struct ColorRampIr {
     pub stops: Vec<ColorRampStopIr>,
 }
 
-/// Serialized `CurveMapping` control points attached to `ShaderNodeFloatCurve` / `ShaderNodeRGBCurve`.
+/// Serialized `CurveMapping` control points attached to float, vector and RGB curve nodes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CurveMapIr {
     /// Per-channel list of `[x, y]` control points (`curves[0]` for float curves).
     pub curves: Vec<Vec<[f32; 2]>>,
+    /// Optional uniformly sampled channel tables from Blender including handle interpolation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<openpbr_core::curve::CurveTable>,
 }
 
 /// Dynamic socket item metadata for multi-item Blender 5.x nodes (`CaptureAttribute`,
@@ -270,7 +275,7 @@ pub struct GraphNodeIr {
     /// Optional color ramp stops (`ShaderNodeValToRGB`).
     #[serde(default)]
     pub color_ramp: Option<ColorRampIr>,
-    /// Optional curve mapping channels (`ShaderNodeFloatCurve` / `ShaderNodeRGBCurve`).
+    /// Optional curve mapping channels for float, vector or RGB curves.
     #[serde(default)]
     pub curve_map: Option<CurveMapIr>,
     /// Dynamic items for `CaptureAttribute`, `RepeatInput`/`RepeatOutput`, and `IndexSwitch`.

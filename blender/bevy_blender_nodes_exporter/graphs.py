@@ -50,22 +50,26 @@ def modifier_property(modifier, item):
     return getattr(inputs, item.identifier, None)
 
 
+def interface_value(item, modifier=None):
+    """Resolve the same datablock or value for socket serialization and resource discovery."""
+    prop = modifier_property(modifier, item)
+    if prop is not None:
+        if getattr(prop, "type", "VALUE") == "ATTRIBUTE":
+            raise ValueError(f"{item.id_data.name}.{item.name}: modifier attribute inputs are unsupported")
+        return prop.value
+    if modifier is not None and item.identifier in modifier:
+        return modifier[item.identifier]
+    return getattr(item, "default_value", None)
+
+
 def tree_inputs(tree, modifier=None):
     """Capture authoring defaults and overrides using stable modifier socket identifiers."""
     result = []
     for item in tree.interface.items_tree:
         if item.item_type != "SOCKET" or item.in_out != "INPUT" or item.socket_type == "NodeSocketGeometry":
             continue
-        value = getattr(item, "default_value", None)
-        prop = modifier_property(modifier, item)
-        if prop is not None:
-            if getattr(prop, "type", "VALUE") == "ATTRIBUTE":
-                raise ValueError(f"{tree.name}.{item.name}: modifier attribute inputs are unsupported")
-            value = prop.value
-        elif modifier is not None and item.identifier in modifier:
-            value = modifier[item.identifier]
         kind = socket_type(item)
-        value = default_value(value)
+        value = default_value(interface_value(item, modifier))
         if value is None and kind in {"Object", "Material", "Collection", "String"}:
             value = ""
         if value is None:
@@ -87,6 +91,30 @@ def socket_record(socket):
             "bl_idname": socket.bl_idname, "default_value": default_value(getattr(socket, "default_value", None))}
 
 
+def curve_mapping_record(node, mapping):
+    """Sample Blender's CurveMapping table so auto handles and extensions survive export."""
+    mapping.initialize()
+    channels = [[list(p.location) for p in curve.points] for curve in mapping.curves]
+    tables = []
+    # Only BKE_curvemapping_evaluateF clips the output. RGB and vector curves use
+    # BKE_curvemap_evaluateF for each channel, just like mapping.evaluate().
+    clip = None
+    if node.bl_idname == "ShaderNodeFloatCurve" and mapping.use_clip:
+        clip = [mapping.clip_min_y, mapping.clip_max_y]
+    for curve, points in zip(mapping.curves, channels):
+        lo = min([mapping.clip_min_x] + [x for x, _ in points])
+        hi = max([mapping.clip_max_x] + [x for x, _ in points])
+        span = hi - lo
+        if span <= 0.0:
+            raise ValueError(f"{node.name}: degenerate curve mapping range")
+        # Blender 5.x uses CM_TABLE = 256 and linear interpolation between entries.
+        samples = [mapping.evaluate(curve, lo + span * i / 256) for i in range(257)]
+        slopes = [(samples[0] - mapping.evaluate(curve, lo - span)) / span,
+                  (mapping.evaluate(curve, hi + span) - samples[-1]) / span]
+        tables.append({"range": [lo, hi], "slopes": slopes, "samples": samples, "clip": clip})
+    return {"curves": channels, "tables": tables}
+
+
 def node_record(node):
     """Extract operation settings from the node's RNA type without serializing editor state."""
     props = {}
@@ -97,6 +125,10 @@ def node_record(node):
         value = default_value(getattr(node, prop.identifier))
         if value is not None:
             props[prop.identifier] = value
+    if node.bl_idname == "GeometryNodeInputSceneTime":
+        scene = bpy.context.scene
+        props["scene_frame"] = scene.frame_current_final
+        props["scene_fps"] = scene.render.fps / scene.render.fps_base
     if getattr(node, "image", None):
         props["image_name"] = node.image.name
         props["colorspace"] = node.image.colorspace_settings.name
@@ -113,7 +145,7 @@ def node_record(node):
                                 "stops": [{"position": s.position, "color": list(s.color)} for s in ramp.elements]}
     mapping = getattr(node, "mapping", None)
     if hasattr(mapping, "curves"):
-        record["curve_map"] = {"curves": [[list(p.location) for p in c.points] for c in mapping.curves]}
+        record["curve_map"] = curve_mapping_record(node, mapping)
     paired = getattr(node, "paired_output", None)
     if paired:
         record["paired_output_node"] = paired.name
@@ -170,7 +202,7 @@ def walk_trees(root):
 
 
 def shader_tree(tree, root, modifier_targets):
-    """Export a shader tree with its interface, links and supported scalar input drivers."""
+    """Export shader inputs and scalar F-curves, including individual RGB or XYZ channels."""
     record = tree_record(tree)
     for direction in ("INPUT", "OUTPUT"):
         record["interface_" + direction.lower() + "s"] = [
@@ -183,10 +215,19 @@ def shader_tree(tree, root, modifier_targets):
     drivers = []
     for curve in all_drivers(tree):
         target = targets.get(curve.data_path)
-        if not target or not isinstance(getattr(target[1], "default_value", None), (float, int, bool)):
+        if not target:
             raise ValueError(f"{tree.name}: unsupported driven socket at {curve.data_path}")
         node, sock = target
-        drivers.append({"node_name": node.name, "socket_name": sock.name, "socket_identifier": sock.identifier,
-                        **bindings(curve, root, modifier_targets)})
+        driver = {"node_name": node.name, "socket_name": sock.name, "socket_identifier": sock.identifier}
+        if sock.type in {"RGBA", "VECTOR"}:
+            if not 0 <= curve.array_index < 3:
+                raise ValueError(
+                    f"{tree.name}: unsupported channel {curve.array_index} at {curve.data_path}, "
+                    "only RGB and XYZ components can be driven"
+                )
+            driver["array_index"] = curve.array_index
+        elif not isinstance(sock.default_value, (float, int, bool)):
+            raise ValueError(f"{tree.name}: unsupported driven socket at {curve.data_path}")
+        drivers.append({**driver, **bindings(curve, root, modifier_targets)})
     record["drivers"] = drivers
     return record

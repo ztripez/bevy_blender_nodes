@@ -5,6 +5,7 @@ pub use bevy_blender_nodes_ir as ir;
 pub use openpbr_core as openpbr;
 
 pub mod mesh;
+mod occlusion;
 pub mod pack;
 pub mod runtime;
 

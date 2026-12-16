@@ -1,0 +1,372 @@
+//! Fast CPU evaluation subcommands (`eval` and `eval-shader`) for parity testing against Blender.
+
+use anyhow::{Context, bail};
+use bevy_blender_nodes_compiler::{
+    analyze_project,
+    codegen::{wesl_fragment::emit_fragment_wesl, wesl_vertex::emit_vertex_wesl},
+    default_param_map, eval_creation_boundary, eval_dynamic_from_boundary, eval_full_geometry,
+};
+use bevy_blender_nodes_core::{AttrColumn, GeoData, PointTable};
+use bevy_blender_nodes_ir::{AttrDomainIr, DiagnosticSeverity, ProjectIr};
+use bevy_math::{Vec2, Vec3};
+use openpbr_core::{
+    SurfaceSampleCtx,
+    math::{eval_input_f32, eval_input_vec3},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fs, path::Path};
+
+#[derive(Serialize)]
+struct EvalGeoOutput {
+    asset_name: String,
+    materials: Vec<String>,
+    instance_count: usize,
+    mesh: Option<MeshOutput>,
+    point_cloud: Option<PointCloudOutput>,
+    curves: Vec<SplineOutput>,
+}
+
+#[derive(Serialize)]
+struct MeshOutput {
+    positions: Vec<[f32; 3]>,
+    edges: Vec<[u32; 2]>,
+    face_offsets: Vec<u32>,
+    face_corners: Vec<u32>,
+    corner_uvs: Vec<[f32; 2]>,
+    face_materials: Vec<u16>,
+    face_smooth: Vec<bool>,
+    attributes: Vec<AttrOutput>,
+}
+
+#[derive(Serialize)]
+struct PointCloudOutput {
+    positions: Vec<[f32; 3]>,
+    radii: Vec<f32>,
+    attributes: Vec<AttrOutput>,
+}
+
+#[derive(Serialize)]
+struct SplineOutput {
+    control_point_count: usize,
+    positions: Vec<[f32; 3]>,
+    radii: Vec<f32>,
+    tilts: Vec<f32>,
+    cyclic: bool,
+    attributes: Vec<AttrOutput>,
+}
+
+#[derive(Serialize)]
+struct AttrOutput {
+    domain: &'static str,
+    name: String,
+    data_type: &'static str,
+    values: serde_json::Value,
+}
+
+fn domain_str(domain: AttrDomainIr) -> &'static str {
+    match domain {
+        AttrDomainIr::Point => "POINT",
+        AttrDomainIr::Edge => "EDGE",
+        AttrDomainIr::Face => "FACE",
+        AttrDomainIr::Corner => "CORNER",
+        AttrDomainIr::Curve => "CURVE",
+        AttrDomainIr::Instance => "INSTANCE",
+    }
+}
+
+fn is_internal_attr(name: &str) -> bool {
+    name.starts_with('\0')
+        || name.starts_with("_cap_")
+        || name == "_extrude_top"
+        || name == "_extrude_side"
+}
+
+fn serialize_attrs(attrs: &BTreeMap<(AttrDomainIr, String), AttrColumn>) -> Vec<AttrOutput> {
+    let mut out = Vec::new();
+    for ((domain, name), col) in attrs {
+        if is_internal_attr(name) {
+            continue;
+        }
+        let (data_type, values) = match col {
+            AttrColumn::Float(v) => ("FLOAT", serde_json::json!(v)),
+            AttrColumn::Int(v) => ("INT", serde_json::json!(v)),
+            AttrColumn::Bool(v) => ("BOOLEAN", serde_json::json!(v)),
+            AttrColumn::Vec3(v) => {
+                let arr: Vec<[f32; 3]> = v.iter().map(Vec3::to_array).collect();
+                ("FLOAT_VECTOR", serde_json::json!(arr))
+            }
+            AttrColumn::Color(v) => ("FLOAT_COLOR", serde_json::json!(v)),
+        };
+        out.push(AttrOutput {
+            domain: domain_str(*domain),
+            name: name.clone(),
+            data_type,
+            values,
+        });
+    }
+    out
+}
+
+fn serialize_mesh(table: &PointTable) -> MeshOutput {
+    MeshOutput {
+        positions: table.positions.iter().map(Vec3::to_array).collect(),
+        edges: table.edges.clone(),
+        face_offsets: table.face_offsets.clone(),
+        face_corners: table.face_corners.clone(),
+        corner_uvs: table.corner_uvs.clone(),
+        face_materials: table.face_materials.clone(),
+        face_smooth: table.face_smooth.clone(),
+        attributes: serialize_attrs(&table.attributes),
+    }
+}
+
+fn check_mesh_parity(full: &GeoData, staged: &GeoData) -> anyhow::Result<()> {
+    let fm = full.mesh_points();
+    let sm = staged.mesh_points();
+    match (fm, sm) {
+        (Some(a), Some(b)) => {
+            if a.positions.len() != b.positions.len()
+                || a.edges.len() != b.edges.len()
+                || a.face_offsets != b.face_offsets
+                || a.face_corners != b.face_corners
+            {
+                bail!(
+                    "two-stage evaluation topology diverged from full evaluation (verts {} vs {}, faces {} vs {})",
+                    a.positions.len(),
+                    b.positions.len(),
+                    a.face_count(),
+                    b.face_count()
+                );
+            }
+            for (i, (pa, pb)) in a.positions.iter().zip(&b.positions).enumerate() {
+                if pa.distance(*pb) > 1e-5 {
+                    bail!("two-stage vertex {i} diverged: {pa:?} vs {pb:?}");
+                }
+            }
+        }
+        (None, None) => {}
+        _ => bail!("two-stage mesh presence diverged from full evaluation"),
+    }
+    if full.instances.len() != staged.instances.len() {
+        bail!(
+            "two-stage instance count diverged: {} vs {}",
+            full.instances.len(),
+            staged.instances.len()
+        );
+    }
+    Ok(())
+}
+
+pub fn cmd_eval(
+    ir_path: &Path,
+    out_path: &Path,
+    realize_instances: bool,
+    check_two_stage: bool,
+) -> anyhow::Result<()> {
+    let proj = ProjectIr::load_json(ir_path)?;
+    let bundle = analyze_project(&proj);
+    if bundle.report.has_errors() {
+        for d in &bundle.report.diagnostics {
+            if d.severity == DiagnosticSeverity::Error {
+                eprintln!(
+                    "[Error] {}::{} ({}): {}",
+                    d.tree, d.node, d.bl_idname, d.message
+                );
+            }
+        }
+        bail!(
+            "cannot evaluate `{}` due to diagnostic error(s)",
+            proj.asset_name
+        );
+    }
+
+    let params = default_param_map(&proj);
+    let mut geo = eval_full_geometry(&bundle, &params);
+    if check_two_stage {
+        let boundary = eval_creation_boundary(&bundle, &params);
+        let staged = eval_dynamic_from_boundary(&bundle, &boundary, &params);
+        check_mesh_parity(&geo, &staged)?;
+    }
+
+    let raw_instance_count = geo.instances.len();
+    if realize_instances && raw_instance_count > 0 {
+        geo = geo.realize_instances(&proj.collections, &proj.referenced_meshes, |_| None);
+    }
+
+    let mesh = geo.mesh_points().and_then(|t| {
+        (!t.positions.is_empty() || !t.edges.is_empty() || t.face_count() > 0)
+            .then(|| serialize_mesh(t))
+    });
+    let point_cloud = geo.cloud_points().map(|t| PointCloudOutput {
+        positions: t.positions.iter().map(Vec3::to_array).collect(),
+        radii: t.radii.clone(),
+        attributes: serialize_attrs(&t.attributes),
+    });
+    let curves = geo
+        .curves
+        .as_deref()
+        .map(|c| {
+            c.splines
+                .iter()
+                .map(|s| SplineOutput {
+                    control_point_count: s.control_point_count,
+                    positions: s.polyline.iter().map(Vec3::to_array).collect(),
+                    radii: s.radii.clone(),
+                    tilts: s.tilts.clone(),
+                    cyclic: s.cyclic,
+                    attributes: serialize_attrs(&s.attributes),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let output = EvalGeoOutput {
+        asset_name: proj.asset_name,
+        materials: proj.materials.iter().map(|m| m.name.clone()).collect(),
+        instance_count: raw_instance_count,
+        mesh,
+        point_cloud,
+        curves,
+    };
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(out_path, serde_json::to_vec(&output)?)
+        .with_context(|| format!("writing evaluated geometry to {}", out_path.display()))?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct ShaderProbeRequest {
+    probes: Vec<ShaderProbePoint>,
+}
+
+#[derive(Deserialize)]
+struct ShaderProbePoint {
+    uv: [f32; 2],
+    object_position: [f32; 3],
+    world_position: [f32; 3],
+    world_normal: [f32; 3],
+    #[serde(default)]
+    ndotv: Option<f32>,
+    #[serde(default)]
+    backfacing: bool,
+    #[serde(default)]
+    baked_ao: Option<f32>,
+    #[serde(default)]
+    vec_attributes: BTreeMap<String, [f32; 3]>,
+}
+
+#[derive(Serialize)]
+struct EvalShaderOutput {
+    asset_name: String,
+    vertex_wesl_bytes: usize,
+    fragment_wesl_bytes: usize,
+    materials: Vec<EvalMaterialOutput>,
+}
+
+#[derive(Serialize)]
+struct EvalMaterialOutput {
+    name: String,
+    samples: Vec<EvalShaderSample>,
+}
+
+#[derive(Serialize)]
+struct EvalShaderSample {
+    base_color: [f32; 3],
+    roughness: f32,
+    metallic: f32,
+    coat_weight: f32,
+    alpha: f32,
+    transmission_color: [f32; 3],
+    transmission_weight: f32,
+    subsurface_weight: f32,
+    specular_ior: f32,
+    anisotropy: f32,
+    emission_color: [f32; 3],
+    emission_luminance: f32,
+    base_height: f32,
+}
+
+pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> anyhow::Result<()> {
+    let proj = ProjectIr::load_json(ir_path)?;
+    let bundle = analyze_project(&proj);
+    if bundle.report.has_errors() {
+        for d in &bundle.report.diagnostics {
+            if d.severity == DiagnosticSeverity::Error {
+                eprintln!(
+                    "[Error] {}::{} ({}): {}",
+                    d.tree, d.node, d.bl_idname, d.message
+                );
+            }
+        }
+        bail!(
+            "cannot evaluate shaders for `{}` due to diagnostic error(s)",
+            proj.asset_name
+        );
+    }
+
+    let req_bytes = fs::read(probes_path)
+        .with_context(|| format!("reading probes file {}", probes_path.display()))?;
+    let req: ShaderProbeRequest = serde_json::from_slice(&req_bytes)?;
+    let params = default_param_map(&proj);
+    let vertex_wesl = emit_vertex_wesl(&bundle, "ParityAsset");
+    let fragment_wesl = emit_fragment_wesl(&bundle, "ParityAsset");
+
+    let mut materials = Vec::with_capacity(bundle.materials.len());
+    for mat in &bundle.materials {
+        let mut samples = Vec::with_capacity(req.probes.len());
+        for probe in &req.probes {
+            let mut ctx = SurfaceSampleCtx {
+                uv: Vec2::from_array(probe.uv),
+                object_position: Vec3::from_array(probe.object_position),
+                world_position: Vec3::from_array(probe.world_position),
+                world_normal: Vec3::from_array(probe.world_normal),
+                up_vector: Vec3::Z,
+                ndotv: probe.ndotv.unwrap_or(1.0),
+                backfacing: probe.backfacing,
+                baked_ao: probe.baked_ao.unwrap_or(1.0),
+                params: params.clone(),
+                ..SurfaceSampleCtx::default()
+            };
+            for (k, v) in &probe.vec_attributes {
+                ctx.vec_attributes.insert(k.clone(), Vec3::from_array(*v));
+            }
+            let surf = &mat.surface;
+            let exprs = &mat.expressions;
+            samples.push(EvalShaderSample {
+                base_color: eval_input_vec3(&surf.base_color, exprs, &ctx).to_array(),
+                roughness: eval_input_f32(&surf.specular_roughness, exprs, &ctx),
+                metallic: eval_input_f32(&surf.base_metalness, exprs, &ctx),
+                coat_weight: eval_input_f32(&surf.coat_weight, exprs, &ctx),
+                alpha: eval_input_f32(&surf.geometry_opacity, exprs, &ctx),
+                transmission_color: eval_input_vec3(&surf.transmission_color, exprs, &ctx)
+                    .to_array(),
+                transmission_weight: eval_input_f32(&surf.transmission_weight, exprs, &ctx),
+                subsurface_weight: eval_input_f32(&surf.subsurface_weight, exprs, &ctx),
+                specular_ior: eval_input_f32(&surf.specular_ior, exprs, &ctx),
+                anisotropy: eval_input_f32(&surf.specular_roughness_anisotropy, exprs, &ctx),
+                emission_color: eval_input_vec3(&surf.emission_color, exprs, &ctx).to_array(),
+                emission_luminance: eval_input_f32(&surf.emission_luminance, exprs, &ctx),
+                base_height: eval_input_f32(&surf.base_height, exprs, &ctx),
+            });
+        }
+        materials.push(EvalMaterialOutput {
+            name: mat.name.clone(),
+            samples,
+        });
+    }
+
+    let output = EvalShaderOutput {
+        asset_name: proj.asset_name,
+        vertex_wesl_bytes: vertex_wesl.len(),
+        fragment_wesl_bytes: fragment_wesl.len(),
+        materials,
+    };
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(out_path, serde_json::to_vec(&output)?)
+        .with_context(|| format!("writing shader samples to {}", out_path.display()))?;
+    Ok(())
+}

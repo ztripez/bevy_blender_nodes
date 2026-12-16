@@ -32,7 +32,9 @@ def main():
                     "--python", str(ROOT / "blender/tests/export_smoke.py"), "--", str(source)],
                    cwd=ROOT, env=env, check=True)
     runner = ["cargo", "run", "--locked", "--quiet", "-p", "bevy_blender_nodes_cli", "--"]
-    for filename, package in (("grid", "panel"), ("tiles", "tiles")):
+    fixtures = (("grid", "panel"), ("tiles", "tiles"),
+                ("racks/racks", "racks"), ("sites/sites", "sites"))
+    for filename, package in fixtures:
         ir = source / f"{filename}.bbn.json"
         subprocess.run([*runner, "validate", ir], cwd=ROOT, env=env, check=True)
         subprocess.run([*runner, "compile", ir, "--out", work / package,
@@ -40,7 +42,9 @@ def main():
     app = work / "consumer"
     (app / "src").mkdir(parents=True)
     shutil.copyfile(ROOT / "tools/fixtures/panel_consumer.rs", app / "src/main.rs")
-    shutil.copyfile(source / "grid-reference.json", app / "grid-reference.json")
+    for filename, _ in fixtures:
+        reference = source / f"{filename}-reference.json"
+        shutil.copyfile(reference, app / reference.name)
     source.rename(work / "moved-export")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     manifest = f"""[package]
@@ -54,6 +58,8 @@ bevy = {{ version = "0.20.1", default-features = false }}
 bevy_blender_nodes = "{version}"
 panel = {{ path = "../panel" }}
 tiles = {{ path = "../tiles" }}
+racks = {{ path = "../racks" }}
+sites = {{ path = "../sites" }}
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
 

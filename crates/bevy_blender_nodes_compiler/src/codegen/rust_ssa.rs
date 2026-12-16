@@ -4,8 +4,9 @@
 use crate::{
     analysis::{CompiledAssetBundle, CompiledMaterialEntry},
     geo_lower::{
-        AttrStorageType, CurveResampleMode, DomainSizeComponent, GeoInstr, GeoReg, GeoSsaProgram,
-        RandomDataType, SampleCurveOutput, SplineParamKind, StatisticKind, SwitchValueType,
+        ArcDefinition, ArcMeasurement, AttrStorageType, CurveResampleMode, DomainSizeComponent,
+        GeoInstr, GeoReg, GeoSsaProgram, RandomDataType, SampleCurveOutput, SplineParamKind,
+        StatisticKind, SwitchValueType,
     },
 };
 use bevy_blender_nodes_core::{
@@ -73,8 +74,15 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                     }
                 }
                 GeoInstr::ConstInt(_)
+                | GeoInstr::CurveOfPoint { .. }
+                | GeoInstr::OffsetPointInCurve {
+                    validity: false, ..
+                }
+                | GeoInstr::SplinePointCount
                 | GeoInstr::FieldIndex
+                | GeoInstr::FieldId
                 | GeoInstr::RepeatLoopIteration { .. }
+                | GeoInstr::FloatToInt(..)
                 | GeoInstr::IntegerMath { .. }
                 | GeoInstr::SampleNearest { .. }
                 | GeoInstr::DomainSize { .. }
@@ -82,13 +90,29 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                     kind: SplineParamKind::Index,
                 } => RustValKind::Int,
                 GeoInstr::ConstBool(_)
+                | GeoInstr::CurveEndpointSelection { .. }
+                | GeoInstr::OffsetPointInCurve { validity: true, .. }
                 | GeoInstr::BooleanMath { .. }
+                | GeoInstr::CompareInt { .. }
+                | GeoInstr::CompareVector { .. }
                 | GeoInstr::CompareScalar { .. } => RustValKind::Bool,
+                GeoInstr::SampleCurve {
+                    output: SampleCurveOutput::Radius,
+                    ..
+                }
+                | GeoInstr::ArcMeasure {
+                    output: ArcMeasurement::Radius,
+                    ..
+                } => RustValKind::Float,
                 GeoInstr::VectorParam { .. }
+                | GeoInstr::ArcMeasure { .. }
                 | GeoInstr::ConstVec3(_)
+                | GeoInstr::InstanceScale
                 | GeoInstr::FieldPosition
                 | GeoInstr::FieldNormal
+                | GeoInstr::MixVector { .. }
                 | GeoInstr::MixVec3 { .. }
+                | GeoInstr::Gamma { .. }
                 | GeoInstr::ColorRamp { .. }
                 | GeoInstr::VecMathVector { .. }
                 | GeoInstr::CombineXyz { .. }
@@ -98,16 +122,21 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 | GeoInstr::SampleCurve { .. }
                 | GeoInstr::BoundingBoxBound { .. } => RustValKind::Vec3,
                 GeoInstr::AlignRotationToVector { .. }
+                | GeoInstr::AxesToRotation { .. }
+                | GeoInstr::MixRotation { .. }
                 | GeoInstr::RotateRotation { .. }
                 | GeoInstr::EulerToRotation { .. }
                 | GeoInstr::AxisAngleToRotation { .. }
+                | GeoInstr::InstanceRotation
                 | GeoInstr::InvertRotation { .. } => RustValKind::Quat,
-                GeoInstr::FieldNamedAttribute { ty, .. } => match ty {
-                    AttrStorageType::Float => RustValKind::Float,
-                    AttrStorageType::Int => RustValKind::Int,
-                    AttrStorageType::Bool => RustValKind::Bool,
-                    AttrStorageType::Vec3 => RustValKind::Vec3,
-                },
+                GeoInstr::MeshInput { ty, .. } | GeoInstr::FieldNamedAttribute { ty, .. } => {
+                    match ty {
+                        AttrStorageType::Float => RustValKind::Float,
+                        AttrStorageType::Int => RustValKind::Int,
+                        AttrStorageType::Bool => RustValKind::Bool,
+                        AttrStorageType::Vec3 => RustValKind::Vec3,
+                    }
+                }
                 GeoInstr::RandomValue { data_type, .. } => match data_type {
                     RandomDataType::Float => RustValKind::Float,
                     RandomDataType::Int => RustValKind::Int,
@@ -123,6 +152,8 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 }
                 GeoInstr::SwitchValue { ty, .. } | GeoInstr::IndexSwitchValue { ty, .. } => {
                     match ty {
+                        // Collection switches have been specialized into geometry switches.
+                        SwitchValueType::Collection | SwitchValueType::Object => RustValKind::Geo,
                         SwitchValueType::Float => RustValKind::Float,
                         SwitchValueType::Int => RustValKind::Int,
                         SwitchValueType::Bool => RustValKind::Bool,
@@ -331,6 +362,7 @@ fn domain_tokens(d: AttrDomainIr) -> &'static str {
         AttrDomainIr::Face => "AttrDomainIr::Face",
         AttrDomainIr::Corner => "AttrDomainIr::Corner",
         AttrDomainIr::Instance => "AttrDomainIr::Instance",
+        AttrDomainIr::Curve => "AttrDomainIr::Curve",
     }
 }
 
@@ -394,8 +426,20 @@ fn emit_geo_instr_rust(
 fn emit_geo_io_or_attr_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
     match instr {
         GeoInstr::InputGeometry => Some("Arc::new(ctx.input_geo())".to_string()),
-        GeoInstr::ObjectInfoGeometry { object_name } => {
-            Some(format!("Arc::new(ctx.object_geo({object_name:?}))"))
+        GeoInstr::EditableGeometry { geo } => Some(format!(
+            "Arc::new(reg_{}.editable_instances(&ctx.collections, &ctx.referenced_meshes))",
+            geo.0
+        )),
+        GeoInstr::ObjectInfoGeometry {
+            object_name,
+            relative_transform,
+        } => {
+            let transform = relative_transform.map_or_else(String::new, |matrix| {
+                format!(".in_object_space({matrix:?})")
+            });
+            Some(format!(
+                "Arc::new(ctx.object_geo({object_name:?}){transform})"
+            ))
         }
         GeoInstr::CollectionInfo {
             collection_name,
@@ -424,10 +468,20 @@ fn emit_geo_io_or_attr_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<S
                     .map(|b| format!("Arc::clone(&reg_{})", b.0))
                     .collect();
                 Some(format!(
-                    "{{ let opts = [{}]; let k = ({idx}).max(0) as usize; opts.get(k).cloned().unwrap_or_else(|| opts[opts.len() - 1].clone()) }}",
+                    "{{ let opts = [{}]; opts.get(({idx}) as usize).cloned().unwrap_or_default() }}",
                     list.join(", ")
                 ))
             }
+        }
+        GeoInstr::GeometryToInstance { inputs } => {
+            let refs = inputs
+                .iter()
+                .map(|r| format!("Arc::clone(&reg_{})", r.0))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(format!(
+                "Arc::new(GeoData::geometry_to_instances([{refs}]))"
+            ))
         }
         GeoInstr::JoinGeometry { inputs } => {
             let parts: Vec<String> = inputs
@@ -436,9 +490,19 @@ fn emit_geo_io_or_attr_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<S
                 .collect();
             Some(format!("Arc::new(GeoData::join(&[{}]))", parts.join(", ")))
         }
-        GeoInstr::BoundingBoxMesh { geo } => {
-            Some(format!("Arc::new(reg_{}.bounding_box().0)", geo.0))
+        GeoInstr::BoundingBoxMesh { geo, use_radius } => {
+            let radius = call_scalar_as(*use_radius, kinds, RustValKind::Bool);
+            Some(format!(
+                "Arc::new(reg_{}.bounding_box_with_radius({radius}).0)",
+                geo.0
+            ))
         }
+        _ => emit_attribute_expr(kinds, instr),
+    }
+}
+
+fn emit_attribute_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
         GeoInstr::StoreNamedAttribute {
             geo,
             domain,
@@ -457,30 +521,34 @@ fn emit_geo_io_or_attr_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<S
                 AttrStorageType::Float => (
                     "AttrColumn::Float",
                     call_field_as(*value, kinds, RustValKind::Float, "&base", dom, "k"),
-                    format!("base.points.attr_on_domain({dom}, {name:?}, k).as_f32()"),
+                    format!("base.attr_on_domain({dom}, {name:?}, k).as_f32()"),
                 ),
                 AttrStorageType::Int => (
                     "AttrColumn::Int",
                     call_field_as(*value, kinds, RustValKind::Int, "&base", dom, "k"),
-                    format!("base.points.attr_on_domain({dom}, {name:?}, k).as_i32()"),
+                    format!("base.attr_on_domain({dom}, {name:?}, k).as_i32()"),
                 ),
                 AttrStorageType::Bool => (
                     "AttrColumn::Bool",
                     call_field_as(*value, kinds, RustValKind::Bool, "&base", dom, "k"),
-                    format!("base.points.attr_on_domain({dom}, {name:?}, k).as_bool()"),
+                    format!("base.attr_on_domain({dom}, {name:?}, k).as_bool()"),
                 ),
                 AttrStorageType::Vec3 => (
                     "AttrColumn::Vec3",
                     call_field_as(*value, kinds, RustValKind::Vec3, "&base", dom, "k"),
-                    format!("base.points.attr_on_domain({dom}, {name:?}, k).as_vec3()"),
+                    format!("base.attr_on_domain({dom}, {name:?}, k).as_vec3()"),
                 ),
             };
             Some(format!(
-                "{{ let base = (*reg_{g}).clone(); let n = base.domain_len({dom}); let col = {col_ctor}((0..n).map(|k| if {sel_check} {{ {val_call} }} else {{ {fallback} }}).collect()); Arc::new(base.store_attribute_on({dom}, {name:?}, col)) }}"
+                "Arc::new((*reg_{g}).clone().map_components_on({dom}, |base| {{ let n = base.attribute_domain_len({dom}); let col = {col_ctor}((0..n).map(|k| if {sel_check} {{ {val_call} }} else {{ {fallback} }}).collect()); base.store_attribute_on({dom}, {name:?}, col) }}))"
             ))
         }
-        GeoInstr::RemoveNamedAttribute { geo, name } => Some(format!(
-            "Arc::new((*reg_{}).clone().remove_attribute({name:?}))",
+        GeoInstr::RemoveNamedAttribute {
+            geo,
+            name,
+            wildcard,
+        } => Some(format!(
+            "Arc::new((*reg_{}).clone().remove_attribute_pattern({name:?}, {wildcard}))",
             geo.0
         )),
         _ => None,
@@ -495,50 +563,17 @@ fn emit_geo_mesh_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String>
             position,
             offset,
         } => {
-            let g = geo.0;
-            let sel = selection.map_or_else(
-                || "true".to_string(),
-                |sr| {
-                    call_field_as(
-                        sr,
-                        kinds,
-                        RustValKind::Bool,
-                        "&base",
-                        "AttrDomainIr::Point",
-                        "k",
-                    )
-                },
+            let field = |r, ty| call_field_as(r, kinds, ty, "g", "AttrDomainIr::Point", "k");
+            let sel = selection.map_or_else(|| "true".to_string(), |r| field(r, RustValKind::Bool));
+            let pos = position.map_or_else(
+                || "g.points.positions[k]".to_string(),
+                |r| field(r, RustValKind::Vec3),
             );
-            let pos_opt = position.map_or_else(
-                || "None::<fn(&PointTable, usize) -> Vec3>".to_string(),
-                |pr| {
-                    let e = call_field_as(
-                        pr,
-                        kinds,
-                        RustValKind::Vec3,
-                        "&snap",
-                        "AttrDomainIr::Point",
-                        "k",
-                    );
-                    format!("Some(|_: &PointTable, k: usize| {e})")
-                },
-            );
-            let off_opt = offset.map_or_else(
-                || "None::<fn(&PointTable, usize) -> Vec3>".to_string(),
-                |or| {
-                    let e = call_field_as(
-                        or,
-                        kinds,
-                        RustValKind::Vec3,
-                        "&snap",
-                        "AttrDomainIr::Point",
-                        "k",
-                    );
-                    format!("Some(|_: &PointTable, k: usize| {e})")
-                },
-            );
+            let off =
+                offset.map_or_else(|| "Vec3::ZERO".to_string(), |r| field(r, RustValKind::Vec3));
             Some(format!(
-                "{{ let base = (*reg_{g}).clone(); let snap = Arc::clone(&reg_{g}); Arc::new(base.set_position(|_, k| {{ let base = &snap; {sel} }}, {pos_opt}, {off_opt})) }}"
+                "Arc::new((*reg_{}).clone().set_position_with_fields(|g, k| if {sel} {{ ({pos}) + ({off}) }} else {{ g.points.positions[k] }}))",
+                geo.0
             ))
         }
         GeoInstr::TransformGeometry {
@@ -553,6 +588,48 @@ fn emit_geo_mesh_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String>
             call_scalar_as(*rotation, kinds, RustValKind::Vec3),
             call_scalar_as(*scale, kinds, RustValKind::Vec3),
         )),
+        _ => emit_element_expr(kinds, instr),
+    }
+}
+
+fn emit_element_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
+        GeoInstr::SortElements {
+            geo,
+            domain,
+            selection,
+            group,
+            weight,
+        } => {
+            let dom = domain_tokens(*domain);
+            let field = |r, ty| call_field_as(r, kinds, ty, "g", dom, "k");
+            let select =
+                selection.map_or_else(|| "true".to_string(), |r| field(r, RustValKind::Bool));
+            let group = field(*group, RustValKind::Int);
+            let weight = field(*weight, RustValKind::Float);
+            Some(format!(
+                "Arc::new((*reg_{}).clone().sort_elements({dom}, |g, k| ({select}).then(|| ({group}, {weight}))))",
+                geo.0
+            ))
+        }
+        GeoInstr::DuplicateElements {
+            geo,
+            domain,
+            selection,
+            amount,
+            index_name,
+        } => {
+            let dom = domain_tokens(*domain);
+            let select = selection.map_or_else(
+                || "true".to_string(),
+                |r| call_field_as(r, kinds, RustValKind::Bool, "g", dom, "k"),
+            );
+            let count = call_field_as(*amount, kinds, RustValKind::Int, "g", dom, "k");
+            Some(format!(
+                "Arc::new((*reg_{}).clone().duplicate_elements({dom}, {index_name:?}, |g, k| if {select} {{ Some({count}) }} else {{ None }}))",
+                geo.0
+            ))
+        }
         GeoInstr::DeleteGeometry {
             geo,
             domain,
@@ -565,9 +642,9 @@ fn emit_geo_mesh_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String>
                 DeleteMode::EdgeFace => "DeleteMode::EdgeFace",
                 DeleteMode::OnlyFace => "DeleteMode::OnlyFace",
             };
-            let sel = call_field_as(*selection, kinds, RustValKind::Bool, "&snap", dom, "k");
+            let sel = call_field_as(*selection, kinds, RustValKind::Bool, "snap", dom, "k");
             Some(format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new((*reg_{0}).clone().delete_geometry({dom}, {mode_tok}, |_, k| {sel})) }}",
+                "Arc::new((*reg_{0}).clone().delete_geometry({dom}, {mode_tok}, |snap, k| {sel}))",
                 geo.0
             ))
         }
@@ -578,10 +655,10 @@ fn emit_geo_mesh_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String>
             inverted,
         } => {
             let dom = domain_tokens(*domain);
-            let sel = call_field_as(*selection, kinds, RustValKind::Bool, "&snap", dom, "k");
+            let sel = call_field_as(*selection, kinds, RustValKind::Bool, "snap", dom, "k");
             let side = usize::from(*inverted);
             Some(format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new((*reg_{0}).clone().separate_geometry({dom}, |_, k| {sel}).{side}) }}",
+                "Arc::new(reg_{0}.separate_geometry({dom}, |snap, k| {sel}).{side})",
                 geo.0
             ))
         }
@@ -598,8 +675,29 @@ fn instance_field(reg: GeoReg, kinds: &[RustValKind], ty: RustValKind) -> String
     call_field_as(reg, kinds, ty, "&snap", "AttrDomainIr::Instance", "k")
 }
 
+fn realization_depth(
+    kinds: &[RustValKind],
+    selection: Option<GeoReg>,
+    realize_all: Option<GeoReg>,
+    depth: Option<GeoReg>,
+) -> String {
+    let mut levels = depth.map_or_else(
+        || "None".to_string(),
+        |d| format!("Some({})", instance_field(d, kinds, RustValKind::Int)),
+    );
+    if let Some(all) = realize_all {
+        let test = instance_field(all, kinds, RustValKind::Bool);
+        levels = format!("if {test} {{ None }} else {{ {levels} }}");
+    }
+    if let Some(sel) = selection {
+        let test = instance_field(sel, kinds, RustValKind::Bool);
+        levels = format!("if {test} {{ {levels} }} else {{ Some(0) }}");
+    }
+    levels
+}
+
 fn point_field(reg: GeoReg, kinds: &[RustValKind], ty: RustValKind) -> String {
-    call_field_as(reg, kinds, ty, "&pts_g", "AttrDomainIr::Point", "k")
+    call_field_as(reg, kinds, ty, "pts_g", "AttrDomainIr::Point", "k")
 }
 
 fn emit_geo_mesh_primitive_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
@@ -816,42 +914,82 @@ fn emit_geo_curve_or_instance_expr(kinds: &[RustValKind], instr: &GeoInstr) -> S
         return s;
     }
     match instr {
+        GeoInstr::SeparateComponents { geo, component } => format!(
+            "Arc::new(reg_{}.component(bevy_blender_nodes::core::GeometryComponent::{component:?}))",
+            geo.0
+        ),
+        GeoInstr::PointsToVertices { points, selection } => {
+            let sel = selection.map_or_else(
+                || "true".to_owned(),
+                |r| call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Point", "k"),
+            );
+            format!(
+                "Arc::new(reg_{}.points_to_vertices_with_collections(&ctx.collections, |g, k| {sel}))",
+                points.0
+            )
+        }
+        GeoInstr::InstancesToPoints {
+            instances,
+            selection,
+            position,
+            radius,
+        } => {
+            let field = |r, ty| call_field_as(r, kinds, ty, "g", "AttrDomainIr::Instance", "k");
+            let sel = selection.map_or_else(|| "true".to_owned(), |r| field(r, RustValKind::Bool));
+            let pos = position.map_or_else(
+                || "g.instances[k].origin_zup(&ctx.collections)".to_owned(),
+                |r| field(r, RustValKind::Vec3),
+            );
+            let rad = field(*radius, RustValKind::Float);
+            format!(
+                "Arc::new(reg_{}.instances_to_points(|g,k| ({sel}).then(|| ({pos},{rad}))))",
+                instances.0
+            )
+        }
+        GeoInstr::SetPointRadius {
+            points,
+            selection,
+            radius,
+        } => {
+            let field = |r, ty| call_field_as(r, kinds, ty, "g", "AttrDomainIr::Point", "k");
+            let sel = selection.map_or_else(|| "true".to_owned(), |r| field(r, RustValKind::Bool));
+            let rad = field(*radius, RustValKind::Float);
+            format!(
+                "Arc::new((*reg_{}).clone().set_point_radius(|g,k| ({sel}).then(|| {rad})))",
+                points.0
+            )
+        }
         GeoInstr::PointsPrimitive {
             count,
             position,
             radius,
         } => {
             let cnt = call_scalar_as(*count, kinds, RustValKind::Int);
-            let pos = call_field_as(
-                *position,
-                kinds,
-                RustValKind::Vec3,
-                "&dummy",
-                "AttrDomainIr::Point",
-                "k",
-            );
-            let rad = call_field_as(
-                *radius,
-                kinds,
-                RustValKind::Float,
-                "&dummy",
-                "AttrDomainIr::Point",
-                "k",
-            );
-            format!(
-                "{{ let n = ({cnt}).clamp(0, 1_000_000) as usize; let dummy = GeoData {{ points: PointTable {{ positions: vec![Vec3::ZERO; n], normals: vec![Vec3::Z; n], ..PointTable::default() }}, ..GeoData::default() }}; let positions: Vec<Vec3> = (0..n).map(|k| {pos}).collect(); let radii: Vec<f32> = (0..n).map(|k| {rad}).collect(); Arc::new(GeoData {{ points: PointTable {{ normals: vec![Vec3::Z; n], positions, radii, ..PointTable::default() }}, ..GeoData::default() }}) }}"
-            )
+            let field = |r, ty| call_field_as(r, kinds, ty, "g", "AttrDomainIr::Point", "k");
+            let pos = field(*position, RustValKind::Vec3);
+            let rad = field(*radius, RustValKind::Float);
+            format!("Arc::new(GeoData::from_point_fields({cnt}, |g, k| ({pos}, {rad})))")
         }
         GeoInstr::MeshToPoints {
             mesh,
             domain,
+            selection,
+            position,
             radius,
-        } => format!(
-            "Arc::new(mesh_to_points(&reg_{}, {}, {}))",
-            mesh.0,
-            domain_tokens(*domain),
-            call_scalar_as(*radius, kinds, RustValKind::Float)
-        ),
+        } => {
+            let dom = domain_tokens(*domain);
+            let field = |r, ty| call_field_as(r, kinds, ty, "g", dom, "k");
+            let sel = selection.map_or_else(|| "true".to_string(), |r| field(r, RustValKind::Bool));
+            let pos = position.map_or_else(
+                || format!("g.points.domain_position({dom}, k)"),
+                |r| field(r, RustValKind::Vec3),
+            );
+            let rad = field(*radius, RustValKind::Float);
+            format!(
+                "Arc::new(reg_{}.mesh_to_points_with_fields({dom}, |g, k| ({sel}).then(|| ({pos}, {rad}))))",
+                mesh.0
+            )
+        }
         GeoInstr::DistributePointsOnFaces {
             mesh,
             selection,
@@ -917,7 +1055,7 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
                 |sr| point_field(sr, kinds, RustValKind::Vec3),
             );
             format!(
-                "{{ let pts_g = Arc::clone(&reg_{0}); Arc::new(pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc})) }}",
+                "Arc::new(reg_{0}.map_point_components_ref(|pts_g| pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc})))",
                 points.0
             )
         }
@@ -969,9 +1107,15 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
                 instances.0
             )
         }
-        GeoInstr::RealizeInstances { geo } => {
+        GeoInstr::RealizeInstances {
+            geo,
+            selection,
+            realize_all,
+            depth,
+        } => {
+            let levels = realization_depth(kinds, *selection, *realize_all, *depth);
             format!(
-                "Arc::new((*reg_{}).clone().realize_inline_instances())",
+                "{{ let snap = Arc::clone(&reg_{}); Arc::new(snap.realize_instances(&ctx.collections, &ctx.referenced_meshes, |k| {levels})) }}",
                 geo.0
             )
         }
@@ -980,6 +1124,54 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
 }
 
 fn emit_geo_curve_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
+        GeoInstr::CurveStar {
+            points,
+            inner,
+            outer,
+            twist,
+            selection,
+        } => Some(format!(
+            "Arc::new(GeoData::from_curves(Arc::new(EvaluatedCurve::star({}, {}, {}, {}, {selection:?}))))",
+            call_scalar_as(*points, kinds, RustValKind::Int),
+            call_scalar_as(*inner, kinds, RustValKind::Float),
+            call_scalar_as(*outer, kinds, RustValKind::Float),
+            call_scalar_as(*twist, kinds, RustValKind::Float),
+        )),
+        GeoInstr::CurveArc {
+            resolution,
+            definition,
+            connect,
+            invert,
+        } => {
+            let res = call_scalar_as(*resolution, kinds, RustValKind::Int);
+            let connect = call_scalar_as(*connect, kinds, RustValKind::Bool);
+            let invert = call_scalar_as(*invert, kinds, RustValKind::Bool);
+            let float = |r| call_scalar_as(r, kinds, RustValKind::Float);
+            let expr = match *definition {
+                ArcDefinition::Radius(r, start, sweep) => format!(
+                    "arc_radius({res}, {}, {}, {}, {connect}, {invert})",
+                    float(r),
+                    float(start),
+                    float(sweep)
+                ),
+                ArcDefinition::Points(points, offset) => {
+                    let [a, b, c] = points.map(|p| call_scalar_as(p, kinds, RustValKind::Vec3));
+                    format!(
+                        "arc_points({res}, [{a},{b},{c}], {}, {connect}, {invert})",
+                        float(offset)
+                    )
+                }
+            };
+            Some(format!(
+                "Arc::new(GeoData::from_curves(Arc::new(EvaluatedCurve::{expr})))"
+            ))
+        }
+        _ => emit_curve_primitive_expr(kinds, instr),
+    }
+}
+
+fn emit_curve_primitive_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
     match instr {
         GeoInstr::CurveLine { start, end } => Some(format!(
             "Arc::new(GeoData::from_curves(Arc::new(EvaluatedCurve::line({}, {}))))",
@@ -1051,50 +1243,107 @@ fn emit_geo_curve_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String
 }
 
 fn emit_geo_curve_edit_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    let field = |r, kind| call_field_as(r, kinds, kind, "g", "AttrDomainIr::Curve", "k");
+    let edit = |curves: GeoReg, selection: Option<GeoReg>, op: String| {
+        let apply = selection.map_or_else(
+            || format!("Some({op})"),
+            |r| {
+                format!(
+                    "if {} {{ Some({op}) }} else {{ None }}",
+                    field(r, RustValKind::Bool)
+                )
+            },
+        );
+        Some(format!(
+            "Arc::new((*reg_{}).clone().map_splines(|g, k, sp| {apply}))",
+            curves.0
+        ))
+    };
     match instr {
         GeoInstr::ResampleCurve {
             curves,
+            selection,
+            keep_last_segment,
             mode,
             count,
             length,
         } => {
             let op = match mode {
                 CurveResampleMode::Count => format!(
-                    "c.resample_count(({}).max(2) as u32)",
-                    call_scalar_as(*count, kinds, RustValKind::Int)
+                    "sp.resample_count(({}).max(1) as u32)",
+                    field(*count, RustValKind::Int)
                 ),
                 CurveResampleMode::Length => format!(
-                    "c.resample_length(({}).max(1e-4))",
-                    call_scalar_as(*length, kinds, RustValKind::Float)
+                    "sp.resample_length({}, {keep_last_segment})",
+                    field(*length, RustValKind::Float)
                 ),
-                CurveResampleMode::Evaluated => "(**c).clone()".to_string(),
+                CurveResampleMode::Evaluated => "sp.resample_evaluated()".to_string(),
             };
-            Some(format!(
-                "Arc::new(reg_{}.curves.as_ref().map_or_else(GeoData::default, |c| GeoData::from_curves(Arc::new({op}))))",
-                curves.0
-            ))
+            edit(*curves, *selection, op)
         }
-        GeoInstr::TrimCurve { curves, start, end } => Some(format!(
-            "Arc::new(reg_{}.curves.as_ref().map_or_else(GeoData::default, |c| GeoData::from_curves(Arc::new(c.trim_factor({}, {})))))",
-            curves.0,
-            call_scalar_as(*start, kinds, RustValKind::Float),
-            call_scalar_as(*end, kinds, RustValKind::Float)
-        )),
-        GeoInstr::ReverseCurve { curves } => Some(format!(
-            "Arc::new(reg_{}.curves.as_ref().map_or_else(GeoData::default, |c| GeoData::from_curves(Arc::new(c.reverse()))))",
-            curves.0
-        )),
-        GeoInstr::SetCurveRadius { curves, radius } => {
-            let r = call_scalar_as(*radius, kinds, RustValKind::Float);
-            Some(format!(
-                "{{ let rv = {r}; Arc::new(reg_{}.curves.as_ref().map_or_else(GeoData::default, |c| GeoData::from_curves(Arc::new(c.with_radii(|_, _, _| rv))))) }}",
-                curves.0
-            ))
+        GeoInstr::TrimCurve {
+            curves,
+            selection,
+            start,
+            end,
+            use_length,
+        } => edit(
+            *curves,
+            *selection,
+            format!(
+                "sp.trimmed({}, {}, {use_length})",
+                field(*start, RustValKind::Float),
+                field(*end, RustValKind::Float),
+            ),
+        ),
+        GeoInstr::ReverseCurve { curves, selection } => {
+            edit(*curves, *selection, "sp.reversed()".to_owned())
         }
-        GeoInstr::SetCurveTilt { curves, tilt } => {
-            let t = call_scalar_as(*tilt, kinds, RustValKind::Float);
+        GeoInstr::SetSplineCyclic {
+            curves,
+            selection,
+            cyclic,
+        } => edit(
+            *curves,
+            *selection,
+            format!("sp.with_cyclic({})", field(*cyclic, RustValKind::Bool)),
+        ),
+        GeoInstr::SetSplineResolution {
+            curves,
+            selection,
+            resolution,
+        } => edit(
+            *curves,
+            *selection,
+            format!(
+                "sp.with_spline_resolution({})",
+                field(*resolution, RustValKind::Int)
+            ),
+        ),
+        GeoInstr::SetCurveRadius {
+            curves,
+            selection,
+            radius: value,
+        }
+        | GeoInstr::SetCurveTilt {
+            curves,
+            selection,
+            tilt: value,
+        } => {
+            let tilt = matches!(instr, GeoInstr::SetCurveTilt { .. });
+            let point = |r, kind| call_field_as(r, kinds, kind, "g", "AttrDomainIr::Point", "k");
+            let value = point(*value, RustValKind::Float);
+            let apply = selection.map_or_else(
+                || format!("Some({value})"),
+                |r| {
+                    format!(
+                        "if {} {{ Some({value}) }} else {{ None }}",
+                        point(r, RustValKind::Bool)
+                    )
+                },
+            );
             Some(format!(
-                "{{ let tv = {t}; Arc::new(reg_{}.curves.as_ref().map_or_else(GeoData::default, |c| GeoData::from_curves(Arc::new(c.with_tilts(|_, _, _| tv))))) }}",
+                "Arc::new((*reg_{}).clone().set_curve_values({tilt}, |g, k| {apply}))",
                 curves.0
             ))
         }
@@ -1196,11 +1445,17 @@ fn emit_field_instr_rust(
         return;
     }
 
-    if let GeoInstr::BoundingBoxBound { geo, is_max } = instr {
-        let side = if *is_max { "2" } else { "1" };
+    if let GeoInstr::BoundingBoxBound {
+        geo,
+        is_max,
+        use_radius,
+    } = instr
+    {
+        let radius = call_scalar_as(*use_radius, kinds, RustValKind::Bool);
+        let side = if *is_max { "1" } else { "0" };
         let _ = writeln!(
             out,
-            "        let pre_bb_{id}: Vec3 = reg_{}.bounding_box().{side};",
+            "        let pre_bb_{id}: Vec3 = reg_{}.bounds({radius}).unwrap_or_default().{side};",
             geo.0
         );
         let _ = writeln!(
@@ -1273,8 +1528,10 @@ fn emit_field_leaf_body(
         GeoInstr::ConstInt(v) => Some(format!("{v}_i32")),
         GeoInstr::ConstBool(b) => Some(format!("{b}")),
         GeoInstr::ConstVec3([x, y, z]) => Some(format!("Vec3::new({x:?}, {y:?}, {z:?})")),
+        GeoInstr::InstanceRotation => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Quat::IDENTITY, |inst| inst.rotation_scale_zup(&ctx.collections).0) } else { Quat::IDENTITY }".into()),
+        GeoInstr::InstanceScale => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Vec3::ZERO, |inst| inst.rotation_scale_zup(&ctx.collections).1) } else { Vec3::ZERO }".into()),
         GeoInstr::FieldPosition => Some(
-            "if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Vec3::ZERO, |inst| inst.position_zup) } else { g.points.domain_position(dom, i) }"
+            "if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Vec3::ZERO, |inst| inst.origin_zup(&ctx.collections)) } else { g.domain_position(dom, i) }"
                 .to_string(),
         ),
         GeoInstr::FieldNormal => Some(
@@ -1282,14 +1539,41 @@ fn emit_field_leaf_body(
                 .to_string(),
         ),
         GeoInstr::FieldIndex => Some("(i as i32)".to_string()),
-        GeoInstr::FieldRadius => Some("g.points.radii.get(i).copied().unwrap_or(1.0_f32)".to_string()),
-        GeoInstr::SplineParameter { kind } => match kind {
-            SplineParamKind::Index => Some("(i as i32)".to_string()),
-            SplineParamKind::Factor | SplineParamKind::Length => Some(
-                "{ let n = g.points.len(); if n <= 1 { 0.0_f32 } else { (i as f32) / ((n - 1) as f32) } }"
-                    .to_string(),
-            ),
-        },
+        GeoInstr::MeshInput { field,ty,threshold } => {
+            let t=threshold.map_or_else(||"0.0".to_string(),|r|call_field_as(r,kinds,RustValKind::Float,"g","AttrDomainIr::Face","f"));
+            let conv=match ty {
+                AttrStorageType::Float=>"as_f32",
+                AttrStorageType::Int=>"as_i32",
+                AttrStorageType::Bool=>"as_bool",
+                AttrStorageType::Vec3=>"as_vec3",
+            };
+            Some(format!("bevy_blender_nodes::core::domain::MeshField::{field:?}.read(&g.points,dom,i,|f|{t}).{conv}()"))
+        }
+        GeoInstr::FieldId => Some("g.element_id(dom, i)".to_string()),
+        GeoInstr::FieldRadius => Some("g.domain_radius(dom, i)".to_string()),
+        GeoInstr::SplineLength => Some("g.spline_at(dom, i).map_or(0.0_f32, |s| s.total_length)".to_string()),
+        GeoInstr::SplinePointCount => Some("g.spline_at(dom, i).map_or(0_i32, |s| s.control_point_count as i32)".to_string()),
+        GeoInstr::CurveEndpointSelection { start, end } => Some(format!(
+            "g.curve_endpoint_selection(dom, i, |curve| ({}, {}))",
+            call_field_as(*start, kinds, RustValKind::Int, "g", "AttrDomainIr::Curve", "curve"),
+            call_field_as(*end, kinds, RustValKind::Int, "g", "AttrDomainIr::Curve", "curve"),
+        )),
+        GeoInstr::CurveOfPoint { point, local } => Some(format!(
+            "g.curve_of_point({}).{}",
+            call_field_as(*point, kinds, RustValKind::Int, "g", "dom", "i"),
+            usize::from(*local),
+        )),
+        GeoInstr::OffsetPointInCurve { point, offset, validity } => Some(format!(
+            "g.offset_point_in_curve({}, {}).{}",
+            call_field_as(*point, kinds, RustValKind::Int, "g", "dom", "i"),
+            call_field_as(*offset, kinds, RustValKind::Int, "g", "dom", "i"),
+            usize::from(*validity),
+        )),
+        GeoInstr::SplineParameter { kind } => Some(match kind {
+            SplineParamKind::Length => "g.spline_parameter(dom, i).0",
+            SplineParamKind::Factor => "g.spline_parameter(dom, i).1",
+            SplineParamKind::Index => "g.spline_parameter(dom, i).2",
+        }.to_string()),
         GeoInstr::FieldNamedAttribute { name, domain, ty } => {
             let dom_e = domain.map_or("dom", domain_tokens);
             let conv = match ty {
@@ -1299,7 +1583,7 @@ fn emit_field_leaf_body(
                 AttrStorageType::Vec3 => "as_vec3()",
             };
             Some(format!(
-                "{{ let d = {dom_e}; let av = if d == AttrDomainIr::Instance {{ g.instances.get(i).and_then(|inst| inst.attributes.get({name:?}).copied()).unwrap_or(AttrValue::Float(0.0)) }} else {{ g.points.attr_on_domain(d, {name:?}, i) }}; av.{conv} }}"
+                "g.attr_on_domain({dom_e}, {name:?}, i).{conv}"
             ))
         }
         _ => emit_field_spatial_query_body(kinds, instr),
@@ -1308,6 +1592,23 @@ fn emit_field_leaf_body(
 
 fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
     match instr {
+        GeoInstr::ArcMeasure {
+            resolution,
+            points,
+            output,
+        } => {
+            let res = call_field_as(*resolution, kinds, RustValKind::Int, "g", "dom", "i");
+            let [a, b, c] =
+                points.map(|p| call_field_as(p, kinds, RustValKind::Vec3, "g", "dom", "i"));
+            let index = match output {
+                ArcMeasurement::Center => 0,
+                ArcMeasurement::Normal => 1,
+                ArcMeasurement::Radius => 2,
+            };
+            Some(format!(
+                "EvaluatedCurve::arc_properties({res}, [{a},{b},{c}]).{index}"
+            ))
+        }
         GeoInstr::SampleCurve {
             curves,
             param,
@@ -1317,13 +1618,14 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
         } => {
             let p = call_field_as(*param, kinds, RustValKind::Float, "g", "dom", "i");
             let ci = call_field_as(*curve_index, kinds, RustValKind::Int, "g", "dom", "i");
-            let field = match output {
-                SampleCurveOutput::Position => "position",
-                SampleCurveOutput::Tangent => "tangent",
-                SampleCurveOutput::Normal => "normal",
+            let (field, default) = match output {
+                SampleCurveOutput::Position => ("position", "Vec3::ZERO"),
+                SampleCurveOutput::Tangent => ("tangent", "Vec3::ZERO"),
+                SampleCurveOutput::Normal => ("normal", "Vec3::ZERO"),
+                SampleCurveOutput::Radius => ("radius", "0.0_f32"),
             };
             Some(format!(
-                "reg_{}.curves.as_ref().map_or(Vec3::ZERO, |c| c.sample_spline_full({ci}, {p}, {use_length}).{field})",
+                "reg_{}.curves.as_ref().map_or({default}, |c| c.sample_spline_full({ci}, {p}, {use_length}).{field})",
                 curves.0
             ))
         }
@@ -1336,17 +1638,15 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
             domain,
             value_field,
             index_field,
+            clamp,
         } => {
             let dom = domain_tokens(*domain);
             let si = call_field_as(*index_field, kinds, RustValKind::Int, "g", "dom", "i");
             let val_kind = kinds[value_field.0 as usize];
             let def_str = val_kind.default_expr_str();
-            let val_call = format!(
-                "reg_{}(&reg_{}, {dom}, si as usize)",
-                value_field.0, target_geo.0
-            );
+            let val_call = format!("reg_{}(&reg_{}, {dom}, si)", value_field.0, target_geo.0);
             Some(format!(
-                "{{ let si = {si}; if si < 0 || (si as usize) >= reg_{}.domain_len({dom}) {{ {def_str} }} else {{ {val_call} }} }}",
+                "reg_{}.sample_domain_index({dom}, {si}, {clamp}).map_or({def_str}, |si| {val_call})",
                 target_geo.0
             ))
         }
@@ -1366,7 +1666,15 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
         GeoInstr::DomainSize { geo, component } => {
             let g = geo.0;
             let expr = match component {
-                DomainSizeComponent::PointCount => format!("reg_{g}.points.len() as i32"),
+                DomainSizeComponent::PointCount => {
+                    format!("reg_{g}.mesh_points().map_or(0, PointTable::len) as i32")
+                }
+                DomainSizeComponent::CloudPointCount => {
+                    format!("reg_{g}.cloud_points().map_or(0, PointTable::len) as i32")
+                }
+                DomainSizeComponent::CurvePointCount => {
+                    format!("reg_{g}.curves.as_ref().map_or(0, |c| c.control_point_count()) as i32")
+                }
                 DomainSizeComponent::EdgeCount => format!("reg_{g}.points.edges.len() as i32"),
                 DomainSizeComponent::FaceCount => format!("reg_{g}.points.face_count() as i32"),
                 DomainSizeComponent::CornerCount => {
@@ -1396,10 +1704,40 @@ fn emit_field_math_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<Strin
             call_field_as(*a, kinds, RustValKind::Bool, "g", "dom", "i"),
             call_field_as(*b, kinds, RustValKind::Bool, "g", "dom", "i"),
         )),
+        GeoInstr::FloatToInt(input, rule) => {
+            use crate::geo_lower::IntegerRounding;
+            let method = match rule {
+                IntegerRounding::Round => "round",
+                IntegerRounding::Floor => "floor",
+                IntegerRounding::Ceil => "ceil",
+                IntegerRounding::Truncate => "trunc",
+            };
+            let value = call_field_as(*input, kinds, RustValKind::Float, "g", "dom", "i");
+            Some(format!("({value}).{method}() as i32"))
+        }
         GeoInstr::IntegerMath { op, a, b, .. } => Some(format!(
             "eval_integer_math(IntegerMathOp::{op:?}, {}, {})",
             call_field_as(*a, kinds, RustValKind::Int, "g", "dom", "i"),
             call_field_as(*b, kinds, RustValKind::Int, "g", "dom", "i"),
+        )),
+        GeoInstr::CompareInt { op, a, b } => Some(format!(
+            "eval_compare_i32(CompareOp::{op:?}, {}, {})",
+            call_field_as(*a, kinds, RustValKind::Int, "g", "dom", "i"),
+            call_field_as(*b, kinds, RustValKind::Int, "g", "dom", "i"),
+        )),
+        GeoInstr::CompareVector {
+            op,
+            mode,
+            a,
+            b,
+            threshold,
+            epsilon,
+        } => Some(format!(
+            "eval_compare_vector(VectorCompareMode::{mode:?}, CompareOp::{op:?}, {}, {}, {}, {})",
+            call_field_as(*a, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*b, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*threshold, kinds, RustValKind::Float, "g", "dom", "i"),
+            call_field_as(*epsilon, kinds, RustValKind::Float, "g", "dom", "i"),
         )),
         GeoInstr::CompareScalar { op, a, b, epsilon } => Some(format!(
             "eval_compare_f32(CompareOp::{op:?}, {}, {}, {})",
@@ -1465,11 +1803,45 @@ fn emit_field_mix_or_curve_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opti
                 call_field_as(*b, kinds, RustValKind::Float, "g", "dom", "i"),
             ))
         }
+        GeoInstr::MixVector {
+            factor,
+            a,
+            b,
+            clamp_factor,
+        } => {
+            let vec = |r| call_field_as(r, kinds, RustValKind::Vec3, "g", "dom", "i");
+            Some(format!(
+                "bevy_blender_nodes::openpbr::math::eval_vector_ternary(bevy_blender_nodes::openpbr::expr::VecTernaryOp::Mix{{clamp_factor:{clamp_factor}}}, {}, {}, {})",
+                vec(*a),
+                vec(*b),
+                vec(*factor)
+            ))
+        }
+        GeoInstr::MixRotation {
+            factor,
+            a,
+            b,
+            clamp_factor,
+        } => {
+            let f = call_field_as(*factor, kinds, RustValKind::Float, "g", "dom", "i");
+            let t = if *clamp_factor {
+                format!("({f}).clamp(0.0,1.0)")
+            } else {
+                f
+            };
+            Some(format!(
+                "({}).slerp({}, {t})",
+                call_field_as(*a, kinds, RustValKind::Quat, "g", "dom", "i"),
+                call_field_as(*b, kinds, RustValKind::Quat, "g", "dom", "i"),
+            ))
+        }
         GeoInstr::MixVec3 {
             factor,
             a,
             b,
             clamp_factor,
+            mode,
+            clamp_result,
         } => {
             let f = call_field_as(*factor, kinds, RustValKind::Float, "g", "dom", "i");
             let t = if *clamp_factor {
@@ -1478,9 +1850,16 @@ fn emit_field_mix_or_curve_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opti
                 f
             };
             Some(format!(
-                "({}).lerp({}, {t})",
+                "bevy_blender_nodes::openpbr::math::blend_rgb({t}, {}, {}, bevy_blender_nodes::openpbr::expr::ColorBlendMode::{mode:?}, {clamp_result})",
                 call_field_as(*a, kinds, RustValKind::Vec3, "g", "dom", "i"),
                 call_field_as(*b, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            ))
+        }
+        GeoInstr::Gamma { color, gamma } => {
+            let rgb = call_field_as(*color, kinds, RustValKind::Vec3, "g", "dom", "i");
+            let exponent = call_field_as(*gamma, kinds, RustValKind::Float, "g", "dom", "i");
+            Some(format!(
+                "bevy_blender_nodes::openpbr::math::gamma_rgb({rgb}, {exponent})"
             ))
         }
         GeoInstr::ColorRamp { factor, ramp } => {
@@ -1497,6 +1876,12 @@ fn emit_field_mix_or_curve_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opti
         } => {
             let fac = call_field_as(*factor, kinds, RustValKind::Float, "g", "dom", "i");
             let val = call_field_as(*value, kinds, RustValKind::Float, "g", "dom", "i");
+            if let Some(table) = curve.tables.first() {
+                return Some(format!(
+                    "bevy_blender_nodes::openpbr::curve::eval_table({fac}, {val}, {:?}, {:?}, {:?}, &{:?})",
+                    table.range, table.slopes, table.clip, table.samples,
+                ));
+            }
             let pts: Vec<String> = curve
                 .curves
                 .first()
@@ -1602,6 +1987,16 @@ fn emit_field_vec_rot_tex_body(
 
 fn emit_field_quat_body(kinds: &[RustValKind], out_kind: RustValKind, instr: &GeoInstr) -> String {
     match instr {
+        GeoInstr::AxesToRotation {
+            primary_axis,
+            secondary_axis,
+            primary,
+            secondary,
+        } => format!(
+            "axes_to_rotation(AlignAxis::{primary_axis:?}, AlignAxis::{secondary_axis:?}, {}, {})",
+            call_field_as(*primary, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*secondary, kinds, RustValKind::Vec3, "g", "dom", "i"),
+        ),
         GeoInstr::AlignRotationToVector {
             axis,
             pivot,
@@ -1680,7 +2075,7 @@ fn emit_field_tex_or_switch_body(
             seed,
         } => {
             let id_e = id.map_or_else(
-                || "(i as i32)".to_string(),
+                || "g.element_id(dom, i)".to_string(),
                 |ir| call_field_as(ir, kinds, RustValKind::Int, "g", "dom", "i"),
             );
             let sd_e = call_field_as(*seed, kinds, RustValKind::Int, "g", "dom", "i");

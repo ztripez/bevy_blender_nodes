@@ -197,6 +197,10 @@ pub struct ShaderSocketDriverIr {
     pub socket_identifier: String,
     /// Target socket display name.
     pub socket_name: String,
+    /// Zero-based RGB or XYZ channel for array-valued sockets. Scalar
+    /// sockets omit this field, as in the original schema-2 exports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array_index: Option<u8>,
     /// Map from driver local variable name to canonical asset input name.
     pub variables: BTreeMap<String, String>,
     /// Parsed driver expression.

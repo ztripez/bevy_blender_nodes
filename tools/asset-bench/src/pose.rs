@@ -1,9 +1,13 @@
 //! Compare complete native instance transforms and driven shape key weights against Blender.
 
 use anyhow::{Context, Result, ensure};
-use bevy::{app::App, prelude::Visibility};
+use bevy::{
+    app::App,
+    mesh::MeshTag,
+    prelude::{Children, Entity, Mesh3d, Transform, Visibility},
+};
 use bevy_blender_nodes::{CompiledNodeAsset, ComputedNodeOutput, EvaluatedPartInstance};
-use bevy_math::Vec3;
+use bevy_math::{Quat, Vec3};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -54,6 +58,56 @@ pub(crate) fn check<A: CompiledNodeAsset>(
         );
         compare_pose::<A>(pose, scene)?;
     }
+    if A::DIRECTIONAL_OCCLUSION.iter().any(Option::is_some) {
+        check_visibility(app, root)?;
+    }
+    Ok(())
+}
+
+// Exercise the actual PostUpdate system, including transform propagation and
+// restoration. The same managed children and mesh handles must survive the turn.
+fn check_visibility(app: &mut App, root: Entity) -> Result<()> {
+    let snapshot = |app: &App| -> Result<Vec<_>> {
+        let world = app.world();
+        let children = world.get::<Children>(root).context("no placed meshes")?;
+        Ok(children
+            .iter()
+            .filter_map(|&id| {
+                let mesh = world.get::<Mesh3d>(id)?;
+                let tag = world.get::<MeshTag>(id).map_or(0, |t| t.value);
+                Some((id, mesh.0.id(), tag))
+            })
+            .collect())
+    };
+    let before = snapshot(app)?;
+    ensure!(
+        before.iter().any(|entry| entry.2 != 0),
+        "no sibling occlusion"
+    );
+    for (transform, changed) in [
+        (Transform::from_xyz(100., -50., 80.), false),
+        (Transform::from_rotation(Quat::from_rotation_x(1.)), true),
+        (Transform::IDENTITY, false),
+    ] {
+        app.world_mut().entity_mut(root).insert(transform);
+        app.update();
+        let after = snapshot(app)?;
+        ensure!(
+            before.len() == after.len()
+                && before
+                    .iter()
+                    .zip(&after)
+                    .all(|(a, b)| (a.0, a.1) == (b.0, b.1)),
+            "root transform replaced a child or mesh"
+        );
+        ensure!(
+            (before != after) == changed,
+            "unexpected occlusion after root transform"
+        );
+    }
+    println!(
+        "Translation preserved visibility, rotation changed it and identity restored every tag"
+    );
     Ok(())
 }
 

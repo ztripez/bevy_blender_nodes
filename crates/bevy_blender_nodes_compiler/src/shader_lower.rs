@@ -15,9 +15,9 @@
 use crate::sockets::{self, ShaderDriver, ShaderDrivers};
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
 use bevy_blender_nodes_ir::{
-    AlphaModeIr, ColorRampIr, CompilerDiagnostic, DiagnosticSeverity, DriverBinOp, DriverCmpOp,
-    DriverExprIr, DriverFunc, GraphNodeIr, MaterialIr, MaterialTextureSlotIr, NodeSocketIr,
-    RawShaderTreeIr, SocketValue,
+    AlphaModeIr, AssetInputIr, ColorRampIr, CompilerDiagnostic, DiagnosticSeverity,
+    DirectionalOcclusion, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc, GraphNodeIr,
+    MaterialIr, MaterialTextureSlotIr, NodeSocketIr, RawShaderTreeIr, SocketValue,
 };
 use openpbr_core::{
     AttributeBinding, BakedRgba8Image, Input, OpenPbrSurface, TextureBinding, TextureEncoding,
@@ -25,7 +25,7 @@ use openpbr_core::{
     cycles::{cycles_principled_socket_to_openpbr, cycles_thin_film_nm_to_openpbr_um},
     expr::{
         ColorBlendMode, ColorRampStop, ExprGraph, ExprId, ExprNode, GeometryInput, GradientKind,
-        MapRangeInterp, RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp, VecBinaryOp,
+        RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp, VecBinaryOp, VecTernaryOp,
         VecToScalarOp, VecUnaryOp, WaveKind, WaveProfile,
     },
     math::{bake_uv_expression_rgba8, bake_uv_height_to_normal_rgba8},
@@ -45,6 +45,16 @@ pub struct CompiledBakedTexture {
     pub image: BakedRgba8Image,
 }
 
+/// Coordinates in which the scalar displacement height is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplacementSpace {
+    /// Offset the world position along the transformed unit normal.
+    #[default]
+    World,
+    /// Offset along the local normal before applying the object's linear transform.
+    Object,
+}
+
 /// Result of lowering a [`MaterialIr`] into OpenPBR `1.1.2`.
 #[derive(Debug, Clone)]
 pub struct LoweredBlenderMaterial {
@@ -54,6 +64,10 @@ pub struct LoweredBlenderMaterial {
     pub expressions: ExprGraph,
     /// Compile-time baked RGBA8 textures synthesized from static UV procedural subgraphs.
     pub baked_textures: Vec<CompiledBakedTexture>,
+    /// Additional visibility query for an explicitly non-local, fixed-normal AO node.
+    pub directional_ao: Option<DirectionalOcclusion>,
+    /// Coordinate space of the material's displacement output.
+    pub displacement_space: DisplacementSpace,
     /// Diagnostics emitted during lowering and compile-time baking.
     pub diagnostics: Vec<CompilerDiagnostic>,
 }
@@ -62,6 +76,14 @@ pub struct LoweredBlenderMaterial {
 pub fn lower_blender_material(
     mat: &MaterialIr,
     groups: &BTreeMap<String, RawShaderTreeIr>,
+) -> LoweredBlenderMaterial {
+    lower_material_with_clock(mat, groups, None)
+}
+
+pub(crate) fn lower_material_with_clock(
+    mat: &MaterialIr,
+    groups: &BTreeMap<String, RawShaderTreeIr>,
+    clock: Option<&AssetInputIr>,
 ) -> LoweredBlenderMaterial {
     let mut diagnostics = Vec::new();
     let mut graph = ExprGraph::new();
@@ -76,6 +98,8 @@ pub fn lower_blender_material(
             surface,
             expressions: graph,
             baked_textures: Vec::new(),
+            directional_ao: None,
+            displacement_space: DisplacementSpace::World,
             diagnostics,
         };
     };
@@ -92,19 +116,26 @@ pub fn lower_blender_material(
             surface,
             expressions: graph,
             baked_textures: Vec::new(),
+            directional_ao: None,
+            displacement_space: DisplacementSpace::World,
             diagnostics,
         };
     };
 
     let mut ctx = LowerCtx {
+        clock,
         active_groups: std::collections::BTreeSet::new(),
         mat_textures: &mat.textures,
         groups,
         graph: &mut graph,
+        directional_ao: None,
+        displacement_space: None,
         diagnostics: &mut diagnostics,
     };
 
     lower_material_output(tree, out_node, &mut ctx, &mut surface);
+    let directional_ao = ctx.directional_ao;
+    let displacement_space = ctx.displacement_space.unwrap_or_default();
 
     let baked_textures = bake_static_uv_ports(
         &mat.name,
@@ -118,15 +149,21 @@ pub fn lower_blender_material(
         surface,
         expressions: graph,
         baked_textures,
+        directional_ao,
+        displacement_space,
         diagnostics,
     }
 }
 
 struct LowerCtx<'a> {
+    clock: Option<&'a AssetInputIr>,
     active_groups: std::collections::BTreeSet<String>,
     mat_textures: &'a [MaterialTextureSlotIr],
     groups: &'a BTreeMap<String, RawShaderTreeIr>,
     graph: &'a mut ExprGraph,
+    directional_ao: Option<DirectionalOcclusion>,
+    // Set on entry to the final, displacement-only traversal of the graph.
+    displacement_space: Option<DisplacementSpace>,
     diagnostics: &'a mut Vec<CompilerDiagnostic>,
 }
 
@@ -201,20 +238,7 @@ fn lower_material_output(
             .find(|l| l.to_node == output.name && l.to_socket == socket.identifier)
             .and_then(|l| find_node(tree, &l.from_node))
     };
-    match source("Surface") {
-        Some(bsdf) if bsdf.bl_idname == "ShaderNodeBsdfPrincipled" => {
-            lower_principled_bsdf(bsdf, &mut env, ctx, surface, 0);
-        }
-        other => {
-            let node = other.unwrap_or(output);
-            shader_error(
-                ctx,
-                tree,
-                node,
-                "active Material Output.Surface requires a connected Principled BSDF",
-            );
-        }
-    }
+    lower_surface(output, "Surface", &mut env, ctx, surface, 0);
     if let Some(volume) = source("Volume") {
         shader_error(
             ctx,
@@ -225,6 +249,193 @@ fn lower_material_output(
     }
     if let Some(disp) = source("Displacement") {
         lower_material_displacement_socket(disp, &mut env, ctx, surface);
+    }
+}
+
+/// Follow closure links separately from numeric expressions. A numeric socket
+/// connected to a shader input is an implicit unit-strength emission in Cycles.
+fn lower_surface(
+    target: &GraphNodeIr,
+    socket: &str,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    surface: &mut OpenPbrSurface,
+    depth: usize,
+) {
+    let tree = env.tree;
+    let Some(link) = tree
+        .links
+        .iter()
+        .find(|link| link.to_node == target.name && link.to_socket == socket)
+    else {
+        shader_error(
+            ctx,
+            tree,
+            target,
+            format!("missing connected surface at {socket}"),
+        );
+        return;
+    };
+    let Some(node) = find_node(tree, &link.from_node) else {
+        return;
+    };
+    let Some(port) = node
+        .outputs
+        .iter()
+        .find(|port| port.identifier == link.from_socket)
+    else {
+        return;
+    };
+    if depth > 128 {
+        shader_error(ctx, tree, node, "recursive or excessively nested surface");
+        return;
+    }
+    if matches!(
+        port.bl_idname.as_str(),
+        "NodeSocketColor"
+            | "NodeSocketVector"
+            | "NodeSocketFloat"
+            | "NodeSocketFloatFactor"
+            | "NodeSocketBool"
+            | "NodeSocketInt"
+    ) {
+        let color = eval_node_output(&node.name, &port.identifier, env, ctx, depth + 1);
+        emission_surface(surface);
+        surface.emission_color = simplify_vec3_input(color, ctx.graph);
+        return;
+    }
+    match node.bl_idname.as_str() {
+        "ShaderNodeBsdfPrincipled" => lower_principled_bsdf(node, env, ctx, surface, depth),
+        "NodeReroute" => lower_surface(node, "Input", env, ctx, surface, depth + 1),
+        "ShaderNodeGroup" => {
+            let name = node
+                .properties
+                .get("node_tree")
+                .and_then(SocketValue::as_str)
+                .unwrap_or_default();
+            let Some(group) = ctx.groups.get(name) else {
+                shader_error(ctx, tree, node, format!("missing shader group {name:?}"));
+                return;
+            };
+            let Some(out) = active_output(group, "NodeGroupOutput") else {
+                shader_error(ctx, tree, node, "expected one active shader group output");
+                return;
+            };
+            if !ctx.active_groups.insert(name.to_owned()) {
+                shader_error(ctx, tree, node, format!("recursive shader group {name:?}"));
+                return;
+            }
+            let inputs = node
+                .inputs
+                .iter()
+                .filter(|s| s.bl_idname != "NodeSocketShader")
+                .map(|s| {
+                    (
+                        s.identifier.clone(),
+                        eval_socket(node, s, env, ctx, depth + 1),
+                    )
+                })
+                .collect();
+            let mut sub = ScopeEnv::new(group, inputs, ctx);
+            lower_surface(out, &port.identifier, &mut sub, ctx, surface, depth + 1);
+            ctx.active_groups.remove(name);
+        }
+        "ShaderNodeEmission"
+        | "ShaderNodeBsdfDiffuse"
+        | "ShaderNodeBsdfAnisotropic"
+        | "ShaderNodeBsdfGlass"
+        | "ShaderNodeBsdfRefraction"
+        | "ShaderNodeBsdfTranslucent" => {
+            lower_single_lobe(node, env, ctx, surface, depth);
+        }
+        _ => shader_error(ctx, tree, node, "unsupported material surface closure"),
+    }
+}
+
+fn emission_surface(surface: &mut OpenPbrSurface) {
+    surface.base_color = Input::Constant([0.; 3]);
+    surface.specular_ior = Input::Constant(1.);
+    surface.emission_luminance = Input::Constant(1.);
+}
+
+/// Fit one Cycles closure to Bevy's PBR channels. The diffuse roughness
+/// channel is an approximation because Bevy uses a shared roughness.
+fn lower_single_lobe(
+    node: &GraphNodeIr,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    surface: &mut OpenPbrSurface,
+    depth: usize,
+) {
+    let kind = node.bl_idname.as_str();
+    let color = match kind {
+        "ShaderNodeEmission" => {
+            emission_surface(surface);
+            "emission_color"
+        }
+        "ShaderNodeBsdfDiffuse" => {
+            surface.specular_ior = Input::Constant(1.);
+            "base_color"
+        }
+        "ShaderNodeBsdfTranslucent" => {
+            surface.specular_ior = Input::Constant(1.);
+            surface.subsurface_weight = Input::Constant(1.);
+            "base_color"
+        }
+        "ShaderNodeBsdfAnisotropic" => {
+            surface.base_metalness = Input::Constant(1.);
+            "base_color"
+        }
+        _ => {
+            surface.transmission_weight = Input::Constant(1.);
+            surface.base_color = Input::Constant([1.; 3]);
+            "transmission_color"
+        }
+    };
+    for sock in &node.inputs {
+        let connected = env.driver(node, sock).is_some()
+            || env
+                .tree
+                .links
+                .iter()
+                .any(|l| l.to_node == node.name && l.to_socket == sock.identifier);
+        if !connected
+            && (sock.default_value.is_none()
+                || matches!(sock.identifier.as_str(), "Normal" | "Tangent"))
+        {
+            continue;
+        }
+        let port = match sock.identifier.as_str() {
+            "Color" => color,
+            "Strength" => "emission_luminance",
+            "Roughness" => "specular_roughness",
+            "IOR" => "specular_ior",
+            "Normal" => "geometry_normal",
+            "Tangent" => "geometry_tangent",
+            "Anisotropy" => "specular_roughness_anisotropy",
+            "Thin Film Thickness" => "thin_film_thickness",
+            "Thin Film IOR" => "thin_film_ior",
+            "Rotation"
+                if !connected
+                    && sock
+                        .default_value
+                        .as_ref()
+                        .is_some_and(|v| v.as_f32() == 0.) =>
+            {
+                continue;
+            }
+            other => {
+                shader_error(
+                    ctx,
+                    env.tree,
+                    node,
+                    format!("unsupported surface socket {other}"),
+                );
+                continue;
+            }
+        };
+        let id = eval_socket(node, sock, env, ctx, depth + 1);
+        assign_openpbr_port(surface, port, id, ctx.graph);
     }
 }
 
@@ -343,6 +554,7 @@ fn assign_openpbr_port(
         "subsurface_scatter_anisotropy" => {
             surface.subsurface_scatter_anisotropy = simplify_scalar_input(id, graph);
         }
+        "transmission_color" => surface.transmission_color = simplify_vec3_input(id, graph),
         "transmission_weight" => surface.transmission_weight = simplify_scalar_input(id, graph),
         "emission_color" => surface.emission_color = simplify_vec3_input(id, graph),
         "emission_luminance" => surface.emission_luminance = simplify_scalar_input(id, graph),
@@ -428,6 +640,17 @@ fn eval_socket(
     match env.driver(node, sock) {
         Some(ShaderDriver::Expression(drv)) => {
             lower_driver_expr_to_shader(&drv.expr, &drv.variables, ctx.graph)
+        }
+        Some(ShaderDriver::Channels(channels)) => {
+            let defaults = sock
+                .default_value
+                .as_ref()
+                .map_or([0.; 3], SocketValue::as_vec3);
+            let [x, y, z] = std::array::from_fn(|i| match channels[i] {
+                Some(drv) => lower_driver_expr_to_shader(&drv.expr, &drv.variables, ctx.graph),
+                None => ctx.graph.const_f32(defaults[i]),
+            });
+            ctx.graph.push(ExprNode::CombineVec3 { x, y, z })
         }
         Some(ShaderDriver::Parameter(param)) => {
             let default = sock.default_value.as_ref().map_or(0.0, SocketValue::as_f32);
@@ -685,6 +908,21 @@ fn lower_material_displacement_socket(
     surface: &mut OpenPbrSurface,
 ) {
     if disp.bl_idname == "ShaderNodeDisplacement" {
+        ctx.displacement_space = Some(
+            match disp.properties.get("space").and_then(SocketValue::as_str) {
+                Some("OBJECT") => DisplacementSpace::Object,
+                _ => DisplacementSpace::World,
+            },
+        );
+        // Cycles evaluates true displacement before the scene is available for ray
+        // queries. A branch shared with the surface must be lowered again in this mode.
+        if ctx
+            .graph
+            .nodes
+            .contains(&ExprNode::Geometry(GeometryInput::BakedAmbientOcclusion))
+        {
+            env.memo.clear();
+        }
         let h = eval_socket_in(disp, "Height", 0, env, ctx, 0);
         let mid = eval_socket_in(disp, "Midlevel", 1, env, ctx, 0);
         let sc = eval_socket_in(disp, "Scale", 2, env, ctx, 0);
@@ -714,6 +952,63 @@ fn lower_shader_io_or_texture_node(
     depth: usize,
 ) -> Option<ExprId> {
     match node.bl_idname.as_str() {
+        "GeometryNodeInputSceneTime" => {
+            let prop = |name, default| {
+                node.properties
+                    .get(name)
+                    .map_or(default, SocketValue::as_f32)
+            };
+            let (name, default) = ctx
+                .clock
+                .map_or(("Scene Frame", prop("scene_frame", 1.)), |input| {
+                    (input.name.as_str(), input.default_value.as_f32())
+                });
+            let frame = ctx.graph.param(name, default);
+            let rate = prop("scene_fps", 24.);
+            match out_sock_ident {
+                "Frame" => Some(frame),
+                "Seconds" if rate.is_finite() && rate > 0. => {
+                    let fps = ctx.graph.const_f32(rate);
+                    Some(ctx.graph.binary(ScalarBinaryOp::Divide, frame, fps, false))
+                }
+                _ => {
+                    shader_error(
+                        ctx,
+                        env.tree,
+                        node,
+                        "Scene Time requires Frame or Seconds and a positive frame rate",
+                    );
+                    Some(frame)
+                }
+            }
+        }
+        "GeometryNodeMenuSwitch" => {
+            match sockets::selected_menu_item(node, &env.tree.nodes, &env.tree.links) {
+                Ok(s) if out_sock_ident == "Output" => {
+                    Some(eval_socket(node, s, env, ctx, depth + 1))
+                }
+                Ok(s)
+                    if node
+                        .dynamic_items
+                        .iter()
+                        .any(|i| i.identifier == out_sock_ident) =>
+                {
+                    Some(
+                        ctx.graph
+                            .const_f32(f32::from(s.identifier == out_sock_ident)),
+                    )
+                }
+                item => {
+                    shader_error(
+                        ctx,
+                        env.tree,
+                        node,
+                        item.err().unwrap_or("invalid menu output"),
+                    );
+                    Some(ctx.graph.const_f32(0.))
+                }
+            }
+        }
         "NodeGroupInput" => Some(
             env.group_inputs
                 .get(out_sock_ident)
@@ -729,6 +1024,14 @@ fn lower_shader_io_or_texture_node(
                 }),
         ),
         "NodeReroute" => Some(eval_socket_in(node, "Input", 0, env, ctx, depth + 1)),
+        "FunctionNodeInputBool" | "FunctionNodeInputInt" => {
+            let value = crate::sockets::function_literal(node)?;
+            Some(ctx.graph.const_f32(value.as_f32()))
+        }
+        "FunctionNodeInputVector" => {
+            let value = crate::sockets::function_literal(node)?;
+            Some(ctx.graph.const_vec3(value.as_vec3()))
+        }
         "ShaderNodeValue" => {
             let v = node
                 .outputs
@@ -1055,37 +1358,21 @@ fn lower_shader_math_or_color_node(
             Some(ctx.graph.ternary(op, val, min, max, false))
         }
         "ShaderNodeMapRange" => {
-            let value = eval_socket_in(node, "Value", 0, env, ctx, depth + 1);
-            let from_min = eval_socket_in(node, "From Min", 1, env, ctx, depth + 1);
-            let from_max = eval_socket_in(node, "From Max", 2, env, ctx, depth + 1);
-            let to_min = eval_socket_in(node, "To Min", 3, env, ctx, depth + 1);
-            let to_max = eval_socket_in(node, "To Max", 4, env, ctx, depth + 1);
-            let steps = eval_socket_in(node, "Steps", 5, env, ctx, depth + 1);
-            let interp = match node
-                .properties
-                .get("interpolation_type")
-                .and_then(SocketValue::as_str)
-                .unwrap_or("LINEAR")
-            {
-                "STEPPED" => MapRangeInterp::Stepped,
-                "SMOOTHSTEP" => MapRangeInterp::Smoothstep,
-                "SMOOTHERSTEP" => MapRangeInterp::Smootherstep,
-                _ => MapRangeInterp::Linear,
+            let map = match crate::map_range::MapRange::parse(node) {
+                Ok(map) => map,
+                Err(mode) => {
+                    shader_error(
+                        ctx,
+                        env.tree,
+                        node,
+                        format!("unsupported Map Range mode {mode}"),
+                    );
+                    return None;
+                }
             };
-            let clamp = node
-                .properties
-                .get("clamp")
-                .is_none_or(SocketValue::as_bool);
-            Some(ctx.graph.push(ExprNode::MapRange {
-                value,
-                from_min,
-                from_max,
-                to_min,
-                to_max,
-                steps,
-                interp,
-                clamp,
-            }))
+            let inputs =
+                map.inputs(|id, index| eval_socket_in(node, id, index, env, ctx, depth + 1));
+            Some(map.material(inputs, ctx.graph))
         }
         "ShaderNodeMix" | "ShaderNodeMixRGB" => Some(lower_mix_node(node, env, ctx, depth + 1)),
         "ShaderNodeValToRGB" => {
@@ -1101,24 +1388,23 @@ fn lower_shader_math_or_color_node(
                 Some(ctx.graph.push(ExprNode::SplatVec3(fac)))
             }
         }
-        "ShaderNodeFloatCurve" | "ShaderNodeRGBCurve" => {
-            let factor = eval_socket_in(node, "Factor", 0, env, ctx, depth + 1);
-            let value = if node.bl_idname == "ShaderNodeRGBCurve" {
-                eval_socket_in(node, "Color", 1, env, ctx, depth + 1)
-            } else {
-                eval_socket_in(node, "Value", 1, env, ctx, depth + 1)
+        "ShaderNodeFloatCurve" | "ShaderNodeRGBCurve" | "ShaderNodeVectorCurve" => {
+            use crate::curves::CurveBuilder;
+            let (fac, input) = match node.bl_idname.as_str() {
+                "ShaderNodeFloatCurve" => ("Factor", "Value"),
+                "ShaderNodeVectorCurve" => ("Fac", "Vector"),
+                _ => ("Fac", "Color"),
             };
-            let pts = node
-                .curve_map
-                .as_ref()
-                .and_then(|c| c.curves.first())
-                .cloned()
-                .unwrap_or_else(|| vec![[0.0, 0.0], [1.0, 1.0]]);
-            Some(ctx.graph.push(ExprNode::FloatCurve {
-                factor,
-                value,
-                points: pts,
-            }))
+            let factor = eval_socket_in(node, fac, 0, env, ctx, depth + 1);
+            let value = eval_socket_in(node, input, 1, env, ctx, depth + 1);
+            Some(
+                ctx.graph
+                    .lower_curves(node, factor, value)
+                    .unwrap_or_else(|message| {
+                        shader_error(ctx, env.tree, node, message);
+                        value
+                    }),
+            )
         }
         _ => lower_shader_color_grade_node(node, out_sock_name, env, ctx, depth),
     }
@@ -1508,6 +1794,63 @@ fn lower_shader_normal_or_ao_node(
     }
 }
 
+// The exporter bakes self-occlusion on each prototype. A fixed world-space normal
+// also lets us sample the same hemisphere against the assembled siblings.
+fn directional_ao(
+    node: &GraphNodeIr,
+    distance: ExprId,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    depth: usize,
+) -> Result<Option<DirectionalOcclusion>, &'static str> {
+    let Some(normal) = sockets::input(node, "Normal") else {
+        return Ok(None);
+    };
+    if node
+        .properties
+        .get("only_local")
+        .is_none_or(SocketValue::as_bool)
+        || !env
+            .tree
+            .links
+            .iter()
+            .any(|link| link.to_node == node.name && link.to_socket == normal.identifier)
+    {
+        return Ok(None);
+    }
+    let normal = eval_socket(node, normal, env, ctx, depth + 1);
+    if !ctx.graph.dependencies(normal).is_constant()
+        || !ctx.graph.dependencies(distance).is_constant()
+    {
+        return Err("assembled ambient occlusion requires a constant normal and distance");
+    }
+    let defaults = openpbr_core::SurfaceSampleCtx::default();
+    let evaluate = |id| openpbr_core::math::eval_expr_vec3(id, ctx.graph, &defaults);
+    let mut direction = evaluate(normal)
+        .try_normalize()
+        .ok_or("ambient occlusion requires a nonzero normal")?;
+    if node
+        .properties
+        .get("inside")
+        .is_some_and(SocketValue::as_bool)
+    {
+        direction = -direction;
+    }
+    let distance = evaluate(distance).x;
+    let samples = node
+        .properties
+        .get("samples")
+        .map_or(8, SocketValue::as_i32);
+    if !distance.is_finite() || distance <= 0.0 || samples <= 0 {
+        return Err("ambient occlusion requires a positive distance and sample count");
+    }
+    Ok(Some(DirectionalOcclusion {
+        direction: direction.to_array(),
+        distance,
+        samples: samples as u32,
+    }))
+}
+
 fn lower_static_ao(
     node: &GraphNodeIr,
     out_sock_name: &str,
@@ -1515,6 +1858,13 @@ fn lower_static_ao(
     ctx: &mut LowerCtx<'_>,
     depth: usize,
 ) -> ExprId {
+    if ctx.displacement_space.is_some() {
+        return if out_sock_name == "Color" {
+            eval_socket_in(node, "Color", 0, env, ctx, depth + 1)
+        } else {
+            ctx.graph.const_f32(1.0)
+        };
+    }
     let dist = eval_socket_in(node, "Distance", 1, env, ctx, depth + 1);
     let col = eval_socket_in(node, "Color", 0, env, ctx, depth + 1);
     if !ctx.graph.dependencies(dist).params.is_empty()
@@ -1545,16 +1895,33 @@ fn lower_static_ao(
         });
         return ctx.graph.const_f32(1.0);
     }
+    let baked = ExprNode::Geometry(GeometryInput::BakedAmbientOcclusion);
+    let query = directional_ao(node, dist, env, ctx, depth).and_then(|query| {
+        if ctx.directional_ao != query && ctx.graph.nodes.contains(&baked) {
+            return Err("a material cannot share one AO bake between different occlusion queries");
+        }
+        Ok(query)
+    });
+    let (severity, message) = match query {
+        Ok(query) => {
+            ctx.directional_ao = query;
+            let message = if query.is_some() {
+                "using baked prototype AO and approximate visibility against placed siblings"
+            } else {
+                "using exported object-local ambient occlusion from prototype corners"
+            };
+            (DiagnosticSeverity::StaticBakeInfo, message)
+        }
+        Err(message) => (DiagnosticSeverity::Error, message),
+    };
     ctx.diagnostics.push(CompilerDiagnostic {
-        severity: DiagnosticSeverity::StaticBakeInfo,
+        severity,
         tree: env.tree.name.clone(),
         node: node.name.clone(),
         bl_idname: node.bl_idname.clone(),
-        message: "using exported object-local ambient occlusion from prototype corners".to_string(),
+        message: message.to_string(),
     });
-    let ao = ctx
-        .graph
-        .push(ExprNode::Geometry(GeometryInput::BakedAmbientOcclusion));
+    let ao = ctx.graph.push(baked);
     if out_sock_name == "Color" {
         ctx.graph.push(ExprNode::VecScale {
             vec: col,
@@ -1684,6 +2051,54 @@ fn lower_shader_math_op(
     }
 }
 
+/// Shared lowering for material expressions and geometry fields hoisted to the vertex stage.
+pub(crate) enum VectorOperation {
+    Unary(VecUnaryOp),
+    Binary(VecBinaryOp),
+    Ternary(VecTernaryOp),
+    Scalar(VecToScalarOp),
+    MultiplyAdd,
+    Scale,
+}
+
+impl From<BlenderVecMathOp> for VectorOperation {
+    fn from(op: BlenderVecMathOp) -> Self {
+        use BlenderVecMathOp as V;
+        match op {
+            V::Add => Self::Binary(VecBinaryOp::Add),
+            V::Subtract => Self::Binary(VecBinaryOp::Subtract),
+            V::Multiply => Self::Binary(VecBinaryOp::Multiply),
+            V::Divide => Self::Binary(VecBinaryOp::Divide),
+            V::Power => Self::Binary(VecBinaryOp::Power),
+            V::CrossProduct => Self::Binary(VecBinaryOp::Cross),
+            V::Project => Self::Binary(VecBinaryOp::Project),
+            V::Reflect => Self::Binary(VecBinaryOp::Reflect),
+            V::Minimum => Self::Binary(VecBinaryOp::Minimum),
+            V::Maximum => Self::Binary(VecBinaryOp::Maximum),
+            V::Snap => Self::Binary(VecBinaryOp::Snap),
+            V::Modulo => Self::Binary(VecBinaryOp::Modulo),
+            V::Normalize => Self::Unary(VecUnaryOp::Normalize),
+            V::Floor => Self::Unary(VecUnaryOp::Floor),
+            V::Ceil => Self::Unary(VecUnaryOp::Ceil),
+            V::Fraction => Self::Unary(VecUnaryOp::Fract),
+            V::Absolute => Self::Unary(VecUnaryOp::Abs),
+            V::Sine => Self::Unary(VecUnaryOp::Sin),
+            V::Cosine => Self::Unary(VecUnaryOp::Cos),
+            V::Tangent => Self::Unary(VecUnaryOp::Tan),
+            V::Sign => Self::Unary(VecUnaryOp::Sign),
+            V::Round => Self::Unary(VecUnaryOp::Round),
+            V::Wrap => Self::Ternary(VecTernaryOp::Wrap),
+            V::Refract => Self::Ternary(VecTernaryOp::Refract),
+            V::Faceforward => Self::Ternary(VecTernaryOp::Faceforward),
+            V::Distance => Self::Scalar(VecToScalarOp::Distance),
+            V::Length => Self::Scalar(VecToScalarOp::Length),
+            V::DotProduct => Self::Scalar(VecToScalarOp::Dot),
+            V::MultiplyAdd => Self::MultiplyAdd,
+            V::Scale => Self::Scale,
+        }
+    }
+}
+
 fn lower_shader_vec_math_op(
     node: &GraphNodeIr,
     out_sock_name: &str,
@@ -1711,54 +2126,23 @@ fn lower_shader_vec_math_op(
     let c = eval_idx(node, 2, env, ctx, depth);
     let scale = eval_socket_in(node, "Scale", 3, env, ctx, depth);
 
-    if out_sock_name == "Value" {
-        let rop = match vop {
-            BlenderVecMathOp::Distance => VecToScalarOp::Distance,
-            BlenderVecMathOp::Length => VecToScalarOp::Length,
-            _ => VecToScalarOp::Dot,
-        };
-        return ctx.graph.push(ExprNode::VecToScalar {
-            op: rop,
-            lhs: a,
-            rhs: b,
-        });
+    let operation = VectorOperation::from(vop);
+    if matches!(operation, VectorOperation::Scalar(_)) != (out_sock_name == "Value") {
+        return ctx.graph.const_vec3([0.0; 3]);
     }
-
-    if let Some(bop) = match vop {
-        BlenderVecMathOp::Add => Some(VecBinaryOp::Add),
-        BlenderVecMathOp::Subtract => Some(VecBinaryOp::Subtract),
-        BlenderVecMathOp::Multiply => Some(VecBinaryOp::Multiply),
-        BlenderVecMathOp::Divide => Some(VecBinaryOp::Divide),
-        BlenderVecMathOp::CrossProduct => Some(VecBinaryOp::Cross),
-        BlenderVecMathOp::Project => Some(VecBinaryOp::Project),
-        BlenderVecMathOp::Reflect => Some(VecBinaryOp::Reflect),
-        BlenderVecMathOp::Minimum => Some(VecBinaryOp::Minimum),
-        BlenderVecMathOp::Maximum => Some(VecBinaryOp::Maximum),
-        BlenderVecMathOp::Snap => Some(VecBinaryOp::Snap),
-        BlenderVecMathOp::Modulo | BlenderVecMathOp::Wrap => Some(VecBinaryOp::Modulo),
-        _ => None,
-    } {
-        return ctx.graph.push(ExprNode::VecBinary {
-            op: bop,
-            lhs: a,
-            rhs: b,
-        });
-    }
-    if let Some(uop) = match vop {
-        BlenderVecMathOp::Normalize => Some(VecUnaryOp::Normalize),
-        BlenderVecMathOp::Floor => Some(VecUnaryOp::Floor),
-        BlenderVecMathOp::Ceil => Some(VecUnaryOp::Ceil),
-        BlenderVecMathOp::Fraction => Some(VecUnaryOp::Fract),
-        BlenderVecMathOp::Absolute => Some(VecUnaryOp::Abs),
-        BlenderVecMathOp::Sine => Some(VecUnaryOp::Sin),
-        BlenderVecMathOp::Cosine => Some(VecUnaryOp::Cos),
-        BlenderVecMathOp::Tangent => Some(VecUnaryOp::Tan),
-        _ => None,
-    } {
-        return ctx.graph.push(ExprNode::VecUnary { op: uop, input: a });
-    }
-    match vop {
-        BlenderVecMathOp::MultiplyAdd => {
+    match operation {
+        VectorOperation::Scalar(op) => ctx.graph.push(ExprNode::VecToScalar { op, lhs: a, rhs: b }),
+        VectorOperation::Unary(op) => ctx.graph.push(ExprNode::VecUnary { op, input: a }),
+        VectorOperation::Binary(op) => ctx.graph.push(ExprNode::VecBinary { op, lhs: a, rhs: b }),
+        VectorOperation::Ternary(op) => {
+            let c = if op == VecTernaryOp::Refract {
+                scale
+            } else {
+                c
+            };
+            ctx.graph.push(ExprNode::VecTernary { op, a, b, c })
+        }
+        VectorOperation::MultiplyAdd => {
             let ab = ctx.graph.push(ExprNode::VecBinary {
                 op: VecBinaryOp::Multiply,
                 lhs: a,
@@ -1770,8 +2154,7 @@ fn lower_shader_vec_math_op(
                 rhs: c,
             })
         }
-        BlenderVecMathOp::Scale => ctx.graph.push(ExprNode::VecScale { vec: a, scale }),
-        _ => a,
+        VectorOperation::Scale => ctx.graph.push(ExprNode::VecScale { vec: a, scale }),
     }
 }
 
@@ -1781,63 +2164,63 @@ fn lower_mix_node(
     ctx: &mut LowerCtx<'_>,
     depth: usize,
 ) -> ExprId {
-    let data_type = node
-        .properties
-        .get("data_type")
-        .and_then(SocketValue::as_str)
-        .unwrap_or(if node.bl_idname == "ShaderNodeMixRGB" {
-            "RGBA"
-        } else {
-            "FLOAT"
-        });
-    let blend_str = node
-        .properties
-        .get("blend_type")
-        .and_then(SocketValue::as_str)
-        .unwrap_or("MIX");
-    let mode = match blend_str {
-        "MULTIPLY" => ColorBlendMode::Multiply,
-        "ADD" => ColorBlendMode::Add,
-        "SCREEN" => ColorBlendMode::Screen,
-        "SUBTRACT" => ColorBlendMode::Subtract,
-        "OVERLAY" => ColorBlendMode::Overlay,
-        "DARKEN" => ColorBlendMode::Darken,
-        "LIGHTEN" => ColorBlendMode::Lighten,
-        _ => ColorBlendMode::Mix,
+    use crate::mix::{Mix, MixKind};
+    let mix = match Mix::parse(node) {
+        Ok(mix) => mix,
+        Err(message) => {
+            shader_error(ctx, env.tree, node, message);
+            return ctx.graph.const_vec3([0.0; 3]);
+        }
     };
-    let clamp_result = node
-        .properties
-        .get("clamp_result")
-        .or_else(|| node.properties.get("use_clamp"))
-        .is_some_and(SocketValue::as_bool);
-    let clamp_factor = node
-        .properties
-        .get("clamp_factor")
-        .is_none_or(SocketValue::as_bool);
-
-    let mut fac = if node.bl_idname == "ShaderNodeMixRGB" {
-        eval_socket_in(node, "Fac", 0, env, ctx, depth)
-    } else {
-        eval_socket_in(node, "Factor", 0, env, ctx, depth)
+    let [factor, first, second] = mix.ports;
+    let mut fac = eval_socket_in(node, factor, 0, env, ctx, depth);
+    let a = eval_socket_in(node, first, 1, env, ctx, depth);
+    let b = eval_socket_in(node, second, 2, env, ctx, depth);
+    let clamp_factor = mix.clamp_factor;
+    let clamp_result = mix.clamp_result;
+    let mode = match mix.kind {
+        MixKind::Rotation => {
+            shader_error(
+                ctx,
+                env.tree,
+                node,
+                "Blender material trees do not support Rotation Mix",
+            );
+            return ctx.graph.const_vec3([0.0; 3]);
+        }
+        MixKind::VectorFactor => {
+            return ctx.graph.push(ExprNode::VecTernary {
+                op: openpbr_core::expr::VecTernaryOp::Mix { clamp_factor },
+                a,
+                b,
+                c: fac,
+            });
+        }
+        MixKind::Color(mode) => mode,
+        _ => ColorBlendMode::Mix,
     };
     if clamp_factor {
         fac = ctx.graph.unary(ScalarUnaryOp::Saturate, fac, false);
     }
-
-    let (a, b) = if node.bl_idname == "ShaderNodeMixRGB" {
-        (
-            eval_socket_in(node, "Color1", 1, env, ctx, depth),
-            eval_socket_in(node, "Color2", 2, env, ctx, depth),
-        )
-    } else {
-        (
-            eval_socket_in(node, "A", 1, env, ctx, depth),
-            eval_socket_in(node, "B", 2, env, ctx, depth),
-        )
-    };
-
-    if data_type == "RGBA" || data_type == "VECTOR" {
-        ctx.graph.mix_vec3(fac, a, b, mode, clamp_result)
+    if !matches!(mix.kind, MixKind::Float) {
+        if clamp_factor {
+            ctx.graph.mix_vec3(fac, a, b, mode, clamp_result)
+        } else {
+            ctx.graph.push(ExprNode::MixVec3 {
+                factor: fac,
+                a,
+                b,
+                mode,
+                clamp_01: clamp_result,
+                unclamped_factor: true,
+            })
+        }
+    } else if !clamp_factor {
+        let delta = ctx.graph.binary(ScalarBinaryOp::Subtract, b, a, false);
+        let offset = ctx
+            .graph
+            .binary(ScalarBinaryOp::Multiply, fac, delta, false);
+        ctx.graph.binary(ScalarBinaryOp::Add, a, offset, false)
     } else {
         ctx.graph.push(ExprNode::MixScalar {
             factor: fac,

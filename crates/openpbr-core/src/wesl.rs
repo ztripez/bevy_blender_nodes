@@ -7,7 +7,7 @@ use crate::{
     expr::{
         ColorBlendMode, ColorRampStop, ExprGraph, ExprId, ExprNode, GeometryInput, GradientKind,
         MapRangeInterp, RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp, VecBinaryOp,
-        VecToScalarOp, VecUnaryOp, WaveKind, WaveProfile,
+        VecTernaryOp, VecToScalarOp, VecUnaryOp, WaveKind, WaveProfile,
     },
 };
 use bevy_math::{EulerRot, Mat3};
@@ -187,6 +187,44 @@ fn openpbr_fbm_3d(pos: vec3<f32>, scale: f32, detail: f32, roughness: f32, lacun
         return clamp(sum / norm, 0.0, 1.0);
     }
     return 0.5;
+}
+
+fn openpbr_dodge(a: vec3<f32>, b: vec3<f32>, t: f32) -> vec3<f32> {
+    let one = vec3<f32>(1.0);
+    let zero = vec3<f32>(0.0);
+    let d = one - t * b;
+    let ratio = a / select(one, d, d > zero);
+    return select(select(one, min(one, ratio), d > zero), zero, a == zero);
+}
+
+fn openpbr_burn(a: vec3<f32>, b: vec3<f32>, t: f32) -> vec3<f32> {
+    let one = vec3<f32>(1.0);
+    let zero = vec3<f32>(0.0);
+    let d = vec3<f32>(1.0 - t) + t * b;
+    let ratio = (one - a) / select(one, d, d > zero);
+    return select(zero, clamp(one - ratio, zero, one), d > zero);
+}
+
+// Match blend_rgb's normalized hue direction and achromatic guards.
+fn openpbr_blend_hsv(a: vec3<f32>, b: vec3<f32>, t: f32, mode: u32) -> vec3<f32> {
+    let va = max(a.x, max(a.y, a.z));
+    let vb = max(b.x, max(b.y, b.z));
+    let ca = va - min(a.x, min(a.y, a.z));
+    let cb = vb - min(b.x, min(b.y, b.z));
+    let sa = ca / (va + 1e-20);
+    let sb = cb / (vb + 1e-20);
+    let ha = (a - vec3<f32>(va)) / (ca + 1e-20);
+    let hb = (b - vec3<f32>(vb)) / (cb + 1e-20);
+    if mode == 3u {
+        return mix(va, vb, t) * (vec3<f32>(1.0) + sa * ha);
+    }
+    if mode == 1u {
+        if ca == 0.0 { return a; }
+        return va * (vec3<f32>(1.0) + mix(sa, sb, t) * ha);
+    }
+    if cb == 0.0 { return a; }
+    let sat = select(sb, sa, mode == 0u);
+    return mix(a, va * (vec3<f32>(1.0) + sat * hb), t);
 }
 
 fn openpbr_hsv_adjust(rgb: vec3<f32>, hue: f32, sat: f32, val: f32, fac: f32) -> vec3<f32> {
@@ -407,12 +445,15 @@ pub fn emit_expr_ssa_bindings(
     out
 }
 
-fn emit_vec_unary_wgsl(op: VecUnaryOp, v: &str) -> String {
+/// Emits the unary vector operation for a named vector in either shader stage.
+pub fn emit_vec_unary_wgsl(op: VecUnaryOp, v: &str) -> String {
     match op {
         VecUnaryOp::Normalize => {
             format!("select(vec3<f32>(0.0), normalize({v}), dot({v}, {v}) > 1e-16)")
         }
         VecUnaryOp::Floor => format!("floor({v})"),
+        VecUnaryOp::Round => format!("floor({v} + vec3<f32>(0.5))"),
+        VecUnaryOp::Sign => format!("sign({v})"),
         VecUnaryOp::Ceil => format!("ceil({v})"),
         VecUnaryOp::Fract => format!("({v} - floor({v}))"),
         VecUnaryOp::Abs => format!("abs({v})"),
@@ -423,7 +464,8 @@ fn emit_vec_unary_wgsl(op: VecUnaryOp, v: &str) -> String {
     }
 }
 
-fn emit_vec_binary_wgsl(op: VecBinaryOp, a: &str, b: &str) -> String {
+/// Emits the binary vector operation for named vectors in either shader stage.
+pub fn emit_vec_binary_wgsl(op: VecBinaryOp, a: &str, b: &str) -> String {
     match op {
         VecBinaryOp::Add => format!("({a} + {b})"),
         VecBinaryOp::Subtract => format!("({a} - {b})"),
@@ -438,19 +480,52 @@ fn emit_vec_binary_wgsl(op: VecBinaryOp, a: &str, b: &str) -> String {
             )
         }
         VecBinaryOp::Reflect => {
-            format!(
-                "reflect({a}, select(vec3<f32>(0.0, 0.0, 1.0), normalize({b}), dot({b}, {b}) > 1e-12))"
-            )
+            format!("reflect({a}, select(vec3<f32>(0.0), normalize({b}), dot({b}, {b}) > 0.0))")
         }
         VecBinaryOp::Minimum => format!("min({a}, {b})"),
         VecBinaryOp::Maximum => format!("max({a}, {b})"),
         VecBinaryOp::Snap => {
-            format!("select({a}, floor({a} / {b}) * {b}, abs({b}) > vec3<f32>(1e-12))")
+            format!("(floor({a} / select({b}, vec3<f32>(1.0), {b} == vec3<f32>(0.0))) * {b})")
+        }
+        VecBinaryOp::Power => {
+            // WGSL pow is undefined on negative bases. Restore the sign for odd exponents.
+            let zero = "vec3<f32>(0.0)";
+            let one = "vec3<f32>(1.0)";
+            let base = format!("select(abs({a}), {one}, {a} == {zero})");
+            let magnitude = format!(
+                "select(pow({base}, {b}), select({zero}, {one}, {b} == {zero}), {a} == {zero})"
+            );
+            let sign = format!("select({one}, -{one}, fract({b} * 0.5) != {zero})");
+            let negative = format!("select({zero}, {sign}, trunc({b}) == {b})");
+            format!("({magnitude} * select({one}, {negative}, {a} < {zero}))")
         }
         VecBinaryOp::Modulo => {
             format!(
                 "select(vec3<f32>(0.0), {a} - {b} * trunc({a} / {b}), abs({b}) > vec3<f32>(1e-12))"
             )
+        }
+    }
+}
+
+/// Emits a three-input vector operation. The refraction ratio is stored in `c.x`.
+pub fn emit_vec_ternary_wgsl(op: VecTernaryOp, a: &str, b: &str, c: &str) -> String {
+    match op {
+        VecTernaryOp::Mix { clamp_factor } => {
+            if clamp_factor {
+                format!("mix({a}, {b}, clamp({c}, vec3<f32>(0.0), vec3<f32>(1.0)))")
+            } else {
+                format!("mix({a}, {b}, {c})")
+            }
+        }
+        VecTernaryOp::Wrap => {
+            let range = format!("({b} - {c})");
+            let snapped = emit_vec_binary_wgsl(VecBinaryOp::Snap, &format!("({a} - {c})"), &range);
+            format!("select({a} - {snapped}, {c}, {range} == vec3<f32>(0.0))")
+        }
+        VecTernaryOp::Faceforward => format!("faceForward({a}, {b}, {c})"),
+        VecTernaryOp::Refract => {
+            let normal = emit_vec_unary_wgsl(VecUnaryOp::Normalize, b);
+            format!("refract({a}, {normal}, {c}.x)")
         }
     }
 }
@@ -507,6 +582,10 @@ fn emit_expr_node_wgsl(
             let expr = emit_vec_binary_wgsl(*op, &vref(*lhs), &vref(*rhs));
             let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
         }
+        ExprNode::VecTernary { op, a, b, c } => {
+            let expr = emit_vec_ternary_wgsl(*op, &vref(*a), &vref(*b), &vref(*c));
+            let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
+        }
         ExprNode::VecScale { vec, scale } => {
             let _ = writeln!(
                 out,
@@ -538,8 +617,9 @@ fn emit_expr_node_wgsl(
     }
 }
 
+/// Emit one channel of Blender Map Range in a vertex or material shader.
 #[allow(clippy::too_many_arguments)]
-fn emit_map_range_wgsl(
+pub fn emit_map_range_wgsl(
     out: &mut String,
     var: &str,
     val: &str,
@@ -552,24 +632,20 @@ fn emit_map_range_wgsl(
     clamp: bool,
 ) {
     let _ = writeln!(out, "    let {var}_span = {f1} - {f0};");
-    let clamp_t = clamp
-        || matches!(
+    let clamp_t = matches!(
             interp,
             MapRangeInterp::Smoothstep | MapRangeInterp::Smootherstep
         );
-    let ratio = if clamp_t {
-        format!("clamp(({val} - {f0}) / {var}_span, 0.0, 1.0)")
-    } else {
-        format!("({val} - {f0}) / {var}_span")
-    };
+    let ratio = format!("(({val} - {f0}) / select({var}_span, 1.0, {var}_span == 0.0))");
+    let ratio = if clamp_t { format!("clamp({ratio}, 0.0, 1.0)") } else { ratio };
     let _ = writeln!(
         out,
-        "    let {var}_t = select(0.0, {ratio}, abs({var}_span) > 1e-12);"
+        "    let {var}_t = select(0.0, {ratio}, {var}_span != 0.0);"
     );
     let mapped = match interp {
         MapRangeInterp::Linear => format!("{var}_t"),
         MapRangeInterp::Stepped => format!(
-            "select(0.0, floor({var}_t * (floor(max(0.0, {st})) + 1.0)) / max(1.0, floor(max(0.0, {st}))), floor(max(0.0, {st})) > 0.0)"
+            "select(0.0, floor({var}_t * ({st} + 1.0)) / select({st}, 1.0, {st} == 0.0), {st} != 0.0)"
         ),
         MapRangeInterp::Smoothstep => format!("({var}_t * {var}_t * (3.0 - 2.0 * {var}_t))"),
         MapRangeInterp::Smootherstep => {
@@ -626,7 +702,14 @@ fn emit_expr_node_advanced_wgsl(
             factor,
             value,
             points,
-        } => emit_float_curve_wgsl(out, var, &sref(*factor), &sref(*value), points),
+            table,
+        } => {
+            if let Some(lut) = table {
+                lut.emit_wesl(out, var, &sref(*factor), &sref(*value));
+            } else {
+                emit_float_curve_wgsl(out, var, &sref(*factor), &sref(*value), points);
+            }
+        }
         ExprNode::HueSaturationValue {
             hue,
             saturation,
@@ -660,9 +743,9 @@ fn emit_expr_node_advanced_wgsl(
         ExprNode::Gamma { color, gamma } => {
             let _ = writeln!(
                 out,
-                "    let {var}: vec3<f32> = pow(max(vec3<f32>(0.0), {}), vec3<f32>(max(1e-6, {})));",
-                vref(*color),
-                sref(*gamma)
+                "    let {var}: vec3<f32> = select({rgb}, pow(select(vec3<f32>(1.0), {rgb}, {rgb} > vec3<f32>(0.0)), vec3<f32>({power})), {rgb} > vec3<f32>(0.0));",
+                rgb = vref(*color),
+                power = sref(*gamma)
             );
         }
         ExprNode::Fresnel { ior } => {
@@ -730,10 +813,10 @@ fn emit_expr_mix_and_normal_wgsl(
             clamp_01,
         } => {
             let t = format!("clamp({}, 0.0, 1.0)", sref(*factor));
-            let av = sref(*a);
-            let target = blend_expr_wgsl(&av, &sref(*b), *mode, false);
-            let val = maybe_clamp_scalar(&format!("mix({av}, {target}, {t})"), *clamp_01);
-            let _ = writeln!(out, "    let {var}: vec3<f32> = vec3<f32>({val});");
+            let av = format!("vec3<f32>({})", sref(*a));
+            let bv = format!("vec3<f32>({})", sref(*b));
+            let val = emit_blend_rgb_wesl(&av, &bv, &t, *mode, *clamp_01);
+            let _ = writeln!(out, "    let {var}: vec3<f32> = {val};");
         }
         ExprNode::MixVec3 {
             factor,
@@ -741,16 +824,13 @@ fn emit_expr_mix_and_normal_wgsl(
             b,
             mode,
             clamp_01,
+            unclamped_factor,
         } => {
-            let t = format!("clamp({}, 0.0, 1.0)", sref(*factor));
-            let av = vref(*a);
-            let target = blend_expr_wgsl(&av, &vref(*b), *mode, true);
-            let raw = format!("mix({av}, {target}, {t})");
-            let val = if *clamp_01 {
-                format!("clamp({raw}, vec3<f32>(0.0), vec3<f32>(1.0))")
-            } else {
-                raw
-            };
+            let mut t = sref(*factor);
+            if !unclamped_factor {
+                t = format!("clamp({t}, 0.0, 1.0)");
+            }
+            let val = emit_blend_rgb_wesl(&vref(*a), &vref(*b), &t, *mode, *clamp_01);
             let _ = writeln!(out, "    let {var}: vec3<f32> = {val};");
         }
         ExprNode::CombineVec3 { x, y, z } => {
@@ -1011,7 +1091,14 @@ fn emit_color_ramp_wgsl(
     let _ = writeln!(out, "    let {var}: vec3<f32> = {var}_acc;");
 }
 
-fn emit_float_curve_wgsl(out: &mut String, var: &str, fac: &str, val: &str, points: &[[f32; 2]]) {
+/// Emit the point-based fallback for old exports without sampled curves.
+pub fn emit_float_curve_wgsl(
+    out: &mut String,
+    var: &str,
+    fac: &str,
+    val: &str,
+    points: &[[f32; 2]],
+) {
     if points.is_empty() {
         let _ = writeln!(out, "    let {var}: vec3<f32> = vec3<f32>({val});");
         return;
@@ -1031,7 +1118,7 @@ fn emit_float_curve_wgsl(out: &mut String, var: &str, fac: &str, val: &str, poin
     }
     let _ = writeln!(
         out,
-        "    let {var}: vec3<f32> = vec3<f32>(mix({var}_x, {var}_y, clamp({fac}, 0.0, 1.0)));"
+        "    let {var}: vec3<f32> = vec3<f32>(mix({var}_x, {var}_y, {fac}));"
     );
 }
 
@@ -1354,19 +1441,44 @@ fn emit_scalar_ternary_wgsl(op: ScalarTernaryOp, a: &str, b: &str, c: &str) -> S
     }
 }
 
-fn blend_expr_wgsl(a: &str, b: &str, mode: ColorBlendMode, is_vec: bool) -> String {
-    let one = if is_vec { "vec3<f32>(1.0)" } else { "1.0" };
-    let half = if is_vec { "vec3<f32>(0.5)" } else { "0.5" };
-    match mode {
-        ColorBlendMode::Mix => b.to_string(),
-        ColorBlendMode::Multiply => format!("({a} * {b})"),
-        ColorBlendMode::Add => format!("({a} + {b})"),
-        ColorBlendMode::Screen => format!("({one} - ({one} - {a}) * ({one} - {b}))"),
-        ColorBlendMode::Subtract => format!("({a} - {b})"),
-        ColorBlendMode::Overlay => format!(
-            "select({one} - 2.0 * ({one} - {a}) * ({one} - {b}), 2.0 * {a} * {b}, {a} < {half})"
+/// Emit the same RGB blend for material expressions and geometry vertex fields.
+/// The factor expression must already include any requested factor clamp.
+pub fn emit_blend_rgb_wesl(
+    a: &str,
+    b: &str,
+    t: &str,
+    mode: ColorBlendMode,
+    clamp_result: bool,
+) -> String {
+    use ColorBlendMode as M;
+    let one = "vec3<f32>(1.0)";
+    let zero = "vec3<f32>(0.0)";
+    let raw = match mode {
+        M::Mix => format!("mix({a}, {b}, {t})"),
+        M::Multiply => format!("({a} * mix({one}, {b}, {t}))"),
+        M::Add => format!("({a} + {t} * {b})"),
+        M::Screen => format!("({one} - ({one} - {a}) * ({one} - {t} * {b}))"),
+        M::Subtract => format!("({a} - {t} * {b})"),
+        M::Overlay => format!(
+            "mix({a}, select({one} - 2.0 * ({one} - {a}) * ({one} - {b}), 2.0 * {a} * {b}, {a} < vec3<f32>(0.5)), {t})"
         ),
-        ColorBlendMode::Darken => format!("min({a}, {b})"),
-        ColorBlendMode::Lighten => format!("max({a}, {b})"),
+        M::Darken => format!("mix({a}, min({a}, {b}), {t})"),
+        M::Lighten => format!("mix({a}, max({a}, {b}), {t})"),
+        M::Divide => format!("mix({a}, {a} / select({b}, {one}, {b} == {zero}), {t})"),
+        M::Difference => format!("mix({a}, abs({a} - {b}), {t})"),
+        M::Exclusion => format!("max({zero}, mix({a}, {a} + {b} - 2.0 * {a} * {b}, {t}))"),
+        M::SoftLight => format!("mix({a}, {a} * ({a} + 2.0 * {b} * ({one} - {a})), {t})"),
+        M::LinearLight => format!("({a} + {t} * (2.0 * {b} - {one}))"),
+        M::Dodge => format!("openpbr_dodge({a}, {b}, {t})"),
+        M::Burn => format!("openpbr_burn({a}, {b}, {t})"),
+        M::Hue => format!("openpbr_blend_hsv({a}, {b}, {t}, 0u)"),
+        M::Saturation => format!("openpbr_blend_hsv({a}, {b}, {t}, 1u)"),
+        M::Color => format!("openpbr_blend_hsv({a}, {b}, {t}, 2u)"),
+        M::Value => format!("openpbr_blend_hsv({a}, {b}, {t}, 3u)"),
+    };
+    if clamp_result {
+        format!("clamp({raw}, {zero}, {one})")
+    } else {
+        raw
     }
 }

@@ -5,19 +5,21 @@
 use crate::{
     analysis::CompiledAssetBundle,
     geo_lower::{
-        AttrStorageType, CurveResampleMode, DomainSizeComponent, GeoInstr, GeoReg, GeoSsaProgram,
-        RandomDataType, SampleCurveOutput, SplineParamKind, StatisticKind,
+        ArcDefinition, ArcMeasurement, AttrStorageType, CurveResampleMode, DomainSizeComponent,
+        GeoInstr, GeoReg, GeoSsaProgram, RandomDataType, SampleCurveOutput, SplineParamKind,
+        StatisticKind,
     },
 };
 use bevy_blender_nodes_core::{
-    AttrColumn, EvaluatedCurve, GeoData, PointTable, align_rotation_to_vector, curve_to_mesh,
-    curve_to_points, distribute_points_on_faces, euler_xyz_to_quat, eval_blender_math,
-    eval_blender_vec_math, eval_boolean_math, eval_compare_f32, eval_integer_math, flip_faces,
-    merge_by_distance, mesh_circle, mesh_cone, mesh_cube, mesh_cylinder, mesh_grid,
-    mesh_ico_sphere, mesh_line, mesh_to_points, mesh_uv_sphere, perlin_fbm_3d, perlin_fbm_color_3d,
-    polygon_normal, primitives::extrude_faces_with_offset, quat_to_euler_xyz, random_value_bool,
-    random_value_float, random_value_int, random_value_vec3, rotate_rotation, scale_elements_faces,
-    set_material_index, set_shade_smooth, subdivide_mesh, vector_rotate, white_noise_3d,
+    AttrColumn, EvaluatedCurve, GeoData, PointTable, align_rotation_to_vector, axes_to_rotation,
+    curve_to_mesh, curve_to_points, distribute_points_on_faces, euler_xyz_to_quat,
+    eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
+    eval_integer_math, flip_faces, merge_by_distance, mesh_circle, mesh_cone, mesh_cube,
+    mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
+    perlin_fbm_color_3d, polygon_normal, primitives::extrude_faces_with_offset, quat_to_euler_xyz,
+    random_value_bool, random_value_float, random_value_int, random_value_vec3, rotate_rotation,
+    scale_elements_faces, set_material_index, set_shade_smooth, subdivide_mesh, vector_rotate,
+    white_noise_3d,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
 use bevy_math::{Quat, Vec3};
@@ -247,14 +249,31 @@ fn eval_scalar(state: &mut InterpState<'_>, reg: GeoReg) -> FieldVal {
 fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
     match instr {
         GeoInstr::InputGeometry => Some(state.input_geo.clone()),
-        GeoInstr::ObjectInfoGeometry { object_name } => {
-            if let Some(c) = state.curves.get(object_name) {
-                Some(GeoData::from_curves(Arc::clone(c)))
+        GeoInstr::EditableGeometry { geo } => {
+            let original = eval_geo_reg(state, *geo);
+            Some(
+                original.editable_instances(
+                    &state.project.collections,
+                    &state.project.referenced_meshes,
+                ),
+            )
+        }
+        GeoInstr::ObjectInfoGeometry {
+            object_name,
+            relative_transform,
+        } => {
+            let geo = if let Some(c) = state.curves.get(object_name) {
+                GeoData::from_curves(Arc::clone(c))
             } else if let Some(m) = state.project.referenced_meshes.get(object_name) {
-                Some(GeoData::from_mesh_ir(m))
+                GeoData::from_mesh_ir(m)
             } else {
-                Some(GeoData::default())
-            }
+                GeoData::default()
+            };
+            Some(if let Some(transform) = relative_transform {
+                geo.in_object_space(*transform)
+            } else {
+                geo
+            })
         }
         GeoInstr::CollectionInfo {
             collection_name,
@@ -282,15 +301,15 @@ fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
         }
         GeoInstr::IndexSwitchGeometry { index, branches } => {
             let idx = eval_scalar(state, *index).as_i32();
-            if let Some(&b) = branches
-                .get(idx.max(0) as usize)
-                .or_else(|| branches.last())
-            {
+            if let Some(&b) = branches.get(idx as usize) {
                 Some((*eval_geo_reg(state, b)).clone())
             } else {
                 Some(GeoData::default())
             }
         }
+        GeoInstr::GeometryToInstance { inputs } => Some(GeoData::geometry_to_instances(
+            inputs.iter().map(|&r| eval_geo_reg(state, r)),
+        )),
         GeoInstr::JoinGeometry { inputs } => {
             let parts: Vec<GeoData> = inputs
                 .iter()
@@ -298,9 +317,12 @@ fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
                 .collect();
             Some(GeoData::join(&parts))
         }
-        GeoInstr::BoundingBoxMesh { geo } => {
+        GeoInstr::BoundingBoxMesh { geo, use_radius } => {
             let g = eval_geo_reg(state, *geo);
-            Some(g.bounding_box().0)
+            Some(
+                g.bounding_box_with_radius(eval_scalar(state, *use_radius).as_bool())
+                    .0,
+            )
         }
         GeoInstr::RepeatLoopGeo { slot } => Some(
             state
@@ -346,67 +368,73 @@ fn eval_geo_attribute_or_edit(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
                 prewarm_geo_deps(state, *s);
             }
             let base = (*eval_geo_reg(state, *geo)).clone();
-            let len = base.domain_len(*domain);
-            let sel = |i: usize| {
-                selection.is_none_or(|sr| {
-                    eval_field(state, sr, EvalContext::on(&base, *domain, i)).as_bool()
-                })
-            };
-            let col = match ty {
-                AttrStorageType::Float => AttrColumn::Float(
-                    (0..len)
-                        .map(|i| {
-                            if sel(i) {
-                                eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                    .as_f32()
-                            } else {
-                                base.points.attr_on_domain(*domain, name, i).as_f32()
-                            }
-                        })
-                        .collect(),
-                ),
-                AttrStorageType::Int => AttrColumn::Int(
-                    (0..len)
-                        .map(|i| {
-                            if sel(i) {
-                                eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                    .as_i32()
-                            } else {
-                                base.points.attr_on_domain(*domain, name, i).as_i32()
-                            }
-                        })
-                        .collect(),
-                ),
-                AttrStorageType::Bool => AttrColumn::Bool(
-                    (0..len)
-                        .map(|i| {
-                            if sel(i) {
-                                eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                    .as_bool()
-                            } else {
-                                base.points.attr_on_domain(*domain, name, i).as_bool()
-                            }
-                        })
-                        .collect(),
-                ),
-                AttrStorageType::Vec3 => AttrColumn::Vec3(
-                    (0..len)
-                        .map(|i| {
-                            if sel(i) {
-                                eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                    .as_vec3()
-                            } else {
-                                base.points.attr_on_domain(*domain, name, i).as_vec3()
-                            }
-                        })
-                        .collect(),
-                ),
-            };
-            Some(base.store_attribute_on(*domain, name.clone(), col))
+            Some(base.map_components_on(*domain, |base| {
+                let len = base.attribute_domain_len(*domain);
+                let sel = |i: usize| {
+                    selection.is_none_or(|sr| {
+                        eval_field(state, sr, EvalContext::on(&base, *domain, i)).as_bool()
+                    })
+                };
+                let col = match ty {
+                    AttrStorageType::Float => AttrColumn::Float(
+                        (0..len)
+                            .map(|i| {
+                                if sel(i) {
+                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
+                                        .as_f32()
+                                } else {
+                                    base.attr_on_domain(*domain, name, i).as_f32()
+                                }
+                            })
+                            .collect(),
+                    ),
+                    AttrStorageType::Int => AttrColumn::Int(
+                        (0..len)
+                            .map(|i| {
+                                if sel(i) {
+                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
+                                        .as_i32()
+                                } else {
+                                    base.attr_on_domain(*domain, name, i).as_i32()
+                                }
+                            })
+                            .collect(),
+                    ),
+                    AttrStorageType::Bool => AttrColumn::Bool(
+                        (0..len)
+                            .map(|i| {
+                                if sel(i) {
+                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
+                                        .as_bool()
+                                } else {
+                                    base.attr_on_domain(*domain, name, i).as_bool()
+                                }
+                            })
+                            .collect(),
+                    ),
+                    AttrStorageType::Vec3 => AttrColumn::Vec3(
+                        (0..len)
+                            .map(|i| {
+                                if sel(i) {
+                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
+                                        .as_vec3()
+                                } else {
+                                    base.attr_on_domain(*domain, name, i).as_vec3()
+                                }
+                            })
+                            .collect(),
+                    ),
+                };
+                base.store_attribute_on(*domain, name.clone(), col)
+            }))
         }
-        GeoInstr::RemoveNamedAttribute { geo, name } => {
+        GeoInstr::RemoveNamedAttribute {
+            geo,
+            name,
+            wildcard,
+        } => {
             let base = (*eval_geo_reg(state, *geo)).clone();
-            Some(base.remove_attribute(name))
+            Some(base.remove_attribute_pattern(name, *wildcard))
         }
         _ => eval_geo_position_or_filter(state, instr),
     }
@@ -424,36 +452,15 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
                 prewarm_geo_deps(state, r);
             }
             let base = (*eval_geo_reg(state, *geo)).clone();
-            let n = base.points.len();
-            let sel_vec: Vec<bool> = (0..n)
-                .map(|i| {
-                    selection.is_none_or(|sr| {
-                        eval_field(state, sr, EvalContext::on(&base, AttrDomainIr::Point, i))
-                            .as_bool()
-                    })
-                })
-                .collect();
-            let pos_vec: Option<Vec<Vec3>> = position.map(|pr| {
-                (0..n)
-                    .map(|i| {
-                        eval_field(state, pr, EvalContext::on(&base, AttrDomainIr::Point, i))
-                            .as_vec3()
-                    })
-                    .collect()
-            });
-            let off_vec: Option<Vec<Vec3>> = offset.map(|or| {
-                (0..n)
-                    .map(|i| {
-                        eval_field(state, or, EvalContext::on(&base, AttrDomainIr::Point, i))
-                            .as_vec3()
-                    })
-                    .collect()
-            });
-            Some(base.set_position(
-                |_, i| sel_vec[i],
-                pos_vec.map(|pv| move |_: &PointTable, i: usize| pv[i]),
-                off_vec.map(|ov| move |_: &PointTable, i: usize| ov[i]),
-            ))
+            Some(base.set_position_with_fields(|g, i| {
+                let context = EvalContext::on(g, AttrDomainIr::Point, i);
+                let current = g.points.positions[i];
+                if selection.is_some_and(|r| !eval_field(state, r, context).as_bool()) {
+                    return current;
+                }
+                position.map_or(current, |r| eval_field(state, r, context).as_vec3())
+                    + offset.map_or(Vec3::ZERO, |r| eval_field(state, r, context).as_vec3())
+            }))
         }
         GeoInstr::TransformGeometry {
             geo,
@@ -467,6 +474,58 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
             let base = (*eval_geo_reg(state, *geo)).clone();
             Some(base.transform_geometry(t, r, s))
         }
+        _ => eval_element_op(state, instr),
+    }
+}
+
+fn eval_element_op(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
+    match instr {
+        GeoInstr::SortElements {
+            geo,
+            domain,
+            selection,
+            group,
+            weight,
+        } => {
+            for r in [*selection, Some(*group), Some(*weight)]
+                .into_iter()
+                .flatten()
+            {
+                prewarm_geo_deps(state, r);
+            }
+            let base = (*eval_geo_reg(state, *geo)).clone();
+            Some(base.sort_elements(*domain, |g, k| {
+                let context = EvalContext::on(g, *domain, k);
+                selection
+                    .is_none_or(|r| eval_field(state, r, context).as_bool())
+                    .then(|| {
+                        (
+                            eval_field(state, *group, context).as_i32(),
+                            eval_field(state, *weight, context).as_f32(),
+                        )
+                    })
+            }))
+        }
+        GeoInstr::DuplicateElements {
+            geo,
+            domain,
+            selection,
+            amount,
+            index_name,
+        } => {
+            for r in [*selection, Some(*amount)].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
+            let base = (*eval_geo_reg(state, *geo)).clone();
+            Some(
+                base.duplicate_elements(*domain, index_name.as_deref(), |g, k| {
+                    let context = EvalContext::on(g, *domain, k);
+                    selection
+                        .is_none_or(|r| eval_field(state, r, context).as_bool())
+                        .then(|| eval_field(state, *amount, context).as_i32())
+                }),
+            )
+        }
         GeoInstr::DeleteGeometry {
             geo,
             domain,
@@ -475,13 +534,9 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
         } => {
             prewarm_geo_deps(state, *selection);
             let base = (*eval_geo_reg(state, *geo)).clone();
-            let len = base.domain_len(*domain);
-            let mask: Vec<bool> = (0..len)
-                .map(|i| {
-                    eval_field(state, *selection, EvalContext::on(&base, *domain, i)).as_bool()
-                })
-                .collect();
-            Some(base.delete_geometry(*domain, *mode, |_, i| mask.get(i).copied().unwrap_or(false)))
+            Some(base.delete_geometry(*domain, *mode, |g, i| {
+                eval_field(state, *selection, EvalContext::on(g, *domain, i)).as_bool()
+            }))
         }
         GeoInstr::SeparateGeometry {
             geo,
@@ -490,15 +545,10 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
             inverted,
         } => {
             prewarm_geo_deps(state, *selection);
-            let base = (*eval_geo_reg(state, *geo)).clone();
-            let len = base.domain_len(*domain);
-            let mask: Vec<bool> = (0..len)
-                .map(|i| {
-                    eval_field(state, *selection, EvalContext::on(&base, *domain, i)).as_bool()
-                })
-                .collect();
-            let (sel_g, inv_g) =
-                base.separate_geometry(*domain, |_, i| mask.get(i).copied().unwrap_or(false));
+            let base = eval_geo_reg(state, *geo);
+            let (sel_g, inv_g) = base.separate_geometry(*domain, |g, i| {
+                eval_field(state, *selection, EvalContext::on(g, *domain, i)).as_bool()
+            });
             Some(if *inverted { inv_g } else { sel_g })
         }
         _ => None,
@@ -809,60 +859,101 @@ fn eval_geo_curve_or_instance(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
         return Some(g);
     }
     match instr {
+        GeoInstr::SeparateComponents { geo, component } => {
+            Some(eval_geo_reg(state, *geo).component(*component))
+        }
+        GeoInstr::PointsToVertices { points, selection } => {
+            if let Some(r) = selection {
+                prewarm_geo_deps(state, *r);
+            }
+            let base = eval_geo_reg(state, *points);
+            Some(
+                base.points_to_vertices_with_collections(&state.project.collections, |g, i| {
+                    selection.is_none_or(|r| {
+                        eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, i)).as_bool()
+                    })
+                }),
+            )
+        }
+        GeoInstr::InstancesToPoints {
+            instances,
+            selection,
+            position,
+            radius,
+        } => {
+            for r in [*selection, *position, Some(*radius)].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
+            let input = eval_geo_reg(state, *instances);
+            Some(input.instances_to_points(|g, i| {
+                let ctx = EvalContext::on(g, AttrDomainIr::Instance, i);
+                if selection.is_some_and(|r| !eval_field(state, r, ctx).as_bool()) {
+                    return None;
+                }
+                let pos = position.map_or_else(
+                    || g.instances[i].origin_zup(&state.project.collections),
+                    |r| eval_field(state, r, ctx).as_vec3(),
+                );
+                Some((pos, eval_field(state, *radius, ctx).as_f32()))
+            }))
+        }
+        GeoInstr::SetPointRadius {
+            points,
+            selection,
+            radius,
+        } => {
+            for r in [*selection, Some(*radius)].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
+            let input = eval_geo_reg(state, *points);
+            Some((*input).clone().set_point_radius(|g, i| {
+                let ctx = EvalContext::on(g, AttrDomainIr::Point, i);
+                selection
+                    .is_none_or(|r| eval_field(state, r, ctx).as_bool())
+                    .then(|| eval_field(state, *radius, ctx).as_f32())
+            }))
+        }
         GeoInstr::PointsPrimitive {
             count,
             position,
             radius,
         } => {
-            let cnt = eval_scalar(state, *count).as_i32().clamp(0, 1_000_000) as usize;
+            let cnt = eval_scalar(state, *count).as_i32();
             prewarm_geo_deps(state, *position);
             prewarm_geo_deps(state, *radius);
-            let dummy = GeoData {
-                points: PointTable {
-                    positions: vec![Vec3::ZERO; cnt],
-                    normals: vec![Vec3::Z; cnt],
-                    ..PointTable::default()
-                },
-                ..GeoData::default()
-            };
-            let positions: Vec<Vec3> = (0..cnt)
-                .map(|i| {
-                    eval_field(
-                        state,
-                        *position,
-                        EvalContext::on(&dummy, AttrDomainIr::Point, i),
-                    )
-                    .as_vec3()
-                })
-                .collect();
-            let radii: Vec<f32> = (0..cnt)
-                .map(|i| {
-                    eval_field(
-                        state,
-                        *radius,
-                        EvalContext::on(&dummy, AttrDomainIr::Point, i),
-                    )
-                    .as_f32()
-                })
-                .collect();
-            Some(GeoData {
-                points: PointTable {
-                    normals: vec![Vec3::Z; cnt],
-                    positions,
-                    radii,
-                    ..PointTable::default()
-                },
-                ..GeoData::default()
-            })
+            Some(GeoData::from_point_fields(cnt, |g, i| {
+                let context = EvalContext::on(g, AttrDomainIr::Point, i);
+                (
+                    eval_field(state, *position, context).as_vec3(),
+                    eval_field(state, *radius, context).as_f32(),
+                )
+            }))
         }
         GeoInstr::MeshToPoints {
             mesh,
             domain,
+            selection,
+            position,
             radius,
         } => {
-            let r = eval_scalar(state, *radius).as_f32();
+            for r in [*selection, *position, Some(*radius)].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
             let base = eval_geo_reg(state, *mesh);
-            Some(mesh_to_points(&base, *domain, r))
+            Some(base.mesh_to_points_with_fields(*domain, |g, i| {
+                let context = EvalContext::on(g, *domain, i);
+                selection
+                    .is_none_or(|r| eval_field(state, r, context).as_bool())
+                    .then(|| {
+                        (
+                            position.map_or_else(
+                                || g.points.domain_position(*domain, i),
+                                |r| eval_field(state, r, context).as_vec3(),
+                            ),
+                            eval_field(state, *radius, context).as_f32(),
+                        )
+                    })
+            }))
         }
         GeoInstr::DistributePointsOnFaces {
             mesh,
@@ -920,47 +1011,17 @@ fn eval_geo_instance_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Optio
             }
             let inst_geo = instance.map(|ir| eval_geo_reg(state, ir));
             let base = eval_geo_reg(state, *points);
-            let n = base.points.len();
-            let sel_v: Vec<bool> = (0..n)
-                .map(|i| {
-                    selection.is_none_or(|sr| {
-                        eval_field(state, sr, EvalContext::on(&base, AttrDomainIr::Point, i))
-                            .as_bool()
-                    })
-                })
-                .collect();
-            let idx_v: Vec<i32> = (0..n)
-                .map(|i| {
-                    instance_index.map_or(0, |ir| {
-                        eval_field(state, ir, EvalContext::on(&base, AttrDomainIr::Point, i))
-                            .as_i32()
-                    })
-                })
-                .collect();
-            let rot_v: Vec<Vec3> = (0..n)
-                .map(|i| {
-                    rotation.map_or(Vec3::ZERO, |rr| {
-                        eval_field(state, rr, EvalContext::on(&base, AttrDomainIr::Point, i))
-                            .as_vec3()
-                    })
-                })
-                .collect();
-            let sc_v: Vec<Vec3> = (0..n)
-                .map(|i| {
-                    scale.map_or(Vec3::ONE, |sr| {
-                        eval_field(state, sr, EvalContext::on(&base, AttrDomainIr::Point, i))
-                            .as_vec3()
-                    })
-                })
-                .collect();
-            Some(base.instance_on_points(
-                inst_geo.as_deref(),
-                |_, i| sel_v[i],
-                *pick_instance,
-                |_, i| idx_v[i],
-                |_, i| rot_v[i],
-                |_, i| sc_v[i],
-            ))
+            Some(base.map_point_components_ref(|g| {
+                let field = |r, i| eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, i));
+                g.instance_on_points(
+                    inst_geo.as_deref(),
+                    |_, i| selection.is_none_or(|r| field(r, i).as_bool()),
+                    *pick_instance,
+                    |_, i| instance_index.map_or(0, |r| field(r, i).as_i32()),
+                    |_, i| rotation.map_or(Vec3::ZERO, |r| field(r, i).as_vec3()),
+                    |_, i| scale.map_or(Vec3::ONE, |r| field(r, i).as_vec3()),
+                )
+            }))
         }
         _ => eval_geo_instance_transform_ops(state, instr),
     }
@@ -1001,9 +1062,30 @@ fn eval_geo_instance_transform_ops(
                 instance_transform_fields(state, *instances, *selection, *scale);
             Some(base.scale_instances(|i| sel_v[i], |i| sc_v[i]))
         }
-        GeoInstr::RealizeInstances { geo } => {
-            let base = (*eval_geo_reg(state, *geo)).clone();
-            Some(base.realize_inline_instances())
+        GeoInstr::RealizeInstances {
+            geo,
+            selection,
+            realize_all,
+            depth,
+        } => {
+            for r in [*selection, *realize_all, *depth].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
+            let base = eval_geo_reg(state, *geo);
+            Some(base.realize_instances(
+                &state.project.collections,
+                &state.project.referenced_meshes,
+                |k| {
+                    let context = EvalContext::on(&base, AttrDomainIr::Instance, k);
+                    if selection.is_some_and(|s| !eval_field(state, s, context).as_bool()) {
+                        Some(0)
+                    } else if realize_all.is_some_and(|r| eval_field(state, r, context).as_bool()) {
+                        None
+                    } else {
+                        depth.map(|d| eval_field(state, d, context).as_i32())
+                    }
+                },
+            ))
         }
         _ => None,
     }
@@ -1033,6 +1115,56 @@ fn instance_transform_fields(
 }
 
 fn eval_geo_curve_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
+    match instr {
+        GeoInstr::CurveStar {
+            points,
+            inner,
+            outer,
+            twist,
+            selection,
+        } => {
+            let star = EvaluatedCurve::star(
+                eval_scalar(state, *points).as_i32(),
+                eval_scalar(state, *inner).as_f32(),
+                eval_scalar(state, *outer).as_f32(),
+                eval_scalar(state, *twist).as_f32(),
+                selection,
+            );
+            Some(GeoData::from_curves(Arc::new(star)))
+        }
+        GeoInstr::CurveArc {
+            resolution,
+            definition,
+            connect,
+            invert,
+        } => {
+            let resolution = eval_scalar(state, *resolution).as_i32();
+            let connect = eval_scalar(state, *connect).as_bool();
+            let invert = eval_scalar(state, *invert).as_bool();
+            let curve = match *definition {
+                ArcDefinition::Radius(radius, start, sweep) => EvaluatedCurve::arc_radius(
+                    resolution,
+                    eval_scalar(state, radius).as_f32(),
+                    eval_scalar(state, start).as_f32(),
+                    eval_scalar(state, sweep).as_f32(),
+                    connect,
+                    invert,
+                ),
+                ArcDefinition::Points(points, offset) => EvaluatedCurve::arc_points(
+                    resolution,
+                    points.map(|p| eval_scalar(state, p).as_vec3()),
+                    eval_scalar(state, offset).as_f32(),
+                    connect,
+                    invert,
+                ),
+            };
+            Some(GeoData::from_curves(Arc::new(curve)))
+        }
+        _ => eval_curve_primitive(state, instr),
+    }
+}
+
+fn eval_curve_primitive(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
     match instr {
         GeoInstr::CurveLine { start, end } => {
             let a = eval_scalar(state, *start).as_vec3();
@@ -1113,54 +1245,95 @@ fn eval_geo_curve_edit_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opt
     match instr {
         GeoInstr::ResampleCurve {
             curves,
+            selection,
+            keep_last_segment,
             mode,
             count,
             length,
         } => {
-            let cnt = eval_scalar(state, *count).as_i32().max(2) as u32;
-            let len = eval_scalar(state, *length).as_f32().max(1e-4);
-            let base = eval_geo_reg(state, *curves);
-            let Some(c) = &base.curves else {
-                return Some(GeoData::default());
-            };
-            let resampled = match mode {
-                CurveResampleMode::Count => c.resample_count(cnt),
-                CurveResampleMode::Length => c.resample_length(len),
-                CurveResampleMode::Evaluated => (**c).clone(),
-            };
-            Some(GeoData::from_curves(Arc::new(resampled)))
+            for r in [*selection, Some(*count), Some(*length)]
+                .into_iter()
+                .flatten()
+            {
+                prewarm_geo_deps(state, r);
+            }
+            let base = (*eval_geo_reg(state, *curves)).clone();
+            Some(base.map_splines(|g, k, sp| {
+                let context = EvalContext::on(g, AttrDomainIr::Curve, k);
+                selection
+                    .is_none_or(|r| eval_field(state, r, context).as_bool())
+                    .then(|| match mode {
+                        CurveResampleMode::Count => sp.resample_count(
+                            eval_field(state, *count, context).as_i32().max(1) as u32,
+                        ),
+                        CurveResampleMode::Length => sp.resample_length(
+                            eval_field(state, *length, context).as_f32(),
+                            *keep_last_segment,
+                        ),
+                        CurveResampleMode::Evaluated => sp.resample_evaluated(),
+                    })
+            }))
         }
-        GeoInstr::TrimCurve { curves, start, end } => {
-            let s = eval_scalar(state, *start).as_f32();
-            let e = eval_scalar(state, *end).as_f32();
-            let base = eval_geo_reg(state, *curves);
-            let Some(c) = &base.curves else {
-                return Some(GeoData::default());
-            };
-            Some(GeoData::from_curves(Arc::new(c.trim_factor(s, e))))
+        GeoInstr::TrimCurve {
+            curves, selection, ..
         }
-        GeoInstr::ReverseCurve { curves } => {
-            let base = eval_geo_reg(state, *curves);
-            let Some(c) = &base.curves else {
-                return Some(GeoData::default());
-            };
-            Some(GeoData::from_curves(Arc::new(c.reverse())))
+        | GeoInstr::ReverseCurve { curves, selection }
+        | GeoInstr::SetSplineCyclic {
+            curves, selection, ..
         }
-        GeoInstr::SetCurveRadius { curves, radius } => {
-            let r = eval_scalar(state, *radius).as_f32();
-            let base = eval_geo_reg(state, *curves);
-            let Some(c) = &base.curves else {
-                return Some(GeoData::default());
-            };
-            Some(GeoData::from_curves(Arc::new(c.with_radii(|_, _, _| r))))
+        | GeoInstr::SetSplineResolution {
+            curves, selection, ..
+        } => {
+            for dep in instr.operand_regs().into_iter().skip(1) {
+                prewarm_geo_deps(state, dep);
+            }
+            let base = (*eval_geo_reg(state, *curves)).clone();
+            Some(base.map_splines(|g, k, sp| {
+                let field = |r| eval_field(state, r, EvalContext::on(g, AttrDomainIr::Curve, k));
+                if selection.is_some_and(|r| !field(r).as_bool()) {
+                    return None;
+                }
+                match instr {
+                    GeoInstr::TrimCurve {
+                        start,
+                        end,
+                        use_length,
+                        ..
+                    } => {
+                        Some(sp.trimmed(field(*start).as_f32(), field(*end).as_f32(), *use_length))
+                    }
+                    GeoInstr::ReverseCurve { .. } => Some(sp.reversed()),
+                    GeoInstr::SetSplineCyclic { cyclic, .. } => {
+                        Some(sp.with_cyclic(field(*cyclic).as_bool()))
+                    }
+                    GeoInstr::SetSplineResolution { resolution, .. } => {
+                        Some(sp.with_spline_resolution(field(*resolution).as_i32()))
+                    }
+                    _ => None,
+                }
+            }))
         }
-        GeoInstr::SetCurveTilt { curves, tilt } => {
-            let t = eval_scalar(state, *tilt).as_f32();
-            let base = eval_geo_reg(state, *curves);
-            let Some(c) = &base.curves else {
-                return Some(GeoData::default());
-            };
-            Some(GeoData::from_curves(Arc::new(c.with_tilts(|_, _, _| t))))
+        GeoInstr::SetCurveRadius {
+            curves,
+            selection,
+            radius: value,
+        }
+        | GeoInstr::SetCurveTilt {
+            curves,
+            selection,
+            tilt: value,
+        } => {
+            for dep in instr.operand_regs().into_iter().skip(1) {
+                prewarm_geo_deps(state, dep);
+            }
+            let base = (*eval_geo_reg(state, *curves)).clone();
+            let tilt = matches!(instr, GeoInstr::SetCurveTilt { .. });
+            Some(base.set_curve_values(tilt, |g, k| {
+                let context = EvalContext::on(g, AttrDomainIr::Point, k);
+                selection
+                    .is_none_or(|r| eval_field(state, r, context).as_bool())
+                    .then(|| eval_field(state, *value, context).as_f32())
+            }))
         }
         GeoInstr::CurveToMesh {
             curves,
@@ -1265,14 +1438,24 @@ fn eval_field_leaf_or_query(
         GeoInstr::RepeatLoopIteration { slot } => Some(FieldVal::Int(
             state.repeat_iter.get(slot).copied().unwrap_or(0),
         )),
+        GeoInstr::InstanceRotation | GeoInstr::InstanceScale => {
+            let frame = (ectx.domain == AttrDomainIr::Instance)
+                .then(|| ectx.geo.instances.get(ectx.idx))
+                .flatten()
+                .map(|inst| inst.rotation_scale_zup(&state.project.collections));
+            Some(if matches!(instr, GeoInstr::InstanceRotation) {
+                FieldVal::Quat(frame.map_or(Quat::IDENTITY, |f| f.0))
+            } else {
+                FieldVal::Vec3(frame.map_or(Vec3::ZERO, |f| f.1))
+            })
+        }
         GeoInstr::FieldPosition => {
             let pos = if ectx.domain == AttrDomainIr::Instance {
-                ectx.geo
-                    .instances
-                    .get(ectx.idx)
-                    .map_or(Vec3::ZERO, |inst| inst.position_zup)
+                ectx.geo.instances.get(ectx.idx).map_or(Vec3::ZERO, |inst| {
+                    inst.origin_zup(&state.project.collections)
+                })
             } else {
-                ectx.geo.points.domain_position(ectx.domain, ectx.idx)
+                ectx.geo.domain_position(ectx.domain, ectx.idx)
             };
             Some(FieldVal::Vec3(pos))
         }
@@ -1298,19 +1481,73 @@ fn eval_field_leaf_or_query(
             Some(FieldVal::Vec3(n))
         }
         GeoInstr::FieldIndex => Some(FieldVal::Int(ectx.idx as i32)),
+        GeoInstr::MeshInput {
+            field,
+            ty,
+            threshold,
+        } => {
+            let av = field.read(&ectx.geo.points, ectx.domain, ectx.idx, |f| {
+                threshold.map_or(0., |reg| {
+                    eval_field(state, reg, EvalContext::on(ectx.geo, AttrDomainIr::Face, f))
+                        .as_f32()
+                })
+            });
+            Some(match ty {
+                AttrStorageType::Float => FieldVal::Float(av.as_f32()),
+                AttrStorageType::Int => FieldVal::Int(av.as_i32()),
+                AttrStorageType::Bool => FieldVal::Bool(av.as_bool()),
+                AttrStorageType::Vec3 => FieldVal::Vec3(av.as_vec3()),
+            })
+        }
+        GeoInstr::FieldId => Some(FieldVal::Int(ectx.geo.element_id(ectx.domain, ectx.idx))),
         GeoInstr::FieldRadius => Some(FieldVal::Float(
-            ectx.geo.points.radii.get(ectx.idx).copied().unwrap_or(1.0),
+            ectx.geo.domain_radius(ectx.domain, ectx.idx),
         )),
-        GeoInstr::SplineParameter { kind } => {
-            let total = ectx.geo.points.len().max(1);
-            let fac = if total <= 1 {
-                0.0
+        GeoInstr::SplineLength => Some(FieldVal::Float(
+            ectx.geo
+                .spline_at(ectx.domain, ectx.idx)
+                .map_or(0.0, |s| s.total_length),
+        )),
+        GeoInstr::SplinePointCount => Some(FieldVal::Int(
+            ectx.geo
+                .spline_at(ectx.domain, ectx.idx)
+                .map_or(0, |s| s.control_point_count as i32),
+        )),
+        GeoInstr::CurveEndpointSelection { start, end } => Some(FieldVal::Bool(
+            ectx.geo
+                .curve_endpoint_selection(ectx.domain, ectx.idx, |curve| {
+                    let context = EvalContext::on(ectx.geo, AttrDomainIr::Curve, curve);
+                    (
+                        eval_field(state, *start, context).as_i32(),
+                        eval_field(state, *end, context).as_i32(),
+                    )
+                }),
+        )),
+        GeoInstr::CurveOfPoint { point, local } => {
+            let index = eval_field(state, *point, ectx).as_i32();
+            let (curve, control) = ectx.geo.curve_of_point(index);
+            Some(FieldVal::Int(if *local { control } else { curve }))
+        }
+        GeoInstr::OffsetPointInCurve {
+            point,
+            offset,
+            validity,
+        } => {
+            let index = eval_field(state, *point, ectx).as_i32();
+            let delta = eval_field(state, *offset, ectx).as_i32();
+            let (neighbor, valid) = ectx.geo.offset_point_in_curve(index, delta);
+            Some(if *validity {
+                FieldVal::Bool(valid)
             } else {
-                (ectx.idx as f32) / ((total - 1) as f32)
-            };
+                FieldVal::Int(neighbor)
+            })
+        }
+        GeoInstr::SplineParameter { kind } => {
+            let (distance, factor, index) = ectx.geo.spline_parameter(ectx.domain, ectx.idx);
             Some(match kind {
-                SplineParamKind::Factor | SplineParamKind::Length => FieldVal::Float(fac),
-                SplineParamKind::Index => FieldVal::Int(ectx.idx as i32),
+                SplineParamKind::Factor => FieldVal::Float(factor),
+                SplineParamKind::Length => FieldVal::Float(distance),
+                SplineParamKind::Index => FieldVal::Int(index),
             })
         }
         _ => eval_field_attr_or_spatial_queries(state, instr, ectx),
@@ -1325,15 +1562,7 @@ fn eval_field_attr_or_spatial_queries(
     match instr {
         GeoInstr::FieldNamedAttribute { name, domain, ty } => {
             let dom = domain.unwrap_or(ectx.domain);
-            let av = if dom == AttrDomainIr::Instance {
-                ectx.geo
-                    .instances
-                    .get(ectx.idx)
-                    .and_then(|inst| inst.attributes.get(name).copied())
-                    .unwrap_or(bevy_blender_nodes_core::AttrValue::Float(0.0))
-            } else {
-                ectx.geo.points.attr_on_domain(dom, name, ectx.idx)
-            };
+            let av = ectx.geo.attr_on_domain(dom, name, ectx.idx);
             Some(match ty {
                 AttrStorageType::Float => FieldVal::Float(av.as_f32()),
                 AttrStorageType::Int => FieldVal::Int(av.as_i32()),
@@ -1351,6 +1580,21 @@ fn eval_field_spatial_queries(
     ectx: EvalContext<'_>,
 ) -> Option<FieldVal> {
     match instr {
+        GeoInstr::ArcMeasure {
+            resolution,
+            points,
+            output,
+        } => {
+            let (center, normal, radius) = EvaluatedCurve::arc_properties(
+                eval_field(state, *resolution, ectx).as_i32(),
+                points.map(|p| eval_field(state, p, ectx).as_vec3()),
+            );
+            Some(match output {
+                ArcMeasurement::Center => FieldVal::Vec3(center),
+                ArcMeasurement::Normal => FieldVal::Vec3(normal),
+                ArcMeasurement::Radius => FieldVal::Float(radius),
+            })
+        }
         GeoInstr::SampleCurve {
             curves,
             param,
@@ -1367,11 +1611,12 @@ fn eval_field_spatial_queries(
             let p = eval_field(state, *param, ectx).as_f32();
             let cidx = eval_field(state, *curve_index, ectx).as_i32();
             let sample = curve_obj.sample_spline_full(cidx, p, *use_length);
-            Some(FieldVal::Vec3(match output {
-                SampleCurveOutput::Position => sample.position,
-                SampleCurveOutput::Tangent => sample.tangent,
-                SampleCurveOutput::Normal => sample.normal,
-            }))
+            Some(match output {
+                SampleCurveOutput::Position => FieldVal::Vec3(sample.position),
+                SampleCurveOutput::Tangent => FieldVal::Vec3(sample.tangent),
+                SampleCurveOutput::Normal => FieldVal::Vec3(sample.normal),
+                SampleCurveOutput::Radius => FieldVal::Float(sample.radius),
+            })
         }
         GeoInstr::CurveLength { curves } => {
             let len = state
@@ -1386,18 +1631,19 @@ fn eval_field_spatial_queries(
             domain,
             value_field,
             index_field,
+            clamp,
         } => {
             let Some(tgeo) = state.geo_cache.get(target_geo) else {
                 return Some(FieldVal::Vec3(Vec3::ZERO));
             };
             let sample_i = eval_field(state, *index_field, ectx).as_i32();
-            if sample_i < 0 || (sample_i as usize) >= tgeo.domain_len(*domain) {
+            let Some(sample_i) = tgeo.sample_domain_index(*domain, sample_i, *clamp) else {
                 return Some(FieldVal::Vec3(Vec3::ZERO));
-            }
+            };
             Some(eval_field(
                 state,
                 *value_field,
-                EvalContext::on(tgeo, *domain, sample_i as usize),
+                EvalContext::on(tgeo, *domain, sample_i),
             ))
         }
         GeoInstr::SampleNearest {
@@ -1424,7 +1670,13 @@ fn eval_field_domain_stats_queries(state: &InterpState<'_>, instr: &GeoInstr) ->
                 return Some(FieldVal::Int(0));
             };
             let cnt = match component {
-                DomainSizeComponent::PointCount => tgeo.points.len(),
+                DomainSizeComponent::PointCount => tgeo.mesh_points().map_or(0, PointTable::len),
+                DomainSizeComponent::CloudPointCount => {
+                    tgeo.cloud_points().map_or(0, PointTable::len)
+                }
+                DomainSizeComponent::CurvePointCount => {
+                    tgeo.curves.as_ref().map_or(0, |c| c.control_point_count())
+                }
                 DomainSizeComponent::EdgeCount => tgeo.points.edges.len(),
                 DomainSizeComponent::FaceCount => tgeo.points.face_count(),
                 DomainSizeComponent::CornerCount => tgeo.points.face_corners.len(),
@@ -1466,11 +1718,17 @@ fn eval_field_domain_stats_queries(state: &InterpState<'_>, instr: &GeoInstr) ->
             };
             Some(FieldVal::Float(v))
         }
-        GeoInstr::BoundingBoxBound { geo, is_max } => {
+        GeoInstr::BoundingBoxBound {
+            geo,
+            is_max,
+            use_radius,
+        } => {
             let Some(tgeo) = state.geo_cache.get(geo) else {
                 return Some(FieldVal::Vec3(Vec3::ZERO));
             };
-            let (_, lo, hi) = tgeo.bounding_box();
+            let radius =
+                eval_field(state, *use_radius, EvalContext::empty(&state.empty_geo)).as_bool();
+            let (lo, hi) = tgeo.bounds(radius).unwrap_or_default();
             Some(FieldVal::Vec3(if *is_max { hi } else { lo }))
         }
         _ => None,
@@ -1494,10 +1752,45 @@ fn eval_field_math_or_rotation(
             let vb = eval_field(state, *b, ectx).as_bool();
             Some(FieldVal::Bool(eval_boolean_math(*op, va, vb)))
         }
+        GeoInstr::FloatToInt(input, rule) => {
+            use crate::geo_lower::IntegerRounding;
+            let value = eval_field(state, *input, ectx).as_f32();
+            Some(FieldVal::Int(match rule {
+                IntegerRounding::Round => value.round(),
+                IntegerRounding::Floor => value.floor(),
+                IntegerRounding::Ceil => value.ceil(),
+                IntegerRounding::Truncate => value.trunc(),
+            } as i32))
+        }
         GeoInstr::IntegerMath { op, a, b, .. } => {
             let va = eval_field(state, *a, ectx).as_i32();
             let vb = eval_field(state, *b, ectx).as_i32();
             Some(FieldVal::Int(eval_integer_math(*op, va, vb)))
+        }
+        GeoInstr::CompareInt { op, a, b } => {
+            let a = eval_field(state, *a, ectx).as_i32();
+            let b = eval_field(state, *b, ectx).as_i32();
+            Some(FieldVal::Bool(
+                bevy_blender_nodes_core::math_ops::eval_compare_i32(*op, a, b),
+            ))
+        }
+        GeoInstr::CompareVector {
+            op,
+            mode,
+            a,
+            b,
+            threshold,
+            epsilon,
+        } => {
+            let a = eval_field(state, *a, ectx).as_vec3();
+            let b = eval_field(state, *b, ectx).as_vec3();
+            let threshold = eval_field(state, *threshold, ectx).as_f32();
+            let epsilon = eval_field(state, *epsilon, ectx).as_f32();
+            Some(FieldVal::Bool(
+                bevy_blender_nodes_core::math_ops::eval_compare_vector(
+                    *mode, *op, a, b, threshold, epsilon,
+                ),
+            ))
         }
         GeoInstr::CompareScalar { op, a, b, epsilon } => {
             let va = eval_field(state, *a, ectx).as_f32();
@@ -1565,11 +1858,42 @@ fn eval_field_mix_or_curve(
             let vb = eval_field(state, *b, ectx).as_f32();
             Some(FieldVal::Float(va + (vb - va) * t))
         }
+        GeoInstr::MixVector {
+            factor,
+            a,
+            b,
+            clamp_factor,
+        } => {
+            let vec = |r| eval_field(state, r, ectx).as_vec3();
+            let op = openpbr_core::expr::VecTernaryOp::Mix {
+                clamp_factor: *clamp_factor,
+            };
+            Some(FieldVal::Vec3(openpbr_core::math::eval_vector_ternary(
+                op,
+                vec(*a),
+                vec(*b),
+                vec(*factor),
+            )))
+        }
+        GeoInstr::MixRotation {
+            factor,
+            a,
+            b,
+            clamp_factor,
+        } => {
+            let f = eval_field(state, *factor, ectx).as_f32();
+            let t = if *clamp_factor { f.clamp(0.0, 1.0) } else { f };
+            let qa = eval_field(state, *a, ectx).as_quat();
+            let qb = eval_field(state, *b, ectx).as_quat();
+            Some(FieldVal::Quat(qa.slerp(qb, t)))
+        }
         GeoInstr::MixVec3 {
             factor,
             a,
             b,
             clamp_factor,
+            mode,
+            clamp_result,
         } => {
             let mut t = eval_field(state, *factor, ectx).as_f32();
             if *clamp_factor {
@@ -1577,7 +1901,18 @@ fn eval_field_mix_or_curve(
             }
             let va = eval_field(state, *a, ectx).as_vec3();
             let vb = eval_field(state, *b, ectx).as_vec3();
-            Some(FieldVal::Vec3(va.lerp(vb, t)))
+            Some(FieldVal::Vec3(openpbr_core::math::blend_rgb(
+                t,
+                va,
+                vb,
+                *mode,
+                *clamp_result,
+            )))
+        }
+        GeoInstr::Gamma { color, gamma } => {
+            let rgb = eval_field(state, *color, ectx).as_vec3();
+            let power = eval_field(state, *gamma, ectx).as_f32();
+            Some(FieldVal::Vec3(openpbr_core::math::gamma_rgb(rgb, power)))
         }
         GeoInstr::ColorRamp { factor, ramp } => {
             let fac = eval_field(state, *factor, ectx).as_f32();
@@ -1591,8 +1926,13 @@ fn eval_field_mix_or_curve(
         } => {
             let fac = eval_field(state, *factor, ectx).as_f32();
             let val = eval_field(state, *value, ectx).as_f32();
-            let pts = curve.curves.first().map_or(&[][..], Vec::as_slice);
-            Some(FieldVal::Float(eval_float_curve(fac, val, pts)))
+            let result = if let Some(table) = curve.tables.first() {
+                table.evaluate(fac, val)
+            } else {
+                let pts = curve.curves.first().map_or(&[][..], Vec::as_slice);
+                eval_float_curve(fac, val, pts)
+            };
+            Some(FieldVal::Float(result))
         }
         _ => None,
     }
@@ -1651,6 +1991,17 @@ fn eval_field_vec_and_rot(
                 *mode, v, c, ax, ang, rot, *invert,
             )))
         }
+        GeoInstr::AxesToRotation {
+            primary_axis,
+            secondary_axis,
+            primary,
+            secondary,
+        } => Some(FieldVal::Quat(axes_to_rotation(
+            *primary_axis,
+            *secondary_axis,
+            eval_field(state, *primary, ectx).as_vec3(),
+            eval_field(state, *secondary, ectx).as_vec3(),
+        ))),
         GeoInstr::AlignRotationToVector {
             axis,
             pivot,
@@ -1719,7 +2070,10 @@ fn eval_field_texture_or_switch(
             id,
             seed,
         } => {
-            let id_val = id.map_or(ectx.idx as i32, |ir| eval_field(state, ir, ectx).as_i32());
+            let id_val = id.map_or_else(
+                || ectx.geo.element_id(ectx.domain, ectx.idx),
+                |ir| eval_field(state, ir, ectx).as_i32(),
+            );
             let seed_val = eval_field(state, *seed, ectx).as_i32();
             match data_type {
                 RandomDataType::Float => FieldVal::Float(random_value_float(

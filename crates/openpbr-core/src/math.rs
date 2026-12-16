@@ -6,8 +6,8 @@ use crate::{
     OpenPbrSurface, SurfaceSampleCtx, TextureBinding, TextureEncoding, TextureSwizzle,
     expr::{
         ColorBlendMode, ColorRampStop, ExprGraph, ExprId, ExprNode, GeometryInput, GradientKind,
-        MapRangeInterp, RampInterp, VecBinaryOp, VecToScalarOp, VecUnaryOp, WaveKind, WaveProfile,
-        eval_scalar_binary, eval_scalar_ternary, eval_scalar_unary,
+        MapRangeInterp, RampInterp, VecBinaryOp, VecTernaryOp, VecToScalarOp, VecUnaryOp, WaveKind,
+        WaveProfile, eval_scalar_binary, eval_scalar_ternary, eval_scalar_unary,
     },
 };
 use bevy_math::{EulerRot, Mat3, Vec2, Vec3};
@@ -138,28 +138,17 @@ pub fn thin_film_airy(
 
 /// Blends two scalar values using [`ColorBlendMode`].
 pub fn blend_scalar(factor: f32, a: f32, b: f32, mode: ColorBlendMode, clamp_01: bool) -> f32 {
-    let t = factor.clamp(0.0, 1.0);
-    let target = match mode {
-        ColorBlendMode::Mix => b,
-        ColorBlendMode::Multiply => a * b,
-        ColorBlendMode::Add => a + b,
-        ColorBlendMode::Screen => 1.0 - (1.0 - a) * (1.0 - b),
-        ColorBlendMode::Subtract => a - b,
-        ColorBlendMode::Overlay => {
-            if a < 0.5 {
-                2.0 * a * b
-            } else {
-                1.0 - 2.0 * (1.0 - a) * (1.0 - b)
-            }
-        }
-        ColorBlendMode::Darken => a.min(b),
-        ColorBlendMode::Lighten => a.max(b),
-    };
-    let out = a + (target - a) * t;
-    if clamp_01 { out.clamp(0.0, 1.0) } else { out }
+    blend_rgb(
+        factor.clamp(0.0, 1.0),
+        Vec3::splat(a),
+        Vec3::splat(b),
+        mode,
+        clamp_01,
+    )
+    .x
 }
 
-/// Blends two RGB colors component-wise using [`ColorBlendMode`].
+/// Blends two RGB colors with a saturated blend weight.
 pub fn blend_vec3(
     factor: f32,
     a: [f32; 3],
@@ -167,11 +156,83 @@ pub fn blend_vec3(
     mode: ColorBlendMode,
     clamp_01: bool,
 ) -> [f32; 3] {
-    [
-        blend_scalar(factor, a[0], b[0], mode, clamp_01),
-        blend_scalar(factor, a[1], b[1], mode, clamp_01),
-        blend_scalar(factor, a[2], b[2], mode, clamp_01),
-    ]
+    blend_rgb(factor.clamp(0.0, 1.0), a.into(), b.into(), mode, clamp_01).to_array()
+}
+
+/// Blender's ramp blend. The caller applies Clamp Factor independently of Clamp Result.
+pub fn blend_rgb(t: f32, a: Vec3, b: Vec3, mode: ColorBlendMode, clamp_result: bool) -> Vec3 {
+    use ColorBlendMode as M;
+    let mix = |target: Vec3| (1.0 - t) * a + t * target;
+    let channels =
+        |f: fn(f32, f32, f32) -> f32| Vec3::from_array(std::array::from_fn(|i| f(a[i], b[i], t)));
+    let out = match mode {
+        M::Mix => mix(b),
+        M::Multiply => a * (Vec3::splat(1.0 - t) + t * b),
+        M::Add => a + t * b,
+        M::Screen => Vec3::ONE - (Vec3::ONE - a) * (Vec3::ONE - t * b),
+        M::Subtract => a - t * b,
+        M::Overlay => mix(Vec3::select(
+            a.cmplt(Vec3::splat(0.5)),
+            2.0 * a * b,
+            Vec3::ONE - 2.0 * (Vec3::ONE - a) * (Vec3::ONE - b),
+        )),
+        M::Darken => mix(a.min(b)),
+        M::Lighten => mix(a.max(b)),
+        M::Divide => channels(|x, y, f| {
+            if y == 0.0 {
+                x
+            } else {
+                (1.0 - f) * x + f * x / y
+            }
+        }),
+        M::Dodge => channels(|x, y, f| {
+            let d = 1.0 - f * y;
+            if x == 0.0 {
+                0.0
+            } else if d <= 0.0 {
+                1.0
+            } else {
+                (x / d).min(1.0)
+            }
+        }),
+        M::Burn => channels(|x, y, f| {
+            let d = 1.0 - f + f * y;
+            if d <= 0.0 {
+                0.0
+            } else {
+                (1.0 - (1.0 - x) / d).clamp(0.0, 1.0)
+            }
+        }),
+        M::Difference => mix((a - b).abs()),
+        M::Exclusion => mix(a + b - 2.0 * a * b).max(Vec3::ZERO),
+        M::SoftLight => mix(a * (a + 2.0 * b * (Vec3::ONE - a))),
+        M::LinearLight => a + t * (2.0 * b - Vec3::ONE),
+        M::Hue | M::Saturation | M::Color | M::Value => {
+            // A hue is an RGB direction down from white, normalized by chroma.
+            // Recompose it with the requested saturation and value without angles.
+            let (va, vb) = (a.max_element(), b.max_element());
+            let (ca, cb) = (va - a.min_element(), vb - b.min_element());
+            let (sa, sb) = (ca / (va + 1e-20), cb / (vb + 1e-20));
+            let hue =
+                |rgb: Vec3, value: f32, chroma: f32| (rgb - Vec3::splat(value)) / (chroma + 1e-20);
+            if mode == M::Value {
+                let v = (1.0 - t) * va + t * vb;
+                v * (Vec3::ONE + sa * hue(a, va, ca))
+            } else if mode == M::Saturation && ca != 0.0 {
+                va * (Vec3::ONE + ((1.0 - t) * sa + t * sb) * hue(a, va, ca))
+            } else if mode != M::Saturation && cb != 0.0 {
+                let s = if mode == M::Hue { sa } else { sb };
+                mix(va * (Vec3::ONE + s * hue(b, vb, cb)))
+            } else {
+                a
+            }
+        }
+    };
+    if clamp_result {
+        out.clamp(Vec3::ZERO, Vec3::ONE)
+    } else {
+        out
+    }
 }
 
 fn pcg3d_mix([mut x, mut y, mut z]: [u32; 3]) -> [u32; 3] {
@@ -294,12 +355,11 @@ pub fn eval_map_range(
     clamp: bool,
 ) -> f32 {
     let span = from_max - from_min;
-    if span.abs() < 1e-12 {
+    if span == 0.0 {
         return to_min;
     }
     let mut t = (value - from_min) / span;
-    if clamp
-        || matches!(
+    if matches!(
             interp,
             MapRangeInterp::Smoothstep | MapRangeInterp::Smootherstep
         )
@@ -309,9 +369,8 @@ pub fn eval_map_range(
     let mapped_t = match interp {
         MapRangeInterp::Linear => t,
         MapRangeInterp::Stepped => {
-            let s = steps.floor().max(0.0);
-            if s > 0.0 {
-                (t * (s + 1.0)).floor() / s
+            if steps != 0.0 {
+                (t * (steps + 1.0)).floor() / steps
             } else {
                 0.0
             }
@@ -382,7 +441,7 @@ pub fn eval_float_curve(factor: f32, value: f32, points: &[[f32; 2]]) -> f32 {
         }
         out
     };
-    value + (mapped - value) * factor.clamp(0.0, 1.0)
+    value + (mapped - value) * factor
 }
 
 /// Evaluates an [`OpenPbrSurface`] at a single surface point using `ctx`.
@@ -775,6 +834,65 @@ pub fn eval_expr_vec3(id: ExprId, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> 
     }
 }
 
+/// Component-wise Blender vector power. Negative bases require integer exponents.
+pub fn vector_power(a: Vec3, b: Vec3) -> Vec3 {
+    let pow = |x: f32, y: f32| {
+        if x < 0.0 && y.fract() != 0.0 {
+            0.0
+        } else {
+            x.powf(y)
+        }
+    };
+    Vec3::new(pow(a.x, b.x), pow(a.y, b.y), pow(a.z, b.z))
+}
+
+/// Blender sign with both positive and negative zero mapped to zero.
+pub fn vector_sign(v: Vec3) -> Vec3 {
+    Vec3::select(v.cmpeq(Vec3::ZERO), Vec3::ZERO, v.signum())
+}
+
+/// Component-wise floor snap with safe division for zero increments.
+pub fn vector_snap(a: Vec3, b: Vec3) -> Vec3 {
+    let divisor = Vec3::select(b.cmpeq(Vec3::ZERO), Vec3::ONE, b);
+    (a / divisor).floor() * b
+}
+
+/// Evaluates the three-input vector operations shared by geometry and materials.
+pub fn eval_vector_ternary(op: VecTernaryOp, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    match op {
+        VecTernaryOp::Mix { clamp_factor } => {
+            let t = if clamp_factor {
+                c.clamp(Vec3::ZERO, Vec3::ONE)
+            } else {
+                c
+            };
+            a * (Vec3::ONE - t) + b * t
+        }
+        VecTernaryOp::Wrap => {
+            let range = b - c;
+            Vec3::select(range.cmpeq(Vec3::ZERO), c, a - vector_snap(a - c, range))
+        }
+        VecTernaryOp::Faceforward => {
+            if b.dot(c) < 0.0 {
+                a
+            } else {
+                -a
+            }
+        }
+        VecTernaryOp::Refract => {
+            let n = b.normalize_or_zero();
+            let eta = c.x;
+            let dot = n.dot(a);
+            let k = 1.0 - eta * eta * (1.0 - dot * dot);
+            if k < 0.0 {
+                Vec3::ZERO
+            } else {
+                a * eta - n * (eta * dot + k.sqrt())
+            }
+        }
+    }
+}
+
 fn eval_vec_op_node(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> Option<Vec3> {
     match node {
         ExprNode::VecUnary { op, input } => {
@@ -782,6 +900,8 @@ fn eval_vec_op_node(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) 
             Some(match op {
                 VecUnaryOp::Normalize => v.normalize_or_zero(),
                 VecUnaryOp::Floor => v.floor(),
+                VecUnaryOp::Round => (v + Vec3::splat(0.5)).floor(),
+                VecUnaryOp::Sign => vector_sign(v),
                 VecUnaryOp::Ceil => v.ceil(),
                 VecUnaryOp::Fract => v - v.floor(),
                 VecUnaryOp::Abs => v.abs(),
@@ -818,11 +938,8 @@ fn eval_vec_op_node(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) 
                 }
                 VecBinaryOp::Minimum => a.min(b),
                 VecBinaryOp::Maximum => a.max(b),
-                VecBinaryOp::Snap => Vec3::new(
-                    eval_scalar_binary(crate::expr::ScalarBinaryOp::Snap, a.x, b.x),
-                    eval_scalar_binary(crate::expr::ScalarBinaryOp::Snap, a.y, b.y),
-                    eval_scalar_binary(crate::expr::ScalarBinaryOp::Snap, a.z, b.z),
-                ),
+                VecBinaryOp::Snap => vector_snap(a, b),
+                VecBinaryOp::Power => vector_power(a, b),
                 VecBinaryOp::Modulo => Vec3::new(
                     eval_scalar_binary(crate::expr::ScalarBinaryOp::Modulo, a.x, b.x),
                     eval_scalar_binary(crate::expr::ScalarBinaryOp::Modulo, a.y, b.y),
@@ -830,6 +947,12 @@ fn eval_vec_op_node(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) 
                 ),
             })
         }
+        ExprNode::VecTernary { op, a, b, c } => Some(eval_vector_ternary(
+            *op,
+            eval_expr_vec3(*a, graph, ctx),
+            eval_expr_vec3(*b, graph, ctx),
+            eval_expr_vec3(*c, graph, ctx),
+        )),
         ExprNode::VecScale { vec, scale } => {
             Some(eval_expr_vec3(*vec, graph, ctx) * eval_expr_vec3(*scale, graph, ctx).x)
         }
@@ -891,11 +1014,16 @@ fn eval_complex_expr_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampl
             factor,
             value,
             points,
-        } => Vec3::splat(eval_float_curve(
-            eval_expr_vec3(*factor, graph, ctx).x,
-            eval_expr_vec3(*value, graph, ctx).x,
-            points,
-        )),
+            table,
+        } => {
+            let f = eval_expr_vec3(*factor, graph, ctx).x;
+            let x = eval_expr_vec3(*value, graph, ctx).x;
+            Vec3::splat(
+                table
+                    .as_ref()
+                    .map_or_else(|| eval_float_curve(f, x, points), |lut| lut.evaluate(f, x)),
+            )
+        }
         ExprNode::HueSaturationValue {
             hue,
             saturation,
@@ -919,11 +1047,10 @@ fn eval_complex_expr_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampl
             let k = eval_expr_vec3(*contrast, graph, ctx).x;
             (c * (1.0 + k) + Vec3::splat(b - k * 0.5)).max(Vec3::ZERO)
         }
-        ExprNode::Gamma { color, gamma } => {
-            let c = eval_expr_vec3(*color, graph, ctx).max(Vec3::ZERO);
-            let g = eval_expr_vec3(*gamma, graph, ctx).x.max(1e-6);
-            Vec3::new(c.x.powf(g), c.y.powf(g), c.z.powf(g))
-        }
+        ExprNode::Gamma { color, gamma } => gamma_rgb(
+            eval_expr_vec3(*color, graph, ctx),
+            eval_expr_vec3(*gamma, graph, ctx).x,
+        ),
         ExprNode::Fresnel { ior } => {
             let f0 = normal_reflectance(eval_expr_vec3(*ior, graph, ctx).x.max(1.0));
             let m = (1.0 - ctx.ndotv.clamp(0.0, 1.0)).powi(5);
@@ -969,13 +1096,21 @@ fn eval_blend_or_texture_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceS
             b,
             mode,
             clamp_01,
-        } => Vec3::from_array(blend_vec3(
-            eval_expr_vec3(*factor, graph, ctx).x,
-            eval_expr_vec3(*a, graph, ctx).to_array(),
-            eval_expr_vec3(*b, graph, ctx).to_array(),
-            *mode,
-            *clamp_01,
-        )),
+            unclamped_factor,
+        } => {
+            let t = eval_expr_vec3(*factor, graph, ctx).x;
+            blend_rgb(
+                if *unclamped_factor {
+                    t
+                } else {
+                    t.clamp(0.0, 1.0)
+                },
+                eval_expr_vec3(*a, graph, ctx),
+                eval_expr_vec3(*b, graph, ctx),
+                *mode,
+                *clamp_01,
+            )
+        }
         ExprNode::CombineVec3 { x, y, z } => Vec3::new(
             eval_expr_vec3(*x, graph, ctx).x,
             eval_expr_vec3(*y, graph, ctx).x,
@@ -1223,4 +1358,9 @@ fn eval_hsv_adjust(rgb: Vec3, hue: f32, sat: f32, val: f32, fac: f32) -> Vec3 {
         _ => Vec3::new(c, 0.0, x),
     };
     rgb.lerp(prime + Vec3::splat(m), fac.clamp(0.0, 1.0))
+}
+
+/// Blender Gamma leaves non-positive channels unchanged, even for a fractional exponent.
+pub fn gamma_rgb(color: Vec3, gamma: f32) -> Vec3 {
+    color.map(|x| if x > 0.0 { x.powf(gamma) } else { x })
 }

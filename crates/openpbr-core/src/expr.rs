@@ -158,6 +158,10 @@ pub enum VecUnaryOp {
     Cos,
     /// Component-wise tangent.
     Tan,
+    /// Round each component with ties toward positive infinity.
+    Round,
+    /// Component-wise sign, including zero.
+    Sign,
 }
 
 /// Three-component vector binary operations returning a `Vec3`.
@@ -185,6 +189,24 @@ pub enum VecBinaryOp {
     Snap,
     /// Component-wise truncated modulo.
     Modulo,
+    /// Component-wise power, with zero for fractional powers of negative bases.
+    Power,
+}
+
+/// Three-input vector operations. Refraction uses the first component of the third input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VecTernaryOp {
+    /// Interpolate between the first two vectors with independent per-axis factors.
+    Mix {
+        /// Constrain each factor to the unit interval before interpolation.
+        clamp_factor: bool,
+    },
+    /// Wrap each component into the range from the third input to the second.
+    Wrap,
+    /// Orient the first vector according to the dot product of the other two.
+    Faceforward,
+    /// Refract the incident vector across the normalized second vector.
+    Refract,
 }
 
 /// Three-component vector binary operations returning a scalar `f32`.
@@ -199,8 +221,9 @@ pub enum VecToScalarOp {
 }
 
 /// Color and scalar blend modes matching Blender `ShaderNodeMix` and `Substansiate`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColorBlendMode {
+    #[default]
     /// Linear interpolation `mix(a, b, factor)`.
     Mix,
     /// Multiplicative darkening `mix(a, a * b, factor)`.
@@ -217,6 +240,56 @@ pub enum ColorBlendMode {
     Darken,
     /// Component-wise light maximum `mix(a, max(a, b), factor)`.
     Lighten,
+    /// Divide by the remaining intensity after applying the second color.
+    Dodge,
+    /// Inverse of Dodge applied to complementary colors.
+    Burn,
+    /// Combine screen and multiply for softer contrast.
+    SoftLight,
+    /// Add the second color centered on middle gray.
+    LinearLight,
+    /// Absolute difference between channels.
+    Difference,
+    /// Nonnegative, low-contrast difference blend.
+    Exclusion,
+    /// Divide channels, preserving the original when the divisor is zero.
+    Divide,
+    /// Transfer hue from a chromatic second color.
+    Hue,
+    /// Interpolate saturation when the first color is chromatic.
+    Saturation,
+    /// Transfer hue and saturation from a chromatic second color.
+    Color,
+    /// Interpolate HSV value.
+    Value,
+}
+
+impl ColorBlendMode {
+    /// Resolve a Blender Mix or Mix RGB `blend_type` identifier.
+    pub fn from_blender_str(token: &str) -> Option<Self> {
+        Some(match token {
+            "MIX" => Self::Mix,
+            "DARKEN" => Self::Darken,
+            "MULTIPLY" => Self::Multiply,
+            "BURN" => Self::Burn,
+            "LIGHTEN" => Self::Lighten,
+            "SCREEN" => Self::Screen,
+            "DODGE" => Self::Dodge,
+            "ADD" => Self::Add,
+            "OVERLAY" => Self::Overlay,
+            "SOFT_LIGHT" => Self::SoftLight,
+            "LINEAR_LIGHT" => Self::LinearLight,
+            "DIFFERENCE" => Self::Difference,
+            "EXCLUSION" => Self::Exclusion,
+            "SUBTRACT" => Self::Subtract,
+            "DIVIDE" => Self::Divide,
+            "HUE" => Self::Hue,
+            "SATURATION" => Self::Saturation,
+            "COLOR" => Self::Color,
+            "VALUE" => Self::Value,
+            _ => return None,
+        })
+    }
 }
 
 /// Interpolation curve for [`ExprNode::MapRange`] (`ShaderNodeMapRange`).
@@ -369,6 +442,17 @@ pub enum ExprNode {
         /// Right-hand vector.
         rhs: ExprId,
     },
+    /// Three-input vector operation.
+    VecTernary {
+        /// Operation to evaluate.
+        op: VecTernaryOp,
+        /// First vector.
+        a: ExprId,
+        /// Second vector.
+        b: ExprId,
+        /// Third vector or refraction ratio.
+        c: ExprId,
+    },
     /// Multiplies a vector by a scalar factor (`ShaderNodeVectorMath::SCALE`).
     VecScale {
         /// Input vector.
@@ -422,7 +506,7 @@ pub enum ExprNode {
         /// Stop interpolation mode.
         interp: RampInterp,
     },
-    /// Piecewise-linear / monotonic cubic float curve (`ShaderNodeFloatCurve`).
+    /// Single-channel curve lookup (`ShaderNodeFloatCurve`).
     FloatCurve {
         /// Blend factor `[0, 1]` between original `value` and curve-mapped value.
         factor: ExprId,
@@ -430,6 +514,9 @@ pub enum ExprNode {
         value: ExprId,
         /// Sorted `[x, y]` control points.
         points: Vec<[f32; 2]>,
+        /// Blender-sampled curve for exports that preserve handle interpolation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        table: Option<crate::curve::CurveTable>,
     },
     /// HSV color adjustment (`ShaderNodeHueSaturation`).
     HueSaturationValue {
@@ -496,8 +583,11 @@ pub enum ExprNode {
     },
     /// Three-channel RGB/vector blend operation.
     MixVec3 {
-        /// Blend weight `[0, 1]`.
+        /// Blend weight.
         factor: ExprId,
+        /// Allow extrapolation for Blender Mix with Clamp Factor disabled.
+        #[serde(default)]
+        unclamped_factor: bool,
         /// First color/vector.
         a: ExprId,
         /// Second color/vector.
@@ -809,6 +899,7 @@ impl ExprGraph {
         }
         self.push(ExprNode::MixVec3 {
             factor,
+            unclamped_factor: false,
             a,
             b,
             mode,
@@ -946,6 +1037,7 @@ impl ExprNode {
     fn multi_child_ids(&self) -> Vec<ExprId> {
         match self {
             Self::ScalarTernary { a, b, c, .. }
+            | Self::VecTernary { a, b, c, .. }
             | Self::Smoothstep {
                 edge0: a,
                 edge1: b,

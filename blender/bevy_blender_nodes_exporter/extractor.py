@@ -5,7 +5,6 @@ from pathlib import Path
 import struct
 
 import bpy
-from mathutils import Matrix
 
 from . import drivers, graphs, mesh, occlusion
 
@@ -61,6 +60,110 @@ def interface(root, modifier):
     return inputs, targets
 
 
+def realization_needs_sources(node):
+    """Check whether realization may open a packed child's polygon data.
+
+    An unpicked Instance on Points adds a level even for an empty prototype.
+    Peeling just that level needs the normal pack and no extra source geometry.
+    Unknown depths and intervening groups conservatively retain the source.
+    """
+    selection = node.inputs.get("Selection")
+    geometry = node.inputs["Geometry"]
+    if not geometry.is_linked or (selection and not selection.is_linked and not selection.default_value):
+        return False
+    all_levels = node.inputs.get("Realize All")
+    depth = node.inputs.get("Depth")
+    if not all_levels or all_levels.is_linked or all_levels.default_value or not depth or depth.is_linked:
+        return True
+    if depth.default_value <= 0:
+        return False
+    if depth.default_value == 1:
+        source = geometry.links[0].from_node
+        if source.bl_idname == "GeometryNodeInstanceOnPoints":
+            pick = source.inputs["Pick Instance"]
+            if not pick.is_linked and not pick.default_value:
+                return False
+        if source.bl_idname == "GeometryNodeCollectionInfo":
+            separate = source.inputs["Separate Children"]
+            if not separate.is_linked and not separate.default_value:
+                return False
+    return True
+
+
+def needs_collection_sources(root, modifier=None):
+    """Find collections whose indexed meshes are needed by reachable geometry edits.
+
+    Walk back from the active output. An edit starts a second walk confined to
+    geometry links, then to collection sockets at Collection Info. The call path
+    distinguishes separate invocations of a shared group, so duplicating the
+    placement points never pulls in the instances placed on those points.
+    """
+    sources, seen, pending = set(), set(), []
+
+    def follow(socket, calls, kind):
+        if not socket.enabled:
+            return
+        if not socket.is_linked:
+            if kind == "COLLECTION":
+                value = getattr(socket, "default_value", None)
+                if isinstance(value, bpy.types.Collection):
+                    sources.add(value)
+            return
+        for link in socket.links:
+            if link.is_valid and not link.is_muted and link.from_socket.enabled:
+                pending.append((link.from_socket, calls, kind))
+
+    def follow_output(tree, calls, kind, identifier=None):
+        for node in tree.nodes:
+            if node.type == "GROUP_OUTPUT" and node.is_active_output:
+                for socket in node.inputs:
+                    if identifier is None or socket.identifier == identifier:
+                        follow(socket, calls, kind)
+
+    follow_output(root, (), None)
+    while pending:
+        source, calls, kind = pending.pop()
+        key = (source, calls, kind)
+        if key in seen:
+            continue
+        seen.add(key)
+        node = source.node
+        if node.type == "GROUP" and node.node_tree:
+            follow_output(node.node_tree, (*calls, node), kind, source.identifier)
+            continue
+        if node.type == "GROUP_INPUT":
+            if calls:
+                for socket in calls[-1].inputs:
+                    if socket.identifier == source.identifier:
+                        follow(socket, calls[:-1], kind)
+            elif kind == "COLLECTION":
+                for item in root.interface.items_tree:
+                    if item.item_type == "SOCKET" and item.identifier == source.identifier:
+                        value = graphs.interface_value(item, modifier)
+                        if isinstance(value, bpy.types.Collection):
+                            sources.add(value)
+            continue
+        op = node.bl_idname
+        if kind is None:
+            if op == "GeometryNodeRealizeInstances" and realization_needs_sources(node):
+                follow(node.inputs["Geometry"], calls, "GEOMETRY")
+            elif op == "GeometryNodeMeshToPoints":
+                follow(node.inputs["Mesh"], calls, "GEOMETRY")
+            elif op in {"GeometryNodeSortElements", "GeometryNodeDuplicateElements"} and node.domain != "INSTANCE":
+                follow(node.inputs["Geometry"], calls, "GEOMETRY")
+        elif kind == "GEOMETRY" and op == "GeometryNodeCollectionInfo":
+            follow(node.inputs["Collection"], calls, "COLLECTION")
+            continue
+        elif kind == "GEOMETRY" and op == "GeometryNodeSeparateComponents" and source.identifier != "Instances":
+            continue
+        elif kind == "COLLECTION" and op == "GeometryNodeInputCollection" and node.collection:
+            sources.add(node.collection)
+        for socket in node.inputs:
+            if kind is None or socket.type == kind or node.type == "REROUTE":
+                follow(socket, calls, kind)
+    return sources
+
+
 def collect_references(geo_trees, root, modifier):
     """Find referenced datablocks in node sockets, modifier overrides and material slots."""
     references = {bpy.types.Object: set(), bpy.types.Collection: set(), bpy.types.Material: set()}
@@ -71,20 +174,48 @@ def collect_references(geo_trees, root, modifier):
                 group.add(value)
     for tree in geo_trees:
         for node in tree.nodes:
+            if node.bl_idname == "GeometryNodeInputCollection":
+                add(node.collection)
+            if node.bl_idname == "GeometryNodeInputObject":
+                add(node.object)
             for socket in node.inputs:
                 if socket.enabled and not socket.is_linked:
                     add(getattr(socket, "default_value", None))
         for item in tree.interface.items_tree:
-            if item.item_type == "SOCKET" and item.in_out == "INPUT":
-                prop = graphs.modifier_property(modifier, item) if tree == modifier.node_group else None
-                add(getattr(prop, "value", getattr(item, "default_value", None)))
+            if (item.item_type == "SOCKET" and item.in_out == "INPUT"
+                    and item.socket_type in {"NodeSocketObject", "NodeSocketCollection", "NodeSocketMaterial"}):
+                add(graphs.interface_value(item, modifier if tree == modifier.node_group else None))
     for obj in [root, *references[bpy.types.Object]]:
         references[bpy.types.Material].update(slot.material for slot in obj.material_slots if slot.material)
     collection_excluded = references[bpy.types.Material].copy()
+    object_targets = references[bpy.types.Object].copy()
+    if references[bpy.types.Collection]:
+        # A render pack splits vertices at corners and material boundaries.
+        # Editing or realizing a child needs original indexing and hierarchy.
+        collections = references[bpy.types.Collection]
+        for collection in needs_collection_sources(modifier.node_group, modifier):
+            collections.update(collection.children_recursive)
+            references[bpy.types.Object].update(collection.all_objects)
     for collection in references[bpy.types.Collection]:
         for obj in collection.all_objects:
             references[bpy.types.Material].update(slot.material for slot in obj.material_slots if slot.material)
-    return (*references.values(), collection_excluded)
+    return (*references.values(), collection_excluded, object_targets)
+
+
+def object_relative_transforms(root, objects, trees):
+    """Capture full source-to-host matrices without changing shared original-space geometry."""
+    if not any(n.bl_idname == "GeometryNodeObjectInfo" and n.transform_space == "RELATIVE"
+               for t in trees for n in t.nodes):
+        return {}
+    try:
+        world_to_host = root.matrix_world.inverted()
+    except ValueError as error:
+        raise ValueError(f"{root.name} has a singular transform for relative Object Info") from error
+    result = {}
+    for obj in sorted(objects, key=lambda o: o.name):
+        transform = world_to_host @ obj.matrix_world
+        result[obj.name] = [value for column in transform.col for value in column]
+    return result
 
 
 def image_slot(node, image, out_dir, image_paths, export_pack):
@@ -148,6 +279,10 @@ def material_record(mat, root, targets, out_dir, export_pack, shader_groups, ima
 def collection_record(col, root, targets, material_index, mesh_ids, blobs, export_pack, ao_bakes, baked_materials):
     """Build instance entries and pack the material primitives they reference."""
     entries = []
+    # Packed parts flatten one collection level. For a nested collection the
+    # child origin (child - parent) and its local part (world - child) sum
+    # to world - parent, just like an object linked directly to the parent.
+    offset = col.instance_offset
     # Blender's Collection Info sorts child objects and child collections together by name.
     children = sorted([*col.children, *col.objects], key=lambda item: item.name)
     for entry_index, entry in enumerate(children):
@@ -160,11 +295,14 @@ def collection_record(col, root, targets, material_index, mesh_ids, blobs, expor
             if any(m.show_viewport for m in obj.modifiers):
                 raise ValueError(f"{col.name}.{obj.name}: mesh prototypes with modifiers are unsupported")
             source = obj.data
-            transform = obj.matrix_world
-            if entry_is_collection:
-                transform = Matrix.Translation(-entry.instance_offset) @ transform
-            loc, rot, scale = transform.decompose()
+            loc, rot, scale = obj.matrix_world.decompose()
+            loc -= offset
             transforms, _ = drivers.object_drivers(obj, root, targets)
+            # Location drivers replace individual coordinates at runtime.
+            # Keep their results in the same space as the undriven axes.
+            for driver in transforms:
+                if driver["channel"] == "Location" and (delta := offset[driver["axis"]]):
+                    driver["expr"] = f"({driver['expr']}) - ({delta!r})"
             morphs = drivers.morph_drivers(source.shape_keys, root, targets)
             for slot in sorted({p.material_index for p in source.polygons} or {0}):
                 mat = obj.material_slots[slot].material if slot < len(obj.material_slots) else None
@@ -179,7 +317,10 @@ def collection_record(col, root, targets, material_index, mesh_ids, blobs, expor
                 parts.append({"name": obj.name, "mesh_id": mesh_ids[key], "material_index": material_index.get(mat, 0),
                               "local_translation": list(loc), "local_rotation_euler": list(rot.to_euler("XYZ")),
                               "local_scale": list(scale), "transform_drivers": transforms, "shape_key_drivers": morphs})
-        entries.append({"index": entry_index, "name": entry.name, "parts": parts})
+        # A local instance edit rotates or scales a separated child around
+        # its own origin. Direct objects can move via drivers after export.
+        pivot = {"Collection": list(entry.instance_offset - offset)} if entry_is_collection else "Object"
+        entries.append({"index": entry_index, "name": entry.name, "pivot": pivot, "parts": parts})
     return {"collection_name": col.name, "entries": entries,
             "binary_pack_file": "prototypes.pack" if export_pack and any(e["parts"] for e in entries) else None}
 
@@ -201,7 +342,8 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         record["interface_inputs"] = graphs.tree_inputs(tree)
         geo_trees[tree.name] = record
 
-    objects, collections, material_set, collection_excluded = collect_references(trees, root_obj, modifier)
+    objects, collections, material_set, collection_excluded, object_targets = collect_references(
+        trees, root_obj, modifier)
     # Material index zero is the default for generated primitives. Give the
     # object's first material slot that index when one is assigned.
     materials = sorted(material_set, key=lambda m: m.name)
@@ -251,6 +393,7 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "shader_groups": shader_groups, "materials": material_records,
         "input_mesh": read_mesh(root_obj) if root_obj.type == "MESH" else None,
         "referenced_curves": curves, "referenced_meshes": meshes,
+        "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
     }
     out_json_path.write_text(json.dumps(project, indent=2, allow_nan=False), encoding="utf-8")

@@ -18,8 +18,8 @@ pub use blender_hash::{
 pub use curve_mesh::{curve_to_mesh, curve_to_points, distribute_points_on_faces, mesh_to_points};
 pub use curves::{CurveSample, EvaluatedCurve, EvaluatedSpline};
 pub use domain::{
-    AttrColumn, AttrValue, AttributeStats, DeleteMode, GeoData, InstanceSource, PlacedInstance,
-    PointTable,
+    AttrColumn, AttrValue, AttributeStats, CollectionEdits, DeleteMode, GeoData, GeometryComponent,
+    InstanceSource, PlacedInstance, PointTable,
 };
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,
@@ -33,7 +33,7 @@ pub use primitives::{
 };
 pub use rotations::{
     AlignAxis, AlignPivot, VectorRotateMode, align_rotation_to_vector,
-    align_rotation_to_vector_z_auto, basis_blender_to_bevy, bevy_pos_to_blender,
+    align_rotation_to_vector_z_auto, axes_to_rotation, basis_blender_to_bevy, bevy_pos_to_blender,
     blender_dir_to_bevy, blender_mat4_to_bevy_trs, blender_matrix_to_bevy_transform,
     blender_pos_to_bevy, euler_xyz_to_mat3, euler_xyz_to_quat, quat_to_euler_xyz, rotate_rotation,
     vector_rotate, vector_rotate_euler_xyz, zup_trs_to_mat4,

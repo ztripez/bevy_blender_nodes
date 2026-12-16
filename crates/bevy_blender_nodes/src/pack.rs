@@ -1,7 +1,7 @@
 //! Static asset context, embedded material/texture metadata, `BBNDPK02` pack loading, and
 //! scene assembly from [`GeoData`] and F-Curve drivers.
 
-use crate::{mesh::packed_mesh_to_bevy_mesh, runtime::CompiledNodeAsset};
+use crate::{mesh::packed_mesh_to_bevy_mesh, occlusion::OcclusionData, runtime::CompiledNodeAsset};
 use anyhow::Context;
 use bevy::{
     asset::{Handle, RenderAssetUsages},
@@ -15,12 +15,12 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use bevy_blender_nodes_core::{
-    AttrValue, CoordSpace, EvaluatedCurve, GeoData, InstanceSource, TriangulatedMeshPart,
-    blender_mat4_to_bevy_trs, zup_trs_to_mat4,
+    AttrValue, CollectionEdits, CoordSpace, EvaluatedCurve, GeoData, InstanceSource,
+    TriangulatedMeshPart, blender_mat4_to_bevy_trs, zup_trs_to_mat4,
 };
 use bevy_blender_nodes_ir::{
     AlphaModeIr, CurveObjectIr, MeshIr, ObjectTransformDriverIr, PrototypeCollectionIr,
-    PrototypePartIr, TransformChannelIr, pack::decode_mesh_pack,
+    PrototypePartIr, PrototypePivotIr, TransformChannelIr, pack::decode_mesh_pack,
 };
 use bevy_math::{Mat4, Vec3};
 use openpbr_core::WrapMode;
@@ -299,6 +299,7 @@ impl StaticAssetContext {
                 InstanceSource::CollectionEntry {
                     collection,
                     entry_index,
+                    local_edits,
                 } => {
                     let col_opt = collection.as_deref().and_then(|n| self.collections.get(n));
                     let Some(col_ir) = col_opt else {
@@ -309,10 +310,13 @@ impl StaticAssetContext {
                     }
                     let idx = entry_index.rem_euclid(col_ir.entries.len() as i32) as usize;
                     let entry = &col_ir.entries[idx];
+                    let (parent, object_edit) =
+                        collection_transforms(inst_mat4, entry.pivot, local_edits.as_deref());
                     for part in &entry.parts {
                         placed_parts.push(eval_collection_part_instance(
                             part,
-                            inst_mat4,
+                            parent,
+                            object_edit,
                             &attrs,
                             param_lookup,
                             morph_target_names,
@@ -455,9 +459,33 @@ fn apply_transform_drivers(
     true
 }
 
+/// Split local edits between the shared parent and each object's driven frame.
+fn collection_transforms(
+    placement: Mat4,
+    pivot: Option<PrototypePivotIr>,
+    edits: Option<&CollectionEdits>,
+) -> (Mat4, Option<&CollectionEdits>) {
+    let Some(edits) = edits else {
+        return (placement, None);
+    };
+    match pivot {
+        Some(PrototypePivotIr::Object) => (placement, Some(edits)),
+        Some(PrototypePivotIr::Collection(origin)) => {
+            let p = Vec3::from_array(origin);
+            let around_origin = edits.apply(p, Vec3::ZERO, Vec3::ONE) * Mat4::from_translation(-p);
+            (placement * around_origin, None)
+        }
+        None => (
+            placement * edits.apply(Vec3::ZERO, Vec3::ZERO, Vec3::ONE),
+            None,
+        ),
+    }
+}
+
 fn eval_collection_part_instance(
     part: &PrototypePartIr,
     inst_mat4: Mat4,
+    object_edit: Option<&CollectionEdits>,
     inst_attrs: &BTreeMap<String, AttrValue>,
     param_lookup: &dyn Fn(&str) -> f32,
     morph_target_names: &[&str],
@@ -488,12 +516,16 @@ fn eval_collection_part_instance(
     }
 
     let (transform, visibility) = if visible {
-        let world_zup = inst_mat4
-            * zup_trs_to_mat4(
-                Vec3::from_array(loc),
-                Vec3::from_array(rot),
-                Vec3::from_array(scale),
-            );
+        let (loc, rot, scale) = (
+            Vec3::from_array(loc),
+            Vec3::from_array(rot),
+            Vec3::from_array(scale),
+        );
+        let local = match object_edit {
+            Some(edits) => edits.apply(loc, rot, scale),
+            None => zup_trs_to_mat4(loc, rot, scale),
+        };
+        let world_zup = inst_mat4 * local;
         match blender_mat4_to_bevy_trs(world_zup) {
             Some((translation, rotation, sc)) => (
                 Transform {
@@ -575,6 +607,7 @@ pub struct LoadedAssetPack<A: CompiledNodeAsset> {
     pub unique_packed_vertices: usize,
     /// Total disk bytes read from `.pack` and `.png` files.
     pub pack_bytes: u64,
+    pub(crate) occlusion: Option<OcclusionData>,
     _marker: PhantomData<A>,
 }
 
@@ -594,6 +627,11 @@ pub fn load_asset_pack_into_world<A: CompiledNodeAsset>(
     let mut unique_verts = 0usize;
     let mut pack_bytes = 0u64;
     let has_meshes = world.contains_resource::<bevy::asset::Assets<Mesh>>();
+    let mut occlusion = if has_meshes {
+        OcclusionData::new(A::DIRECTIONAL_OCCLUSION, A::EXTRA_VERTEX_ATTRIBUTES)?
+    } else {
+        None
+    };
 
     let pack_files: BTreeSet<_> = ctx
         .collections
@@ -611,9 +649,11 @@ pub fn load_asset_pack_into_world<A: CompiledNodeAsset>(
             unique_tris += tris;
             unique_verts += pm.vertex_count();
             let handle = if has_meshes {
-                world
-                    .resource_mut::<bevy::asset::Assets<Mesh>>()
-                    .add(packed_mesh_to_bevy_mesh(&pm, A::EXTRA_VERTEX_ATTRIBUTES))
+                let mut mesh = packed_mesh_to_bevy_mesh(&pm, A::EXTRA_VERTEX_ATTRIBUTES);
+                if let Some(data) = &mut occlusion {
+                    data.prepare(pm.mesh_id, &mut mesh);
+                }
+                world.resource_mut::<bevy::asset::Assets<Mesh>>().add(mesh)
             } else {
                 Handle::default()
             };
@@ -647,6 +687,7 @@ pub fn load_asset_pack_into_world<A: CompiledNodeAsset>(
         unique_packed_triangles: unique_tris,
         unique_packed_vertices: unique_verts,
         pack_bytes,
+        occlusion,
         _marker: PhantomData,
     })
 }
@@ -794,7 +835,44 @@ fn build_bevy_image(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_blender_nodes_core::mesh_line;
+    use bevy_blender_nodes_core::{blender_pos_to_bevy, mesh_line};
+
+    #[test]
+    fn separated_children_apply_local_edits_about_their_own_pivots() -> anyhow::Result<()> {
+        let ctx = StaticAssetContext::from_embedded_json(
+            r#"{"collections":{"Kit":{"collection_name":"Kit","entries":[
+                {"index":0,"name":"A","pivot":"Object","parts":[
+                    {"name":"A","local_translation":[4,2,0],"material_index":0,"mesh_id":1}]},
+                {"index":1,"name":"B","pivot":{"Collection":[1,1,0]},"parts":[
+                    {"name":"B1","local_translation":[4,2,0],"material_index":0,"mesh_id":1},
+                    {"name":"B2","local_translation":[1,1,0],"material_index":0,"mesh_id":1}]},
+                {"index":2,"name":"Legacy","parts":[
+                    {"name":"C","local_translation":[4,2,0],"material_index":0,"mesh_id":1}]}
+            ]}}}"#,
+        )?;
+        // In the child's frame the ordered edits send (x, y) to (-3y, 2x + 2).
+        for (separate, expected) in [
+            (true, [(4., 4.), (-2., 9.), (1., 3.), (-6., 10.)]),
+            (false, [(-6., 10.), (-6., 10.), (-3., 4.), (-6., 10.)]),
+        ] {
+            let kit = ctx
+                .collection_instances("Kit", separate)
+                .rotate_instances(|_| true, |_| Vec3::Z * std::f32::consts::FRAC_PI_2, true)
+                .scale_instances(|_| true, |_| Vec3::new(2., 3., 1.))
+                .translate_instances(|_| true, |_| Vec3::X, true);
+            let scene = ctx.assemble_scene_output(kit, &|_| 0., &[]);
+            assert_eq!(scene.placed_parts.len(), expected.len());
+            for (part, (x, y)) in scene.placed_parts.iter().zip(expected) {
+                let position = blender_pos_to_bevy(Vec3::new(x, y, 0.));
+                assert!(
+                    part.transform.translation.distance(position) < 1e-5,
+                    "{}",
+                    part.name
+                );
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn inline_and_direct_geometry_use_the_same_material_requirements() {

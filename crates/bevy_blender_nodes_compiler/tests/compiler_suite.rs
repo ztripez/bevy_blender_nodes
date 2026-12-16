@@ -21,8 +21,36 @@ use bevy_blender_nodes_ir::{
 use bevy_math::Vec3;
 use std::{collections::BTreeMap, path::Path};
 
+#[path = "cases/axes.rs"]
+mod axes;
+#[path = "cases/blender_parity.rs"]
+mod blender_parity;
+#[path = "cases/blend_modes.rs"]
+mod blend_modes;
+#[path = "cases/collections.rs"]
+mod collections;
+#[path = "cases/components.rs"]
+mod components;
+#[path = "cases/curve_fields.rs"]
+mod curve_fields;
+#[path = "cases/curve_edits.rs"]
+mod curve_edits;
+#[path = "cases/domain_size.rs"]
+mod domain_size;
+#[path = "cases/duplicate.rs"]
+mod duplicate;
+#[path = "cases/guides.rs"]
+mod guides;
+#[path = "cases/geometry_sources.rs"]
+mod geometry_sources;
+#[path = "cases/occlusion.rs"]
+mod occlusion;
+#[path = "cases/resample.rs"]
+mod resample;
 #[path = "cases/socket_identity.rs"]
 mod socket_identity;
+#[path = "cases/time_sort.rs"]
+mod time_sort;
 
 fn assert_valid_shader_syntax(bundle: &bevy_blender_nodes_compiler::analysis::CompiledAssetBundle) {
     use bevy_blender_nodes_compiler::codegen::{
@@ -1025,9 +1053,8 @@ fn invalid_exposed_parameter_types_and_field_collisions_are_reported() {
     );
 }
 
-#[test]
-fn ambient_occlusion_requires_a_static_bake() {
-    let static_ao_mat = MaterialIr {
+fn baked_ao_material() -> MaterialIr {
+    MaterialIr {
         name: "StaticMachinedMat".to_string(),
         double_sided: true,
         alpha_mode: AlphaModeIr::Opaque,
@@ -1083,8 +1110,12 @@ fn ambient_occlusion_requires_a_static_bake() {
         }),
         openpbr: None,
         expressions: None,
-    };
+    }
+}
 
+#[test]
+fn ambient_occlusion_requires_a_static_bake() {
+    let static_ao_mat = baked_ao_material();
     let lowered_static = lower_blender_material(&static_ao_mat, &BTreeMap::new());
     assert!(
         lowered_static

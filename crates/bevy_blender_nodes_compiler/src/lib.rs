@@ -2,9 +2,12 @@
 
 pub mod analysis;
 pub mod codegen;
+mod curves;
 pub mod geo_lower;
+mod map_range;
 pub mod interpreter;
 pub mod shader_lower;
+mod mix;
 mod sockets;
 
 pub use analysis::{

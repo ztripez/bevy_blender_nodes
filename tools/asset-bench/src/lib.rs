@@ -62,7 +62,8 @@ pub fn check_ecs<A: CompiledNodeAsset>(
     let reference = oracle.seeds;
     ensure!(reference.len() == 3, "expected three Blender snapshots");
     let mut app = App::new();
-    app.init_resource::<Assets<Mesh>>()
+    app.add_plugins(bevy::transform::TransformPlugin)
+        .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<Image>>();
     let start = Instant::now();
     app.add_plugins(plugin);

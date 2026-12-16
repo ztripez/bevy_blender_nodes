@@ -393,3 +393,57 @@ fn voronoi_f1_matches_blender_cpu_cycles_float_bake() {
     let lattice = bevy_math::Vec3::new(-2.0, 0.0, 3.0);
     assert_eq!(openpbr_core::math::voronoi_f1_3d(lattice, 1.0, 0.0), 0.0);
 }
+
+#[test]
+fn rgb_blend_guard_cases() {
+    use openpbr_core::math::blend_rgb;
+    let a = Vec3::new(0.0, 0.25, 0.75);
+    let gray = Vec3::splat(0.5);
+    for mode in [ColorBlendMode::Color, ColorBlendMode::Hue] {
+        assert_eq!(blend_rgb(0.7, a, gray, mode, false), a);
+    }
+    assert_eq!(
+        blend_rgb(0.5, gray, a, ColorBlendMode::Saturation, false),
+        gray
+    );
+    assert_eq!(
+        blend_rgb(1.0, a, Vec3::ZERO, ColorBlendMode::Divide, false),
+        a
+    );
+    assert_eq!(
+        blend_rgb(1.0, a, Vec3::ONE, ColorBlendMode::Dodge, false),
+        Vec3::new(0.0, 1.0, 1.0)
+    );
+    assert_eq!(
+        blend_rgb(1.0, Vec3::ONE, Vec3::ZERO, ColorBlendMode::Burn, false),
+        Vec3::ZERO
+    );
+    assert_eq!(
+        blend_rgb(
+            1.0,
+            Vec3::ONE,
+            Vec3::splat(2.0),
+            ColorBlendMode::Exclusion,
+            false
+        ),
+        Vec3::ZERO
+    );
+}
+
+#[test]
+fn curve_table_extends_clips_then_mixes() {
+    use openpbr_core::curve::CurveTable;
+    let mut curve = CurveTable {
+        range: [-1.0, 1.0],
+        slopes: [2.0, -0.5],
+        clip: None,
+        samples: vec![0.0, 0.25, 1.0],
+    };
+    assert!(curve.is_valid());
+    for (x, expected) in [(-2.0, -2.0), (-0.5, 0.125), (0.5, 0.625), (2.0, 0.5)] {
+        assert!((curve.evaluate(1.0, x) - expected).abs() < 1e-6);
+    }
+    curve.clip = Some([0.0, 0.75]);
+    assert!((curve.evaluate(1.5, -2.0) - 1.0).abs() < 1e-6);
+    assert!((curve.evaluate(0.5, 1.0) - 0.875).abs() < 1e-6);
+}

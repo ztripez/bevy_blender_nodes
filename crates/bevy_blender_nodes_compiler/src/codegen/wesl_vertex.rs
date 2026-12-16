@@ -8,6 +8,7 @@ use crate::{
     analysis::CompiledAssetBundle,
     codegen::material_ext::{GenericWeslResolver, emit_wesl_uniform_and_texture_decls},
     geo_lower::{GeoInstr, GeoReg},
+    shader_lower::DisplacementSpace,
 };
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
 use openpbr_core::{
@@ -34,7 +35,9 @@ pub const fn supports_vertex_instruction(instr: &GeoInstr) -> bool {
             | GeoInstr::CombineXyz { .. }
             | GeoInstr::SeparateXyz { .. }
             | GeoInstr::ClampScalar { .. }
+            | GeoInstr::FloatCurve { .. }
             | GeoInstr::MixFloat { .. }
+            | GeoInstr::MixVector { .. }
             | GeoInstr::MixVec3 { .. }
             | GeoInstr::NoiseTexture3d { .. }
             | GeoInstr::WaveTexture3d { .. }
@@ -58,21 +61,7 @@ pub const fn supports_vertex_instruction(instr: &GeoInstr) -> bool {
                     | M::LessThan,
                 ..
             }
-            | GeoInstr::VecMathVector {
-                op: V::Add
-                    | V::Subtract
-                    | V::Multiply
-                    | V::Scale
-                    | V::MultiplyAdd
-                    | V::CrossProduct
-                    | V::Normalize
-                    | V::Minimum
-                    | V::Maximum
-                    | V::Absolute
-                    | V::Sine
-                    | V::Cosine,
-                ..
-            }
+            | GeoInstr::VecMathVector { .. }
             | GeoInstr::VecMathValue {
                 op: V::DotProduct | V::Distance | V::Length,
                 ..
@@ -91,7 +80,7 @@ pub fn emit_vertex_wesl(bundle: &CompiledAssetBundle, pascal: &str) -> String {
     let layout = &bundle.gpu_layout;
     let decls = emit_wesl_uniform_and_texture_decls(pascal, layout);
     let (extra_in_fields, extra_out_fields, forward_assigns, morph_apply) =
-        emit_vertex_io_fragments(layout);
+        emit_vertex_io_fragments(bundle);
 
     let hoisted_wgsl = if let Some(offset_reg) = bundle.hoisted_vertex_offset {
         emit_hoisted_offset_block(bundle, offset_reg)
@@ -193,9 +182,8 @@ fn vertex(v: AssetVertexInput) -> AssetVertexOutput {{
     )
 }
 
-fn emit_vertex_io_fragments(
-    layout: &crate::analysis::GpuShaderLayout,
-) -> (String, String, String, String) {
+fn emit_vertex_io_fragments(bundle: &CompiledAssetBundle) -> (String, String, String, String) {
+    let layout = &bundle.gpu_layout;
     let mut extra_in_fields = String::new();
     let mut loc = 8u32;
     for i in 0..layout.morph_targets.len() {
@@ -223,16 +211,29 @@ fn emit_vertex_io_fragments(
         forward_assigns,
         "        out.bbn_rest_zup = vec4<f32>(rest_zup, 1.0);"
     );
-    for i in 0..layout.custom_attributes.len() {
+    for (i, attr) in layout.custom_attributes.iter().enumerate() {
         let vloc = 11 + i;
         let _ = writeln!(
             extra_out_fields,
             "    @location({vloc}) bbn_attr_{i}: vec4<f32>,"
         );
-        let _ = writeln!(
-            forward_assigns,
-            "        out.bbn_attr_{i} = vec4<f32>(v.custom_attr_{i}, 0.0);"
-        );
+        if attr == "_bbn_baked_ao" && bundle.materials.iter().any(|m| m.directional_ao.is_some()) {
+            // Only the surface pass consumes assembled AO. A missing tag decodes
+            // to zero blockers, preserving the local bake on other materials.
+            let _ = writeln!(
+                forward_assigns,
+                r"        let blocked = unpack4x8unorm(mesh_functions::get_tag(v.instance_index));
+        let probe_uv = v.custom_attr_{i}.yz;
+        let rows = mix(blocked.xz, blocked.yw, probe_uv.x);
+        let visible = 1.0 - mix(rows.x, rows.y, probe_uv.y);
+        out.bbn_attr_{i} = vec4<f32>(v.custom_attr_{i}.x * visible, 0.0, 0.0, 0.0);"
+            );
+        } else {
+            let _ = writeln!(
+                forward_assigns,
+                "        out.bbn_attr_{i} = vec4<f32>(v.custom_attr_{i}, 0.0);"
+            );
+        }
     }
 
     let mut morph_apply = String::new();
@@ -370,9 +371,13 @@ fn emit_material_base_height_block(bundle: &CompiledAssetBundle) -> String {
         let _ = writeln!(out, "        if mat_slot == {m_idx}u {{");
         let _ = write!(out, "{setup}");
         let _ = writeln!(out, "            let disp_m = {disp_expr};");
+        let offset = match mat.displacement_space {
+            DisplacementSpace::Object => "(model * vec4<f32>(local_n_yup * disp_m, 0.0)).xyz",
+            DisplacementSpace::World => "world_n * disp_m",
+        };
         let _ = writeln!(
             out,
-            "            world_pos = vec4<f32>(world_pos.xyz + world_n * disp_m, world_pos.w);"
+            "            world_pos = vec4<f32>(world_pos.xyz + {offset}, world_pos.w);"
         );
         let _ = writeln!(out, "        }}");
     }
@@ -476,6 +481,29 @@ fn emit_hoisted_geo_instr_wgsl(
     }
 }
 
+fn vector_expression(op: BlenderVecMathOp, a: &str, b: &str, c: &str, scale: &str) -> String {
+    use crate::shader_lower::VectorOperation;
+    use openpbr_core::{
+        expr::VecTernaryOp,
+        wesl::{emit_vec_binary_wgsl, emit_vec_ternary_wgsl, emit_vec_unary_wgsl},
+    };
+    match VectorOperation::from(op) {
+        VectorOperation::Unary(op) => emit_vec_unary_wgsl(op, a),
+        VectorOperation::Binary(op) => emit_vec_binary_wgsl(op, a, b),
+        VectorOperation::Ternary(op) => {
+            let third = if op == VecTernaryOp::Refract {
+                scale
+            } else {
+                c
+            };
+            emit_vec_ternary_wgsl(op, a, b, third)
+        }
+        VectorOperation::Scale => format!("({a} * {scale}.x)"),
+        VectorOperation::MultiplyAdd => format!("({a} * {b} + {c})"),
+        VectorOperation::Scalar(_) => "vec3<f32>(0.0)".to_owned(),
+    }
+}
+
 fn emit_hoisted_geo_vec_or_tex_wgsl(out: &mut String, var: &str, instr: &GeoInstr) {
     let vref = |r: GeoReg| format!("gv_{}", r.0);
     let sref = |r: GeoReg| format!("gv_{}.x", r.0);
@@ -483,25 +511,7 @@ fn emit_hoisted_geo_vec_or_tex_wgsl(out: &mut String, var: &str, instr: &GeoInst
         GeoInstr::VecMathVector { op, a, b, c, scale } => {
             let va = vref(*a);
             let vb = vref(*b);
-            let vc = vref(*c);
-            let vs = sref(*scale);
-            let expr = match op {
-                BlenderVecMathOp::Add => format!("({va} + {vb})"),
-                BlenderVecMathOp::Subtract => format!("({va} - {vb})"),
-                BlenderVecMathOp::Multiply => format!("({va} * {vb})"),
-                BlenderVecMathOp::Scale => format!("({va} * {vs})"),
-                BlenderVecMathOp::MultiplyAdd => format!("({va} * {vb} + {vc})"),
-                BlenderVecMathOp::CrossProduct => format!("cross({va}, {vb})"),
-                BlenderVecMathOp::Normalize => {
-                    format!("select(vec3<f32>(0.0), normalize({va}), dot({va}, {va}) > 0.0)")
-                }
-                BlenderVecMathOp::Minimum => format!("min({va}, {vb})"),
-                BlenderVecMathOp::Maximum => format!("max({va}, {vb})"),
-                BlenderVecMathOp::Absolute => format!("abs({va})"),
-                BlenderVecMathOp::Sine => format!("sin({va})"),
-                BlenderVecMathOp::Cosine => format!("cos({va})"),
-                _ => unreachable!("vertex operation was checked before placement"),
-            };
+            let expr = vector_expression(*op, &va, &vb, &vref(*c), &vref(*scale));
             let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
         }
         GeoInstr::VecMathValue { op, a, b, .. } => {
@@ -514,6 +524,20 @@ fn emit_hoisted_geo_vec_or_tex_wgsl(out: &mut String, var: &str, instr: &GeoInst
                 _ => unreachable!("vertex operation was checked before placement"),
             };
             let _ = writeln!(out, "    let {var}: vec3<f32> = vec3<f32>({expr});");
+        }
+        GeoInstr::FloatCurve {
+            factor,
+            value,
+            curve,
+        } => {
+            let fac = sref(*factor);
+            let val = sref(*value);
+            if let Some(table) = curve.tables.first() {
+                table.emit_wesl(out, var, &fac, &val);
+            } else {
+                let points = curve.curves.first().map_or(&[][..], Vec::as_slice);
+                openpbr_core::wesl::emit_float_curve_wgsl(out, var, &fac, &val, points);
+            }
         }
         GeoInstr::MixFloat {
             factor,
@@ -533,23 +557,40 @@ fn emit_hoisted_geo_vec_or_tex_wgsl(out: &mut String, var: &str, instr: &GeoInst
                 sref(*b)
             );
         }
+        GeoInstr::MixVector {
+            factor,
+            a,
+            b,
+            clamp_factor,
+        } => {
+            let op = openpbr_core::expr::VecTernaryOp::Mix {
+                clamp_factor: *clamp_factor,
+            };
+            let expr =
+                openpbr_core::wesl::emit_vec_ternary_wgsl(op, &vref(*a), &vref(*b), &vref(*factor));
+            let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
+        }
         GeoInstr::MixVec3 {
             factor,
             a,
             b,
             clamp_factor,
+            mode,
+            clamp_result,
         } => {
             let t = if *clamp_factor {
                 format!("clamp({}, 0.0, 1.0)", sref(*factor))
             } else {
                 sref(*factor)
             };
-            let _ = writeln!(
-                out,
-                "    let {var}: vec3<f32> = mix({}, {}, {t});",
-                vref(*a),
-                vref(*b)
+            let val = openpbr_core::wesl::emit_blend_rgb_wesl(
+                &vref(*a),
+                &vref(*b),
+                &t,
+                *mode,
+                *clamp_result,
             );
+            let _ = writeln!(out, "    let {var}: vec3<f32> = {val};");
         }
         GeoInstr::ClampScalar {
             value, min, max, ..

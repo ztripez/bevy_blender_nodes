@@ -70,6 +70,8 @@ pub enum AttrDomainIr {
     Corner,
     /// Per-instance domain (`INSTANCE`).
     Instance,
+    /// One element per spline on the curve component (`CURVE`).
+    Curve,
 }
 
 /// Typed attribute column values serialized inside a [`NamedAttributeIr`].
@@ -136,7 +138,7 @@ pub struct MeshIr {
 pub struct PrototypePartIr {
     /// Blender object name.
     pub name: String,
-    /// Local authoring Z-up translation relative to the prototype entry origin.
+    /// Authoring Z-up translation relative to the referenced collection's instance offset.
     pub local_translation: [f32; 3],
     /// Local authoring Z-up extrinsic `XYZ` Euler rotation in radians.
     #[serde(default)]
@@ -160,6 +162,15 @@ const fn default_unit_scale() -> [f32; 3] {
     [1.0, 1.0, 1.0]
 }
 
+/// Origin and axes for local edits to a separated Collection Info child.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum PrototypePivotIr {
+    /// The object's transform, including its current driver values.
+    Object,
+    /// Child collection origin relative to the referenced collection, in Blender Z-up meters.
+    Collection([f32; 3]),
+}
+
 /// One selectable child entry inside a [`PrototypeCollectionIr`] (`CollectionInfo` + `Pick Instance`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PrototypeEntryIr {
@@ -167,6 +178,9 @@ pub struct PrototypeEntryIr {
     pub index: u32,
     /// Child collection or child object name.
     pub name: String,
+    /// Older schema 2 exports lack this field and use the library origin for local edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<PrototypePivotIr>,
     /// Constituent mesh parts belonging to this entry.
     pub parts: Vec<PrototypePartIr>,
 }
@@ -211,6 +225,17 @@ pub struct MaterialTextureSlotIr {
     /// Texture addressing mode (`REPEAT`, `EXTEND`, `MIRROR`).
     #[serde(default)]
     pub wrap: WrapMode,
+}
+
+/// Fixed hemisphere used to supplement a prototype's local AO bake after instancing.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DirectionalOcclusion {
+    /// Unit world direction in Blender Z-up coordinates, including the node's Inside switch.
+    pub direction: [f32; 3],
+    /// Maximum ray length in world meters.
+    pub distance: f32,
+    /// Hemisphere sample count authored on the AO node.
+    pub samples: u32,
 }
 
 /// Material definition inside a [`ProjectIr`], supporting Blender `ShaderNodeTree` graphs,
@@ -266,6 +291,10 @@ pub struct ProjectIr {
     /// External `MESH` objects referenced by `GeometryNodeObjectInfo`.
     #[serde(default)]
     pub referenced_meshes: BTreeMap<String, MeshIr>,
+    /// Source object to modifier host transforms, stored column-major in authoring space.
+    /// Required for `RELATIVE` Object Info. Original-space geometry remains in source space.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub object_relative_transforms: BTreeMap<String, [f32; 16]>,
     /// Collections referenced by `GeometryNodeCollectionInfo` keyed by collection name.
     #[serde(default)]
     pub collections: BTreeMap<String, PrototypeCollectionIr>,
@@ -295,6 +324,7 @@ impl ProjectIr {
             input_mesh: None,
             referenced_curves: BTreeMap::new(),
             referenced_meshes: BTreeMap::new(),
+            object_relative_transforms: BTreeMap::new(),
             collections: BTreeMap::new(),
             root_drivers: Vec::new(),
             modifier_drivers: Vec::new(),

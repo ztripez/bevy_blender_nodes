@@ -6,9 +6,22 @@ use crate::{
     rotations::rotate_rotation,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, AttributeValuesIr, MeshIr};
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
+
+mod adaptation;
+mod components;
+mod curve_fields;
+mod duplicate;
+mod mesh_fields;
+pub use mesh_fields::MeshField;
+mod point_fields;
+mod realize;
+mod sort;
+mod splines;
+
+pub use components::GeometryComponent;
 
 /// Dynamic value read from or written to a named geometry attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -186,8 +199,13 @@ impl AttrColumn {
             }
             Self::Color(dst) => {
                 for i in 0..other_len {
-                    let v = other.get(i).as_vec3();
-                    dst.push([v.x, v.y, v.z, 1.0]);
+                    dst.push(match other.get(i) {
+                        AttrValue::Color(rgba) => rgba,
+                        value => {
+                            let v = value.as_vec3();
+                            [v.x, v.y, v.z, 1.0]
+                        }
+                    });
                 }
             }
         }
@@ -225,6 +243,8 @@ pub struct AttributeStats {
 /// Polygonal mesh and point-cloud storage supporting multi-domain named attributes.
 #[derive(Debug, Clone, Default)]
 pub struct PointTable {
+    /// Distinguishes a point cloud from a mesh, including a mesh of loose vertices.
+    pub is_point_cloud: bool,
     /// Authoring Z-up point positions in meters.
     pub positions: Vec<Vec3>,
     /// Authoring Z-up point normals.
@@ -270,12 +290,11 @@ impl PointTable {
             AttrDomainIr::Edge => self.edges.len(),
             AttrDomainIr::Face => self.face_count(),
             AttrDomainIr::Corner => self.face_corners.len(),
-            AttrDomainIr::Instance => 0,
+            AttrDomainIr::Instance | AttrDomainIr::Curve => 0,
         }
     }
 
-    /// Reads attribute `name` on `AttrDomainIr::Point` (automatically interpolating from `Face`
-    /// or `Corner` if stored on another domain).
+    /// Reads a point attribute, interpolating incident edges or faces when needed.
     pub fn attr(&self, name: &str, idx: usize) -> AttrValue {
         self.attr_on_domain(AttrDomainIr::Point, name, idx)
     }
@@ -283,54 +302,54 @@ impl PointTable {
     /// Reads attribute `name` evaluated on `target_domain` at `idx`, performing Blender-compatible
     /// domain interpolation when the attribute lives on a different topological domain.
     pub fn attr_on_domain(&self, target_domain: AttrDomainIr, name: &str, idx: usize) -> AttrValue {
-        let key = (target_domain, name.to_string());
-        if let Some(col) = self.attributes.get(&key) {
+        let lookup = |domain| self.attributes.get(&(domain, name.to_owned()));
+        if let Some(col) = lookup(target_domain) {
             return col.get(idx);
         }
-        // Automatic cross-domain interpolation:
-        if target_domain == AttrDomainIr::Face
-            && let Some(pt_col) = self
-                .attributes
-                .get(&(AttrDomainIr::Point, name.to_string()))
-            && idx < self.face_count()
-        {
-            let s = self.face_offsets[idx] as usize;
-            let e = self.face_offsets[idx + 1] as usize;
-            let corners = &self.face_corners[s..e];
-            if !corners.is_empty() {
-                let mut sum = Vec3::ZERO;
-                for &vi in corners {
-                    sum += pt_col.get(vi as usize).as_vec3();
-                }
-                return AttrValue::Vec3(sum / (corners.len() as f32));
+        if target_domain == AttrDomainIr::Point {
+            if let Some(edges) = lookup(AttrDomainIr::Edge) {
+                let incident = self
+                    .edges
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, edge)| edge.contains(&(idx as u32)).then_some(i));
+                return edges.adapted_value(target_domain, incident);
             }
-        }
-        if target_domain == AttrDomainIr::Point
-            && let Some(face_col) = self.attributes.get(&(AttrDomainIr::Face, name.to_string()))
-        {
-            let mut sum = Vec3::ZERO;
-            let mut hits = 0u32;
-            for f in 0..self.face_count() {
-                let s = self.face_offsets[f] as usize;
-                let e = self.face_offsets[f + 1] as usize;
-                if self.face_corners[s..e].contains(&(idx as u32)) {
-                    sum += face_col.get(f).as_vec3();
-                    hits += 1;
-                }
+            if let Some(faces) = lookup(AttrDomainIr::Face) {
+                let incident = self
+                    .face_offsets
+                    .windows(2)
+                    .enumerate()
+                    .filter_map(|(i, range)| {
+                        self.face_corners[range[0] as usize..range[1] as usize]
+                            .contains(&(idx as u32))
+                            .then_some(i)
+                    });
+                return faces.adapted_value(target_domain, incident);
             }
-            if hits > 0 {
-                return AttrValue::Vec3(sum / (hits as f32));
+            return AttrValue::Float(0.0);
+        }
+        let Some(points) = lookup(AttrDomainIr::Point) else {
+            return AttrValue::Float(0.0);
+        };
+        match target_domain {
+            AttrDomainIr::Edge if idx < self.edges.len() => {
+                let [a, b] = self.edges[idx];
+                points.adapted_value(target_domain, [a as usize, b as usize].into_iter())
             }
+            AttrDomainIr::Face if idx < self.face_count() => {
+                let start = self.face_offsets[idx] as usize;
+                let end = self.face_offsets[idx + 1] as usize;
+                points.adapted_value(
+                    target_domain,
+                    self.face_corners[start..end].iter().map(|&v| v as usize),
+                )
+            }
+            AttrDomainIr::Corner if idx < self.face_corners.len() => {
+                points.get(self.face_corners[idx] as usize)
+            }
+            _ => AttrValue::Float(0.0),
         }
-        if target_domain == AttrDomainIr::Corner
-            && let Some(pt_col) = self
-                .attributes
-                .get(&(AttrDomainIr::Point, name.to_string()))
-            && let Some(&vi) = self.face_corners.get(idx)
-        {
-            return pt_col.get(vi as usize);
-        }
-        AttrValue::Float(0.0)
     }
 
     /// Reads scalar `f32` attribute `name` at point `idx`.
@@ -353,9 +372,14 @@ impl PointTable {
         self.attr(name, idx).as_vec3()
     }
 
-    /// Centroid position of element `idx` on `domain` (point position or face average).
+    /// Point position, edge midpoint, face centroid or corner position.
     pub fn domain_position(&self, domain: AttrDomainIr, idx: usize) -> Vec3 {
         match domain {
+            AttrDomainIr::Edge if idx < self.edges.len() => {
+                let [a, b] = self.edges[idx];
+                let vertex = |i: u32| self.positions.get(i as usize).copied().unwrap_or_default();
+                (vertex(a) + vertex(b)) * 0.5
+            }
             AttrDomainIr::Face if idx < self.face_count() => {
                 let s = self.face_offsets[idx] as usize;
                 let e = self.face_offsets[idx + 1] as usize;
@@ -385,6 +409,37 @@ impl PointTable {
     }
 }
 
+/// Ordered local edits to a packed child whose transform may be driven at runtime.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionEdits(Vec<LocalEdit>);
+
+#[derive(Debug, Clone, Copy)]
+enum LocalEdit {
+    Translate(Vec3),
+    Rotate(Quat),
+    Scale(Vec3),
+}
+
+impl CollectionEdits {
+    /// Apply local edits in the current child frame, preserving scale axes on rotation.
+    pub fn apply(&self, position: Vec3, euler: Vec3, scale: Vec3) -> Mat4 {
+        let (position, rotation, scale) = self.components(position, euler, scale);
+        Mat4::from_scale_rotation_translation(scale, rotation, position)
+    }
+
+    fn components(&self, mut position: Vec3, euler: Vec3, mut scale: Vec3) -> (Vec3, Quat, Vec3) {
+        let mut rotation = euler_xyz_to_quat(euler);
+        for edit in &self.0 {
+            match *edit {
+                LocalEdit::Translate(delta) => position += rotation * (delta * scale),
+                LocalEdit::Rotate(by) => rotation = rotate_rotation(rotation, by, true),
+                LocalEdit::Scale(factor) => scale *= factor,
+            }
+        }
+        (position, rotation, scale)
+    }
+}
+
 /// Backing geometry referenced by a [`PlacedInstance`].
 #[derive(Debug, Clone)]
 pub enum InstanceSource {
@@ -394,6 +449,8 @@ pub enum InstanceSource {
         collection: Option<String>,
         /// Child entry index (`Instance Index` when `Pick Instance` is enabled, else `0`).
         entry_index: i32,
+        /// Local edits made about the child pivot, resolved after object drivers run.
+        local_edits: Option<Arc<CollectionEdits>>,
     },
     /// Inline procedural geometry stream passed directly to `InstanceOnPoints.Instance`.
     InlineGeometry(Arc<GeoData>),
@@ -415,6 +472,45 @@ pub struct PlacedInstance {
 }
 
 impl PlacedInstance {
+    fn place_in(&mut self, translation: Vec3, euler: Vec3, mut scale: Vec3) {
+        self.position_zup = if self.position_zup == Vec3::ZERO {
+            translation
+        } else {
+            translation + euler_xyz_to_mat3(euler) * (self.position_zup * scale)
+        };
+        if self.rotation_euler_zup != Vec3::ZERO && scale != Vec3::splat(scale.x) {
+            // The parent's scale acts on the rotated child axes. Their lengths
+            // give the local scale, exact for orthogonal frames. A TRS cannot
+            // preserve shear. Conjugate the rotation by any axis reflections.
+            let basis = euler_xyz_to_mat3(self.rotation_euler_zup);
+            let sign = scale.signum();
+            scale = sign
+                * Vec3::new(
+                    (scale * basis.x_axis).length(),
+                    (scale * basis.y_axis).length(),
+                    (scale * basis.z_axis).length(),
+                );
+            self.rotation_euler_zup *= sign * (sign.x * sign.y * sign.z);
+        }
+        if self.rotation_euler_zup == Vec3::ZERO {
+            self.rotation_euler_zup = euler;
+        } else if euler != Vec3::ZERO {
+            self.rotation_euler_zup = quat_to_euler_xyz(
+                euler_xyz_to_quat(euler) * euler_xyz_to_quat(self.rotation_euler_zup),
+            );
+        }
+        self.scale_zup *= scale;
+    }
+
+    // Keep edits in the child's frame separate from placement in the parent.
+    // Pick Instance can share the same child across many different points.
+    fn collection_edits_mut(&mut self) -> Option<&mut Vec<LocalEdit>> {
+        let InstanceSource::CollectionEntry { local_edits, .. } = &mut self.source else {
+            return None;
+        };
+        Some(&mut Arc::make_mut(local_edits.get_or_insert_with(Arc::default)).0)
+    }
+
     fn identity(source: InstanceSource) -> Self {
         Self {
             position_zup: Vec3::ZERO,
@@ -442,8 +538,10 @@ pub enum DeleteMode {
 /// splines, and instances, matching Blender's `GeometrySet`).
 #[derive(Debug, Clone, Default)]
 pub struct GeoData {
-    /// Mesh and point-cloud component.
+    /// Mesh, or the point cloud when no mesh is present.
     pub points: PointTable,
+    /// Separate point cloud when a mesh is also present.
+    pub point_cloud: Option<Box<PointTable>>,
     /// Curve splines component.
     pub curves: Option<Arc<EvaluatedCurve>>,
     /// Placed instances component.
@@ -487,6 +585,7 @@ impl GeoData {
             vec![false; face_count]
         };
         let mut pt = PointTable {
+            is_point_cloud: false,
             positions,
             normals,
             radii: Vec::new(),
@@ -503,17 +602,15 @@ impl GeoData {
         }
         Self {
             points: pt,
-            curves: None,
-            instances: Vec::new(),
+            ..Self::default()
         }
     }
 
     /// Wraps an [`EvaluatedCurve`] into a [`GeoData`] stream.
     pub fn from_curves(curve: Arc<EvaluatedCurve>) -> Self {
         Self {
-            points: PointTable::default(),
             curves: Some(curve),
-            instances: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -529,6 +626,7 @@ impl GeoData {
                 PlacedInstance::identity(InstanceSource::CollectionEntry {
                     collection: Some(name.to_string()),
                     entry_index: i as i32,
+                    local_edits: None,
                 })
             })
             .collect();
@@ -548,13 +646,74 @@ impl GeoData {
         }
     }
 
-    /// Element count on `domain` (`GeometryNodeDomainSize`).
+    /// Element count on `domain` (`GeometryNodeAttributeDomainSize`).
     pub fn domain_len(&self, domain: AttrDomainIr) -> usize {
         if domain == AttrDomainIr::Instance {
             self.instances.len()
+        } else if domain == AttrDomainIr::Curve {
+            self.curves.as_ref().map_or(0, |curve| curve.splines.len())
         } else {
             self.points.domain_len(domain)
         }
+    }
+
+    /// Resolve a Sample Index request, including Blender's optional Clamp setting.
+    pub fn sample_domain_index(
+        &self,
+        domain: AttrDomainIr,
+        index: i32,
+        clamp: bool,
+    ) -> Option<usize> {
+        let len = self.attribute_domain_len(domain);
+        let last = len.checked_sub(1)?;
+        if clamp {
+            Some((index.max(0) as usize).min(last))
+        } else {
+            usize::try_from(index).ok().filter(|&i| i <= last)
+        }
+    }
+
+    /// Look up the spline for a curve-domain index or a point-domain control point.
+    pub fn spline_at(&self, domain: AttrDomainIr, index: usize) -> Option<&crate::EvaluatedSpline> {
+        let curve = self.curves.as_ref()?;
+        match domain {
+            AttrDomainIr::Curve => curve.splines.get(index),
+            AttrDomainIr::Point if self.points.is_empty() => {
+                let mut offset = index;
+                curve.splines.iter().find(|s| {
+                    if offset < s.control_point_count {
+                        return true;
+                    }
+                    offset -= s.control_point_count;
+                    false
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Apply the source-to-host matrix for a mesh or curve read in relative space.
+    /// Retaining the complete matrix preserves shear from differently scaled parents.
+    #[must_use]
+    pub fn in_object_space(mut self, columns: [f32; 16]) -> Self {
+        let matrix = Mat4::from_cols_array(&columns);
+        if matrix == Mat4::IDENTITY {
+            return self;
+        }
+        for table in self.point_tables_mut() {
+            for position in &mut table.positions {
+                *position = matrix.transform_point3(*position);
+            }
+            if table.face_count() > 0 {
+                crate::primitives::recompute_vertex_normals(table);
+            }
+        }
+        if let Some(curve) = &mut self.curves {
+            for spline in &mut Arc::make_mut(curve).splines {
+                *spline = spline.transformed(matrix);
+            }
+        }
+        self
     }
 
     /// Computes summary statistics over a selected scalar slice (`GeometryNodeAttributeStatistic`).
@@ -606,7 +765,7 @@ impl GeoData {
     #[must_use]
     #[allow(clippy::needless_pass_by_value)]
     pub fn set_position<FSel, FPos, FOff>(
-        mut self,
+        self,
         selection: FSel,
         position: Option<FPos>,
         offset: Option<FOff>,
@@ -616,23 +775,28 @@ impl GeoData {
         FPos: Fn(&PointTable, usize) -> Vec3,
         FOff: Fn(&PointTable, usize) -> Vec3,
     {
-        let n = self.points.len();
-        let mut new_pos = self.points.positions.clone();
-        for (i, dst) in new_pos.iter_mut().enumerate().take(n) {
-            if !selection(&self.points, i) {
-                continue;
+        self.set_position_with_fields(|geo, i| {
+            let pt = &geo.points;
+            if !selection(pt, i) {
+                return pt.positions[i];
             }
-            let mut p = position.as_ref().map_or(*dst, |pfn| pfn(&self.points, i));
-            if let Some(ref ofn) = offset {
-                p += ofn(&self.points, i);
-            }
-            *dst = p;
-        }
-        self.points.positions = new_pos;
-        if self.points.face_count() > 0 {
-            crate::primitives::recompute_vertex_normals(&mut self.points);
-        }
-        self
+            position.as_ref().map_or(pt.positions[i], |f| f(pt, i))
+                + offset.as_ref().map_or(Vec3::ZERO, |f| f(pt, i))
+        })
+    }
+
+    /// Updates both mesh and cloud positions using the original geometry as field context.
+    #[must_use]
+    pub fn set_position_with_fields(self, field: impl Fn(&Self, usize) -> Vec3) -> Self {
+        self.map_inline_geometry(|root| {
+            root.map_point_components(|mut g| {
+                g.points.positions = (0..g.points.len()).map(|i| field(&g, i)).collect();
+                if g.points.face_count() > 0 {
+                    crate::primitives::recompute_vertex_normals(&mut g.points);
+                }
+                g
+            })
+        })
     }
 
     /// Applies an affine transform to points, curves, and instances (`GeometryNodeTransform`).
@@ -644,14 +808,16 @@ impl GeoData {
         scale: Vec3,
     ) -> Self {
         let rot_m = euler_xyz_to_mat3(rotation_euler_xyz);
-        for p in &mut self.points.positions {
-            *p = translation + rot_m * (*p * scale);
-        }
-        if self.points.face_count() > 0 {
-            crate::primitives::recompute_vertex_normals(&mut self.points);
-        } else {
-            for n in &mut self.points.normals {
-                *n = (rot_m * *n).normalize_or_zero();
+        for table in self.point_tables_mut() {
+            for p in &mut table.positions {
+                *p = translation + rot_m * (*p * scale);
+            }
+            if table.face_count() > 0 {
+                crate::primitives::recompute_vertex_normals(table);
+            } else {
+                for n in &mut table.normals {
+                    *n = (rot_m * *n).normalize_or_zero();
+                }
             }
         }
         if let Some(curve) = &self.curves {
@@ -659,27 +825,17 @@ impl GeoData {
                 .splines
                 .iter()
                 .map(|sp| {
-                    let pts = sp
-                        .polyline
-                        .iter()
-                        .map(|&p| translation + rot_m * (p * scale))
-                        .collect();
-                    crate::curves::EvaluatedSpline::from_polyline(
-                        pts,
-                        sp.radii.clone(),
-                        sp.tilts.clone(),
-                        sp.cyclic,
-                    )
+                    sp.transformed(Mat4::from_scale_rotation_translation(
+                        scale,
+                        euler_xyz_to_quat(rotation_euler_xyz),
+                        translation,
+                    ))
                 })
                 .collect();
             self.curves = Some(Arc::new(EvaluatedCurve { splines }));
         }
-        let rq = euler_xyz_to_quat(rotation_euler_xyz);
         for inst in &mut self.instances {
-            inst.position_zup = translation + rot_m * (inst.position_zup * scale);
-            let cur_q = euler_xyz_to_quat(inst.rotation_euler_zup);
-            inst.rotation_euler_zup = quat_to_euler_xyz(rq * cur_q);
-            inst.scale_zup *= scale;
+            inst.place_in(translation, rotation_euler_xyz, scale);
         }
         self
     }
@@ -703,20 +859,59 @@ impl GeoData {
             for (i, inst) in self.instances.iter_mut().enumerate() {
                 inst.attributes.insert(name_s.clone(), col.get(i));
             }
+        } else if domain == AttrDomainIr::Curve
+            || (domain == AttrDomainIr::Point && self.points.is_empty() && self.curves.is_some())
+        {
+            self.store_spline_attribute(domain, &name_s, &col);
         } else {
             self.points.attributes.insert((domain, name_s), col);
         }
         self
     }
 
-    /// Removes all attributes named `name` across every domain (`GeometryNodeRemoveNamedAttribute`).
+    /// Removes the exact named attribute from every domain.
     #[must_use]
-    pub fn remove_attribute(mut self, name: &str) -> Self {
-        self.points.attributes.retain(|(_, k), _| k != name);
-        for inst in &mut self.instances {
-            inst.attributes.remove(name);
-        }
+    pub fn remove_attribute(self, name: &str) -> Self {
+        self.remove_attribute_pattern(name, false)
+    }
+
+    /// Applies Blender's exact or single-star pattern to named attributes, including inline instances.
+    #[must_use]
+    pub fn remove_attribute_pattern(mut self, name: &str, wildcard: bool) -> Self {
+        let pattern = if wildcard { name.split_once('*') } else { None };
+        let matches = |key: &str| {
+            !key.starts_with("_cap_")
+                && !key.starts_with(".a_")
+                && pattern.map_or_else(
+                    || key == name,
+                    |(prefix, suffix)| key.starts_with(prefix) && key.ends_with(suffix),
+                )
+        };
+        self.remove_matching_attributes(&matches);
         self
+    }
+
+    fn remove_matching_attributes(&mut self, matches: &impl Fn(&str) -> bool) {
+        if let Some(curve) = &mut self.curves {
+            for spline in &mut Arc::make_mut(curve).splines {
+                spline.attributes.retain(|(_, k), _| !matches(k));
+                if matches("radius") {
+                    spline.radii.fill(0.01);
+                }
+            }
+        }
+        for table in self.point_tables_mut() {
+            table.attributes.retain(|(_, k), _| !matches(k));
+            if table.is_point_cloud && matches("radius") {
+                table.radii.clear();
+            }
+        }
+        for inst in &mut self.instances {
+            inst.attributes.retain(|k, _| !matches(k));
+            if let InstanceSource::InlineGeometry(geometry) = &mut inst.source {
+                Arc::make_mut(geometry).remove_matching_attributes(matches);
+            }
+        }
     }
 
     /// Deletes points where `delete_mask(&points, i)` is `true` (`GeometryNodeDeleteGeometry` on `POINT`).
@@ -754,18 +949,22 @@ impl GeoData {
                     .collect();
                 self
             }
-            AttrDomainIr::Face => {
-                let fc = self.points.face_count();
-                let keep: Vec<bool> = (0..fc).map(|f| !delete_mask(&self, f)).collect();
-                retain_faces(&mut self.points, &keep);
-                self
-            }
-            _ => {
-                let n = self.points.len();
-                let keep: Vec<bool> = (0..n).map(|i| !delete_mask(&self, i)).collect();
-                retain_points(&mut self.points, &keep);
-                self
-            }
+            AttrDomainIr::Face => self.map_inline_geometry(|mut g| {
+                let keep = (0..g.points.face_count())
+                    .map(|i| !delete_mask(&g, i))
+                    .collect::<Vec<_>>();
+                retain_faces(&mut g.points, &keep);
+                g
+            }),
+            _ => self.map_inline_geometry(|root| {
+                root.map_point_components(|mut g| {
+                    let keep = (0..g.points.len())
+                        .map(|i| !delete_mask(&g, i))
+                        .collect::<Vec<_>>();
+                    retain_points(&mut g.points, &keep);
+                    g
+                })
+            }),
         }
     }
 
@@ -774,81 +973,13 @@ impl GeoData {
     where
         FSel: Fn(&Self, usize) -> bool,
     {
-        let len = self.domain_len(domain);
-        let mask: Vec<bool> = (0..len).map(|i| selection(self, i)).collect();
         let selected = self
             .clone()
-            .delete_geometry(domain, DeleteMode::All, |_, i| !mask[i]);
+            .delete_geometry(domain, DeleteMode::All, |g, i| !selection(g, i));
         let inverted = self
             .clone()
-            .delete_geometry(domain, DeleteMode::All, |_, i| mask[i]);
+            .delete_geometry(domain, DeleteMode::All, selection);
         (selected, inverted)
-    }
-
-    /// Joins multiple geometry streams (`GeometryNodeJoinGeometry`), preserving exact link order.
-    pub fn join(inputs: &[Self]) -> Self {
-        let total_pts: usize = inputs.iter().map(|g| g.points.len()).sum();
-        let mut positions = Vec::with_capacity(total_pts);
-        let mut normals = Vec::with_capacity(total_pts);
-        let mut proto_attrs: BTreeMap<(AttrDomainIr, String), AttrColumn> = BTreeMap::new();
-        for g in inputs {
-            for (k, col) in &g.points.attributes {
-                proto_attrs
-                    .entry(k.clone())
-                    .or_insert_with(|| col.zeros_like(0));
-            }
-        }
-        let mut attributes = proto_attrs;
-        let mut instances = Vec::new();
-        let mut edges = Vec::new();
-        let mut face_offsets = Vec::new();
-        let mut face_corners = Vec::new();
-        let mut corner_uvs = Vec::new();
-        let mut face_materials = Vec::new();
-        let mut face_smooth = Vec::new();
-        let mut curves_splines = Vec::new();
-
-        for g in inputs {
-            append_single_geo_into_join(
-                g,
-                &mut positions,
-                &mut normals,
-                &mut attributes,
-                &mut edges,
-                &mut face_offsets,
-                &mut face_corners,
-                &mut corner_uvs,
-                &mut face_materials,
-                &mut face_smooth,
-                &mut instances,
-                &mut curves_splines,
-            );
-        }
-
-        let curves = if curves_splines.is_empty() {
-            None
-        } else {
-            Some(Arc::new(EvaluatedCurve {
-                splines: curves_splines,
-            }))
-        };
-
-        Self {
-            points: PointTable {
-                positions,
-                normals,
-                radii: Vec::new(),
-                attributes,
-                edges,
-                face_offsets,
-                face_corners,
-                corner_uvs,
-                face_materials,
-                face_smooth,
-            },
-            curves,
-            instances,
-        }
     }
 
     /// Spawns instances on selected points (`GeometryNodeInstanceOnPoints`), supporting both
@@ -872,61 +1003,51 @@ impl GeoData {
         let Some(prototype) = instance_geo else {
             return Self::default();
         };
-        let sources: Vec<_> = if pick_instance {
-            prototype
-                .instances
-                .iter()
-                .map(|instance| {
-                    if instance.position_zup == Vec3::ZERO
-                        && instance.rotation_euler_zup == Vec3::ZERO
-                        && instance.scale_zup == Vec3::ONE
-                        && instance.attributes.is_empty()
-                    {
-                        instance.source.clone()
-                    } else {
-                        InstanceSource::InlineGeometry(Arc::new(Self {
-                            instances: vec![instance.clone()],
-                            ..Self::default()
-                        }))
-                    }
-                })
-                .collect()
+        // Picking reuses the selected reference and its transform. Introducing an
+        // extra inline wrapper here would change the depth at which it realizes.
+        let group = if pick_instance && !prototype.instances.is_empty() {
+            None
         } else {
-            vec![InstanceSource::InlineGeometry(Arc::new(prototype.clone()))]
-        };
-        if sources.is_empty() {
-            return Self::default();
-        }
-
-        let mut instances = Vec::new();
-        for i in 0..self.points.len() {
-            if !selection(&self.points, i) {
-                continue;
-            }
-            let proto = if pick_instance {
-                instance_index(&self.points, i)
+            let contents = if pick_instance {
+                Self::default()
             } else {
-                0
+                prototype.clone()
             };
-            let source = sources[proto.rem_euclid(sources.len() as i32) as usize].clone();
-            let mut pt_attrs = BTreeMap::new();
-            for ((dom, name), col) in &self.points.attributes {
-                if *dom == AttrDomainIr::Point {
-                    pt_attrs.insert(name.clone(), col.get(i));
+            Some(PlacedInstance::identity(InstanceSource::InlineGeometry(
+                Arc::new(contents),
+            )))
+        };
+        let mut instances = Vec::new();
+        for points in self.point_tables() {
+            for i in 0..points.len() {
+                if !selection(points, i) {
+                    continue;
                 }
+                let mut placed = group
+                    .as_ref()
+                    .unwrap_or_else(|| {
+                        let idx = instance_index(points, i)
+                            .rem_euclid(prototype.instances.len() as i32)
+                            as usize;
+                        &prototype.instances[idx]
+                    })
+                    .clone();
+                placed.place_in(
+                    points.positions[i],
+                    rotation_euler(points, i),
+                    scale(points, i),
+                );
+                for ((dom, name), col) in &points.attributes {
+                    if *dom == AttrDomainIr::Point {
+                        placed.attributes.insert(name.clone(), col.get(i));
+                    }
+                }
+                instances.push(placed);
             }
-            instances.push(PlacedInstance {
-                position_zup: self.points.positions[i],
-                rotation_euler_zup: rotation_euler(&self.points, i),
-                scale_zup: scale(&self.points, i),
-                source,
-                attributes: pt_attrs,
-            });
         }
         Self {
-            points: PointTable::default(),
-            curves: None,
             instances,
+            ..Self::default()
         }
     }
 
@@ -947,7 +1068,9 @@ impl GeoData {
                 continue;
             }
             let delta = translation(i);
-            if local_space {
+            if local_space && let Some(edits) = inst.collection_edits_mut() {
+                edits.push(LocalEdit::Translate(delta));
+            } else if local_space {
                 let m = euler_xyz_to_mat3(inst.rotation_euler_zup);
                 inst.position_zup += m * (delta * inst.scale_zup);
             } else {
@@ -973,8 +1096,12 @@ impl GeoData {
             if !selection(i) {
                 continue;
             }
-            let cur = euler_xyz_to_quat(inst.rotation_euler_zup);
             let by = euler_xyz_to_quat(rotation_euler(i));
+            if local_space && let Some(edits) = inst.collection_edits_mut() {
+                edits.push(LocalEdit::Rotate(by));
+                continue;
+            }
+            let cur = euler_xyz_to_quat(inst.rotation_euler_zup);
             let next = rotate_rotation(cur, by, local_space);
             inst.rotation_euler_zup = quat_to_euler_xyz(next);
         }
@@ -989,108 +1116,95 @@ impl GeoData {
         FScale: Fn(usize) -> Vec3,
     {
         for (i, inst) in self.instances.iter_mut().enumerate() {
-            if selection(i) {
+            if !selection(i) {
+                continue;
+            }
+            if let Some(edits) = inst.collection_edits_mut() {
+                edits.push(LocalEdit::Scale(scale(i)));
+            } else {
                 inst.scale_zup *= scale(i);
             }
         }
         self
     }
 
-    /// Realizes inline procedural instances into concrete mesh geometry (`GeometryNodeRealizeInstances`).
-    #[must_use]
-    pub fn realize_inline_instances(self) -> Self {
-        if self.instances.is_empty() {
-            return self;
+    /// Creates one identity instance per input, preserving empty and repeated inputs.
+    pub fn geometry_to_instances(inputs: impl IntoIterator<Item = Arc<Self>>) -> Self {
+        Self {
+            instances: inputs
+                .into_iter()
+                .map(|source| PlacedInstance {
+                    position_zup: Vec3::ZERO,
+                    rotation_euler_zup: Vec3::ZERO,
+                    scale_zup: Vec3::ONE,
+                    source: InstanceSource::InlineGeometry(source),
+                    attributes: BTreeMap::new(),
+                })
+                .collect(),
+            ..Self::default()
         }
-        let mut realized_parts = Vec::new();
-        if !self.points.is_empty() || self.curves.is_some() {
-            realized_parts.push(Self {
-                points: self.points,
-                curves: self.curves,
-                instances: Vec::new(),
-            });
-        }
-        let mut remaining_collection_instances = Vec::new();
-        for inst in self.instances {
-            match &inst.source {
-                InstanceSource::InlineGeometry(sub) => {
-                    let mut transformed = (**sub)
-                        .clone()
-                        .realize_inline_instances()
-                        .transform_geometry(
-                            inst.position_zup,
-                            inst.rotation_euler_zup,
-                            inst.scale_zup,
-                        );
-                    let n = transformed.points.len();
-                    for (name, value) in inst.attributes {
-                        if !transformed
-                            .points
-                            .attributes
-                            .keys()
-                            .any(|(_, k)| k == &name)
-                        {
-                            let col = match value {
-                                AttrValue::Float(v) => AttrColumn::Float(vec![v; n]),
-                                AttrValue::Int(v) => AttrColumn::Int(vec![v; n]),
-                                AttrValue::Bool(v) => AttrColumn::Bool(vec![v; n]),
-                                AttrValue::Vec3(v) => AttrColumn::Vec3(vec![v; n]),
-                                AttrValue::Color(v) => AttrColumn::Color(vec![v; n]),
-                            };
-                            transformed
-                                .points
-                                .attributes
-                                .insert((AttrDomainIr::Point, name), col);
-                        }
-                    }
-                    realized_parts.push(transformed);
-                }
-                InstanceSource::CollectionEntry { .. } => {
-                    remaining_collection_instances.push(inst);
-                }
-            }
-        }
-        let mut joined = if realized_parts.is_empty() {
-            Self::default()
-        } else {
-            Self::join(&realized_parts)
-        };
-        joined.instances.extend(remaining_collection_instances);
-        joined
     }
 
-    /// Computes the axis-aligned bounding box `(box_mesh, min_corner, max_corner)` (`GeometryNodeBoundingBox`).
-    pub fn bounding_box(&self) -> (Self, Vec3, Vec3) {
-        let mut min_v = Vec3::splat(f32::INFINITY);
-        let mut max_v = Vec3::splat(f32::NEG_INFINITY);
-        for &p in &self.points.positions {
-            min_v = min_v.min(p);
-            max_v = max_v.max(p);
+    /// Bounds of realized components. Instance origins do not contribute to Min and Max.
+    pub fn bounds(&self, use_radius: bool) -> Option<(Vec3, Vec3)> {
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = Vec3::splat(f32::NEG_INFINITY);
+        let mut include =
+            |positions: &[Vec3],
+             radii: &[f32],
+             enabled: bool,
+             attrs: &BTreeMap<(AttrDomainIr, String), AttrColumn>| {
+                let radii = if enabled && use_radius {
+                    Some(match attrs.get(&(AttrDomainIr::Point, "radius".into())) {
+                        Some(AttrColumn::Float(values)) => values.as_slice(),
+                        _ => radii,
+                    })
+                } else {
+                    None
+                };
+                for (i, &p) in positions.iter().enumerate() {
+                    let r = radii.map_or(0.0, |v| v.get(i).copied().unwrap_or(0.01));
+                    lo = lo.min(p - Vec3::splat(r));
+                    hi = hi.max(p + Vec3::splat(r));
+                }
+            };
+        for table in self.point_tables() {
+            include(
+                &table.positions,
+                &table.radii,
+                table.is_point_cloud,
+                &table.attributes,
+            );
         }
         if let Some(c) = &self.curves {
             for sp in &c.splines {
-                for &p in &sp.polyline {
-                    min_v = min_v.min(p);
-                    max_v = max_v.max(p);
-                }
+                include(&sp.polyline, &sp.radii, true, &sp.attributes);
             }
         }
-        for inst in &self.instances {
-            min_v = min_v.min(inst.position_zup);
-            max_v = max_v.max(inst.position_zup);
-        }
-        if !min_v.is_finite() {
-            min_v = Vec3::ZERO;
-            max_v = Vec3::ZERO;
-        }
-        let size = (max_v - min_v).max(Vec3::ZERO);
-        let center = (min_v + max_v) * 0.5;
-        let box_mesh = crate::primitives::mesh_cube(size, 2, 2, 2).transform_geometry(
-            center,
-            Vec3::ZERO,
-            Vec3::ONE,
-        );
-        (box_mesh, min_v, max_v)
+        lo.is_finite().then_some((lo, hi))
+    }
+
+    /// Computes a box without padding points by their radii.
+    pub fn bounding_box(&self) -> (Self, Vec3, Vec3) {
+        self.bounding_box_with_radius(false)
+    }
+
+    /// Generates a cuboid per realized geometry set and preserves inline instance transforms.
+    pub fn bounding_box_with_radius(&self, use_radius: bool) -> (Self, Vec3, Vec3) {
+        let bounds = self.bounds(use_radius);
+        let mesh = self.clone().map_inline_geometry(|geometry| {
+            let Some((lo, hi)) = geometry.bounds(use_radius) else {
+                return Self::default();
+            };
+            let size = hi - lo;
+            crate::primitives::mesh_cube(size, 2, 2, 2).transform_geometry(
+                lo + size * 0.5,
+                Vec3::ZERO,
+                Vec3::ONE,
+            )
+        });
+        let (lo, hi) = bounds.unwrap_or_default();
+        (mesh, lo, hi)
     }
 }
 
@@ -1195,68 +1309,6 @@ fn retain_faces(pt: &mut PointTable, keep_face: &[bool]) {
             _ => {}
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn append_single_geo_into_join(
-    g: &GeoData,
-    positions: &mut Vec<Vec3>,
-    normals: &mut Vec<Vec3>,
-    attributes: &mut BTreeMap<(AttrDomainIr, String), AttrColumn>,
-    edges: &mut Vec<[u32; 2]>,
-    face_offsets: &mut Vec<u32>,
-    face_corners: &mut Vec<u32>,
-    corner_uvs: &mut Vec<[f32; 2]>,
-    face_materials: &mut Vec<u16>,
-    face_smooth: &mut Vec<bool>,
-    instances: &mut Vec<PlacedInstance>,
-    curves_splines: &mut Vec<crate::curves::EvaluatedSpline>,
-) {
-    let base_v = positions.len() as u32;
-    let n = g.points.len();
-    positions.extend_from_slice(&g.points.positions);
-    if g.points.normals.len() == n {
-        normals.extend_from_slice(&g.points.normals);
-    } else {
-        normals.extend(std::iter::repeat_n(Vec3::Z, n));
-    }
-    for (key, dst_col) in attributes {
-        let dom_len = g.points.domain_len(key.0);
-        if let Some(src_col) = g.points.attributes.get(key) {
-            dst_col.extend_from(src_col, dom_len);
-        } else {
-            let zeros = dst_col.zeros_like(dom_len);
-            dst_col.extend_from(&zeros, dom_len);
-        }
-    }
-    for &[a, b] in &g.points.edges {
-        edges.push([a + base_v, b + base_v]);
-    }
-    if g.points.face_count() > 0 {
-        let corner_base = face_corners.len() as u32;
-        let fc = g.points.face_count();
-        if face_offsets.is_empty() {
-            face_offsets.push(0);
-        }
-        for f in 0..fc {
-            face_offsets.push(corner_base + g.points.face_offsets[f + 1]);
-        }
-        for &c in &g.points.face_corners {
-            face_corners.push(c + base_v);
-        }
-        if g.points.corner_uvs.len() == g.points.face_corners.len() {
-            corner_uvs.extend_from_slice(&g.points.corner_uvs);
-        } else {
-            corner_uvs.extend(std::iter::repeat_n([0.0, 0.0], g.points.face_corners.len()));
-        }
-        face_materials
-            .extend((0..fc).map(|f| g.points.face_materials.get(f).copied().unwrap_or(0)));
-        face_smooth.extend((0..fc).map(|f| g.points.face_smooth.get(f).copied().unwrap_or(false)));
-    }
-    if let Some(c) = &g.curves {
-        curves_splines.extend_from_slice(&c.splines);
-    }
-    instances.extend_from_slice(&g.instances);
 }
 
 #[allow(dead_code)]

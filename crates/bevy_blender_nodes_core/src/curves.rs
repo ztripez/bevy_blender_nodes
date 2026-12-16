@@ -1,9 +1,13 @@
 //! Cubic Bézier and polyline spline evaluation, Parallel Transport frames, curve primitives,
 //! resampling, trimming, and uniform-arc-length `SampleCurve` (`< 3e-8 m` vs Blender 5.x).
 
-use bevy_blender_nodes_ir::{BezierSplineIr, CurveObjectIr};
+use crate::domain::AttrColumn;
+use bevy_blender_nodes_ir::{AttrDomainIr, BezierSplineIr, CurveObjectIr};
 use bevy_math::{Quat, Vec3};
+use std::collections::BTreeMap;
 use std::f32::consts::TAU;
+
+mod arc_star;
 
 /// Full geometric frame sampled at an arc-length parameter along an [`EvaluatedSpline`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,6 +27,12 @@ pub struct CurveSample {
 /// Discretized spline polyline with precomputed cumulative arc lengths and Parallel Transport frames.
 #[derive(Debug, Clone)]
 pub struct EvaluatedSpline {
+    /// Named fields with one value per spline or one per control point.
+    pub attributes: BTreeMap<(AttrDomainIr, String), AttrColumn>,
+    /// Points on Blender's curve domain, before tessellation or a closing sample.
+    pub control_point_count: usize,
+    /// Incoming and outgoing Bézier handles in authoring space, absent on poly splines.
+    pub bezier_handles: Option<Vec<[Vec3; 2]>>,
     /// Sampled polyline vertices.
     pub polyline: Vec<Vec3>,
     /// Unit forward tangent at each vertex.
@@ -49,8 +59,21 @@ impl EvaluatedSpline {
         tilts: Vec<f32>,
         cyclic: bool,
     ) -> Self {
+        Self::from_samples(points, radii, tilts, cyclic, None)
+    }
+
+    fn from_samples(
+        points: Vec<Vec3>,
+        radii: Vec<f32>,
+        tilts: Vec<f32>,
+        cyclic: bool,
+        endpoint_tangents: Option<[Vec3; 2]>,
+    ) -> Self {
         if points.is_empty() {
             return Self {
+                attributes: BTreeMap::new(),
+                bezier_handles: None,
+                control_point_count: 0,
                 polyline: vec![Vec3::ZERO],
                 tangents: vec![Vec3::Z],
                 normals: vec![Vec3::X],
@@ -61,6 +84,7 @@ impl EvaluatedSpline {
                 cyclic: false,
             };
         }
+        let control_point_count = points.len();
         let mut poly = points;
         let mut rad = if radii.len() == poly.len() {
             radii
@@ -85,9 +109,13 @@ impl EvaluatedSpline {
             cum.push(cum[i - 1] + poly[i].distance(poly[i - 1]));
         }
         let total_length = *cum.last().unwrap_or(&0.0);
-        let (tangents, normals) = compute_parallel_transport_frames(&poly, &tlt, cyclic);
+        let (tangents, normals) =
+            compute_parallel_transport_frames(&poly, &tlt, cyclic, endpoint_tangents);
 
         Self {
+            attributes: BTreeMap::new(),
+            bezier_handles: None,
+            control_point_count,
             polyline: poly,
             tangents,
             normals,
@@ -99,20 +127,45 @@ impl EvaluatedSpline {
         }
     }
 
+    pub(crate) fn with_resolution(mut self, resolution: u32) -> Self {
+        self.attributes.insert(
+            (AttrDomainIr::Curve, "resolution".into()),
+            AttrColumn::Int(vec![resolution as i32]),
+        );
+        self
+    }
+
     /// Evaluates a Blender [`BezierSplineIr`] into a uniform-subdivision [`EvaluatedSpline`].
     pub fn from_bezier_ir(ir: &BezierSplineIr) -> Self {
         let res = ir.resolution_u.max(1) as usize;
         if ir.points.is_empty() {
             return Self::from_polyline(Vec::new(), Vec::new(), Vec::new(), false);
         }
+        let handles = || {
+            Some(
+                ir.points
+                    .iter()
+                    .map(|p| {
+                        [
+                            Vec3::from_array(p.handle_left),
+                            Vec3::from_array(p.handle_right),
+                        ]
+                    })
+                    .collect(),
+            )
+        };
         if ir.points.len() == 1 {
             let p = &ir.points[0];
-            return Self::from_polyline(
-                vec![Vec3::from_array(p.co)],
-                vec![p.radius],
-                vec![p.tilt],
-                false,
-            );
+            return Self {
+                bezier_handles: handles(),
+                ..Self::from_polyline(
+                    vec![Vec3::from_array(p.co)],
+                    vec![p.radius],
+                    vec![p.tilt],
+                    false,
+                )
+            }
+            .with_resolution(ir.resolution_u);
         }
 
         let seg_count = if ir.cyclic {
@@ -150,7 +203,63 @@ impl EvaluatedSpline {
         radii.push(end_pt.radius);
         tilts.push(end_pt.tilt);
 
-        Self::from_polyline(poly, radii, tilts, false)
+        // Blender uses the actual outer Bézier handles at the endpoints. Poly
+        // splines are exported with coincident handles and use their edge direction.
+        let first = &ir.points[0];
+        let endpoint_tangents = (!ir.cyclic).then(|| {
+            [
+                Vec3::from_array(first.handle_right) - Vec3::from_array(first.co),
+                Vec3::from_array(end_pt.co) - Vec3::from_array(end_pt.handle_left),
+            ]
+        });
+        Self {
+            bezier_handles: handles(),
+            control_point_count: ir.points.len(),
+            ..Self::from_samples(poly, radii, tilts, ir.cyclic, endpoint_tangents)
+        }
+        .with_resolution(ir.resolution_u)
+    }
+
+    /// Transform the evaluated path while retaining Bézier endpoint directions.
+    pub(crate) fn transformed(&self, matrix: bevy_math::Mat4) -> Self {
+        let points = self
+            .polyline
+            .iter()
+            .map(|&p| matrix.transform_point3(p))
+            .collect();
+        let ends = (!self.cyclic && !self.tangents.is_empty()).then(|| {
+            [
+                matrix.transform_vector3(self.tangents[0]),
+                matrix.transform_vector3(self.tangents[self.tangents.len() - 1]),
+            ]
+        });
+        Self {
+            attributes: self.attributes.clone(),
+            control_point_count: self.control_point_count,
+            bezier_handles: self.bezier_handles.as_ref().map(|pairs| {
+                pairs
+                    .iter()
+                    .map(|pair| pair.map(|v| matrix.transform_point3(v)))
+                    .collect()
+            }),
+            ..Self::from_samples(
+                points,
+                self.radii.clone(),
+                self.tilts.clone(),
+                self.cyclic,
+                ends,
+            )
+        }
+    }
+
+    /// Recompute samples and frames after an edit that preserves the control points.
+    pub(crate) fn with_samples(&self, points: Vec<Vec3>, radii: Vec<f32>, tilts: Vec<f32>) -> Self {
+        Self {
+            attributes: self.attributes.clone(),
+            control_point_count: self.control_point_count,
+            bezier_handles: self.bezier_handles.clone(),
+            ..Self::from_polyline(points, radii, tilts, self.cyclic)
+        }
     }
 
     /// Samples position at normalized arc-length `factor` in `[0, 1]`, matching
@@ -165,16 +274,9 @@ impl EvaluatedSpline {
         self.sample_full_length(target)
     }
 
-    /// Samples the full [`CurveSample`] frame at metric arc-length `length` in `[0, total_length]`.
-    pub fn sample_full_length(&self, length: f32) -> CurveSample {
-        if self.polyline.len() <= 1 || self.total_length <= 0.0 {
-            return CurveSample {
-                position: self.polyline.first().copied().unwrap_or(Vec3::ZERO),
-                tangent: self.tangents.first().copied().unwrap_or(Vec3::Z),
-                normal: self.normals.first().copied().unwrap_or(Vec3::X),
-                radius: self.radii.first().copied().unwrap_or(1.0),
-                tilt: self.tilts.first().copied().unwrap_or(0.0),
-            };
+    pub(crate) fn sample_segment(&self, length: f32) -> (usize, f32) {
+        if self.polyline.len() < 2 {
+            return (0, 0.);
         }
         let target = length.clamp(0.0, self.total_length);
         let idx = match self
@@ -192,14 +294,26 @@ impl EvaluatedSpline {
         } else {
             0.0
         };
+        (idx, alpha)
+    }
+
+    /// Samples the full [`CurveSample`] frame at metric arc-length `length` in `[0, total_length]`.
+    pub fn sample_full_length(&self, length: f32) -> CurveSample {
+        if self.polyline.len() <= 1 || self.total_length <= 0.0 {
+            return CurveSample {
+                position: self.polyline.first().copied().unwrap_or(Vec3::ZERO),
+                tangent: self.tangents.first().copied().unwrap_or(Vec3::Z),
+                normal: self.normals.first().copied().unwrap_or(Vec3::X),
+                radius: self.radii.first().copied().unwrap_or(1.0),
+                tilt: self.tilts.first().copied().unwrap_or(0.0),
+            };
+        }
+        let (idx, alpha) = self.sample_segment(length);
         let position = self.polyline[idx].lerp(self.polyline[idx + 1], alpha);
-        let tangent = (self.polyline[idx + 1] - self.polyline[idx])
+        let tangent = self.tangents[idx]
+            .lerp(self.tangents[idx + 1], alpha)
             .try_normalize()
-            .unwrap_or_else(|| {
-                self.tangents[idx]
-                    .lerp(self.tangents[idx + 1], alpha)
-                    .normalize_or_zero()
-            });
+            .unwrap_or_else(|| (self.polyline[idx + 1] - self.polyline[idx]).normalize_or_zero());
         let mut normal = self.normals[idx].lerp(self.normals[idx + 1], alpha);
         normal = (normal - tangent * normal.dot(tangent)).normalize_or_zero();
         if normal.length_squared() < 1e-8 {
@@ -228,6 +342,7 @@ fn compute_parallel_transport_frames(
     poly: &[Vec3],
     tilts: &[f32],
     cyclic: bool,
+    endpoint_tangents: Option<[Vec3; 2]>,
 ) -> (Vec<Vec3>, Vec<Vec3>) {
     let n = poly.len();
     if n <= 1 {
@@ -253,6 +368,11 @@ fn compute_parallel_transport_frames(
         } else {
             Vec3::Z
         });
+    }
+
+    if let Some([first, last]) = endpoint_tangents {
+        tangents[0] = first.try_normalize().unwrap_or(tangents[0]);
+        tangents[n - 1] = last.try_normalize().unwrap_or(tangents[n - 1]);
     }
 
     let mut base_normals = Vec::with_capacity(n);
@@ -404,7 +524,7 @@ impl EvaluatedCurve {
         }
     }
 
-    /// Builds a cubic Bézier segment (`GeometryNodeCurveBezierSegment`).
+    /// Builds a cubic Bézier segment (`GeometryNodeCurvePrimitiveBezierSegment`).
     pub fn bezier_segment(
         resolution: u32,
         start: Vec3,
@@ -426,13 +546,23 @@ impl EvaluatedCurve {
         }
         let n = pts.len();
         Self {
-            splines: vec![EvaluatedSpline::from_polyline(
-                pts,
-                vec![1.0; n],
-                vec![0.0; n],
-                false,
-            )],
+            splines: vec![
+                EvaluatedSpline {
+                    bezier_handles: Some(vec![
+                        [2. * start - start_handle, start_handle],
+                        [end_handle, 2. * end - end_handle],
+                    ]),
+                    control_point_count: 2,
+                    ..EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], false)
+                }
+                .with_resolution(resolution.max(1)),
+            ],
         }
+    }
+
+    /// Point Count for Domain Size with the curve component selected.
+    pub fn control_point_count(&self) -> usize {
+        self.splines.iter().map(|s| s.control_point_count).sum()
     }
 
     /// Sum of arc lengths across all splines (`GeometryNodeCurveLength`).
@@ -452,11 +582,12 @@ impl EvaluatedCurve {
         param: f32,
         use_length: bool,
     ) -> CurveSample {
+        // A missing spline evaluates to socket defaults, including a zero Radius value.
         let empty = CurveSample {
             position: Vec3::ZERO,
-            tangent: Vec3::Z,
-            normal: Vec3::X,
-            radius: 1.0,
+            tangent: Vec3::ZERO,
+            normal: Vec3::ZERO,
+            radius: 0.0,
             tilt: 0.0,
         };
         if curve_index < 0 {
@@ -474,27 +605,10 @@ impl EvaluatedCurve {
     /// Resamples every spline to `count` uniform-arc-length vertices (`GeometryNodeResampleCurve`).
     #[must_use]
     pub fn resample_count(&self, count: u32) -> Self {
-        let n = count.max(2) as usize;
         let splines = self
             .splines
             .iter()
-            .map(|sp| {
-                let mut pts = Vec::with_capacity(n);
-                let mut rad = Vec::with_capacity(n);
-                let mut tlt = Vec::with_capacity(n);
-                for i in 0..n {
-                    let f = if sp.cyclic {
-                        (i as f32) / (n as f32)
-                    } else {
-                        (i as f32) / ((n - 1) as f32)
-                    };
-                    let s = sp.sample_full_factor(f);
-                    pts.push(s.position);
-                    rad.push(s.radius);
-                    tlt.push(s.tilt);
-                }
-                EvaluatedSpline::from_polyline(pts, rad, tlt, sp.cyclic)
-            })
+            .map(|sp| sp.resample_count(count))
             .collect();
         Self { splines }
     }
@@ -502,74 +616,32 @@ impl EvaluatedCurve {
     /// Resamples every spline using approximate step `length` in meters (`GeometryNodeResampleCurve`).
     #[must_use]
     pub fn resample_length(&self, step_length: f32) -> Self {
-        let step = step_length.max(1e-4);
         let splines = self
             .splines
             .iter()
-            .map(|sp| {
-                let n = ((sp.total_length / step).round() as usize + 1).max(2);
-                let mut pts = Vec::with_capacity(n);
-                let mut rad = Vec::with_capacity(n);
-                let mut tlt = Vec::with_capacity(n);
-                for i in 0..n {
-                    let f = (i as f32) / ((n - 1) as f32);
-                    let s = sp.sample_full_factor(f);
-                    pts.push(s.position);
-                    rad.push(s.radius);
-                    tlt.push(s.tilt);
-                }
-                EvaluatedSpline::from_polyline(pts, rad, tlt, sp.cyclic)
-            })
+            .map(|sp| sp.resample_length(step_length, true))
             .collect();
         Self { splines }
     }
 
-    /// Trims every open spline to normalized factor interval `[start, end]` (`GeometryNodeTrimCurve`).
+    /// Trims every spline to a normalized arc-length interval.
     #[must_use]
     pub fn trim_factor(&self, start: f32, end: f32) -> Self {
-        let f0 = start.clamp(0.0, 1.0);
-        let f1 = end.clamp(0.0, 1.0);
-        if f1 <= f0 {
-            return Self::default();
+        Self {
+            splines: self
+                .splines
+                .iter()
+                .map(|s| s.trimmed(start, end, false))
+                .collect(),
         }
-        let splines = self
-            .splines
-            .iter()
-            .map(|sp| {
-                let n = sp.polyline.len().max(2);
-                let mut pts = Vec::with_capacity(n);
-                let mut rad = Vec::with_capacity(n);
-                let mut tlt = Vec::with_capacity(n);
-                for i in 0..n {
-                    let u = f0 + (f1 - f0) * ((i as f32) / ((n - 1) as f32));
-                    let s = sp.sample_full_factor(u);
-                    pts.push(s.position);
-                    rad.push(s.radius);
-                    tlt.push(s.tilt);
-                }
-                EvaluatedSpline::from_polyline(pts, rad, tlt, false)
-            })
-            .collect();
-        Self { splines }
     }
 
-    /// Reverses vertex order on every spline (`GeometryNodeReverseCurve`).
+    /// Reverses control point order on every spline.
     #[must_use]
     pub fn reverse(&self) -> Self {
-        let splines = self
-            .splines
-            .iter()
-            .map(|sp| {
-                let mut pts = sp.polyline.clone();
-                let mut rad = sp.radii.clone();
-                let mut tlt = sp.tilts.clone();
-                pts.reverse();
-                rad.reverse();
-                tlt.reverse();
-                EvaluatedSpline::from_polyline(pts, rad, tlt, false)
-            })
-            .collect();
-        Self { splines }
+        Self {
+            splines: self.splines.iter().map(EvaluatedSpline::reversed).collect(),
+        }
     }
 
     /// Returns a copy with per-point radii updated by `map_radius(spline_idx, pt_idx, factor)`
@@ -591,7 +663,7 @@ impl EvaluatedCurve {
                     .enumerate()
                     .map(|(pi, &l)| map_radius(si, pi, (l / denom).clamp(0.0, 1.0)).max(0.0))
                     .collect();
-                EvaluatedSpline::from_polyline(sp.polyline.clone(), radii, sp.tilts.clone(), false)
+                sp.with_samples(sp.polyline.clone(), radii, sp.tilts.clone())
             })
             .collect();
         Self { splines }
@@ -616,7 +688,7 @@ impl EvaluatedCurve {
                     .enumerate()
                     .map(|(pi, &l)| map_tilt(si, pi, (l / denom).clamp(0.0, 1.0)))
                     .collect();
-                EvaluatedSpline::from_polyline(sp.polyline.clone(), sp.radii.clone(), tilts, false)
+                sp.with_samples(sp.polyline.clone(), sp.radii.clone(), tilts)
             })
             .collect();
         Self { splines }

@@ -67,7 +67,25 @@ pub struct TriangulatedMeshPart {
     pub indices: Vec<u32>,
 }
 
+/// Preserve authored edges and append missing polygon boundaries in traversal order.
+pub(crate) fn complete_edges(pt: &mut PointTable) {
+    let mut seen: std::collections::BTreeSet<_> = pt
+        .edges
+        .iter()
+        .map(|&[a, b]| (a.min(b), a.max(b)))
+        .collect();
+    for span in pt.face_offsets.windows(2) {
+        let face = &pt.face_corners[span[0] as usize..span[1] as usize];
+        for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
+            if a != b && seen.insert((a.min(b), a.max(b))) {
+                pt.edges.push([a, b]);
+            }
+        }
+    }
+}
+
 fn finish_mesh_geo(mut pt: PointTable) -> GeoData {
+    complete_edges(&mut pt);
     let fc = pt.face_count();
     if pt.face_materials.len() != fc {
         pt.face_materials.resize(fc, 0);
@@ -78,8 +96,7 @@ fn finish_mesh_geo(mut pt: PointTable) -> GeoData {
     recompute_vertex_normals(&mut pt);
     GeoData {
         points: pt,
-        curves: None,
-        instances: Vec::new(),
+        ..GeoData::default()
     }
 }
 
@@ -170,7 +187,15 @@ pub fn mesh_cube(size: Vec3, vx: u32, vy: u32, vz: u32) -> GeoData {
         sz,
     );
     let tol = (size.min_element().abs() * 1e-5).max(1e-6);
-    merge_by_distance(finish_mesh_geo(pt), tol)
+    // Weld the six grids before collecting shared edges.
+    let cube = merge_by_distance(
+        GeoData {
+            points: pt,
+            ..GeoData::default()
+        },
+        tol,
+    );
+    finish_mesh_geo(cube.points)
 }
 
 /// Builds a subdivided planar XY grid (`GeometryNodeMeshGrid`) with `+Z` normal.
@@ -462,8 +487,7 @@ pub fn mesh_line(count: u32, start: Vec3, step_offset: Vec3) -> GeoData {
     }
     GeoData {
         points: pt,
-        curves: None,
-        instances: Vec::new(),
+        ..GeoData::default()
     }
 }
 
