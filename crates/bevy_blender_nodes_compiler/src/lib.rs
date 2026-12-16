@@ -5,6 +5,7 @@ pub mod codegen;
 pub mod geo_lower;
 pub mod interpreter;
 pub mod shader_lower;
+mod sockets;
 
 pub use analysis::{
     CompiledAssetBundle, CompiledMaterialEntry, GpuShaderLayout, InputClassification,

@@ -8,7 +8,22 @@ import bpy
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bevy_blender_nodes_exporter import extractor
+from bevy_blender_nodes_exporter import extractor, graphs
+
+
+def check_dynamic_sockets():
+    """A capture item can share its label with the built-in Geometry input."""
+    tree = bpy.data.node_groups.new("Dynamic ports", "GeometryNodeTree")
+    capture = tree.nodes.new("GeometryNodeCaptureAttribute")
+    capture.capture_items.new("FLOAT", "Geometry")
+    record = graphs.node_record(capture)
+    assert record["dynamic_items"][0]["identifier"] == "Value"
+    switch = tree.nodes.new("GeometryNodeIndexSwitch")
+    switch.index_switch_items.remove(switch.index_switch_items[0])
+    switch.index_switch_items.new()
+    record = graphs.node_record(switch)
+    assert [item["identifier"] for item in record["dynamic_items"]] == ["Item_1", "Item_2"]
+    bpy.data.node_groups.remove(tree)
 
 
 def make_graph(name):
@@ -104,6 +119,7 @@ def collection_fixture(directory):
 def main():
     out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
     out.mkdir(exist_ok=True, parents=True)
+    check_dynamic_sockets()
     grid_fixture(out)
     collection_fixture(out)
     print(f"Blender export fixtures written to {out}")

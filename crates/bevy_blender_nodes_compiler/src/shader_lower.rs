@@ -12,11 +12,12 @@
 //!   with [`DiagnosticSeverity::StaticBakeInfo`].
 //! - Emits [`DiagnosticSeverity::Error`] on any unsupported or dynamic Cycles raytracing node.
 
+use crate::sockets::{self, ShaderDriver, ShaderDrivers};
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
 use bevy_blender_nodes_ir::{
     AlphaModeIr, ColorRampIr, CompilerDiagnostic, DiagnosticSeverity, DriverBinOp, DriverCmpOp,
-    DriverExprIr, DriverFunc, GraphNodeIr, MaterialIr, MaterialTextureSlotIr, RawShaderTreeIr,
-    SocketValue,
+    DriverExprIr, DriverFunc, GraphNodeIr, MaterialIr, MaterialTextureSlotIr, NodeSocketIr,
+    RawShaderTreeIr, SocketValue,
 };
 use openpbr_core::{
     AttributeBinding, BakedRgba8Image, Input, OpenPbrSurface, TextureBinding, TextureEncoding,
@@ -131,9 +132,33 @@ struct LowerCtx<'a> {
 
 struct ScopeEnv<'a> {
     tree: &'a RawShaderTreeIr,
+    drivers: ShaderDrivers<'a>,
     resolving: std::collections::BTreeSet<(String, String)>,
     group_inputs: BTreeMap<String, ExprId>,
     memo: BTreeMap<(String, String), ExprId>,
+}
+
+impl<'a> ScopeEnv<'a> {
+    fn new(
+        tree: &'a RawShaderTreeIr,
+        group_inputs: BTreeMap<String, ExprId>,
+        ctx: &mut LowerCtx<'_>,
+    ) -> Self {
+        sockets::validate(&tree.name, &tree.nodes, &tree.links, ctx.diagnostics);
+        Self {
+            tree,
+            group_inputs,
+            drivers: sockets::shader_drivers(tree, ctx.diagnostics),
+            memo: BTreeMap::new(),
+            resolving: std::collections::BTreeSet::new(),
+        }
+    }
+
+    fn driver(&self, node: &GraphNodeIr, socket: &NodeSocketIr) -> Option<ShaderDriver<'a>> {
+        self.drivers
+            .get(&(node.name.as_str(), socket.identifier.as_str()))
+            .copied()
+    }
 }
 
 fn find_node<'a>(tree: &'a RawShaderTreeIr, name: &str) -> Option<&'a GraphNodeIr> {
@@ -168,20 +193,16 @@ fn lower_material_output(
     ctx: &mut LowerCtx<'_>,
     surface: &mut OpenPbrSurface,
 ) {
+    let mut env = ScopeEnv::new(tree, BTreeMap::new(), ctx);
     let source = |name| {
+        let socket = sockets::input(output, name)?;
         tree.links
             .iter()
-            .find(|l| l.to_node == output.name && (l.to_socket == name || l.to_socket_name == name))
+            .find(|l| l.to_node == output.name && l.to_socket == socket.identifier)
             .and_then(|l| find_node(tree, &l.from_node))
     };
     match source("Surface") {
         Some(bsdf) if bsdf.bl_idname == "ShaderNodeBsdfPrincipled" => {
-            let mut env = ScopeEnv {
-                tree,
-                group_inputs: BTreeMap::new(),
-                memo: BTreeMap::new(),
-                resolving: std::collections::BTreeSet::new(),
-            };
             lower_principled_bsdf(bsdf, &mut env, ctx, surface, 0);
         }
         other => {
@@ -203,7 +224,7 @@ fn lower_material_output(
         );
     }
     if let Some(disp) = source("Displacement") {
-        lower_material_displacement_socket(disp, tree, ctx, surface);
+        lower_material_displacement_socket(disp, &mut env, ctx, surface);
     }
 }
 
@@ -222,22 +243,6 @@ fn shader_error(
     });
 }
 
-fn has_shader_driver(
-    tree: &RawShaderTreeIr,
-    node: &GraphNodeIr,
-    socket: &bevy_blender_nodes_ir::NodeSocketIr,
-) -> bool {
-    tree.drivers.iter().any(|d| {
-        d.node_name == node.name
-            && (d.socket_identifier == socket.identifier || d.socket_name == socket.name)
-    }) || [socket.identifier.as_str(), &socket.name]
-        .into_iter()
-        .any(|key| {
-            tree.driven_inputs
-                .contains_key(&format!("{}.{key}", node.name))
-        })
-}
-
 fn lower_principled_bsdf(
     bsdf: &GraphNodeIr,
     env: &mut ScopeEnv<'_>,
@@ -245,14 +250,16 @@ fn lower_principled_bsdf(
     surface: &mut OpenPbrSurface,
     depth: usize,
 ) {
-    for (idx, sock) in bsdf.inputs.iter().enumerate() {
+    for sock in &bsdf.inputs {
         let linked = env
             .tree
             .links
             .iter()
             .any(|l| l.to_node == bsdf.name && l.to_socket == sock.identifier);
-        let driven = has_shader_driver(env.tree, bsdf, sock);
-        let Some(openpbr_port) = cycles_principled_socket_to_openpbr(&sock.name) else {
+        let driven = env.driver(bsdf, sock).is_some();
+        let Some(openpbr_port) = cycles_principled_socket_to_openpbr(&sock.identifier)
+            .or_else(|| cycles_principled_socket_to_openpbr(&sock.name))
+        else {
             if linked || driven {
                 shader_error(
                     ctx,
@@ -270,11 +277,14 @@ fn lower_principled_bsdf(
         if !linked
             && !driven
             && (sock.default_value.is_none()
-                || matches!(sock.name.as_str(), "Normal" | "Coat Normal" | "Tangent"))
+                || matches!(
+                    openpbr_port,
+                    "geometry_normal" | "geometry_coat_normal" | "geometry_tangent"
+                ))
         {
             continue;
         }
-        let expr = eval_socket_by_ident(bsdf, &sock.identifier, idx, env, ctx, depth + 1);
+        let expr = eval_socket(bsdf, sock, env, ctx, depth + 1);
         assign_openpbr_port(surface, openpbr_port, expr, ctx.graph);
     }
 
@@ -282,9 +292,9 @@ fn lower_principled_bsdf(
         n.bl_idname == "ShaderNodeGroup"
             && n.properties.get("node_tree").and_then(SocketValue::as_str)
                 == Some("glTF Material Output")
-    }) && let Some(occ_sock) = ao_group.inputs.iter().find(|s| s.name == "Occlusion")
+    }) && let Some(occ_sock) = sockets::input(ao_group, "Occlusion")
     {
-        let occ = eval_socket_by_ident(ao_group, &occ_sock.identifier, 0, env, ctx, depth + 1);
+        let occ = eval_socket(ao_group, occ_sock, env, ctx, depth + 1);
         surface.ambient_occlusion = simplify_scalar_input(occ, ctx.graph);
     }
 }
@@ -391,22 +401,17 @@ fn eval_socket_in(
     ctx: &mut LowerCtx<'_>,
     depth: usize,
 ) -> ExprId {
-    if let Some(sock) = node
-        .inputs
-        .iter()
-        .find(|s| s.name == socket_name)
-        .or_else(|| node.inputs.get(fallback_idx))
+    if let Some(sock) = sockets::input(node, socket_name).or_else(|| node.inputs.get(fallback_idx))
     {
-        eval_socket_by_ident(node, &sock.identifier, fallback_idx, env, ctx, depth)
+        eval_socket(node, sock, env, ctx, depth)
     } else {
         ctx.graph.const_f32(0.0)
     }
 }
 
-fn eval_socket_by_ident(
+fn eval_socket(
     node: &GraphNodeIr,
-    sock_ident: &str,
-    fallback_idx: usize,
+    sock: &NodeSocketIr,
     env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
     depth: usize,
@@ -415,47 +420,24 @@ fn eval_socket_by_ident(
         .tree
         .links
         .iter()
-        .find(|l| l.to_node == node.name && l.to_socket == sock_ident)
+        .find(|l| l.to_node == node.name && l.to_socket == sock.identifier)
     {
-        return eval_node_output(
-            &link.from_node,
-            &link.from_socket,
-            &link.from_socket_name,
-            env,
-            ctx,
-            depth + 1,
-        );
+        return eval_node_output(&link.from_node, &link.from_socket, env, ctx, depth + 1);
     }
 
-    let sock_opt = node
-        .inputs
-        .iter()
-        .find(|s| s.identifier == sock_ident)
-        .or_else(|| node.inputs.get(fallback_idx));
-
-    if let Some(sock) = sock_opt {
-        if let Some(drv) = env.tree.drivers.iter().find(|d| {
-            d.node_name == node.name
-                && (d.socket_identifier == sock.identifier || d.socket_name == sock.name)
-        }) {
-            return lower_driver_expr_to_shader(&drv.expr, &drv.variables, ctx.graph);
+    match env.driver(node, sock) {
+        Some(ShaderDriver::Expression(drv)) => {
+            lower_driver_expr_to_shader(&drv.expr, &drv.variables, ctx.graph)
         }
-        let dkey_name = format!("{}.{}", node.name, sock.name);
-        let dkey_ident = format!("{}.{}", node.name, sock.identifier);
-        if let Some(param_name) = env
-            .tree
-            .driven_inputs
-            .get(&dkey_name)
-            .or_else(|| env.tree.driven_inputs.get(&dkey_ident))
-        {
-            let def_f32 = sock.default_value.as_ref().map_or(0.0, SocketValue::as_f32);
-            return ctx.graph.param(param_name.clone(), def_f32);
+        Some(ShaderDriver::Parameter(param)) => {
+            let default = sock.default_value.as_ref().map_or(0.0, SocketValue::as_f32);
+            ctx.graph.param(param.to_owned(), default)
         }
-        if let Some(def) = &sock.default_value {
-            return socket_value_to_expr(def, &sock.bl_idname, ctx.graph);
-        }
+        None => match &sock.default_value {
+            Some(def) => socket_value_to_expr(def, &sock.bl_idname, ctx.graph),
+            None => ctx.graph.const_f32(0.0),
+        },
     }
-    ctx.graph.const_f32(0.0)
 }
 
 fn socket_value_to_expr(val: &SocketValue, bl_idname: &str, graph: &mut ExprGraph) -> ExprId {
@@ -633,7 +615,6 @@ fn lower_driver_call_to_shader(
 fn eval_node_output(
     node_name: &str,
     out_sock_ident: &str,
-    out_sock_name: &str,
     env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
     depth: usize,
@@ -652,6 +633,11 @@ fn eval_node_output(
         });
         return ctx.graph.const_f32(0.0);
     };
+    let Some(output) = node.outputs.iter().find(|s| s.identifier == out_sock_ident) else {
+        // The socket validation pass already reported the dangling edge.
+        return ctx.graph.const_f32(0.0);
+    };
+    let out_sock_name = output.name.as_str();
     if !env.resolving.insert(memo_key.clone()) {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
@@ -694,27 +680,21 @@ fn eval_node_output(
 
 fn lower_material_displacement_socket(
     disp: &GraphNodeIr,
-    tree: &RawShaderTreeIr,
+    env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
     surface: &mut OpenPbrSurface,
 ) {
     if disp.bl_idname == "ShaderNodeDisplacement" {
-        let mut env = ScopeEnv {
-            tree,
-            group_inputs: BTreeMap::new(),
-            memo: BTreeMap::new(),
-            resolving: std::collections::BTreeSet::new(),
-        };
-        let h = eval_socket_in(disp, "Height", 0, &mut env, ctx, 0);
-        let mid = eval_socket_in(disp, "Midlevel", 1, &mut env, ctx, 0);
-        let sc = eval_socket_in(disp, "Scale", 2, &mut env, ctx, 0);
+        let h = eval_socket_in(disp, "Height", 0, env, ctx, 0);
+        let mid = eval_socket_in(disp, "Midlevel", 1, env, ctx, 0);
+        let sc = eval_socket_in(disp, "Scale", 2, env, ctx, 0);
         let diff = ctx.graph.binary(ScalarBinaryOp::Subtract, h, mid, false);
         let meters = ctx.graph.binary(ScalarBinaryOp::Multiply, diff, sc, false);
         surface.base_height = simplify_scalar_input(meters, ctx.graph);
     } else {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
-            tree: tree.name.clone(),
+            tree: env.tree.name.clone(),
             node: disp.name.clone(),
             bl_idname: disp.bl_idname.clone(),
             message: format!(
@@ -736,10 +716,17 @@ fn lower_shader_io_or_texture_node(
     match node.bl_idname.as_str() {
         "NodeGroupInput" => Some(
             env.group_inputs
-                .get(out_sock_name)
-                .or_else(|| env.group_inputs.get(out_sock_ident))
+                .get(out_sock_ident)
                 .copied()
-                .unwrap_or_else(|| ctx.graph.const_f32(0.0)),
+                .unwrap_or_else(|| {
+                    shader_error(
+                        ctx,
+                        env.tree,
+                        node,
+                        format!("unbound shader group input socket {out_sock_ident:?}"),
+                    );
+                    ctx.graph.const_f32(0.0)
+                }),
         ),
         "NodeReroute" => Some(eval_socket_in(node, "Input", 0, env, ctx, depth + 1)),
         "ShaderNodeValue" => {
@@ -775,9 +762,8 @@ fn lower_shader_io_or_texture_node(
                 return Some(ctx.graph.const_f32(0.0));
             };
             let mut sub_inputs = BTreeMap::new();
-            for (idx, sock) in node.inputs.iter().enumerate() {
-                let val = eval_socket_by_ident(node, &sock.identifier, idx, env, ctx, depth + 1);
-                sub_inputs.insert(sock.name.clone(), val);
+            for sock in &node.inputs {
+                let val = eval_socket(node, sock, env, ctx, depth + 1);
                 sub_inputs.insert(sock.identifier.clone(), val);
             }
             let Some(group_out) = active_output(sub_tree, "NodeGroupOutput") else {
@@ -789,12 +775,20 @@ fn lower_shader_io_or_texture_node(
                 );
                 return Some(ctx.graph.const_f32(0.0));
             };
-            let mut sub_env = ScopeEnv {
-                tree: sub_tree,
-                group_inputs: sub_inputs,
-                memo: BTreeMap::new(),
-                resolving: std::collections::BTreeSet::new(),
+            let Some(target) = group_out
+                .inputs
+                .iter()
+                .find(|s| s.identifier == out_sock_ident)
+            else {
+                shader_error(
+                    ctx,
+                    sub_tree,
+                    group_out,
+                    format!("missing shader group output socket {out_sock_ident:?}"),
+                );
+                return Some(ctx.graph.const_f32(0.0));
             };
+            let mut sub_env = ScopeEnv::new(sub_tree, sub_inputs, ctx);
             if !ctx.active_groups.insert(group_name.to_owned()) {
                 ctx.diagnostics.push(CompilerDiagnostic {
                     severity: DiagnosticSeverity::Error,
@@ -805,8 +799,7 @@ fn lower_shader_io_or_texture_node(
                 });
                 return Some(ctx.graph.const_f32(0.0));
             }
-            let result =
-                eval_socket_by_ident(group_out, out_sock_ident, 0, &mut sub_env, ctx, depth + 1);
+            let result = eval_socket(group_out, target, &mut sub_env, ctx, depth + 1);
             ctx.active_groups.remove(group_name);
             Some(result)
         }
@@ -990,14 +983,14 @@ fn lower_tex_image_node(
 
     let mut uv_scale = [1.0_f32, 1.0];
     let mut uv_offset = [0.0_f32, 0.0];
-    if let Some(v_sock) = node.inputs.iter().find(|s| s.name == "Vector")
+    if let Some(v_sock) = sockets::input(node, "Vector")
         && env
             .tree
             .links
             .iter()
             .any(|l| l.to_node == node.name && l.to_socket == v_sock.identifier)
     {
-        let vec_id = eval_socket_by_ident(node, &v_sock.identifier, 0, env, ctx, depth + 1);
+        let vec_id = eval_socket(node, v_sock, env, ctx, depth + 1);
         if let Some(ExprNode::UvMapping {
             location, scale, ..
         }) = ctx.graph.get(vec_id)
@@ -1340,26 +1333,22 @@ fn lower_voronoi_distance(
             .and_then(SocketValue::as_str)
             .is_none_or(|s| s == value)
     });
-    let detail = node.inputs.iter().find(|s| s.name == "Detail");
+    let detail = sockets::input(node, "Detail");
     let fractal = detail.is_some_and(|s| {
         s.default_value.as_ref().is_some_and(|v| v.as_f32() != 0.0)
-            || has_shader_driver(env.tree, node, s)
+            || env.driver(node, s).is_some()
             || env
                 .tree
                 .links
                 .iter()
                 .any(|l| l.to_node == node.name && l.to_socket == s.identifier)
     });
-    let has_coords = node
-        .inputs
-        .iter()
-        .find(|s| s.name == "Vector")
-        .is_some_and(|s| {
-            env.tree
-                .links
-                .iter()
-                .any(|l| l.to_node == node.name && l.to_socket == s.identifier)
-        });
+    let has_coords = sockets::input(node, "Vector").is_some_and(|s| {
+        env.tree
+            .links
+            .iter()
+            .any(|l| l.to_node == node.name && l.to_socket == s.identifier)
+    });
     if output != "Distance" || !supports_settings || fractal || !has_coords {
         shader_error(
             ctx,
@@ -1491,16 +1480,12 @@ fn lower_shader_normal_or_ao_node(
             let strength = eval_socket_in(node, "Strength", 0, env, ctx, depth + 1);
             let distance = eval_socket_in(node, "Distance", 1, env, ctx, depth + 1);
             let height = eval_socket_in(node, "Height", 2, env, ctx, depth + 1);
-            let base_normal = if node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Normal")
-                .is_some_and(|s| {
-                    env.tree
-                        .links
-                        .iter()
-                        .any(|l| l.to_node == node.name && l.to_socket == s.identifier)
-                }) {
+            let base_normal = if sockets::input(node, "Normal").is_some_and(|s| {
+                env.tree
+                    .links
+                    .iter()
+                    .any(|l| l.to_node == node.name && l.to_socket == s.identifier)
+            }) {
                 eval_socket_in(node, "Normal", 3, env, ctx, depth + 1)
             } else {
                 ctx.graph
@@ -1587,14 +1572,14 @@ fn eval_coord_or_default(
     ctx: &mut LowerCtx<'_>,
     depth: usize,
 ) -> ExprId {
-    if let Some(s) = node.inputs.iter().find(|s| s.name == sock_name)
+    if let Some(s) = sockets::input(node, sock_name)
         && env
             .tree
             .links
             .iter()
             .any(|l| l.to_node == node.name && l.to_socket == s.identifier)
     {
-        eval_socket_by_ident(node, &s.identifier, 0, env, ctx, depth)
+        eval_socket(node, s, env, ctx, depth)
     } else {
         ctx.graph
             .push(ExprNode::Geometry(GeometryInput::ObjectPosition))
@@ -1609,7 +1594,7 @@ fn eval_idx(
     depth: usize,
 ) -> ExprId {
     if let Some(s) = node.inputs.get(idx) {
-        eval_socket_by_ident(node, &s.identifier, idx, env, ctx, depth)
+        eval_socket(node, s, env, ctx, depth)
     } else {
         ctx.graph.const_f32(0.0)
     }

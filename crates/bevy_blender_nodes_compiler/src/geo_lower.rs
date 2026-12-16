@@ -4,13 +4,14 @@
 
 mod options;
 
+use crate::sockets;
 use bevy_blender_nodes_core::{
     AlignAxis, AlignPivot, BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CircleFillType,
     CompareOp, DeleteMode, IntegerMathOp, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, CompilerDiagnostic, CurveMapIr, DiagnosticSeverity, DriverExprIr,
-    GeoTreeIr, GraphNodeIr, ProjectIr, SocketValue, ValueType,
+    GeoTreeIr, GraphNodeIr, InputSourceIr, NodeSocketIr, ProjectIr, SocketValue, ValueType,
 };
 use openpbr_core::expr::{GradientKind, MapRangeInterp, WaveKind, WaveProfile};
 use serde::{Deserialize, Serialize};
@@ -1721,7 +1722,7 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
 
     let mut root_bindings = BTreeMap::new();
     let in_geo = prog.push(GeoInstr::InputGeometry);
-    root_bindings.insert("Geometry".to_string(), in_geo);
+    let drivers = sockets::modifier_drivers(project, &mut diagnostics);
 
     for node in root_tree
         .nodes
@@ -1738,14 +1739,10 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
     }
 
     for inp in &project.inputs {
-        if inp.is_custom_property() {
+        let InputSourceIr::ModifierSocket { identifier } = &inp.source else {
             continue;
-        }
-        let reg = if let Some(drv) = project
-            .modifier_drivers
-            .iter()
-            .find(|d| d.socket_name == inp.name)
-        {
+        };
+        let reg = if let Some(drv) = drivers.get(identifier.as_str()) {
             prog.push(GeoInstr::DrivenParam {
                 variables: drv.variables.clone(),
                 expr: drv.expr.clone(),
@@ -1765,21 +1762,7 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
                 is_bool: inp.value_type == ValueType::Bool,
             })
         };
-        if let bevy_blender_nodes_ir::InputSourceIr::ModifierSocket { identifier } = &inp.source {
-            root_bindings.insert(identifier.clone(), reg);
-        }
-        root_bindings.insert(inp.name.clone(), reg);
-    }
-
-    for drv in &project.modifier_drivers {
-        if !root_bindings.contains_key(&drv.socket_name) {
-            let reg = prog.push(GeoInstr::DrivenParam {
-                variables: drv.variables.clone(),
-                expr: drv.expr.clone(),
-            });
-            root_bindings.insert(drv.socket_name.clone(), reg);
-            root_bindings.insert(drv.socket_identifier.clone(), reg);
-        }
+        root_bindings.insert(identifier.clone(), reg);
     }
 
     let mut lctx = GeoLowerCtx {
@@ -1814,7 +1797,7 @@ struct TreeScope<'a> {
 fn lower_tree_output(
     tree: &GeoTreeIr,
     inputs: &BTreeMap<String, GeoReg>,
-    requested_out_name: Option<&str>,
+    requested_out_id: Option<&str>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
@@ -1828,6 +1811,7 @@ fn lower_tree_output(
         });
         return ctx.prog.push(GeoInstr::InputGeometry);
     }
+    sockets::validate(&tree.name, &tree.nodes, &tree.links, ctx.diagnostics);
     let mut outputs = tree
         .nodes
         .iter()
@@ -1857,11 +1841,8 @@ fn lower_tree_output(
         node_primary_geo: BTreeMap::new(),
         resolving: BTreeSet::new(),
     };
-    let target = match requested_out_name {
-        Some(id) => sink
-            .inputs
-            .iter()
-            .find(|s| s.identifier == id || s.name == id),
+    let target = match requested_out_id {
+        Some(id) => sink.inputs.iter().find(|s| s.identifier == id),
         None => sink
             .inputs
             .iter()
@@ -1869,14 +1850,14 @@ fn lower_tree_output(
     };
     ctx.active_groups.insert(tree.name.clone());
     let reg = if let Some(target) = target {
-        eval_geo_socket_ident(sink, &target.identifier, 0, &mut scope, ctx, depth)
+        eval_geo_socket(sink, target, &mut scope, ctx, depth)
     } else {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
             tree: tree.name.clone(),
             node: sink.name.clone(),
             bl_idname: sink.bl_idname.clone(),
-            message: "missing requested group output socket".into(),
+            message: format!("missing requested group output socket {requested_out_id:?}"),
         });
         ctx.prog.push(GeoInstr::InputGeometry)
     };
@@ -1902,13 +1883,8 @@ fn eval_geo_socket_in(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
-    if let Some(sock) = node
-        .inputs
-        .iter()
-        .find(|s| s.name == sock_name)
-        .or_else(|| node.inputs.get(fallback_idx))
-    {
-        eval_geo_socket_ident(node, &sock.identifier, fallback_idx, scope, ctx, depth)
+    if let Some(sock) = sockets::input(node, sock_name).or_else(|| node.inputs.get(fallback_idx)) {
+        eval_geo_socket(node, sock, scope, ctx, depth)
     } else {
         ctx.prog.push(GeoInstr::ConstFloat(0.0))
     }
@@ -1921,16 +1897,9 @@ fn eval_geo_socket_optional(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> Option<GeoReg> {
-    let sock = node.inputs.iter().find(|s| s.name == sock_name)?;
+    let sock = sockets::input(node, sock_name)?;
     if has_incoming_link(scope.tree, &node.name, &sock.identifier) {
-        Some(eval_geo_socket_ident(
-            node,
-            &sock.identifier,
-            0,
-            scope,
-            ctx,
-            depth,
-        ))
+        Some(eval_geo_socket(node, sock, scope, ctx, depth))
     } else if sock_name == "Selection" && sock.default_value.as_ref().is_some_and(|v| !v.as_bool())
     {
         Some(ctx.prog.push(GeoInstr::ConstBool(false)))
@@ -1947,16 +1916,9 @@ fn eval_geo_socket_vec3_if_nonidentity(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> Option<GeoReg> {
-    let sock = node.inputs.iter().find(|s| s.name == sock_name)?;
+    let sock = sockets::input(node, sock_name)?;
     if has_incoming_link(scope.tree, &node.name, &sock.identifier) {
-        Some(eval_geo_socket_ident(
-            node,
-            &sock.identifier,
-            0,
-            scope,
-            ctx,
-            depth,
-        ))
+        Some(eval_geo_socket(node, sock, scope, ctx, depth))
     } else if let Some(def) = &sock.default_value {
         let v = def.as_vec3();
         if (v[0] - identity[0]).abs() > 1e-7
@@ -1979,16 +1941,9 @@ fn eval_geo_socket_int_if_nonzero(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> Option<GeoReg> {
-    let sock = node.inputs.iter().find(|s| s.name == sock_name)?;
+    let sock = sockets::input(node, sock_name)?;
     if has_incoming_link(scope.tree, &node.name, &sock.identifier) {
-        Some(eval_geo_socket_ident(
-            node,
-            &sock.identifier,
-            0,
-            scope,
-            ctx,
-            depth,
-        ))
+        Some(eval_geo_socket(node, sock, scope, ctx, depth))
     } else if let Some(def) = &sock.default_value
         && def.as_i32() != 0
     {
@@ -1998,10 +1953,9 @@ fn eval_geo_socket_int_if_nonzero(
     }
 }
 
-fn eval_geo_socket_ident(
+fn eval_geo_socket(
     node: &GraphNodeIr,
-    sock_ident: &str,
-    fallback_idx: usize,
+    sock: &NodeSocketIr,
     scope: &mut TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
@@ -2010,30 +1964,16 @@ fn eval_geo_socket_ident(
         .tree
         .links
         .iter()
-        .find(|l| l.to_node == node.name && l.to_socket == sock_ident)
+        .find(|l| l.to_node == node.name && l.to_socket == sock.identifier)
     {
-        return eval_geo_node_out(
-            &link.from_node,
-            &link.from_socket,
-            &link.from_socket_name,
-            scope,
-            ctx,
-            depth + 1,
-        );
+        return eval_geo_node_out(&link.from_node, &link.from_socket, scope, ctx, depth + 1);
     }
 
-    if let Some(sock) = node
-        .inputs
-        .iter()
-        .find(|s| s.identifier == sock_ident)
-        .or_else(|| node.inputs.get(fallback_idx))
-    {
-        if let Some(def) = &sock.default_value {
-            return literal_to_reg(def, &sock.bl_idname, ctx.prog);
-        }
-        if sock.bl_idname == "NodeSocketGeometry" {
-            return ctx.prog.push(GeoInstr::JoinGeometry { inputs: Vec::new() });
-        }
+    if let Some(def) = &sock.default_value {
+        return literal_to_reg(def, &sock.bl_idname, ctx.prog);
+    }
+    if sock.bl_idname == "NodeSocketGeometry" {
+        return ctx.prog.push(GeoInstr::JoinGeometry { inputs: Vec::new() });
     }
     ctx.prog.push(GeoInstr::ConstFloat(0.0))
 }
@@ -2046,7 +1986,7 @@ fn eval_geo_idx(
     depth: usize,
 ) -> GeoReg {
     if let Some(s) = node.inputs.get(idx) {
-        eval_geo_socket_ident(node, &s.identifier, idx, scope, ctx, depth)
+        eval_geo_socket(node, s, scope, ctx, depth)
     } else {
         ctx.prog.push(GeoInstr::ConstFloat(0.0))
     }
@@ -2110,7 +2050,6 @@ fn parse_switch_value_type(s: &str) -> SwitchValueType {
 fn eval_geo_node_out(
     node_name: &str,
     out_ident: &str,
-    out_name: &str,
     scope: &mut TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
@@ -2140,6 +2079,16 @@ fn eval_geo_node_out(
         return ctx.prog.push(GeoInstr::ConstFloat(0.0));
     };
 
+    let Some(output) = node.outputs.iter().find(|s| s.identifier == out_ident) else {
+        // The socket validation pass already reported the dangling edge.
+        scope.resolving.remove(&memo_key);
+        return ctx.prog.push(GeoInstr::ConstFloat(0.0));
+    };
+    let out_name = match node.bl_idname.as_str() {
+        // A captured value can itself be named "Geometry".
+        "GeometryNodeCaptureAttribute" => out_ident,
+        _ => output.name.as_str(),
+    };
     let reg = if let Err(message) = options::validate(node, scope.tree, ctx.project, out_name) {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
@@ -2149,7 +2098,7 @@ fn eval_geo_node_out(
             message,
         });
         ctx.prog.push(GeoInstr::ConstFloat(0.0))
-    } else if let Some(r) = lower_group_or_io_node(node, out_ident, out_name, scope, ctx, depth) {
+    } else if let Some(r) = lower_group_or_io_node(node, out_ident, scope, ctx, depth) {
         r
     } else if let Some(r) = lower_attribute_or_query_node(node, out_name, scope, ctx, depth) {
         r
@@ -2185,40 +2134,34 @@ fn eval_geo_node_out(
 fn lower_group_or_io_node(
     node: &GraphNodeIr,
     out_ident: &str,
-    out_name: &str,
     scope: &mut TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
-        "NodeGroupInput" => Some(
-            scope
-                .inputs
-                .get(out_ident)
-                .or_else(|| scope.inputs.get(out_name))
-                .copied()
-                .unwrap_or_else(|| ctx.prog.push(GeoInstr::ConstFloat(0.0))),
-        ),
+        "NodeGroupInput" => Some(scope.inputs.get(out_ident).copied().unwrap_or_else(|| {
+            ctx.diagnostics.push(CompilerDiagnostic {
+                severity: DiagnosticSeverity::Error,
+                tree: scope.tree.name.clone(),
+                node: node.name.clone(),
+                bl_idname: node.bl_idname.clone(),
+                message: format!("unbound geometry group input socket {out_ident:?}"),
+            });
+            ctx.prog.push(GeoInstr::ConstFloat(0.0))
+        })),
         "NodeReroute" => Some(eval_geo_socket_in(node, "Input", 0, scope, ctx, depth + 1)),
         "GeometryNodeGroup" => {
             let sub_name = node_prop_str(node, "node_tree", "");
             if let Some(sub_tree) = ctx.project.geo_trees.get(sub_name) {
                 let mut sub_inputs = BTreeMap::new();
-                for (idx, sock) in node.inputs.iter().enumerate() {
-                    let r =
-                        eval_geo_socket_ident(node, &sock.identifier, idx, scope, ctx, depth + 1);
-                    sub_inputs.insert(sock.name.clone(), r);
+                for sock in &node.inputs {
+                    let r = eval_geo_socket(node, sock, scope, ctx, depth + 1);
                     sub_inputs.insert(sock.identifier.clone(), r);
                 }
-                let req = Some(if out_ident.is_empty() {
-                    out_name
-                } else {
-                    out_ident
-                });
                 Some(lower_tree_output(
                     sub_tree,
                     &sub_inputs,
-                    req,
+                    Some(out_ident),
                     ctx,
                     depth + 1,
                 ))
@@ -2234,10 +2177,7 @@ fn lower_group_or_io_node(
             }
         }
         "GeometryNodeObjectInfo" => {
-            let obj_name = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Object")
+            let obj_name = sockets::input(node, "Object")
                 .and_then(|s| s.default_value.as_ref())
                 .and_then(SocketValue::as_str)
                 .or_else(|| {
@@ -2262,12 +2202,7 @@ fn lower_collection_info(
     scope: &TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
 ) -> Option<GeoReg> {
-    let literal = |name| {
-        node.inputs
-            .iter()
-            .find(|s| s.name == name)
-            .and_then(|s| s.default_value.as_ref())
-    };
+    let literal = |name| sockets::input(node, name).and_then(|s| s.default_value.as_ref());
     if node
         .inputs
         .iter()
@@ -2313,11 +2248,18 @@ fn lower_repeat_zone(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
-    let repeat_in_opt = scope.tree.nodes.iter().find(|n| {
-        n.bl_idname == "GeometryNodeRepeatInput"
-            && (n.paired_output_node.as_deref() == Some(repeat_out.name.as_str())
-                || n.paired_output_node.is_none())
-    });
+    let repeat_inputs = scope
+        .tree
+        .nodes
+        .iter()
+        .filter(|n| n.bl_idname == "GeometryNodeRepeatInput");
+    let repeat_in_opt = repeat_inputs
+        .clone()
+        .find(|n| n.paired_output_node.as_deref() == Some(repeat_out.name.as_str()))
+        .or_else(|| {
+            let mut unpaired = repeat_inputs.filter(|n| n.paired_output_node.is_none());
+            unpaired.next().filter(|_| unpaired.next().is_none())
+        });
     let Some(repeat_in) = repeat_in_opt else {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
@@ -2330,7 +2272,28 @@ fn lower_repeat_zone(
     };
 
     let iterations = eval_geo_socket_in(repeat_in, "Iterations", 0, scope, ctx, depth + 1);
-    let init_geo = eval_geo_socket_in(repeat_in, "Geometry", 1, scope, ctx, depth + 1);
+    let Some(geometry) = repeat_out
+        .inputs
+        .iter()
+        .find(|s| s.bl_idname == "NodeSocketGeometry")
+    else {
+        return ctx.prog.push(GeoInstr::InputGeometry);
+    };
+    let Some(initial) = repeat_in
+        .inputs
+        .iter()
+        .find(|s| s.identifier == geometry.identifier)
+    else {
+        ctx.diagnostics.push(CompilerDiagnostic {
+            severity: DiagnosticSeverity::Error,
+            tree: scope.tree.name.clone(),
+            node: repeat_in.name.clone(),
+            bl_idname: repeat_in.bl_idname.clone(),
+            message: format!("missing paired geometry socket {:?}", geometry.identifier),
+        });
+        return ctx.prog.push(GeoInstr::InputGeometry);
+    };
+    let init_geo = eval_geo_socket(repeat_in, initial, scope, ctx, depth + 1);
 
     let slot = ctx.next_repeat_slot;
     ctx.next_repeat_slot += 1;
@@ -2345,28 +2308,14 @@ fn lower_repeat_zone(
         node_primary_geo: BTreeMap::new(),
         resolving: BTreeSet::new(),
     };
-    body_scope
-        .memo
-        .insert((repeat_in.name.clone(), "Geometry".to_string()), loop_geo);
+    body_scope.memo.insert(
+        (repeat_in.name.clone(), geometry.identifier.clone()),
+        loop_geo,
+    );
     body_scope
         .memo
         .insert((repeat_in.name.clone(), "Iteration".to_string()), loop_iter);
-    for out_sock in &repeat_in.outputs {
-        if out_sock.name == "Geometry" || out_sock.bl_idname.contains("Geometry") {
-            body_scope.memo.insert(
-                (repeat_in.name.clone(), out_sock.identifier.clone()),
-                loop_geo,
-            );
-        } else if out_sock.name == "Iteration" {
-            body_scope.memo.insert(
-                (repeat_in.name.clone(), out_sock.identifier.clone()),
-                loop_iter,
-            );
-        }
-    }
-
-    let body_out_geo =
-        eval_geo_socket_in(repeat_out, "Geometry", 0, &mut body_scope, ctx, depth + 1);
+    let body_out_geo = eval_geo_socket(repeat_out, geometry, &mut body_scope, ctx, depth + 1);
     ctx.prog.push(GeoInstr::RepeatZone {
         slot,
         iterations,
@@ -2399,10 +2348,7 @@ fn lower_attribute_or_query_node(
             Some(ctx.prog.push(GeoInstr::SplineParameter { kind }))
         }
         "GeometryNodeInputNamedAttribute" => {
-            let attr_name = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Name")
+            let attr_name = sockets::input(node, "Name")
                 .and_then(|s| s.default_value.as_ref())
                 .and_then(SocketValue::as_str)
                 .unwrap_or("")
@@ -2417,10 +2363,7 @@ fn lower_attribute_or_query_node(
         "GeometryNodeStoreNamedAttribute" => {
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-            let attr_name = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Name")
+            let attr_name = sockets::input(node, "Name")
                 .and_then(|s| s.default_value.as_ref())
                 .and_then(SocketValue::as_str)
                 .unwrap_or("")
@@ -2450,7 +2393,7 @@ fn lower_capture_or_spatial_query_node(
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
         "GeometryNodeCaptureAttribute" => {
-            let cap_name = format!("_cap_{}_{}", depth, node.name);
+            let cap_name = |reg: u32| format!("_cap_{reg}_{}", node.name);
             let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
             let dt_str = node.dynamic_items.first().map_or_else(
                 || node_prop_str(node, "data_type", "FLOAT"),
@@ -2461,23 +2404,38 @@ fn lower_capture_or_spatial_query_node(
                 existing
             } else {
                 let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-                let val = eval_geo_idx(node, 1, scope, ctx, depth + 1);
+                let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+                let mut values = node.inputs.iter().filter(|s| {
+                    !matches!(
+                        s.identifier.as_str(),
+                        "Geometry" | "Selection" | "__extend__"
+                    )
+                });
+                let (Some(value), None) = (values.next(), values.next()) else {
+                    return unsupported_operation(
+                        "Capture Attribute requires exactly one captured value",
+                        node,
+                        scope,
+                        ctx,
+                    );
+                };
+                let val = eval_geo_socket(node, value, scope, ctx, depth + 1);
                 let r = ctx.prog.push(GeoInstr::StoreNamedAttribute {
                     geo,
                     domain,
-                    selection: None,
-                    name: cap_name.clone(),
+                    selection,
+                    name: cap_name(ctx.prog.instructions.len() as u32),
                     value: val,
                     ty,
                 });
                 scope.node_primary_geo.insert(node.name.clone(), r);
                 r
             };
-            if out_name == "Geometry" || out_name.is_empty() {
+            if out_name == "Geometry" {
                 Some(geo_reg)
             } else {
                 Some(ctx.prog.push(GeoInstr::FieldNamedAttribute {
-                    name: cap_name,
+                    name: cap_name(geo_reg.0),
                     domain: Some(domain),
                     ty,
                 }))
@@ -2485,10 +2443,7 @@ fn lower_capture_or_spatial_query_node(
         }
         "GeometryNodeRemoveNamedAttribute" => {
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-            let name = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Name")
+            let name = sockets::input(node, "Name")
                 .and_then(|s| s.default_value.as_ref())
                 .and_then(SocketValue::as_str)
                 .unwrap_or("")
@@ -2806,7 +2761,7 @@ fn lower_triangulate(
             ctx,
         );
     }
-    let quad = node.inputs.iter().find(|s| s.name == "Quad Method");
+    let quad = sockets::input(node, "Quad Method");
     if quad.is_some_and(|s| has_incoming_link(scope.tree, &node.name, &s.identifier)) {
         return unsupported_operation("linked Quad Method", node, scope, ctx);
     }
@@ -2898,10 +2853,7 @@ fn lower_mesh_material_or_filter_node(
         "GeometryNodeSetMaterial" => {
             let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-            let mat_name = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Material")
+            let mat_name = sockets::input(node, "Material")
                 .and_then(|s| s.default_value.as_ref())
                 .and_then(SocketValue::as_str)
                 .unwrap_or("");
@@ -2959,7 +2911,6 @@ fn lower_mesh_material_or_filter_node(
                 inputs.push(eval_geo_node_out(
                     &link.from_node,
                     &link.from_socket,
-                    &link.from_socket_name,
                     scope,
                     ctx,
                     depth + 1,
@@ -3017,10 +2968,7 @@ fn lower_curve_node(
             let start_radius = eval_geo_socket_in(node, "Start Radius", 2, scope, ctx, depth + 1);
             let end_radius = eval_geo_socket_in(node, "End Radius", 3, scope, ctx, depth + 1);
             let height = eval_geo_socket_in(node, "Height", 4, scope, ctx, depth + 1);
-            let reverse = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Reverse")
+            let reverse = sockets::input(node, "Reverse")
                 .and_then(|s| s.default_value.as_ref())
                 .is_some_and(SocketValue::as_bool);
             Some(ctx.prog.push(GeoInstr::CurveSpiral {
@@ -3150,15 +3098,12 @@ fn lower_curve_trim_or_sweep_node(
             let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
             let profile_curve =
                 eval_geo_socket_optional(node, "Profile Curve", scope, ctx, depth + 1);
-            let scale = if node.inputs.iter().any(|s| s.name == "Scale") {
+            let scale = if sockets::input(node, "Scale").is_some() {
                 eval_geo_socket_in(node, "Scale", 2, scope, ctx, depth + 1)
             } else {
                 ctx.prog.push(GeoInstr::ConstFloat(1.0))
             };
-            let fill_caps = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Fill Caps")
+            let fill_caps = sockets::input(node, "Fill Caps")
                 .and_then(|s| s.default_value.as_ref())
                 .is_some_and(SocketValue::as_bool);
             Some(ctx.prog.push(GeoInstr::CurveToMesh {
@@ -3248,8 +3193,7 @@ fn lower_instance_or_point_node(
                 let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
                 let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
                 let poisson_disk = node_prop_str(node, "distribute_method", "RANDOM") == "POISSON";
-                let density = if poisson_disk && node.inputs.iter().any(|s| s.name == "Density Max")
-                {
+                let density = if poisson_disk && sockets::input(node, "Density Max").is_some() {
                     eval_geo_socket_in(node, "Density Max", 3, scope, ctx, depth + 1)
                 } else {
                     eval_geo_socket_in(node, "Density", 4, scope, ctx, depth + 1)
@@ -3282,10 +3226,7 @@ fn lower_instance_transform_node(
             let points = eval_geo_socket_in(node, "Points", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let instance = eval_geo_socket_optional(node, "Instance", scope, ctx, depth + 1);
-            let pick_instance = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Pick Instance")
+            let pick_instance = sockets::input(node, "Pick Instance")
                 .and_then(|s| s.default_value.as_ref())
                 .is_some_and(SocketValue::as_bool);
             let instance_index =
@@ -3320,10 +3261,7 @@ fn lower_instance_transform_node(
             let instances = eval_geo_socket_in(node, "Instances", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let translation = eval_geo_socket_in(node, "Translation", 2, scope, ctx, depth + 1);
-            let local_space = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Local Space")
+            let local_space = sockets::input(node, "Local Space")
                 .and_then(|s| s.default_value.as_ref())
                 .is_none_or(SocketValue::as_bool);
             Some(ctx.prog.push(GeoInstr::TranslateInstances {
@@ -3337,10 +3275,7 @@ fn lower_instance_transform_node(
             let instances = eval_geo_socket_in(node, "Instances", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let rotation = eval_geo_socket_in(node, "Rotation", 2, scope, ctx, depth + 1);
-            let local_space = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Local Space")
+            let local_space = sockets::input(node, "Local Space")
                 .and_then(|s| s.default_value.as_ref())
                 .is_none_or(SocketValue::as_bool);
             Some(ctx.prog.push(GeoInstr::RotateInstances {
@@ -3354,10 +3289,7 @@ fn lower_instance_transform_node(
             let instances = eval_geo_socket_in(node, "Instances", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let scale = eval_geo_socket_in(node, "Scale", 2, scope, ctx, depth + 1);
-            let local_space = node
-                .inputs
-                .iter()
-                .find(|s| s.name == "Local Space")
+            let local_space = sockets::input(node, "Local Space")
                 .and_then(|s| s.default_value.as_ref())
                 .is_none_or(SocketValue::as_bool);
             Some(ctx.prog.push(GeoInstr::ScaleInstances {
@@ -3388,7 +3320,7 @@ fn lower_realize_instances(
         return unsupported_operation("Realize Instances on a packed collection", node, scope, ctx);
     }
     for option in ["Selection", "Realize All"] {
-        if let Some(socket) = node.inputs.iter().find(|s| s.name == option)
+        if let Some(socket) = sockets::input(node, option)
             && (has_incoming_link(scope.tree, &node.name, &socket.identifier)
                 || socket.default_value.as_ref().is_some_and(|v| !v.as_bool()))
         {
@@ -3664,7 +3596,7 @@ fn lower_quat_rotation_node(
             let axis = AlignAxis::from_blender_str(node_prop_str(node, "axis", "Z"));
             let pivot = AlignPivot::from_blender_str(node_prop_str(node, "pivot_axis", "AUTO"));
             let rotation = eval_geo_socket_optional(node, "Rotation", scope, ctx, depth + 1);
-            let factor = if node.inputs.iter().any(|s| s.name == "Factor") {
+            let factor = if sockets::input(node, "Factor").is_some() {
                 eval_geo_socket_in(node, "Factor", 1, scope, ctx, depth + 1)
             } else {
                 ctx.prog.push(GeoInstr::ConstFloat(1.0))
@@ -3849,8 +3781,13 @@ fn lower_gradient_or_switch_node(
             let dt = node_prop_str(node, "data_type", "GEOMETRY");
             let index = eval_geo_idx(node, 0, scope, ctx, depth + 1);
             let mut branches = Vec::new();
-            for i in 1..node.inputs.len() {
-                branches.push(eval_geo_idx(node, i, scope, ctx, depth + 1));
+            for socket in node
+                .inputs
+                .iter()
+                .skip(1)
+                .filter(|s| s.identifier != "__extend__")
+            {
+                branches.push(eval_geo_socket(node, socket, scope, ctx, depth + 1));
             }
             if dt == "GEOMETRY" {
                 Some(

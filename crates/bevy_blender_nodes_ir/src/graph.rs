@@ -186,9 +186,9 @@ impl AssetInputIr {
 /// Serialized input or output socket on a [`GraphNodeIr`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeSocketIr {
-    /// Unique socket identifier within the node.
+    /// Persistent identifier within one direction of a node. Inputs and outputs may share an ID.
     pub identifier: String,
-    /// Display name of the socket.
+    /// Artist-facing label. Several sockets on the same node may share it.
     pub name: String,
     /// Blender socket RNA type (`NodeSocketFloat`, `NodeSocketGeometry`, etc.).
     pub bl_idname: String,
@@ -308,7 +308,8 @@ pub struct RawShaderTreeIr {
     pub nodes: Vec<GraphNodeIr>,
     /// All valid links inside the tree.
     pub links: Vec<NodeLinkIr>,
-    /// Direct identity driver map (`"<node>.<socket>"` -> root parameter name).
+    /// Legacy identity drivers keyed by `"<node>.<socket>"`. The suffix resolves to an
+    /// identifier first and otherwise to a unique label. New exports should use [`Self::drivers`].
     #[serde(default)]
     pub driven_inputs: BTreeMap<String, String>,
     /// General expression-driven shader input sockets.

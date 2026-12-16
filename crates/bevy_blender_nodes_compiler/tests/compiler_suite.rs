@@ -21,6 +21,9 @@ use bevy_blender_nodes_ir::{
 use bevy_math::Vec3;
 use std::{collections::BTreeMap, path::Path};
 
+#[path = "cases/socket_identity.rs"]
+mod socket_identity;
+
 fn assert_valid_shader_syntax(bundle: &bevy_blender_nodes_compiler::analysis::CompiledAssetBundle) {
     use bevy_blender_nodes_compiler::codegen::{
         wesl_fragment::emit_fragment_wesl, wesl_vertex::emit_vertex_wesl,

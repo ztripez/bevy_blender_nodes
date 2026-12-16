@@ -27,7 +27,7 @@ impl Options<'_> {
     }
 
     fn literal(&self, name: &str) -> Result<Option<&SocketValue>, String> {
-        let Some(socket) = self.node.inputs.iter().find(|socket| socket.name == name) else {
+        let Some(socket) = crate::sockets::input(self.node, name) else {
             return Ok(None);
         };
         if has_incoming_link(self.tree, &self.node.name, &socket.identifier) {
@@ -76,6 +76,21 @@ pub(super) fn validate(
     let origin = SocketValue::Vec3([0.0; 3]);
     match node.bl_idname.as_str() {
         "GeometryNodeObjectInfo" => opts.object_info(project, out)?,
+        "GeometryNodeRepeatOutput" => {
+            let mut items = node.inputs.iter().filter(|s| s.identifier != "__extend__");
+            if items
+                .next()
+                .is_none_or(|s| s.bl_idname != "NodeSocketGeometry")
+                || items.next().is_some()
+            {
+                return Err("Repeat Zone requires exactly one geometry item".into());
+            }
+        }
+        "GeometryNodeCaptureAttribute" => {
+            if !out.starts_with("Attribute_") {
+                output(out, &["Geometry", "Attribute"])?;
+            }
+        }
         "GeometryNodeExtrudeMesh" => {
             opts.property("mode", "FACES", &["FACES"])?;
             opts.fixed("Individual", &yes)?;

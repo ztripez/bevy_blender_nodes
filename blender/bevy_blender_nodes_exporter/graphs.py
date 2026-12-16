@@ -121,11 +121,14 @@ def node_record(node):
         items = getattr(node, prop, None)
         if items is not None:
             dynamic_items = []
-            for index, item in enumerate(items):
-                name = getattr(item, "name", str(index))
-                sock = node.inputs.get(name)
+            # Dynamic inputs follow item order. Labels may shadow fixed ports such as Geometry.
+            fixed = {"Geometry", "Selection", "Iterations", "Index", "Menu", "__extend__"}
+            sockets = [s for s in node.inputs if s.identifier not in fixed]
+            if len(sockets) != len(items):
+                raise ValueError(f"{node.name}: cannot pair {prop} with node input sockets")
+            for item, sock in zip(items, sockets, strict=True):
                 dynamic_items.append({
-                    "name": name, "identifier": sock.identifier if sock else str(index),
+                    "name": getattr(item, "name", sock.name), "identifier": sock.identifier,
                     "data_type": getattr(item, "data_type", getattr(item, "socket_type", getattr(node, "data_type", ""))),
                 })
             record["dynamic_items"] = dynamic_items
