@@ -463,6 +463,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_blender_nodes_ir",
  "bevy_math",
+ "bevy_mikktspace",
  "openpbr-core",
  "serde",
  "thiserror 2.0.21",

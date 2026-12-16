@@ -15,6 +15,7 @@ include = ["/src/**", "/tests/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACH
 [dependencies]
 bevy_blender_nodes_ir.workspace = true
 bevy_math.workspace = true
+bevy_mikktspace = "1.0"
 openpbr-core.workspace = true
 serde.workspace = true
 thiserror.workspace = true

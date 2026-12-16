@@ -7,7 +7,7 @@ use crate::{
     domain::{AttrColumn, GeoData, PointTable},
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -832,6 +832,67 @@ fn ortho_tangent(n: Vec3) -> [f32; 4] {
     [t.x, t.y, t.z, 1.0]
 }
 
+struct UvTriangles<'a> {
+    part: &'a mut TriangulatedMeshPart,
+    triangles: Vec<[u32; 3]>,
+    coord_space: CoordSpace,
+}
+
+impl bevy_mikktspace::Geometry for UvTriangles<'_> {
+    fn num_faces(&self) -> usize {
+        self.triangles.len()
+    }
+    fn num_vertices_of_face(&self, _: usize) -> usize {
+        3
+    }
+    fn position(&self, face: usize, vertex: usize) -> [f32; 3] {
+        self.part.positions[self.triangles[face][vertex] as usize]
+    }
+    fn normal(&self, face: usize, vertex: usize) -> [f32; 3] {
+        self.part.normals[self.triangles[face][vertex] as usize]
+    }
+    fn tex_coord(&self, face: usize, vertex: usize) -> [f32; 2] {
+        let [u, v] = self.part.uvs[self.triangles[face][vertex] as usize];
+        // Normal maps are authored in Blender's UV frame, including on mirrored islands.
+        match self.coord_space {
+            CoordSpace::AuthoringZUp => [u, v],
+            CoordSpace::BevyYUp => [u, 1.0 - v],
+        }
+    }
+    fn set_tangent(
+        &mut self,
+        tangent: Option<bevy_mikktspace::TangentSpace>,
+        face: usize,
+        vertex: usize,
+    ) {
+        if let Some(tangent) = tangent {
+            self.part.tangents[self.triangles[face][vertex] as usize] = tangent.tangent_encoded();
+        }
+    }
+}
+
+fn generate_uv_tangents(part: &mut TriangulatedMeshPart, coord_space: CoordSpace) {
+    let triangles: Vec<_> = part
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .copied()
+        .filter(|tri| {
+            let [a, b, c] = tri.map(|i| Vec2::from_array(part.uvs[i as usize]));
+            (b - a).perp_dot(c - a).abs() > f32::MIN_POSITIVE
+        })
+        .collect();
+    if !triangles.is_empty() {
+        // Any unmapped or degenerate corner retains its orthogonal fallback.
+        let _ = bevy_mikktspace::generate_tangents(&mut UvTriangles {
+            part,
+            triangles,
+            coord_space,
+        });
+    }
+}
+
 impl GeoData {
     /// Fan-triangulates all polygon faces partitioned by `material_index`, transforming positions,
     /// smooth/flat normals, tangents, UVs, and named attributes into `coord_space`.
@@ -910,6 +971,12 @@ impl GeoData {
                     .extend_from_slice(&[base, base + k, base + k + 1]);
             }
         }
-        by_mat.into_values().collect()
+        by_mat
+            .into_values()
+            .map(|mut part| {
+                generate_uv_tangents(&mut part, coord_space);
+                part
+            })
+            .collect()
     }
 }

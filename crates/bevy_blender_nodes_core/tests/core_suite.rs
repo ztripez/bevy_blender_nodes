@@ -63,6 +63,32 @@ fn extrude_subdivide_and_multi_domain_attributes_preserve_topology() {
 }
 
 #[test]
+fn procedural_tangents_follow_rotated_and_mirrored_uvs() {
+    for (space, expected_t, fallback) in [
+        (CoordSpace::AuthoringZUp, Vec3::Y, Vec3::X),
+        (CoordSpace::BevyYUp, Vec3::NEG_Z, Vec3::Z),
+    ] {
+        for (v_scale, sign) in [(-1.0, 1.0), (1.0, -1.0)] {
+            let mut plane = mesh_grid(2.0, 2.0, 2, 2);
+            for [u, v] in &mut plane.points.corner_uvs {
+                (*u, *v) = (*v, *u * v_scale);
+            }
+            let parts = plane.triangulate_by_material(space);
+            for [x, y, z, w] in &parts[0].tangents {
+                assert!(Vec3::new(*x, *y, *z).distance(expected_t) < 1e-6);
+                assert_eq!(*w, sign);
+            }
+            plane.points.corner_uvs.fill([0.0, 0.0]);
+            let parts = plane.triangulate_by_material(space);
+            for [x, y, z, w] in &parts[0].tangents {
+                assert_eq!(Vec3::new(*x, *y, *z), fallback);
+                assert_eq!(*w, 1.0);
+            }
+        }
+    }
+}
+
+#[test]
 fn poisson_disk_and_random_scatter_respect_minimum_distance_and_determinism() {
     let grid = mesh_grid(2.0, 2.0, 5, 5);
     let scatter_a = distribute_points_on_faces(&grid, |_| true, 25.0, 0.25, 42, true);

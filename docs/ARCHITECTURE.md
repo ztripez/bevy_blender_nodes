@@ -34,6 +34,8 @@ Blender geometry stays in its authoring coordinate system during CPU evaluation.
 
 The independent `openpbr-core` crate contains the surface and expression types, the MaterialX importer, the Cycles socket mapping and a compositor for Substansiate-style layer stacks. Geometry and material compilation share parameter identities. A shader-only input can update material uniforms while a parameter that also controls topology participates in mesh regeneration. A host such as a weather simulation writes ordinary Bevy components. [OpenPBR library and example](../crates/openpbr-core/README.md)
 
+The Principled Normal and Coat Normal sockets feed separate Bevy shading normals. A live Bump uses signed height derivatives, the authored distance, strength and incoming normal. A tangent-space Normal Map uses the active UV tangent frame. The static UV bump baker approximates spatial scale as one authoring unit per UV unit. Bevy samples a baked base normal once through its standard material. Coat Weight controls clearcoat lighting independently of either normal. [Normal lowering and baking](../crates/bevy_blender_nodes_compiler/src/shader_lower.rs)
+
 ## 0.1.0 graph profile
 
 | Area | Supported path or boundary |
