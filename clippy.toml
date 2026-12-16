@@ -1,0 +1,1 @@
+doc-valid-idents = ["OpenPBR", "MaterialX", "Bevy", "Blender", "Substansiate", "Cycles", "glTF", "GLB", "WESL", "WGSL", "MikkTSpace", "sRGB", "Perlin", "Voronoi", "Catmull"]

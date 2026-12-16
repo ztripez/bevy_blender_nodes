@@ -1,0 +1,108 @@
+//! Integration tests for `bevy_blender_nodes_core`: curves, mesh ops, multi-domain attributes,
+//! point distribution, PCG32 hashing, and Z-up/Y-up affine conjugation.
+
+use bevy_blender_nodes_core::{
+    AttrColumn, CoordSpace, EvaluatedCurve, blender_mat4_to_bevy_trs,
+    blender_matrix_to_bevy_transform, blender_pos_to_bevy, curve_to_mesh,
+    distribute_points_on_faces, extrude_faces, mesh_cube, mesh_grid, random_value_float,
+    scale_elements_faces, set_material_index, subdivide_mesh, zup_trs_to_mat4,
+};
+use bevy_blender_nodes_ir::AttrDomainIr;
+use bevy_math::Vec3;
+
+#[test]
+fn curve_to_mesh_sweeps_closed_profile_with_caps() {
+    let path = EvaluatedCurve::bezier_segment(
+        16,
+        Vec3::ZERO,
+        Vec3::new(0.0, 0.0, 0.5),
+        Vec3::new(0.5, 0.0, 1.0),
+        Vec3::new(1.0, 0.0, 1.5),
+    );
+    let profile = EvaluatedCurve::circle(8, 0.12);
+    let swept = curve_to_mesh(&path, Some(&profile), 1.0, true);
+    assert!(swept.points.len() >= 16 * 8);
+    assert!(swept.points.face_count() > 15 * 8);
+    let parts = swept.triangulate_by_material(CoordSpace::BevyYUp);
+    assert_eq!(parts.len(), 1);
+    assert!(parts[0].indices.len() >= 3);
+}
+
+#[test]
+fn extrude_subdivide_and_multi_domain_attributes_preserve_topology() {
+    let base = mesh_cube(Vec3::ONE, 2, 2, 2);
+    assert_eq!(base.points.len(), 8);
+    assert_eq!(base.points.face_count(), 6);
+
+    let sub = subdivide_mesh(base, 1);
+    assert_eq!(sub.points.face_count(), 24);
+
+    let (mut extruded, top_mask, side_mask) = extrude_faces(sub, |_f, normal| normal.z > 0.5, 0.25);
+    assert!(top_mask.iter().any(|&b| b));
+    assert!(side_mask.iter().any(|&b| b));
+
+    let fc = extruded.points.face_count();
+    extruded.points.attributes.insert(
+        (AttrDomainIr::Face, "wear".to_string()),
+        AttrColumn::Float(vec![0.75; fc]),
+    );
+
+    let scaled = scale_elements_faces(
+        extruded,
+        |f| top_mask.get(f).copied().unwrap_or(false),
+        |_| 0.85,
+    );
+    let with_top_mat = set_material_index(
+        scaled,
+        |f| side_mask.get(f).copied().unwrap_or(false),
+        |_| 1,
+    );
+    let parts = with_top_mat.triangulate_by_material(CoordSpace::BevyYUp);
+    assert_eq!(parts.len(), 2);
+    assert!(parts[0].custom_vec3_attrs.contains_key("wear"));
+}
+
+#[test]
+fn poisson_disk_and_random_scatter_respect_minimum_distance_and_determinism() {
+    let grid = mesh_grid(2.0, 2.0, 5, 5);
+    let scatter_a = distribute_points_on_faces(&grid, |_| true, 25.0, 0.25, 42, true);
+    let scatter_b = distribute_points_on_faces(&grid, |_| true, 25.0, 0.25, 42, true);
+    assert!(!scatter_a.points.is_empty());
+    assert_eq!(scatter_a.points.positions, scatter_b.points.positions);
+
+    for (i, &p) in scatter_a.points.positions.iter().enumerate() {
+        for &q in &scatter_a.points.positions[(i + 1)..] {
+            assert!(
+                p.distance(q) >= 0.249,
+                "Poisson disk violated min distance: {p} vs {q}"
+            );
+        }
+    }
+
+    let r0 = random_value_float(0.0, 1.0, 13, 47);
+    let r1 = random_value_float(0.0, 1.0, 13, 703);
+    let r2 = random_value_float(0.0, 1.0, 13, 47);
+    assert!((r0 - r2).abs() <= f32::EPSILON);
+    assert!((r0 - r1).abs() > 1e-4);
+}
+
+#[test]
+fn zup_mat4_conjugation_matches_direct_transform_conversion() {
+    let t = Vec3::new(0.25, -0.4, 1.1);
+    let eul = Vec3::new(0.3, -0.5, 1.2);
+    let sc = Vec3::new(0.8, 1.3, 0.6);
+
+    let (t_direct, q_direct, s_direct) = blender_matrix_to_bevy_transform(t, eul, sc);
+    let mat = zup_trs_to_mat4(t, eul, sc);
+    let Some((t_mat, q_mat, s_mat)) = blender_mat4_to_bevy_trs(mat) else {
+        panic!("expected non-degenerate transform");
+    };
+
+    assert!(t_direct.distance(t_mat) < 1e-6);
+    assert!(s_direct.distance(s_mat) < 1e-6);
+    let v_blend = Vec3::new(0.1, -0.2, 0.35);
+    let v_bevy = blender_pos_to_bevy(v_blend);
+    let p1 = t_direct + q_direct * (s_direct * v_bevy);
+    let p2 = t_mat + q_mat * (s_mat * v_bevy);
+    assert!(p1.distance(p2) < 1e-6);
+}

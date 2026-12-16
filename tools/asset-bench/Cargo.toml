@@ -1,0 +1,24 @@
+[package]
+name = "asset-bench"
+default-run = "asset-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+bevy = { workspace = true, features = ["std"] }
+bevy_blender_nodes.workspace = true
+bevy_blender_nodes_compiler.workspace = true
+bevy_blender_nodes_ir.workspace = true
+bevy_math.workspace = true
+clap.workspace = true
+gltf.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

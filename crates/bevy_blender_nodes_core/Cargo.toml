@@ -1,0 +1,23 @@
+[package]
+name = "bevy_blender_nodes_core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure-Rust procedural geometry, curve, mesh, multi-domain attribute, and deterministic Blender hash kernel"
+documentation = "https://docs.rs/bevy_blender_nodes_core"
+readme = "README.md"
+keywords = ["bevy", "blender", "geometry-nodes", "procedural", "mesh"]
+categories = ["game-development", "graphics", "rendering"]
+include = ["/src/**", "/tests/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[dependencies]
+bevy_blender_nodes_ir.workspace = true
+bevy_math.workspace = true
+openpbr-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

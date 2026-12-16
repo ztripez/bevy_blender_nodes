@@ -1,0 +1,12 @@
+schema_version = "1.0.0"
+id = "bevy_blender_nodes_exporter"
+version = "0.1.0"
+name = "Bevy Blender Nodes"
+tagline = "Compile Geometry and Shader Nodes into native Bevy plugins"
+maintainer = "bevy_blender_nodes"
+type = "add-on"
+blender_version_min = "5.0.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+files = "Write procedural asset bundles and generated Rust plugins"

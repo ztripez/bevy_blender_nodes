@@ -1,0 +1,22 @@
+[package]
+name = "openpbr-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Procedural OpenPBR 1.1.2 surface representation, MaterialX 1.39 importer, layer compositor, and Bevy 0.20 WESL emitter"
+documentation = "https://docs.rs/openpbr-core"
+readme = "README.md"
+keywords = ["openpbr", "materialx", "pbr", "bevy", "shader"]
+categories = ["graphics", "rendering", "game-development"]
+include = ["/src/**", "/tests/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[dependencies]
+bevy_math.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

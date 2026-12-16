@@ -1,0 +1,23 @@
+[package]
+name = "bevy_blender_nodes_ir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Typed intermediate representation, driver AST, and binary mesh pack format for bevy_blender_nodes"
+documentation = "https://docs.rs/bevy_blender_nodes_ir"
+readme = "README.md"
+keywords = ["bevy", "blender", "geometry-nodes", "ir", "openpbr"]
+categories = ["game-development", "graphics", "compilers"]
+include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[dependencies]
+bytemuck.workspace = true
+openpbr-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,29 @@
+[package]
+name = "bevy_blender_nodes_cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Command-line compiler and inspector for bevy_blender_nodes procedural asset bundles"
+documentation = "https://docs.rs/bevy_blender_nodes_cli"
+readme = "README.md"
+keywords = ["bevy", "blender", "geometry-nodes", "cli", "openpbr"]
+categories = ["command-line-utilities", "compilers", "game-development"]
+include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[[bin]]
+name = "bevy-blender-nodes"
+path = "src/main.rs"
+# The CLI command and the runtime library normalize to the same rustdoc directory.
+doc = false
+
+[dependencies]
+anyhow.workspace = true
+bevy_blender_nodes_compiler.workspace = true
+bevy_blender_nodes_ir.workspace = true
+clap.workspace = true
+openpbr-core.workspace = true
+
+[lints]
+workspace = true

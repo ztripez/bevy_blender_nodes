@@ -1,0 +1,39 @@
+[package]
+name = "bevy_blender_nodes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bevy 0.20 runtime for procedural Blender Geometry Nodes and OpenPBR Shader Nodes plugins"
+documentation = "https://docs.rs/bevy_blender_nodes"
+readme = "README.md"
+keywords = ["bevy", "blender", "geometry-nodes", "procedural", "openpbr"]
+categories = ["game-development", "graphics", "rendering"]
+include = ["/src/**", "/examples/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[dependencies]
+anyhow.workspace = true
+bevy = { workspace = true, features = [
+    "std",
+    "bevy_asset",
+    "bevy_camera",
+    "bevy_color",
+    "bevy_image",
+    "bevy_material",
+    "bevy_mesh",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_shader",
+    "png",
+] }
+bevy_blender_nodes_core.workspace = true
+bevy_blender_nodes_ir.workspace = true
+bevy_math.workspace = true
+image.workspace = true
+openpbr-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

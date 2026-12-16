@@ -1,0 +1,40 @@
+#![doc = include_str!("../README.md")]
+
+pub mod blender_hash;
+pub mod curve_mesh;
+pub mod curves;
+pub mod domain;
+pub mod math_ops;
+pub mod primitives;
+pub mod rotations;
+pub mod triangulate;
+pub use triangulate::QuadSplit;
+
+pub use blender_hash::{
+    hash_uint2, hash_uint2_to_unit_f32, hash_uint3, hash_uint4, perlin_3d, perlin_fbm_3d,
+    perlin_fbm_color_3d, random_value_bool, random_value_float, random_value_int,
+    random_value_vec3, white_noise_3d,
+};
+pub use curve_mesh::{curve_to_mesh, curve_to_points, distribute_points_on_faces, mesh_to_points};
+pub use curves::{CurveSample, EvaluatedCurve, EvaluatedSpline};
+pub use domain::{
+    AttrColumn, AttrValue, AttributeStats, DeleteMode, GeoData, InstanceSource, PlacedInstance,
+    PointTable,
+};
+pub use math_ops::{
+    BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,
+    eval_blender_vec_math, eval_boolean_math, eval_compare_f32, eval_integer_math,
+};
+pub use primitives::{
+    CircleFillType, CoordSpace, TriangulatedMeshPart, extrude_faces, flip_faces, merge_by_distance,
+    mesh_circle, mesh_cone, mesh_cube, mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line,
+    mesh_uv_sphere, polygon_normal, recompute_vertex_normals, scale_elements_faces,
+    set_material_index, set_shade_smooth, subdivide_mesh,
+};
+pub use rotations::{
+    AlignAxis, AlignPivot, VectorRotateMode, align_rotation_to_vector,
+    align_rotation_to_vector_z_auto, basis_blender_to_bevy, bevy_pos_to_blender,
+    blender_dir_to_bevy, blender_mat4_to_bevy_trs, blender_matrix_to_bevy_transform,
+    blender_pos_to_bevy, euler_xyz_to_mat3, euler_xyz_to_quat, quat_to_euler_xyz, rotate_rotation,
+    vector_rotate, vector_rotate_euler_xyz, zup_trs_to_mat4,
+};
