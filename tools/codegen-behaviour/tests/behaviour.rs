@@ -102,3 +102,113 @@ fn attribute_statistic_reduces_each_component() {
         "{largest:?}"
     );
 }
+
+#[test]
+fn curve_handle_edits_and_fields_agree() {
+    let geo = both("curve_handles");
+    let sorted = |i| geo.attr_on_domain(Domain::Point, "sorted", i).as_i32();
+    // Curve 0 has a second point; curve 1 does not exist.
+    assert_eq!([sorted(0), sorted(1)], [1, 0]);
+}
+
+#[test]
+fn curve_nurbs_settings_agree() {
+    let geo = both("curve_nurbs");
+    let orders: Vec<_> = geo
+        .curves
+        .iter()
+        .flat_map(|c| c.splines.iter().map(|s| s.nurbs_order))
+        .collect();
+    assert_eq!(orders, [3]);
+}
+
+#[test]
+fn instance_transforms_bounds_and_references_agree() {
+    let geo = both("instance_fields");
+    assert_eq!(geo.instances.len(), 6);
+    let read = |name| geo.attr_on_domain(Domain::Instance, name, 5);
+    assert!(
+        read("moved")
+            .as_vec3()
+            .abs_diff_eq(Vec3::new(1., 2., 3.), 1e-5)
+    );
+    assert!(read("top").as_vec3().abs_diff_eq(Vec3::splat(0.5), 1e-5));
+    assert_eq!(read("reference").as_i32(), 0);
+}
+
+#[test]
+fn split_to_instances_makes_one_instance_per_group() {
+    let geo = both("split_instances");
+    let group = |i| geo.attr_on_domain(Domain::Instance, "group", i).as_i32();
+    assert_eq!(geo.instances.len(), 2);
+    assert_eq!([group(0), group(1)], [0, 1]);
+}
+
+#[test]
+fn geometry_components_and_pass_through_nodes_agree() {
+    let geo = both("components");
+    assert_eq!(geo.points.positions.len(), 6);
+    let flag = |name| geo.attr_on_domain(Domain::Point, name, 0).as_bool();
+    assert!(flag("exists"));
+    assert!(!flag("viewport"));
+}
+
+#[test]
+fn interpolated_curves_copy_a_single_guide_to_every_point() {
+    let geo = both("interpolate_curves");
+    let splines = geo.curves.iter().flat_map(|c| &c.splines);
+    let roots: Vec<_> = splines
+        .clone()
+        .filter_map(|s| s.control_positions.first().copied())
+        .collect();
+    assert_eq!(roots, geo_roots());
+    for spline in splines {
+        let last = spline.control_positions.last().copied().unwrap_or_default();
+        let first = spline
+            .control_positions
+            .first()
+            .copied()
+            .unwrap_or_default();
+        assert!((last - first).abs_diff_eq(Vec3::new(3., 0., 0.), 1e-5));
+    }
+    let weight = geo.attr_on_domain(Domain::Curve, "weight", 5).as_f32();
+    assert!((weight - 1.0).abs() < 1e-6);
+}
+
+/// Vertices of the two quads the fixtures run on.
+fn geo_roots() -> Vec<Vec3> {
+    [[0., 0.], [1., 0.], [3., 0.], [0., 1.], [1., 1.], [3., 1.]]
+        .map(|[x, y]| Vec3::new(x, y, 0.))
+        .to_vec()
+}
+
+#[test]
+fn set_position_offsets_curves_without_a_position_input() {
+    let geo = both("curve_offset");
+    let start = geo.domain_position(Domain::Point, 0);
+    assert!(start.abs_diff_eq(Vec3::Y, 1e-6), "{start}");
+}
+
+#[test]
+fn splitting_curve_points_keeps_them_in_their_groups() {
+    let geo = both("split_curve_points");
+    assert_eq!(geo.instances.len(), 2);
+}
+
+#[test]
+fn random_integers_and_vectors_match_blender() {
+    use bevy_blender_nodes_core::blender_hash::{random_value_int, random_value_vec3};
+    // A root position Blender stores in the `group_mismatch` fixture (seed 0).
+    let point = random_value_vec3(Vec3::ZERO, Vec3::ONE, 0, 0);
+    assert!(point.abs_diff_eq(Vec3::new(0.6111, 0.1858, 0.0413), 1e-4));
+    assert_eq!(random_value_int(10, 10, 3, 0), 10);
+}
+
+#[test]
+fn random_booleans_match_blender() {
+    // Blender 5.2, probability 0.5, seed 0, IDs 0 to 9.
+    let picked: Vec<_> = (0..10)
+        .filter(|&id| bevy_blender_nodes_core::blender_hash::random_value_bool(0.5, id, 0))
+        .collect();
+    assert_eq!(picked, [1, 2, 8]);
+}

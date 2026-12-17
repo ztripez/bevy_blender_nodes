@@ -108,18 +108,19 @@ pub fn random_value_float(min: f32, max: f32, id: i32, seed: i32) -> f32 {
 /// Port of Blender 5.x `FunctionNodeRandomValue` (`data_type = "INT"`, inclusive `[min, max]`).
 #[inline]
 pub fn random_value_int(min: i32, max: i32, id: i32, seed: i32) -> i32 {
-    if max <= min {
-        return min;
-    }
-    let t = hash_uint2_to_unit_f32(seed as u32, id as u32);
-    let span = (max - min + 1) as f32;
-    (min + (t * span).floor() as i32).clamp(min, max)
+    let (min, max) = (min.min(max), min.max(max));
+    let hash = hash_uint2(id as u32, seed as u32);
+    // The range wraps to zero when it covers every integer.
+    let range = (max as u32).wrapping_sub(min as u32).wrapping_add(1);
+    let offset = hash.checked_rem(range).unwrap_or(hash);
+    (min as u32).wrapping_add(offset) as i32
 }
 
 /// Port of Blender 5.x `FunctionNodeRandomValue` (`data_type = "BOOLEAN"`).
 #[inline]
 pub fn random_value_bool(probability: f32, id: i32, seed: i32) -> bool {
-    hash_uint2_to_unit_f32(seed as u32, id as u32) <= probability.clamp(0.0, 1.0)
+    // Unlike the float type, Blender hashes booleans with the ID first.
+    hash_uint2_to_unit_f32(id as u32, seed as u32) <= probability.clamp(0.0, 1.0)
 }
 
 /// Port of Blender 5.x `FunctionNodeRandomValue` (`data_type = "FLOAT_VECTOR"`).
@@ -128,9 +129,9 @@ pub fn random_value_vec3(min: Vec3, max: Vec3, id: i32, seed: i32) -> Vec3 {
     let inv = 1.0_f32 / (u32::MAX as f32);
     let su = seed as u32;
     let iu = id as u32;
-    let rx = (hash_uint3(iu, su, 435_109) as f32) * inv;
-    let ry = (hash_uint3(iu, su, 380_867) as f32) * inv;
-    let rz = (hash_uint3(iu, su, 105_921) as f32) * inv;
+    let rx = (hash_uint3(su, iu, 0) as f32) * inv;
+    let ry = (hash_uint3(su, iu, 1) as f32) * inv;
+    let rz = (hash_uint3(su, iu, 2) as f32) * inv;
     min + Vec3::new(rx, ry, rz) * (max - min)
 }
 

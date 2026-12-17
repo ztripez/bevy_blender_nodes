@@ -567,7 +567,7 @@ impl EvaluatedCurve {
             [2.0 * start - start_handle, start_handle],
             [end_handle, 2.0 * end - end_handle],
         ]);
-        sp.bezier_handle_types = Some(vec![[HandleType::Free, HandleType::Free]; 2]);
+        sp.bezier_handle_types = Some(vec![[HandleType::Align, HandleType::Align]; 2]);
         ops::evaluate_spline(&mut sp);
         Self {
             splines: vec![sp.with_resolution(resolution.max(1))],

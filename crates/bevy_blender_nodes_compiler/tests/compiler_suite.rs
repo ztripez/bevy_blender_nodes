@@ -35,6 +35,8 @@ mod components;
 mod curve_edits;
 #[path = "cases/curve_fields.rs"]
 mod curve_fields;
+#[path = "cases/curve_nodes.rs"]
+mod curve_nodes;
 #[path = "cases/domain_size.rs"]
 mod domain_size;
 #[path = "cases/duplicate.rs"]
@@ -47,6 +49,8 @@ mod geo_textures;
 mod geometry_sources;
 #[path = "cases/guides.rs"]
 mod guides;
+#[path = "cases/instance_nodes.rs"]
+mod instance_nodes;
 #[path = "cases/matrices_utils.rs"]
 mod matrices_utils;
 #[path = "cases/mesh_ops.rs"]

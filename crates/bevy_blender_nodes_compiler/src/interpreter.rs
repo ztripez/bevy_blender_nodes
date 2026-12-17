@@ -136,7 +136,7 @@ impl<'a> EvalContext<'a> {
 }
 
 pub(crate) struct InterpState<'a> {
-    project: &'a ProjectIr,
+    pub(crate) project: &'a ProjectIr,
     pub(crate) prog: &'a GeoSsaProgram,
     params: &'a BTreeMap<String, f32>,
     vectors: BTreeMap<String, [f32; 3]>,
@@ -627,7 +627,7 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
             let base = (*eval_geo_reg(state, *geo)).clone();
             Some(base.set_position_with_fields(|g, i| {
                 let context = EvalContext::on(g, AttrDomainIr::Point, i);
-                let current = g.points.positions[i];
+                let current = g.domain_position(AttrDomainIr::Point, i);
                 if selection.is_some_and(|r| !eval_field(state, r, context).as_bool()) {
                     return current;
                 }
@@ -1079,6 +1079,8 @@ fn eval_geo_curve_or_instance(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
         return Some(g);
     }
     match instr {
+        GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::eval_geo(state, op),
+        GeoInstr::InstanceNode(op) => crate::geo_lower::instance_nodes::eval_geo(state, op),
         GeoInstr::SeparateComponents { geo, component } => {
             Some(eval_geo_reg(state, *geo).component(*component))
         }
@@ -1958,6 +1960,10 @@ fn eval_field_leaf_or_query(
             })
         }
         GeoInstr::MeshTopo(op) => Some(crate::geo_lower::mesh_ops::eval_mesh_topo(state, op, ectx)),
+        GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::eval_field_val(state, op, ectx),
+        GeoInstr::InstanceNode(op) => {
+            crate::geo_lower::instance_nodes::eval_field_val(state, op, ectx)
+        }
         GeoInstr::FieldId => Some(FieldVal::Int(ectx.geo.element_id(ectx.domain, ectx.idx))),
         GeoInstr::FieldRadius => Some(FieldVal::Float(
             ectx.geo.domain_radius(ectx.domain, ectx.idx),
