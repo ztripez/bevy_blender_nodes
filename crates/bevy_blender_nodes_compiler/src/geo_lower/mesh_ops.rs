@@ -792,7 +792,7 @@ fn lower_mesh_topo(
             boundary_edges: eval_geo_socket_optional(node, "Boundary Edges", scope, ctx, depth + 1),
             cache_key: ctx.prog.instructions.len() as u64 + 1,
         },
-        "GeometryNodeMeshFaceSetBoundaries" | "GeometryNodeFaceGroupBoundaries" => {
+        "GeometryNodeMeshFaceSetBoundaries" => {
             let face_set = if sockets::input(node, "Face Set").is_some() {
                 eval_geo_socket_optional(node, "Face Set", scope, ctx, depth + 1)
             } else {

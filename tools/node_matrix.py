@@ -65,6 +65,7 @@ GEO_COMPILER_ALIASES: dict[str, str] = {
 }
 
 SHADER_COMPILER_ALIASES: dict[str, str] = {
+    "ShaderNodeBsdfGlossy": "Alias Blender registers for `ShaderNodeBsdfAnisotropic` (Glossy BSDF).",
     "ShaderNodeCombineRGB": "Removed in Blender 5.0 (replaced by `ShaderNodeCombineColor`); kept for legacy IR.",
     "ShaderNodeSeparateRGB": "Removed in Blender 5.0 (replaced by `ShaderNodeSeparateColor`); kept for legacy IR.",
 }
@@ -72,13 +73,10 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 GEO_MISSING_NOTES: dict[str, str] = {}
 
 SHADER_MISSING_NOTES: dict[str, str] = {
-    "GeometryNodeInputSceneTime": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
-    "GeometryNodeMenuSwitch": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
     "GeometryNodeRepeatInput": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
     "GeometryNodeRepeatOutput": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
     "ShaderNodeTexWhiteNoise": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
     "ShaderNodeVectorRotate": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
-    "ShaderNodeBsdfAnisotropic": "Legacy alias/node (superseded by `ShaderNodeBsdfGlossy` / `ShaderNodeBsdfPrincipled`).",
     "ShaderNodeSqueeze": "Legacy deprecated shader node.",
 }
 
@@ -210,7 +208,6 @@ FALLBACK_SHADER_CATEGORIES: dict[str, str] = {
     "NodeClosureInput": "Utilities/Zones",
     "NodeClosureOutput": "Utilities/Zones",
     "ShaderNodeMixRGB": "Legacy / Deprecated",
-    "ShaderNodeBsdfAnisotropic": "Legacy / Deprecated",
     "ShaderNodeSqueeze": "Legacy / Deprecated",
 }
 
@@ -406,7 +403,7 @@ def extract_compiler_handlers() -> tuple[set[str], set[str]]:
     # Validation guards alone do not implement a node.
     modules = [p for p in (comp_src / "geo_lower").rglob("*.rs") if p.name != "options.rs"]
     geo = scan([comp_src / "geo_lower.rs", *modules])
-    shader = scan([comp_src / "shader_lower.rs"])
+    shader = scan([comp_src / "shader_lower.rs", *(comp_src / "shader_lower").rglob("*.rs")])
     return geo, shader
 
 
