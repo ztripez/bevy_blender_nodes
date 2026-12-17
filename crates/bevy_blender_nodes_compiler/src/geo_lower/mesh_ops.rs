@@ -18,10 +18,11 @@ use bevy_blender_nodes_core::{
     domain::{
         GeoData,
         mesh_ops::{
-            ConeAttrNames, ExtrudeAttrNames, ExtrudeMode, TriangulateNgonMode, TriangulateQuadMode,
-            dual_mesh, extrude_mesh, mesh_circle_exact, mesh_cone_with_attrs, mesh_cube_with_attrs,
-            mesh_grid_with_attrs, mesh_ico_sphere_with_attrs, mesh_uv_sphere_with_attrs, split_edges,
-            triangulate_mesh,
+            ConeAttrNames, ExtrudeAttrNames, ExtrudeMode, MeshToCurveMode, SubdivBoundarySmooth,
+            SubdivUvSmooth, TriangulateNgonMode, TriangulateQuadMode, dual_mesh, extrude_mesh,
+            mesh_circle_exact, mesh_cone_with_attrs, mesh_cube_with_attrs, mesh_grid_with_attrs,
+            mesh_ico_sphere_with_attrs, mesh_to_curve, mesh_uv_sphere_with_attrs, split_edges,
+            subdivide_mesh, subdivision_surface, triangulate_mesh,
         },
         mesh_topology::domain_normal,
     },
@@ -179,6 +180,39 @@ pub enum MeshOpInstr {
         /// N-gon split mode.
         ngon_mode: TriangulateNgonMode,
     },
+    /// Blender `GeometryNodeSubdivideMesh`.
+    SubdivideMesh {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// Subdivision level integer scalar.
+        level: GeoReg,
+    },
+    /// Blender `GeometryNodeSubdivisionSurface`.
+    SubdivisionSurface {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// Subdivision level integer scalar.
+        level: GeoReg,
+        /// Optional `EDGE` domain crease weight `[0, 1]`.
+        edge_crease: Option<GeoReg>,
+        /// Optional `POINT` domain crease weight `[0, 1]`.
+        vert_crease: Option<GeoReg>,
+        /// Whether to apply final Catmull-Clark limit surface positions.
+        limit_surface: GeoReg,
+        /// UV boundary smoothing mode.
+        uv_smooth: SubdivUvSmooth,
+        /// Open mesh boundary smoothing mode.
+        boundary_smooth: SubdivBoundarySmooth,
+    },
+    /// Blender `GeometryNodeMeshToCurve`.
+    MeshToCurve {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// Element conversion mode (`EDGES` or `FACES`).
+        mode: MeshToCurveMode,
+        /// Optional element selection field on `Edge` or `Face`.
+        selection: Option<GeoReg>,
+    },
 }
 
 /// Mesh topology query and path field instructions lowered outside the monolithic `GeoInstr` enum.
@@ -221,6 +255,8 @@ impl MeshOpInstr {
                 | Self::MeshUvSphere { .. }
                 | Self::MeshIcoSphere { .. }
                 | Self::Triangulate { .. }
+                | Self::SubdivideMesh { .. }
+                | Self::SubdivisionSurface { .. }
         )
     }
 
@@ -274,7 +310,13 @@ impl MeshOpInstr {
             Self::MeshCircle {
                 vertices, radius, ..
             } => vec![*vertices, *radius],
-            Self::SplitEdges { mesh, selection } | Self::Triangulate { mesh, selection, .. } => {
+            Self::SplitEdges { mesh, selection }
+            | Self::Triangulate {
+                mesh, selection, ..
+            }
+            | Self::MeshToCurve {
+                mesh, selection, ..
+            } => {
                 let mut v = vec![*mesh];
                 v.extend(*selection);
                 v
@@ -283,6 +325,20 @@ impl MeshOpInstr {
                 mesh,
                 keep_boundaries,
             } => vec![*mesh, *keep_boundaries],
+            Self::SubdivideMesh { mesh, level } => vec![*mesh, *level],
+            Self::SubdivisionSurface {
+                mesh,
+                level,
+                edge_crease,
+                vert_crease,
+                limit_surface,
+                ..
+            } => {
+                let mut v = vec![*mesh, *level, *limit_surface];
+                v.extend(*edge_crease);
+                v.extend(*vert_crease);
+                v
+            }
             Self::ExtrudeMesh {
                 mesh,
                 individual,
@@ -434,6 +490,55 @@ fn parse_ngon_mode(s: &str) -> Option<TriangulateNgonMode> {
     }
 }
 
+fn parse_uv_smooth(s: &str) -> Option<SubdivUvSmooth> {
+    match s
+        .trim()
+        .to_ascii_uppercase()
+        .replace([',', ' ', '-'], "_")
+        .replace("__", "_")
+        .as_str()
+    {
+        "NONE" => Some(SubdivUvSmooth::None),
+        "PRESERVE_CORNERS" | "KEEP_CORNERS" => Some(SubdivUvSmooth::KeepCorners),
+        "PRESERVE_CORNERS_AND_JUNCTIONS" | "KEEP_CORNERS_JUNCTIONS" => {
+            Some(SubdivUvSmooth::KeepCornersAndJunctions)
+        }
+        "PRESERVE_CORNERS_JUNCTIONS_AND_CONCAVE" | "KEEP_CORNERS_JUNCTIONS_CONCAVE" => {
+            Some(SubdivUvSmooth::KeepCornersJunctionsAndConcave)
+        }
+        "PRESERVE_BOUNDARIES" | "KEEP_BOUNDARIES" => Some(SubdivUvSmooth::KeepBoundaries),
+        "ALL" => Some(SubdivUvSmooth::All),
+        _ => None,
+    }
+}
+
+fn parse_boundary_smooth(s: &str) -> Option<SubdivBoundarySmooth> {
+    match s.trim().to_ascii_uppercase().replace([' ', '-'], "_").as_str() {
+        "PRESERVE_CORNERS" | "KEEP_CORNERS" => Some(SubdivBoundarySmooth::KeepCorners),
+        "ALL" => Some(SubdivBoundarySmooth::All),
+        _ => None,
+    }
+}
+
+fn eval_float_if_nonzero(
+    node: &GraphNodeIr,
+    sock_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    let sock = sockets::input(node, sock_name)?;
+    let nonzero_def = sock
+        .default_value
+        .as_ref()
+        .is_some_and(|v| v.as_f32().abs() > 1e-7);
+    if nonzero_def || has_incoming_link(scope.tree, &node.name, &sock.identifier) {
+        Some(eval_geo_socket(node, sock, scope, ctx, depth))
+    } else {
+        None
+    }
+}
+
 fn finish_prim_output(
     node: &GraphNodeIr,
     out_name: &str,
@@ -494,6 +599,9 @@ pub(super) fn lower(
             | "GeometryNodeDualMesh"
             | "GeometryNodeExtrudeMesh"
             | "GeometryNodeTriangulate"
+            | "GeometryNodeSubdivideMesh"
+            | "GeometryNodeSubdivisionSurface"
+            | "GeometryNodeMeshToCurve"
     );
     if !handled {
         return None;
@@ -697,6 +805,71 @@ pub(super) fn lower(
                 selection,
                 quad_mode,
                 ngon_mode,
+            }))
+        }
+        "GeometryNodeSubdivideMesh" => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let level = sock_int(node, "Level", 1, scope, ctx, depth + 1);
+            ctx.prog
+                .push(GeoInstr::MeshOp(MeshOpInstr::SubdivideMesh { mesh, level }))
+        }
+        "GeometryNodeSubdivisionSurface" => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let level = sock_int(node, "Level", 1, scope, ctx, depth + 1);
+            let edge_crease = eval_float_if_nonzero(node, "Edge Crease", scope, ctx, depth + 1);
+            let vert_crease = eval_float_if_nonzero(node, "Vertex Crease", scope, ctx, depth + 1);
+            let limit_surface = sock_bool(node, "Limit Surface", true, scope, ctx, depth + 1);
+            let uv_str = match resolve_menu_str(
+                node,
+                "UV Smooth",
+                "uv_smooth",
+                "PRESERVE_BOUNDARIES",
+                scope,
+            ) {
+                Ok(s) => s,
+                Err(msg) => return unsupported_operation(&msg, node, scope, ctx),
+            };
+            let Some(uv_smooth) = parse_uv_smooth(uv_str) else {
+                return unsupported_operation(uv_str, node, scope, ctx);
+            };
+            let bnd_str = match resolve_menu_str(
+                node,
+                "Boundary Smooth",
+                "boundary_smooth",
+                "ALL",
+                scope,
+            ) {
+                Ok(s) => s,
+                Err(msg) => return unsupported_operation(&msg, node, scope, ctx),
+            };
+            let Some(boundary_smooth) = parse_boundary_smooth(bnd_str) else {
+                return unsupported_operation(bnd_str, node, scope, ctx);
+            };
+            ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::SubdivisionSurface {
+                mesh,
+                level,
+                edge_crease,
+                vert_crease,
+                limit_surface,
+                uv_smooth,
+                boundary_smooth,
+            }))
+        }
+        "GeometryNodeMeshToCurve" => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            let mode = match resolve_menu_str(node, "Mode", "mode", "EDGES", scope) {
+                Ok(s) => match s.trim().to_ascii_uppercase().as_str() {
+                    "EDGES" => MeshToCurveMode::Edges,
+                    "FACES" => MeshToCurveMode::Faces,
+                    other => return unsupported_operation(other, node, scope, ctx),
+                },
+                Err(msg) => return unsupported_operation(&msg, node, scope, ctx),
+            };
+            ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::MeshToCurve {
+                mesh,
+                mode,
+                selection,
             }))
         }
         _ => return None,
@@ -958,6 +1131,64 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
                 })
             })
         }
+        MeshOpInstr::SubdivideMesh { mesh, level } => {
+            let base = eval_geo_reg(state, *mesh);
+            let lv = eval_scalar(state, *level).as_i32();
+            subdivide_mesh((*base).clone(), lv)
+        }
+        MeshOpInstr::SubdivisionSurface {
+            mesh,
+            level,
+            edge_crease,
+            vert_crease,
+            limit_surface,
+            uv_smooth,
+            boundary_smooth,
+        } => {
+            let base = eval_geo_reg(state, *mesh);
+            let lv = eval_scalar(state, *level).as_i32();
+            let lim = eval_scalar(state, *limit_surface).as_bool();
+            if let Some(ec) = edge_crease {
+                prewarm_geo_deps(state, *ec);
+            }
+            if let Some(vc) = vert_crease {
+                prewarm_geo_deps(state, *vc);
+            }
+            subdivision_surface(
+                (*base).clone(),
+                lv,
+                lim,
+                *uv_smooth,
+                *boundary_smooth,
+                |g, ei| {
+                    edge_crease.map_or(0.0, |r| {
+                        eval_field(state, r, EvalContext::on(g, AttrDomainIr::Edge, ei)).as_f32()
+                    })
+                },
+                |g, vi| {
+                    vert_crease.map_or(0.0, |r| {
+                        eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, vi)).as_f32()
+                    })
+                },
+            )
+        }
+        MeshOpInstr::MeshToCurve {
+            mesh,
+            mode,
+            selection,
+        } => {
+            let base = eval_geo_reg(state, *mesh);
+            if let Some(s) = selection {
+                prewarm_geo_deps(state, *s);
+            }
+            let dom = match mode {
+                MeshToCurveMode::Edges => AttrDomainIr::Edge,
+                MeshToCurveMode::Faces => AttrDomainIr::Face,
+            };
+            mesh_to_curve((*base).clone(), *mode, |g, idx| {
+                selection.is_none_or(|r| eval_field(state, r, EvalContext::on(g, dom, idx)).as_bool())
+            })
+        }
     }
 }
 
@@ -1204,6 +1435,62 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             );
             format!(
                 "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::triangulate_mesh((*reg_{0}).clone(), bevy_blender_nodes::core::domain::mesh_ops::TriangulateQuadMode::{quad_mode:?}, bevy_blender_nodes::core::domain::mesh_ops::TriangulateNgonMode::{ngon_mode:?}, {sel}))",
+                mesh.0
+            )
+        }
+        MeshOpInstr::SubdivideMesh { mesh, level } => format!(
+            "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::subdivide_mesh((*reg_{0}).clone(), {1}))",
+            mesh.0,
+            scalar(*level, RustValKind::Int),
+        ),
+        MeshOpInstr::SubdivisionSurface {
+            mesh,
+            level,
+            edge_crease,
+            vert_crease,
+            limit_surface,
+            uv_smooth,
+            boundary_smooth,
+        } => {
+            let ec = edge_crease.map_or_else(
+                || "|_g: &GeoData, _i: usize| 0.0_f32".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            let vc = vert_crease.map_or_else(
+                || "|_g: &GeoData, _i: usize| 0.0_f32".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Float, "g", "AttrDomainIr::Point", "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            format!(
+                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::subdivision_surface((*reg_{0}).clone(), {1}, {2}, bevy_blender_nodes::core::domain::mesh_ops::SubdivUvSmooth::{uv_smooth:?}, bevy_blender_nodes::core::domain::mesh_ops::SubdivBoundarySmooth::{boundary_smooth:?}, {ec}, {vc}))",
+                mesh.0,
+                scalar(*level, RustValKind::Int),
+                scalar(*limit_surface, RustValKind::Bool),
+            )
+        }
+        MeshOpInstr::MeshToCurve {
+            mesh,
+            mode,
+            selection,
+        } => {
+            let dom_tok = match mode {
+                MeshToCurveMode::Edges => "AttrDomainIr::Edge",
+                MeshToCurveMode::Faces => "AttrDomainIr::Face",
+            };
+            let sel = selection.map_or_else(
+                || "|_g: &GeoData, _i: usize| true".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Bool, "g", dom_tok, "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            format!(
+                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::mesh_to_curve((*reg_{0}).clone(), bevy_blender_nodes::core::domain::mesh_ops::MeshToCurveMode::{mode:?}, {sel}))",
                 mesh.0
             )
         }

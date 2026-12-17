@@ -538,3 +538,135 @@ fn triangulate_ngon_beauty_and_clip() {
     assert_eq!(tri.points.face_count(), 4);
     assert_eq!(tri.points.edges.len(), 9);
 }
+
+#[test]
+fn subdivide_and_subdivision_surface_and_mesh_to_curve() {
+    let sub = run_two_stage_and_codegen(
+        "SubdivideCube",
+        GeoTreeIr {
+            name: "SubdivideTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Cube",
+                    "GeometryNodeMeshCube",
+                    &[],
+                    vec![
+                        vec_sock("Size", [2.0, 2.0, 2.0]),
+                        int_sock("Vertices X", 2),
+                        int_sock("Vertices Y", 2),
+                        int_sock("Vertices Z", 2),
+                    ],
+                    vec![geo_sock("Mesh"), vec_sock("UV Map", [0.0; 3])],
+                ),
+                node(
+                    "Subdiv",
+                    "GeometryNodeSubdivideMesh",
+                    &[],
+                    vec![geo_sock("Mesh"), int_sock("Level", 1)],
+                    vec![geo_sock("Mesh")],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Cube", "Mesh", "Subdiv", "Mesh", 0),
+                link("Subdiv", "Mesh", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert_eq!(sub.points.positions.len(), 26);
+    assert_eq!(sub.points.edges.len(), 48);
+    assert_eq!(sub.points.face_count(), 24);
+
+    let subsurf = run_two_stage_and_codegen(
+        "SubsurfCube",
+        GeoTreeIr {
+            name: "SubsurfTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Cube",
+                    "GeometryNodeMeshCube",
+                    &[],
+                    vec![
+                        vec_sock("Size", [2.0, 2.0, 2.0]),
+                        int_sock("Vertices X", 2),
+                        int_sock("Vertices Y", 2),
+                        int_sock("Vertices Z", 2),
+                    ],
+                    vec![geo_sock("Mesh"), vec_sock("UV Map", [0.0; 3])],
+                ),
+                node(
+                    "Subsurf",
+                    "GeometryNodeSubdivisionSurface",
+                    &[],
+                    vec![
+                        geo_sock("Mesh"),
+                        int_sock("Level", 1),
+                        float_sock("Edge Crease", 0.0),
+                        float_sock("Vertex Crease", 0.0),
+                        bool_sock("Limit Surface", false),
+                    ],
+                    vec![geo_sock("Mesh")],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Cube", "Mesh", "Subsurf", "Mesh", 0),
+                link("Subsurf", "Mesh", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert_eq!(subsurf.points.positions.len(), 26);
+    assert_eq!(subsurf.points.face_count(), 24);
+    assert!(
+        subsurf
+            .points
+            .positions
+            .iter()
+            .take(8)
+            .all(|p| (p.x.abs() - 5.0 / 9.0).abs() < 1e-4),
+        "expected cube corner at 5/9"
+    );
+}
+
+#[test]
+fn mesh_to_curve_faces_mode() {
+    let curves = run_two_stage_and_codegen(
+        "MeshToCurveFaces",
+        GeoTreeIr {
+            name: "M2CTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Grid",
+                    "GeometryNodeMeshGrid",
+                    &[],
+                    vec![
+                        float_sock("Size X", 2.0),
+                        float_sock("Size Y", 2.0),
+                        int_sock("Vertices X", 3),
+                        int_sock("Vertices Y", 3),
+                    ],
+                    vec![geo_sock("Mesh")],
+                ),
+                node(
+                    "M2C",
+                    "GeometryNodeMeshToCurve",
+                    &[("mode", SocketValue::Str("FACES".into()))],
+                    vec![geo_sock("Mesh"), bool_sock("Selection", true)],
+                    vec![geo_sock("Curve")],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Grid", "Mesh", "M2C", "Mesh", 0),
+                link("M2C", "Curve", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert_eq!(
+        curves.curves.as_ref().map_or(0, |c| c.splines.len()),
+        4
+    );
+}
