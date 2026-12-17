@@ -5,9 +5,9 @@
 use crate::{
     AttributeBinding, Input, OpenPbrSurface, TextureBinding, TextureSwizzle,
     expr::{
-        ColorBlendMode, ColorRampStop, ExprGraph, ExprId, ExprNode, GeometryInput, GradientKind,
-        MapRangeInterp, RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp, VecBinaryOp,
-        VecTernaryOp, VecToScalarOp, VecUnaryOp, WaveKind, WaveProfile,
+        ColorBlendMode, ColorRampStop, ColorSpaceMode, ExprGraph, ExprId, ExprNode, GeometryInput,
+        GradientKind, MapRangeInterp, RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp,
+        VecBinaryOp, VecTernaryOp, VecToScalarOp, VecUnaryOp, WaveKind, WaveProfile,
     },
 };
 use bevy_math::{EulerRot, Mat3};
@@ -227,36 +227,108 @@ fn openpbr_blend_hsv(a: vec3<f32>, b: vec3<f32>, t: f32, mode: u32) -> vec3<f32>
     return mix(a, va * (vec3<f32>(1.0) + sat * hb), t);
 }
 
-fn openpbr_hsv_adjust(rgb: vec3<f32>, hue: f32, sat: f32, val: f32, fac: f32) -> vec3<f32> {
-    let max_c = max(rgb.x, max(rgb.y, rgb.z));
-    let min_c = min(rgb.x, min(rgb.y, rgb.z));
-    let delta = max_c - min_c;
-    var h = 0.0;
-    if delta >= 1e-6 {
-        if abs(max_c - rgb.x) < 1e-6 {
-            let raw = (rgb.y - rgb.z) / delta;
-            h = (raw - 6.0 * floor(raw / 6.0)) / 6.0;
-        } else if abs(max_c - rgb.y) < 1e-6 {
-            h = (((rgb.z - rgb.x) / delta) + 2.0) / 6.0;
+fn openpbr_fresnel_dielectric_cos(cosi: f32, eta: f32) -> f32 {
+    let c = abs(cosi);
+    let g = eta * eta - 1.0 + c * c;
+    if g > 0.0 {
+        let gs = sqrt(g);
+        let a_term = (gs - c) / (gs + c);
+        let b_term = (c * (gs + c) - 1.0) / (c * (gs - c) + 1.0);
+        return 0.5 * a_term * a_term * (1.0 + b_term * b_term);
+    }
+    return 1.0;
+}
+
+fn openpbr_rgb_to_hsv(rgb: vec3<f32>) -> vec3<f32> {
+    let c_max = max(rgb.x, max(rgb.y, rgb.z));
+    let c_min = min(rgb.x, min(rgb.y, rgb.z));
+    let c_delta = c_max - c_min;
+    let s_val = select(0.0, c_delta / c_max, c_max != 0.0);
+    var h_val = 0.0;
+    if s_val != 0.0 {
+        let c_vec = (vec3<f32>(c_max) - rgb) / c_delta;
+        if rgb.x == c_max {
+            h_val = c_vec.z - c_vec.y;
+        } else if rgb.y == c_max {
+            h_val = 2.0 + c_vec.x - c_vec.z;
         } else {
-            h = (((rgb.x - rgb.y) / delta) + 4.0) / 6.0;
+            h_val = 4.0 + c_vec.y - c_vec.x;
+        }
+        h_val = h_val / 6.0;
+        if h_val < 0.0 {
+            h_val = h_val + 1.0;
         }
     }
-    let s = clamp(select(0.0, delta / max_c, max_c > 1e-6) * sat, 0.0, 1.0);
-    let v = max(0.0, max_c * val);
-    let h_adj = fract(h + hue - 0.5 + 10.0);
-    let c = v * s;
-    let h6 = h_adj * 6.0;
-    let x = c * (1.0 - abs((h6 - 2.0 * floor(h6 / 2.0)) - 1.0));
-    let m = v - c;
-    let sector = i32(floor(h6));
-    var prime = vec3<f32>(c, 0.0, x);
-    if sector == 0 { prime = vec3<f32>(c, x, 0.0); }
-    else if sector == 1 { prime = vec3<f32>(x, c, 0.0); }
-    else if sector == 2 { prime = vec3<f32>(0.0, c, x); }
-    else if sector == 3 { prime = vec3<f32>(0.0, x, c); }
-    else if sector == 4 { prime = vec3<f32>(x, 0.0, c); }
-    return mix(rgb, prime + vec3<f32>(m), clamp(fac, 0.0, 1.0));
+    return vec3<f32>(h_val, s_val, c_max);
+}
+
+fn openpbr_hsv_to_rgb(hsv: vec3<f32>) -> vec3<f32> {
+    var h_val = hsv.x;
+    let s_val = hsv.y;
+    let v_val = hsv.z;
+    if s_val == 0.0 {
+        return vec3<f32>(v_val);
+    }
+    if h_val == 1.0 {
+        h_val = 0.0;
+    }
+    h_val = h_val * 6.0;
+    let sector = floor(h_val);
+    let frac = h_val - sector;
+    let p_ch = v_val * (1.0 - s_val);
+    let q_ch = v_val * (1.0 - s_val * frac);
+    let t_ch = v_val * (1.0 - s_val * (1.0 - frac));
+    if sector == 0.0 { return vec3<f32>(v_val, t_ch, p_ch); }
+    if sector == 1.0 { return vec3<f32>(q_ch, v_val, p_ch); }
+    if sector == 2.0 { return vec3<f32>(p_ch, v_val, t_ch); }
+    if sector == 3.0 { return vec3<f32>(p_ch, q_ch, v_val); }
+    if sector == 4.0 { return vec3<f32>(t_ch, p_ch, v_val); }
+    return vec3<f32>(v_val, p_ch, q_ch);
+}
+
+fn openpbr_rgb_to_hsl(rgb: vec3<f32>) -> vec3<f32> {
+    let c_max = max(rgb.x, max(rgb.y, rgb.z));
+    let c_min = min(rgb.x, min(rgb.y, rgb.z));
+    let l_val = min(1.0, (c_max + c_min) * 0.5);
+    if c_max == c_min {
+        return vec3<f32>(0.0, 0.0, l_val);
+    }
+    let c_delta = c_max - c_min;
+    let s_val = select(c_delta / (c_max + c_min), c_delta / (2.0 - c_max - c_min), l_val > 0.5);
+    var h_val = 0.0;
+    if c_max == rgb.x {
+        h_val = (rgb.y - rgb.z) / c_delta + select(0.0, 6.0, rgb.y < rgb.z);
+    } else if c_max == rgb.y {
+        h_val = (rgb.z - rgb.x) / c_delta + 2.0;
+    } else {
+        h_val = (rgb.x - rgb.y) / c_delta + 4.0;
+    }
+    return vec3<f32>(h_val / 6.0, s_val, l_val);
+}
+
+fn openpbr_hsl_to_rgb(hsl: vec3<f32>) -> vec3<f32> {
+    let h_val = hsl.x;
+    let s_val = hsl.y;
+    let l_val = hsl.z;
+    let nr = clamp(abs(h_val * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+    let ng = clamp(2.0 - abs(h_val * 6.0 - 2.0), 0.0, 1.0);
+    let nb = clamp(2.0 - abs(h_val * 6.0 - 4.0), 0.0, 1.0);
+    let chroma = (1.0 - abs(2.0 * l_val - 1.0)) * s_val;
+    return vec3<f32>(
+        (nr - 0.5) * chroma + l_val,
+        (ng - 0.5) * chroma + l_val,
+        (nb - 0.5) * chroma + l_val,
+    );
+}
+
+fn openpbr_hsv_adjust(rgb: vec3<f32>, hue: f32, sat: f32, val: f32, fac: f32) -> vec3<f32> {
+    var hsv = openpbr_rgb_to_hsv(rgb);
+    let h_sum = hsv.x + hue + 0.5;
+    hsv.x = h_sum - floor(h_sum);
+    hsv.y = clamp(hsv.y * sat, 0.0, 1.0);
+    hsv.z = hsv.z * val;
+    let adjusted = openpbr_hsv_to_rgb(hsv);
+    return max(vec3<f32>(0.0), adjusted * fac + rgb * (1.0 - fac));
 }
 
 fn openpbr_bump_world_normal(
@@ -313,6 +385,15 @@ pub trait WeslBindingResolver {
     /// Resolves clamped `dot(N, V)` for view-dependent Fresnel/fuzz/thin-film expressions.
     fn resolve_ndotv(&self) -> String {
         "clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0)".to_string()
+    }
+
+    /// Resolves Blender-space view direction pointing toward the viewer.
+    fn resolve_view_dir(&self) -> String {
+        if self.resolve_ndotv().contains("pbr_input") {
+            "normalize(vec3<f32>(pbr_input.V.x, -pbr_input.V.z, pbr_input.V.y))".to_string()
+        } else {
+            "vec3<f32>(0.0, 0.0, 1.0)".to_string()
+        }
     }
 }
 
@@ -406,6 +487,23 @@ pub fn emit_expr_ssa_bindings(
             ExprNode::Geometry(g) => {
                 let expr = resolver.resolve_geometry(*g);
                 let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
+            }
+            ExprNode::GeneratedPosition => {
+                let expr = resolver.resolve_geometry(GeometryInput::ObjectPosition);
+                let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
+            }
+            ExprNode::TexCoordReflection => {
+                let n = resolver.resolve_geometry(GeometryInput::WorldNormal);
+                let v = resolver.resolve_view_dir();
+                let _ = writeln!(out, "    let {var}_n = {n};");
+                let _ = writeln!(out, "    let {var}_v = {v};");
+                let _ = writeln!(
+                    out,
+                    "    let {var}: vec3<f32> = 2.0 * dot({var}_n, {var}_v) * {var}_n - {var}_v;"
+                );
+            }
+            ExprNode::TexCoordWindow => {
+                let _ = writeln!(out, "    let {var}: vec3<f32> = vec3<f32>(0.0);");
             }
             ExprNode::BumpNormal {
                 base_normal,
@@ -519,8 +617,10 @@ pub fn emit_vec_ternary_wgsl(op: VecTernaryOp, a: &str, b: &str, c: &str) -> Str
         }
         VecTernaryOp::Wrap => {
             let range = format!("({b} - {c})");
-            let snapped = emit_vec_binary_wgsl(VecBinaryOp::Snap, &format!("({a} - {c})"), &range);
-            format!("select({a} - {snapped}, {c}, {range} == vec3<f32>(0.0))")
+            let safe_range = format!("select({range}, vec3<f32>(1.0), {range} == vec3<f32>(0.0))");
+            format!(
+                "select(({a}) - ({range}) * floor((({a}) - ({c})) / {safe_range}), {c}, {range} == vec3<f32>(0.0))"
+            )
         }
         VecTernaryOp::Faceforward => format!("faceForward({a}, {b}, {c})"),
         VecTernaryOp::Refract => {
@@ -748,16 +848,56 @@ fn emit_expr_node_advanced_wgsl(
                 power = sref(*gamma)
             );
         }
+        ExprNode::Fresnel { .. }
+        | ExprNode::LayerWeightFresnel { .. }
+        | ExprNode::LayerWeightFacing { .. }
+        | ExprNode::CombineColor { .. }
+        | ExprNode::SeparateColor { .. } => {
+            emit_fresnel_or_color_space_wgsl(out, var, node, var_prefix, resolver);
+        }
+        other => emit_expr_mix_and_normal_wgsl(out, var, other, var_prefix, resolver),
+    }
+}
+
+fn emit_fresnel_or_color_space_wgsl(
+    out: &mut String,
+    var: &str,
+    node: &ExprNode,
+    var_prefix: &str,
+    resolver: &dyn WeslBindingResolver,
+) {
+    let vref = |id: ExprId| format!("{var_prefix}{}", id.0);
+    let sref = |id: ExprId| format!("{var_prefix}{}.x", id.0);
+
+    match node {
         ExprNode::Fresnel { ior } => {
             let ndotv = resolver.resolve_ndotv();
+            let back = resolver.resolve_geometry(GeometryInput::Backfacing);
+            let _ = writeln!(out, "    let {var}_raw_eta = max(1e-5, {});", sref(*ior));
             let _ = writeln!(
                 out,
-                "    let {var}_f0 = openpbr_normal_reflectance(max(1.0, {}));",
-                sref(*ior)
+                "    let {var}_eta = select({var}_raw_eta, 1.0 / {var}_raw_eta, ({back}).x > 0.5);"
             );
             let _ = writeln!(
                 out,
-                "    let {var}: vec3<f32> = vec3<f32>({var}_f0 + (1.0 - {var}_f0) * pow(1.0 - ({ndotv}), 5.0));"
+                "    let {var}: vec3<f32> = vec3<f32>(openpbr_fresnel_dielectric_cos({ndotv}, {var}_eta));"
+            );
+        }
+        ExprNode::LayerWeightFresnel { blend } => {
+            let ndotv = resolver.resolve_ndotv();
+            let back = resolver.resolve_geometry(GeometryInput::Backfacing);
+            let _ = writeln!(
+                out,
+                "    let {var}_raw_eta = max(1e-5, 1.0 - ({}));",
+                sref(*blend)
+            );
+            let _ = writeln!(
+                out,
+                "    let {var}_eta = select(1.0 / {var}_raw_eta, {var}_raw_eta, ({back}).x > 0.5);"
+            );
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = vec3<f32>(openpbr_fresnel_dielectric_cos({ndotv}, {var}_eta));"
             );
         }
         ExprNode::LayerWeightFacing { blend } => {
@@ -773,7 +913,33 @@ fn emit_expr_node_advanced_wgsl(
                 "    let {var}: vec3<f32> = vec3<f32>(1.0 - pow({ndotv}, {var}_exp));"
             );
         }
-        other => emit_expr_mix_and_normal_wgsl(out, var, other, var_prefix, resolver),
+        ExprNode::CombineColor { mode, a, b, c } => {
+            let vec = format!("vec3<f32>({}, {}, {})", sref(*a), sref(*b), sref(*c));
+            let expr = match mode {
+                ColorSpaceMode::Rgb => vec,
+                ColorSpaceMode::Hsv => format!("openpbr_hsv_to_rgb({vec})"),
+                ColorSpaceMode::Hsl => format!("openpbr_hsl_to_rgb({vec})"),
+            };
+            let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
+        }
+        ExprNode::SeparateColor {
+            mode,
+            color,
+            channel,
+        } => {
+            let src = match mode {
+                ColorSpaceMode::Rgb => vref(*color),
+                ColorSpaceMode::Hsv => format!("openpbr_rgb_to_hsv({})", vref(*color)),
+                ColorSpaceMode::Hsl => format!("openpbr_rgb_to_hsl({})", vref(*color)),
+            };
+            let comp = match channel {
+                0 => "x",
+                1 => "y",
+                _ => "z",
+            };
+            let _ = writeln!(out, "    let {var}: vec3<f32> = vec3<f32>(({src}).{comp});");
+        }
+        _ => {}
     }
 }
 
@@ -962,15 +1128,17 @@ fn emit_procedural_tex_wgsl(
             let g = match kind {
                 GradientKind::Linear => format!("clamp({p}.x, 0.0, 1.0)"),
                 GradientKind::Quadratic => {
-                    format!("(clamp({p}.x, 0.0, 1.0) * clamp({p}.x, 0.0, 1.0))")
+                    format!("clamp(max(0.0, {p}.x) * max(0.0, {p}.x), 0.0, 1.0)")
                 }
                 GradientKind::Easing => format!("smoothstep(0.0, 1.0, {p}.x)"),
                 GradientKind::Diagonal => format!("clamp(({p}.x + {p}.y) * 0.5, 0.0, 1.0)"),
-                GradientKind::Spherical => format!("max(0.0, 1.0 - length({p}))"),
+                GradientKind::Spherical => format!("clamp(0.999999 - length({p}), 0.0, 1.0)"),
                 GradientKind::QuadraticSphere => {
-                    format!("(max(0.0, 1.0 - length({p})) * max(0.0, 1.0 - length({p})))")
+                    format!("clamp(max(0.0, 0.999999 - length({p})) * max(0.0, 0.999999 - length({p})), 0.0, 1.0)")
                 }
-                GradientKind::Radial => format!("(atan2({p}.y, {p}.x) / OPENPBR_TAU + 0.5)"),
+                GradientKind::Radial => format!(
+                    "clamp(select(atan2({p}.y, {p}.x), 0.0, {p}.x == 0.0 && {p}.y == 0.0) / OPENPBR_TAU + 0.5, 0.0, 1.0)"
+                ),
             };
             let _ = writeln!(out, "    let {var}: vec3<f32> = vec3<f32>({g});");
         }
@@ -997,17 +1165,21 @@ fn emit_checker_tex_wgsl(
         } => {
             let _ = writeln!(
                 out,
-                "    let {var}_c = floor(({}) * ({}));",
+                "    let {var}_c = floor(((({}) * ({})) + vec3<f32>(0.000001)) * 0.999999);",
                 vref(*vector),
                 sref(*scale)
             );
             let _ = writeln!(
                 out,
-                "    let {var}_p = ((i32({var}_c.x) + i32({var}_c.y) + i32({var}_c.z)) % 2 + 2) % 2;"
+                "    let {var}_xi = abs(i32({var}_c.x)) % 2;\n    let {var}_yi = abs(i32({var}_c.y)) % 2;\n    let {var}_zi = abs(i32({var}_c.z)) % 2;"
             );
             let _ = writeln!(
                 out,
-                "    let {var}: vec3<f32> = select({}, {}, {var}_p == 0);",
+                "    let {var}_is_c1 = select(0, 1, {var}_xi == {var}_yi) == {var}_zi;"
+            );
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = select({}, {}, {var}_is_c1);",
                 vref(*color2),
                 vref(*color1)
             );
@@ -1402,7 +1574,7 @@ fn emit_scalar_binary_wgsl(op: ScalarBinaryOp, a: &str, b: &str) -> String {
         ScalarBinaryOp::FlooredModulo => {
             format!("select(0.0, {a} - {b} * floor({a} / {b}), abs({b}) > 1e-12)")
         }
-        ScalarBinaryOp::Snap => format!("select({a}, floor({a} / {b}) * {b}, abs({b}) > 1e-12)"),
+        ScalarBinaryOp::Snap => format!("select(0.0, floor({a} / {b}) * {b}, abs({b}) > 1e-12)"),
         ScalarBinaryOp::PingPong => {
             format!(
                 "select(0.0, abs(fract(({a} - {b}) / (2.0 * {b}) + 1000.0) * 2.0 - 1.0) * {b}, abs({b}) > 1e-12)"
@@ -1422,17 +1594,17 @@ fn emit_scalar_ternary_wgsl(op: ScalarTernaryOp, a: &str, b: &str, c: &str) -> S
         }
         ScalarTernaryOp::SmoothMin => {
             format!(
-                "(min({a}, {b}) - select(0.0, pow(max(0.0, ({c}) - abs(({a}) - ({b}))) / max(1e-6, {c}), 2.0) * ({c}) * 0.25, ({c}) > 0.0))"
+                "(min({a}, {b}) - select(0.0, pow(max(0.0, ({c}) - abs(({a}) - ({b}))) / max(1e-6, abs({c})), 3.0) * ({c}) / 6.0, ({c}) != 0.0))"
             )
         }
         ScalarTernaryOp::SmoothMax => {
             format!(
-                "(max({a}, {b}) + select(0.0, pow(max(0.0, ({c}) - abs(({a}) - ({b}))) / max(1e-6, {c}), 2.0) * ({c}) * 0.25, ({c}) > 0.0))"
+                "(max({a}, {b}) + select(0.0, pow(max(0.0, ({c}) - abs(({a}) - ({b}))) / max(1e-6, abs({c})), 3.0) * ({c}) / 6.0, ({c}) != 0.0))"
             )
         }
         ScalarTernaryOp::Wrap => {
             format!(
-                "select({b}, ({a}) - (({c}) - ({b})) * floor((({a}) - ({b})) / (({c}) - ({b}))), abs(({c}) - ({b})) > 1e-12)"
+                "select({c}, ({a}) - (({b}) - ({c})) * floor((({a}) - ({c})) / select(({b}) - ({c}), 1.0, (({b}) - ({c})) == 0.0)), (({b}) - ({c})) != 0.0)"
             )
         }
         ScalarTernaryOp::ClampMinMax | ScalarTernaryOp::ClampRange => {

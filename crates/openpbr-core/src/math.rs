@@ -5,9 +5,10 @@ use crate::{
     AttributeBinding, BakedRgba8Image, BevyPbrMappedSample, EvaluatedOpenPbr, Input,
     OpenPbrSurface, SurfaceSampleCtx, TextureBinding, TextureEncoding, TextureSwizzle,
     expr::{
-        ColorBlendMode, ColorRampStop, ExprGraph, ExprId, ExprNode, GeometryInput, GradientKind,
-        MapRangeInterp, RampInterp, VecBinaryOp, VecTernaryOp, VecToScalarOp, VecUnaryOp, WaveKind,
-        WaveProfile, eval_scalar_binary, eval_scalar_ternary, eval_scalar_unary,
+        ColorBlendMode, ColorRampStop, ColorSpaceMode, ExprGraph, ExprId, ExprNode, GeometryInput,
+        GradientKind, MapRangeInterp, RampInterp, VecBinaryOp, VecTernaryOp, VecToScalarOp,
+        VecUnaryOp, WaveKind, WaveProfile, eval_scalar_binary, eval_scalar_ternary,
+        eval_scalar_unary,
     },
 };
 use bevy_math::{EulerRot, Mat3, Vec2, Vec3};
@@ -369,10 +370,10 @@ pub fn eval_map_range(
     let mapped_t = match interp {
         MapRangeInterp::Linear => t,
         MapRangeInterp::Stepped => {
-            if steps != 0.0 {
-                (t * (steps + 1.0)).floor() / steps
-            } else {
+            if steps == 0.0 {
                 0.0
+            } else {
+                (t * (steps + 1.0)).floor() / steps
             }
         }
         MapRangeInterp::Smoothstep => t * t * (3.0 - 2.0 * t),
@@ -789,6 +790,13 @@ pub fn eval_expr_vec3(id: ExprId, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> 
             GeometryInput::Backfacing => Vec3::splat(if ctx.backfacing { 1.0 } else { 0.0 }),
             GeometryInput::BakedAmbientOcclusion => Vec3::splat(ctx.baked_ao.clamp(0.0, 1.0)),
         },
+        ExprNode::GeneratedPosition => ctx.generated_position.unwrap_or(ctx.object_position),
+        ExprNode::TexCoordReflection => {
+            let n = unit_or_z(ctx.world_normal);
+            let v = Vec3::Z;
+            2.0 * n.dot(v) * n - v
+        }
+        ExprNode::TexCoordWindow => Vec3::ZERO,
         ExprNode::ScalarUnary {
             op,
             input,
@@ -870,7 +878,12 @@ pub fn eval_vector_ternary(op: VecTernaryOp, a: Vec3, b: Vec3, c: Vec3) -> Vec3 
         }
         VecTernaryOp::Wrap => {
             let range = b - c;
-            Vec3::select(range.cmpeq(Vec3::ZERO), c, a - vector_snap(a - c, range))
+            let safe_range = Vec3::select(range.cmpeq(Vec3::ZERO), Vec3::ONE, range);
+            Vec3::select(
+                range.cmpeq(Vec3::ZERO),
+                c,
+                a - range * ((a - c) / safe_range).floor(),
+            )
         }
         VecTernaryOp::Faceforward => {
             if b.dot(c) < 0.0 {
@@ -1051,16 +1064,11 @@ fn eval_complex_expr_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampl
             eval_expr_vec3(*color, graph, ctx),
             eval_expr_vec3(*gamma, graph, ctx).x,
         ),
-        ExprNode::Fresnel { ior } => {
-            let f0 = normal_reflectance(eval_expr_vec3(*ior, graph, ctx).x.max(1.0));
-            let m = (1.0 - ctx.ndotv.clamp(0.0, 1.0)).powi(5);
-            Vec3::splat(f0 + (1.0 - f0) * m)
-        }
-        ExprNode::LayerWeightFacing { blend } => {
-            let b = eval_expr_vec3(*blend, graph, ctx).x.clamp(0.0, 0.999_99);
-            let exp = if b < 0.5 { 2.0 * b } else { 0.5 / (1.0 - b) };
-            Vec3::splat(1.0 - ctx.ndotv.clamp(0.0, 1.0).powf(exp))
-        }
+        ExprNode::Fresnel { .. }
+        | ExprNode::LayerWeightFresnel { .. }
+        | ExprNode::LayerWeightFacing { .. }
+        | ExprNode::CombineColor { .. }
+        | ExprNode::SeparateColor { .. } => eval_fresnel_or_color_space(node, graph, ctx),
         ExprNode::UvMapping {
             vector,
             location,
@@ -1072,6 +1080,57 @@ fn eval_complex_expr_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampl
             rot * (v * Vec3::from_array(*scale)) + Vec3::from_array(*location)
         }
         other => eval_blend_or_texture_vec3(other, graph, ctx),
+    }
+}
+
+fn eval_fresnel_or_color_space(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> Vec3 {
+    match node {
+        ExprNode::Fresnel { ior } => {
+            let raw = eval_expr_vec3(*ior, graph, ctx).x.max(1e-5);
+            let eta = if ctx.backfacing { 1.0 / raw } else { raw };
+            Vec3::splat(fresnel_dielectric_cos(ctx.ndotv, eta))
+        }
+        ExprNode::LayerWeightFresnel { blend } => {
+            let b = eval_expr_vec3(*blend, graph, ctx).x;
+            let raw = (1.0 - b).max(1e-5);
+            let eta = if ctx.backfacing { raw } else { 1.0 / raw };
+            Vec3::splat(fresnel_dielectric_cos(ctx.ndotv, eta))
+        }
+        ExprNode::LayerWeightFacing { blend } => {
+            let b = eval_expr_vec3(*blend, graph, ctx).x.clamp(0.0, 0.999_99);
+            let exp = if b < 0.5 { 2.0 * b } else { 0.5 / (1.0 - b) };
+            Vec3::splat(1.0 - ctx.ndotv.clamp(0.0, 1.0).powf(exp))
+        }
+        ExprNode::CombineColor { mode, a, b, c } => {
+            let v = Vec3::new(
+                eval_expr_vec3(*a, graph, ctx).x,
+                eval_expr_vec3(*b, graph, ctx).x,
+                eval_expr_vec3(*c, graph, ctx).x,
+            );
+            match mode {
+                ColorSpaceMode::Rgb => v,
+                ColorSpaceMode::Hsv => hsv_to_rgb_cycles(v),
+                ColorSpaceMode::Hsl => hsl_to_rgb_cycles(v),
+            }
+        }
+        ExprNode::SeparateColor {
+            mode,
+            color,
+            channel,
+        } => {
+            let rgb = eval_expr_vec3(*color, graph, ctx);
+            let converted = match mode {
+                ColorSpaceMode::Rgb => rgb,
+                ColorSpaceMode::Hsv => rgb_to_hsv_cycles(rgb),
+                ColorSpaceMode::Hsl => rgb_to_hsl_cycles(rgb),
+            };
+            Vec3::splat(match channel {
+                0 => converted.x,
+                1 => converted.y,
+                _ => converted.z,
+            })
+        }
+        _ => Vec3::ZERO,
     }
 }
 
@@ -1286,10 +1345,12 @@ fn eval_procedural_texture_vec3(
             color2,
             scale,
         } => {
-            let p = (eval_expr_vec3(*vector, graph, ctx) * eval_expr_vec3(*scale, graph, ctx).x)
-                .floor();
-            let parity = ((p.x as i32) + (p.y as i32) + (p.z as i32)).rem_euclid(2);
-            if parity == 0 {
+            let scaled = eval_expr_vec3(*vector, graph, ctx) * eval_expr_vec3(*scale, graph, ctx).x;
+            let p = ((scaled + Vec3::splat(0.000_001)) * 0.999_999).floor();
+            let xi = (p.x as i32).abs();
+            let yi = (p.y as i32).abs();
+            let zi = (p.z as i32).abs();
+            if i32::from(xi % 2 == yi % 2) == (zi % 2) {
                 eval_expr_vec3(*color1, graph, ctx)
             } else {
                 eval_expr_vec3(*color2, graph, ctx)
@@ -1307,57 +1368,248 @@ fn eval_procedural_texture_vec3(
             let cell = ((scaled.x.floor() as i32) + (scaled.y.floor() as i32)).rem_euclid(2);
             if cell == 0 { c1 } else { c2 }
         }
+        other => eval_blender_texture_vec3(other, graph, ctx),
+    }
+}
+
+fn eval_blender_texture_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> Vec3 {
+    match node {
+        ExprNode::VectorMapping {
+            vector,
+            location,
+            rotation,
+            scale,
+            kind,
+        } => crate::procedural::eval_vector_mapping(
+            eval_expr_vec3(*vector, graph, ctx),
+            eval_expr_vec3(*location, graph, ctx),
+            eval_expr_vec3(*rotation, graph, ctx),
+            eval_expr_vec3(*scale, graph, ctx),
+            *kind,
+        ),
+        ExprNode::BlenderNoise {
+            vector,
+            w,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            offset,
+            gain,
+            distortion,
+            dimensions,
+            noise_type,
+            normalize,
+            output_color,
+        } => crate::procedural::eval_blender_noise(
+            eval_expr_vec3(*vector, graph, ctx),
+            eval_expr_vec3(*w, graph, ctx).x,
+            eval_expr_vec3(*scale, graph, ctx).x,
+            eval_expr_vec3(*detail, graph, ctx).x,
+            eval_expr_vec3(*roughness, graph, ctx).x,
+            eval_expr_vec3(*lacunarity, graph, ctx).x,
+            eval_expr_vec3(*offset, graph, ctx).x,
+            eval_expr_vec3(*gain, graph, ctx).x,
+            eval_expr_vec3(*distortion, graph, ctx).x,
+            *dimensions,
+            *noise_type,
+            *normalize,
+            *output_color,
+        ),
+        ExprNode::BlenderWave {
+            vector,
+            scale,
+            distortion,
+            detail,
+            detail_scale,
+            detail_roughness,
+            phase_offset,
+            kind,
+            bands_dir,
+            rings_dir,
+            profile,
+        } => Vec3::splat(crate::procedural::eval_blender_wave(
+            eval_expr_vec3(*vector, graph, ctx),
+            eval_expr_vec3(*scale, graph, ctx).x,
+            eval_expr_vec3(*distortion, graph, ctx).x,
+            eval_expr_vec3(*detail, graph, ctx).x,
+            eval_expr_vec3(*detail_scale, graph, ctx).x,
+            eval_expr_vec3(*detail_roughness, graph, ctx).x,
+            eval_expr_vec3(*phase_offset, graph, ctx).x,
+            *kind,
+            *bands_dir,
+            *rings_dir,
+            *profile,
+        )),
+        ExprNode::BlenderVoronoi {
+            vector,
+            w,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            smoothness,
+            exponent,
+            randomness,
+            dimensions,
+            feature,
+            metric,
+            normalize,
+            output,
+        } => crate::procedural::eval_blender_voronoi(
+            eval_expr_vec3(*vector, graph, ctx),
+            eval_expr_vec3(*w, graph, ctx).x,
+            eval_expr_vec3(*scale, graph, ctx).x,
+            eval_expr_vec3(*detail, graph, ctx).x,
+            eval_expr_vec3(*roughness, graph, ctx).x,
+            eval_expr_vec3(*lacunarity, graph, ctx).x,
+            eval_expr_vec3(*smoothness, graph, ctx).x,
+            eval_expr_vec3(*exponent, graph, ctx).x,
+            eval_expr_vec3(*randomness, graph, ctx).x,
+            *dimensions,
+            *feature,
+            *metric,
+            *normalize,
+            *output,
+        ),
+        ExprNode::TexProjection { coord, kind } => {
+            crate::procedural::eval_tex_projection(eval_expr_vec3(*coord, graph, ctx), *kind)
+        }
         _ => Vec3::ZERO,
     }
 }
 
 fn eval_gradient_scalar(p: Vec3, kind: GradientKind) -> f32 {
-    match kind {
-        GradientKind::Linear => p.x.clamp(0.0, 1.0),
-        GradientKind::Quadratic => p.x.clamp(0.0, 1.0).powi(2),
+    let raw = match kind {
+        GradientKind::Linear => p.x,
+        GradientKind::Quadratic => p.x.max(0.0).powi(2),
         GradientKind::Easing => {
-            let t = p.x.clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
+            let r = p.x.clamp(0.0, 1.0);
+            r * r * (3.0 - 2.0 * r)
         }
-        GradientKind::Diagonal => f32::midpoint(p.x, p.y).clamp(0.0, 1.0),
-        GradientKind::Spherical => (1.0 - p.length()).max(0.0),
-        GradientKind::QuadraticSphere => (1.0 - p.length()).max(0.0).powi(2),
-        GradientKind::Radial => p.y.atan2(p.x) / TAU + 0.5,
+        GradientKind::Diagonal => f32::midpoint(p.x, p.y),
+        GradientKind::Spherical => (0.999_999 - p.length()).max(0.0),
+        GradientKind::QuadraticSphere => (0.999_999 - p.length()).max(0.0).powi(2),
+        GradientKind::Radial => {
+            let a = if p.x == 0.0 && p.y == 0.0 {
+                0.0
+            } else {
+                p.y.atan2(p.x)
+            };
+            a / TAU + 0.5
+        }
+    };
+    raw.clamp(0.0, 1.0)
+}
+
+fn fresnel_dielectric_cos(cosi: f32, eta: f32) -> f32 {
+    let c = cosi.abs();
+    let g = eta * eta - 1.0 + c * c;
+    if g > 0.0 {
+        let gs = g.sqrt();
+        let a = (gs - c) / (gs + c);
+        let b = (c * (gs + c) - 1.0) / (c * (gs - c) + 1.0);
+        0.5 * a * a * (1.0 + b * b)
+    } else {
+        1.0
     }
 }
 
-fn eval_hsv_adjust(rgb: Vec3, hue: f32, sat: f32, val: f32, fac: f32) -> Vec3 {
-    let max_c = rgb.max_element();
-    let min_c = rgb.min_element();
-    let delta = max_c - min_c;
-    let mut h = if delta < 1e-6 {
+#[allow(clippy::float_cmp)]
+fn rgb_to_hsv_cycles(rgb: Vec3) -> Vec3 {
+    let cmax = rgb.x.max(rgb.y).max(rgb.z);
+    let cmin = rgb.x.min(rgb.y).min(rgb.z);
+    let cdelta = cmax - cmin;
+    let s = if cmax == 0.0 { 0.0 } else { cdelta / cmax };
+    let h = if s == 0.0 {
         0.0
-    } else if (max_c - rgb.x).abs() < 1e-6 {
-        ((rgb.y - rgb.z) / delta).rem_euclid(6.0) / 6.0
-    } else if (max_c - rgb.y).abs() < 1e-6 {
-        (((rgb.z - rgb.x) / delta) + 2.0) / 6.0
     } else {
-        (((rgb.x - rgb.y) / delta) + 4.0) / 6.0
+        let c = (Vec3::splat(cmax) - rgb) / cdelta;
+        let mut raw = if rgb.x == cmax {
+            c.z - c.y
+        } else if rgb.y == cmax {
+            2.0 + c.x - c.z
+        } else {
+            4.0 + c.y - c.x
+        } / 6.0;
+        if raw < 0.0 {
+            raw += 1.0;
+        }
+        raw
     };
-    let mut s = if max_c > 1e-6 { delta / max_c } else { 0.0 };
-    let mut v = max_c;
+    Vec3::new(h, s, cmax)
+}
 
-    h = (h + hue - 0.5).rem_euclid(1.0);
-    s = (s * sat).clamp(0.0, 1.0);
-    v = (v * val).max(0.0);
+#[allow(clippy::float_cmp)]
+fn hsv_to_rgb_cycles(hsv: Vec3) -> Vec3 {
+    let (mut h, s, v) = (hsv.x, hsv.y, hsv.z);
+    if s == 0.0 {
+        return Vec3::splat(v);
+    }
+    if h == 1.0 {
+        h = 0.0;
+    }
+    h *= 6.0;
+    let i = h.floor();
+    let f = h - i;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - s * f);
+    let t = v * (1.0 - s * (1.0 - f));
+    match i as i32 {
+        0 => Vec3::new(v, t, p),
+        1 => Vec3::new(q, v, p),
+        2 => Vec3::new(p, v, t),
+        3 => Vec3::new(p, q, v),
+        4 => Vec3::new(t, p, v),
+        _ => Vec3::new(v, p, q),
+    }
+}
 
-    let c = v * s;
-    let x = c * (1.0 - ((h * 6.0).rem_euclid(2.0) - 1.0).abs());
-    let m = v - c;
-    let prime = match (h * 6.0).floor() as i32 {
-        0 => Vec3::new(c, x, 0.0),
-        1 => Vec3::new(x, c, 0.0),
-        2 => Vec3::new(0.0, c, x),
-        3 => Vec3::new(0.0, x, c),
-        4 => Vec3::new(x, 0.0, c),
-        _ => Vec3::new(c, 0.0, x),
+#[allow(clippy::float_cmp)]
+fn rgb_to_hsl_cycles(rgb: Vec3) -> Vec3 {
+    let cmax = rgb.x.max(rgb.y).max(rgb.z);
+    let cmin = rgb.x.min(rgb.y).min(rgb.z);
+    let l = f32::midpoint(cmax, cmin).min(1.0);
+    if cmax == cmin {
+        return Vec3::new(0.0, 0.0, l);
+    }
+    let cdelta = cmax - cmin;
+    let s = if l > 0.5 {
+        cdelta / (2.0 - cmax - cmin)
+    } else {
+        cdelta / (cmax + cmin)
     };
-    rgb.lerp(prime + Vec3::splat(m), fac.clamp(0.0, 1.0))
+    let raw_h = if cmax == rgb.x {
+        (rgb.y - rgb.z) / cdelta + if rgb.y < rgb.z { 6.0 } else { 0.0 }
+    } else if cmax == rgb.y {
+        (rgb.z - rgb.x) / cdelta + 2.0
+    } else {
+        (rgb.x - rgb.y) / cdelta + 4.0
+    };
+    Vec3::new(raw_h / 6.0, s, l)
+}
+
+fn hsl_to_rgb_cycles(hsl: Vec3) -> Vec3 {
+    let (h, s, l) = (hsl.x, hsl.y, hsl.z);
+    let nr = ((h * 6.0 - 3.0).abs() - 1.0).clamp(0.0, 1.0);
+    let ng = (2.0 - (h * 6.0 - 2.0).abs()).clamp(0.0, 1.0);
+    let nb = (2.0 - (h * 6.0 - 4.0).abs()).clamp(0.0, 1.0);
+    let chroma = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    Vec3::new(
+        (nr - 0.5) * chroma + l,
+        (ng - 0.5) * chroma + l,
+        (nb - 0.5) * chroma + l,
+    )
+}
+
+fn eval_hsv_adjust(rgb: Vec3, hue: f32, sat: f32, val: f32, fac: f32) -> Vec3 {
+    let mut hsv = rgb_to_hsv_cycles(rgb);
+    let h_sum = hsv.x + hue + 0.5;
+    hsv.x = h_sum - h_sum.floor();
+    hsv.y = (hsv.y * sat).clamp(0.0, 1.0);
+    hsv.z *= val;
+    let out = hsv_to_rgb_cycles(hsv);
+    (out * fac + rgb * (1.0 - fac)).max(Vec3::ZERO)
 }
 
 /// Blender Gamma leaves non-positive channels unchanged, even for a fractional exponent.
