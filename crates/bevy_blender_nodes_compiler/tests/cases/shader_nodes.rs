@@ -2,9 +2,10 @@
 
 use super::node;
 use super::shader_support::*;
-use bevy_blender_nodes_ir::{GraphNodeIr, NodeSocketIr, SocketValue};
+use bevy_blender_nodes_compiler::shader_lower::DisplacementSpace;
+use bevy_blender_nodes_ir::{GraphNodeIr, NodeSocketIr, RawShaderTreeIr, SocketValue};
 use bevy_math::{Affine3A, Quat, Vec3, Vec3A};
-use openpbr_core::SurfaceSampleCtx;
+use openpbr_core::{SurfaceSampleCtx, math::eval_expr_vec3};
 
 /// Evaluates output `socket` of `source` through an Emission shader.
 fn value(source: GraphNodeIr, socket: &str) -> Vec3 {
@@ -298,5 +299,69 @@ fn input_nodes_bind_matrices_in_the_generated_shader() {
             .parse::<wgsl_parse::syntax::TranslationUnit>()
             .is_ok(),
         "{fragment}"
+    );
+}
+
+fn displaced(space: &str) -> RawShaderTreeIr {
+    let displacement = node(
+        "Disp",
+        "ShaderNodeVectorDisplacement",
+        &[("space", text(space))],
+        vec![
+            color("Vector", [1.0, 2.0, 3.0]),
+            float("Midlevel", 1.0),
+            float("Scale", 2.0),
+        ],
+        vec![out("Displacement", "NodeSocketVector")],
+    );
+    let emit = node(
+        "Emit",
+        "ShaderNodeEmission",
+        &[],
+        vec![color("Color", [0.5; 3]), float("Strength", 1.0)],
+        vec![shader_out()],
+    );
+    tree(
+        vec![displacement, emit],
+        vec![
+            super::link("Emit", "BSDF", "Output", "Surface", 0),
+            super::link("Disp", "Displacement", "Output", "Displacement", 0),
+        ],
+    )
+}
+
+#[test]
+fn vector_displacement_offsets_vertices() {
+    // (vector - midlevel) * scale = (0, 2, 4).
+    for (space, expected) in [
+        ("WORLD", Vec3::new(0.0, 2.0, 4.0)),
+        ("OBJECT", Vec3::new(-4.0, 0.0, 8.0)),
+        // Tangent +X, normal +Z: `y` follows the normal and `z` the bitangent.
+        ("TANGENT", Vec3::new(0.0, 8.0, 4.0)),
+    ] {
+        let surface = displaced(space);
+        let material = bundle(surface).materials.remove(0);
+        let DisplacementSpace::Vector { offset } = material.displacement_space else {
+            panic!("expected vector displacement");
+        };
+        let mut ctx = viewed_context();
+        if space == "TANGENT" {
+            ctx.world_from_object = Affine3A::from_scale(Vec3::splat(2.0));
+        }
+        close(
+            eval_expr_vec3(offset, &material.expressions, &ctx),
+            expected,
+        );
+    }
+    let (vertex, _) = shaders(displaced("TANGENT"));
+    assert!(
+        vertex.contains("world_pos.xyz + vec3<f32>(vh_m0_"),
+        "{vertex}"
+    );
+    assert!(
+        vertex
+            .parse::<wgsl_parse::syntax::TranslationUnit>()
+            .is_ok(),
+        "{vertex}"
     );
 }

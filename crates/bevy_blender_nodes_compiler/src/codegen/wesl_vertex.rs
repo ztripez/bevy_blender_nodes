@@ -5,7 +5,7 @@
 //! 4. Custom vertex attribute forwarding (`@location(11..)`) to `fragment.wesl`.
 
 use crate::{
-    analysis::CompiledAssetBundle,
+    analysis::{CompiledAssetBundle, CompiledMaterialEntry},
     codegen::material_ext::{GenericWeslResolver, emit_wesl_uniform_and_texture_decls},
     geo_lower::{GeoInstr, GeoReg},
     shader_lower::DisplacementSpace,
@@ -75,6 +75,14 @@ pub const fn supports_vertex_instruction(instr: &GeoInstr) -> bool {
     )
 }
 
+/// Z-up world tangent; meshes without tangents get Blender's radial default.
+const VERTEX_TANGENT_WGSL: &str = r"    var bbn_world_tangent = openpbr_unit_or_z(vec3<f32>(-rest_zup.y, rest_zup.x, 0.0));
+    @if(VERTEX_TANGENTS) {
+        let bbn_tangent = mesh_tangent_local_to_world(model, v.tangent, v.instance_index);
+        bbn_world_tangent = vec3<f32>(bbn_tangent.x, -bbn_tangent.z, bbn_tangent.y);
+    }
+";
+
 /// Emits the complete Bevy `0.20.1` WESL vertex shader for `bundle`.
 pub fn emit_vertex_wesl(bundle: &CompiledAssetBundle, pascal: &str) -> String {
     let layout = &bundle.gpu_layout;
@@ -130,6 +138,7 @@ fn vertex(v: AssetVertexInput) -> AssetVertexOutput {{
     }}
     let rest_normal_zup = vec3<f32>(local_n_yup.x, -local_n_yup.z, local_n_yup.y);
 
+{VERTEX_TANGENT_WGSL}
     var local_deformed = v.position;
 {morph_apply}{hoisted_wgsl}
     var world_pos = mesh_position_local_to_world(model, vec4<f32>(local_deformed, 1.0));
@@ -342,12 +351,13 @@ struct AssetVertexOutput {{
     )
 }
 
+fn displaces(mat: &CompiledMaterialEntry) -> bool {
+    matches!(mat.displacement_space, DisplacementSpace::Vector { .. })
+        || !matches!(mat.surface.base_height, Input::Constant(v) if v.abs() < 1e-7)
+}
+
 fn emit_material_base_height_block(bundle: &CompiledAssetBundle) -> String {
-    let has_any = bundle
-        .materials
-        .iter()
-        .any(|m| !matches!(m.surface.base_height, Input::Constant(v) if v.abs() < 1e-7));
-    if !has_any {
+    if !bundle.materials.iter().any(displaces) {
         return String::new();
     }
 
@@ -361,7 +371,7 @@ fn emit_material_base_height_block(bundle: &CompiledAssetBundle) -> String {
         "        let mat_slot = u32(round(ext_uniforms.material_info.x));"
     );
     for (m_idx, mat) in bundle.materials.iter().enumerate() {
-        if matches!(mat.surface.base_height, Input::Constant(v) if v.abs() < 1e-7) {
+        if !displaces(mat) {
             continue;
         }
         let resolver = GenericWeslResolver {
@@ -370,18 +380,31 @@ fn emit_material_base_height_block(bundle: &CompiledAssetBundle) -> String {
             is_vertex_stage: true,
         };
         let prefix = format!("vh_m{m_idx}_");
-        let (setup, disp_expr) = emit_scalar_input_wesl(
-            &mat.surface.base_height,
-            &mat.expressions,
-            &prefix,
-            &resolver,
-        );
         let _ = writeln!(out, "        if mat_slot == {m_idx}u {{");
-        let _ = write!(out, "{setup}");
-        let _ = writeln!(out, "            let disp_m = {disp_expr};");
-        let offset = match mat.displacement_space {
-            DisplacementSpace::Object => "(model * vec4<f32>(local_n_yup * disp_m, 0.0)).xyz",
-            DisplacementSpace::World => "world_n * disp_m",
+        let offset = if let DisplacementSpace::Vector { offset } = mat.displacement_space {
+            let (setup, _) = emit_scalar_input_wesl(
+                &Input::Expression(offset),
+                &mat.expressions,
+                &prefix,
+                &resolver,
+            );
+            let _ = write!(out, "{setup}");
+            let v = format!("{prefix}{}", offset.0);
+            format!("vec3<f32>({v}.x, {v}.z, -{v}.y)")
+        } else {
+            let (setup, disp_expr) = emit_scalar_input_wesl(
+                &mat.surface.base_height,
+                &mat.expressions,
+                &prefix,
+                &resolver,
+            );
+            let _ = write!(out, "{setup}");
+            let _ = writeln!(out, "            let disp_m = {disp_expr};");
+            if mat.displacement_space == DisplacementSpace::Object {
+                "(model * vec4<f32>(local_n_yup * disp_m, 0.0)).xyz".to_string()
+            } else {
+                "world_n * disp_m".to_string()
+            }
         };
         let _ = writeln!(
             out,

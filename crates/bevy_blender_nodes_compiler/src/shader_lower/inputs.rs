@@ -237,6 +237,71 @@ fn tangent(node: &GraphNodeIr, env: &ScopeEnv<'_>, ctx: &mut LowerCtx<'_>) -> Ex
     geometry_input(ctx.graph, GeometryInput::WorldTangent)
 }
 
+/// The Z-up world offset of `ShaderNodeVectorDisplacement`.
+pub(super) fn vector_displacement(
+    node: &GraphNodeIr,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+) -> ExprId {
+    let vector = eval_socket_in(node, "Vector", 0, env, ctx, 0);
+    let midlevel = eval_socket_in(node, "Midlevel", 1, env, ctx, 0);
+    let scale = eval_socket_in(node, "Scale", 2, env, ctx, 0);
+    let middle = ctx.graph.push(ExprNode::SplatVec3(midlevel));
+    let mut math = Math(ctx.graph);
+    let centered = math.vsub(vector, middle);
+    let offset = math.scale(centered, scale);
+    match property(node, "space", "TANGENT") {
+        "WORLD" => offset,
+        "OBJECT" => object_to_world(math.0, offset),
+        _ => {
+            let offset = tangent_to_object(math.0, offset);
+            object_to_world(math.0, offset)
+        }
+    }
+}
+
+fn object_to_world(graph: &mut ExprGraph, vector: ExprId) -> ExprId {
+    transform(
+        graph,
+        vector,
+        CoordinateSpace::Object,
+        CoordinateSpace::World,
+        TransformKind::Vector,
+    )
+}
+
+/// Cycles reads a tangent-space vector as `(tangent, normal, bitangent)`.
+fn tangent_to_object(graph: &mut ExprGraph, vector: ExprId) -> ExprId {
+    let normal = geometry_input(graph, GeometryInput::WorldNormal);
+    let normal = transform(
+        graph,
+        normal,
+        CoordinateSpace::World,
+        CoordinateSpace::Object,
+        TransformKind::Normal,
+    );
+    let tangent = geometry_input(graph, GeometryInput::WorldTangent);
+    let tangent = transform(
+        graph,
+        tangent,
+        CoordinateSpace::World,
+        CoordinateSpace::Object,
+        TransformKind::Vector,
+    );
+    let mut math = Math(graph);
+    let tangent = math.normalize(tangent);
+    let bitangent = math.cross(normal, tangent);
+    let bitangent = math.normalize(bitangent);
+    let x = math.component(vector, 0);
+    let y = math.component(vector, 1);
+    let z = math.component(vector, 2);
+    let along_tangent = math.scale(tangent, x);
+    let along_normal = math.scale(normal, y);
+    let along_bitangent = math.scale(bitangent, z);
+    let sum = math.vadd(along_tangent, along_normal);
+    math.vadd(sum, along_bitangent)
+}
+
 /// `ShaderNodeNewGeometry`.
 pub(super) fn geometry(
     node: &GraphNodeIr,

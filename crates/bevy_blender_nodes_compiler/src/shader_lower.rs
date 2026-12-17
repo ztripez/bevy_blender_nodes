@@ -55,7 +55,7 @@ pub struct CompiledBakedTexture {
     pub source_expr: ExprId,
 }
 
-/// Coordinates in which the scalar displacement height is applied.
+/// How the vertex shader displaces the surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DisplacementSpace {
     /// Offset the world position along the transformed unit normal.
@@ -63,6 +63,11 @@ pub enum DisplacementSpace {
     World,
     /// Offset along the local normal before applying the object's linear transform.
     Object,
+    /// `ShaderNodeVectorDisplacement`: add a Z-up world-space offset.
+    Vector {
+        /// The offset in [`LoweredBlenderMaterial::expressions`].
+        offset: ExprId,
+    },
 }
 
 /// Result of lowering a [`MaterialIr`] into OpenPBR `1.1.2`.
@@ -1068,22 +1073,25 @@ fn lower_material_displacement_socket(
     ctx: &mut LowerCtx<'_>,
     surface: &mut OpenPbrSurface,
 ) {
-    if disp.bl_idname == "ShaderNodeDisplacement" {
+    // Cycles evaluates true displacement before the scene is available for ray
+    // queries. A branch shared with the surface must be lowered again in this mode.
+    if ctx
+        .graph
+        .nodes
+        .contains(&ExprNode::Geometry(GeometryInput::BakedAmbientOcclusion))
+    {
+        env.memo.clear();
+    }
+    if disp.bl_idname == "ShaderNodeVectorDisplacement" {
+        let offset = inputs::vector_displacement(disp, env, ctx);
+        ctx.displacement_space = Some(DisplacementSpace::Vector { offset });
+    } else if disp.bl_idname == "ShaderNodeDisplacement" {
         ctx.displacement_space = Some(
             match disp.properties.get("space").and_then(SocketValue::as_str) {
                 Some("OBJECT") => DisplacementSpace::Object,
                 _ => DisplacementSpace::World,
             },
         );
-        // Cycles evaluates true displacement before the scene is available for ray
-        // queries. A branch shared with the surface must be lowered again in this mode.
-        if ctx
-            .graph
-            .nodes
-            .contains(&ExprNode::Geometry(GeometryInput::BakedAmbientOcclusion))
-        {
-            env.memo.clear();
-        }
         let h = eval_socket_in(disp, "Height", 0, env, ctx, 0);
         let mid = eval_socket_in(disp, "Midlevel", 1, env, ctx, 0);
         let sc = eval_socket_in(disp, "Scale", 2, env, ctx, 0);
@@ -1097,7 +1105,7 @@ fn lower_material_displacement_socket(
             node: disp.name.clone(),
             bl_idname: disp.bl_idname.clone(),
             message: format!(
-                "expected `ShaderNodeDisplacement` feeding Material Output.Displacement, found `{}`",
+                "expected a Displacement node feeding Material Output.Displacement, found `{}`",
                 disp.bl_idname
             ),
         });

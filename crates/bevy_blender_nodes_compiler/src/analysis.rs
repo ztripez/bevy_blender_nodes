@@ -618,26 +618,13 @@ fn lower_and_classify_material(
         };
 
     surface.double_sided = mat.double_sided;
-    let mut vdisp_deps = ExprDependencies::default();
-    match &surface.base_height {
-        Input::Expression(id) => {
-            vdisp_deps = expressions.dependencies(*id);
-            if vdisp_deps.uses_fragment_normal {
-                diagnostics.push(CompilerDiagnostic {
-                    severity: bevy_blender_nodes_ir::DiagnosticSeverity::Error,
-                    tree: mat.name.clone(),
-                    node: "Displacement".into(),
-                    bl_idname: "ShaderNodeOutputMaterial".into(),
-                    message: "vertex displacement depends on a fragment Bump or Normal Map output"
-                        .into(),
-                });
-            }
-        }
-        Input::Texture(tb) => {
-            vdisp_deps.textures.insert(tb.slot_name.clone());
-        }
-        _ => {}
-    }
+    let vdisp_deps = displacement_dependencies(
+        &mat.name,
+        &surface.base_height,
+        displacement_space,
+        &expressions,
+        diagnostics,
+    );
 
     let frag_params = collect_surface_fragment_params(&surface, &expressions);
     let uses_baked_ao = expressions
@@ -1021,6 +1008,37 @@ fn classify_project_inputs(
         });
     }
     out
+}
+
+/// Parameters and textures the vertex shader needs for material displacement.
+fn displacement_dependencies(
+    material: &str,
+    height: &Input<f32>,
+    space: DisplacementSpace,
+    expressions: &ExprGraph,
+    diagnostics: &mut Vec<CompilerDiagnostic>,
+) -> ExprDependencies {
+    let root = match (space, height) {
+        (DisplacementSpace::Vector { offset }, _) => offset,
+        (_, Input::Expression(id)) => *id,
+        (_, Input::Texture(texture)) => {
+            let mut deps = ExprDependencies::default();
+            deps.textures.insert(texture.slot_name.clone());
+            return deps;
+        }
+        _ => return ExprDependencies::default(),
+    };
+    let deps = expressions.dependencies(root);
+    if deps.uses_fragment_normal {
+        diagnostics.push(CompilerDiagnostic {
+            severity: bevy_blender_nodes_ir::DiagnosticSeverity::Error,
+            tree: material.to_owned(),
+            node: "Displacement".into(),
+            bl_idname: "ShaderNodeOutputMaterial".into(),
+            message: "vertex displacement depends on a fragment Bump or Normal Map output".into(),
+        });
+    }
+    deps
 }
 
 fn collect_surface_fragment_params(
