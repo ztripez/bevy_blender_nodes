@@ -111,6 +111,15 @@ pub struct EmbeddedMaterialMeta {
     /// Enables Bevy's clearcoat pipeline for surfaces with a constant or driven coat.
     #[serde(default)]
     pub clearcoat_factor: f32,
+    /// Enables Bevy's specular transmission pipeline for glass-like surfaces.
+    #[serde(default)]
+    pub specular_transmission_factor: f32,
+    /// Enables Bevy's diffuse transmission pipeline for subsurface surfaces.
+    #[serde(default)]
+    pub diffuse_transmission_factor: f32,
+    /// Enables Bevy's anisotropic lighting.
+    #[serde(default)]
+    pub anisotropy_factor: f32,
     /// Optional `StandardMaterial::base_color_texture` slot.
     #[serde(default)]
     pub base_color_texture: Option<EmbeddedTextureSlot>,
@@ -719,6 +728,9 @@ fn build_standard_material_slot<A: CompiledNodeAsset>(
         },
         double_sided: mmeta.double_sided,
         clearcoat: mmeta.clearcoat_factor,
+        specular_transmission: mmeta.specular_transmission_factor,
+        diffuse_transmission: mmeta.diffuse_transmission_factor,
+        anisotropy_strength: mmeta.anisotropy_factor,
         cull_mode: if mmeta.double_sided {
             None
         } else {

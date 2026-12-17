@@ -1073,10 +1073,14 @@ fn collect_surface_attributes(
 fn collect_alpha_attributes(materials: &[CompiledMaterialEntry]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for material in materials {
-        let nodes = material.expressions.nodes.iter().filter_map(|node| match node {
-            ExprNode::Attribute(binding) => Some(binding),
-            _ => None,
-        });
+        let nodes = material
+            .expressions
+            .nodes
+            .iter()
+            .filter_map(|node| match node {
+                ExprNode::Attribute(binding) => Some(binding),
+                _ => None,
+            });
         let scalars = scalar_ports(&material.surface)
             .into_iter()
             .filter_map(|port| match port {

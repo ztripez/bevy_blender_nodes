@@ -14,6 +14,7 @@
 
 #[path = "shader_lower/bsdf.rs"]
 mod bsdf;
+mod lobes;
 
 use crate::sockets::{self, ShaderDriver, ShaderDrivers};
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
@@ -139,6 +140,7 @@ pub(crate) fn lower_material_with_clock(
     };
 
     lower_material_output(tree, out_node, &mut ctx, &mut surface);
+    lobes::diagnose_unsupported(&tree.name, &surface, ctx.diagnostics);
     let directional_ao = ctx.directional_ao;
     let displacement_space = ctx.displacement_space.unwrap_or_default();
 
@@ -622,6 +624,7 @@ fn lower_principled_bsdf(
         let expr = eval_socket(bsdf, sock, env, ctx, depth + 1);
         assign_openpbr_port(surface, openpbr_port, expr, ctx.graph);
     }
+    lobes::finish_principled(bsdf, env, ctx, surface, depth);
 
     if let Some(ao_group) = env.tree.nodes.iter().find(|n| {
         n.bl_idname == "ShaderNodeGroup"
@@ -660,7 +663,8 @@ fn assign_openpbr_port(
         "specular_roughness_anisotropy" => {
             surface.specular_roughness_anisotropy = simplify_scalar_input(id, graph);
         }
-        "geometry_tangent" => surface.geometry_tangent = simplify_vec3_input(id, graph),
+        // Kept as an expression: a constant `[1, 0, 0]` means "use the mesh tangent".
+        "geometry_tangent" => surface.geometry_tangent = Input::Expression(id),
         "coat_weight" => surface.coat_weight = simplify_scalar_input(id, graph),
         "coat_color" => surface.coat_color = simplify_vec3_input(id, graph),
         "coat_roughness" => surface.coat_roughness = simplify_scalar_input(id, graph),
@@ -671,6 +675,7 @@ fn assign_openpbr_port(
         "thin_film_thickness" => surface.thin_film_thickness = simplify_scalar_input(id, graph),
         "thin_film_ior" => surface.thin_film_ior = simplify_scalar_input(id, graph),
         "subsurface_weight" => surface.subsurface_weight = simplify_scalar_input(id, graph),
+        "subsurface_color" => surface.subsurface_color = simplify_vec3_input(id, graph),
         "subsurface_radius" => surface.subsurface_radius = simplify_scalar_input(id, graph),
         "subsurface_radius_scale" => {
             surface.subsurface_radius_scale = simplify_vec3_input(id, graph);

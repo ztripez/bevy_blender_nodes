@@ -56,10 +56,7 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
             Some(0) => format!("vec3<f32>({rgb}.x)"),
             Some(1) => format!("vec3<f32>({rgb}.y)"),
             Some(2) => format!("vec3<f32>({rgb}.z)"),
-            Some(_) => format!(
-                "vec3<f32>({})",
-                alpha.unwrap_or_else(|| "1.0".to_string())
-            ),
+            Some(_) => format!("vec3<f32>({})", alpha.unwrap_or_else(|| "1.0".to_string())),
         }
     }
 
@@ -195,6 +192,10 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
                 GeometryInput::UpComponent => "vec3<f32>(world_n.y)".to_string(),
                 GeometryInput::Backfacing => "vec3<f32>(0.0)".to_string(),
                 GeometryInput::BakedAmbientOcclusion => self.resolve_baked_ao_wgsl(),
+                // Vertex shaders bind no tangent; use Blender's default radial one.
+                GeometryInput::WorldTangent => {
+                    "openpbr_unit_or_z(vec3<f32>(-rest_zup.y, rest_zup.x, 0.0))".to_string()
+                }
             }
         } else {
             match input {
@@ -210,6 +211,7 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
                 GeometryInput::UpComponent => "vec3<f32>(pbr_input.N.y)".to_string(),
                 GeometryInput::Backfacing => "vec3<f32>(select(1.0, 0.0, is_front))".to_string(),
                 GeometryInput::BakedAmbientOcclusion => self.resolve_baked_ao_wgsl(),
+                GeometryInput::WorldTangent => "bbn_world_tangent".to_string(),
             }
         }
     }

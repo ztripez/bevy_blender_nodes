@@ -2,7 +2,6 @@
 
 use super::node;
 use super::shader_support::*;
-use bevy_blender_nodes_compiler::codegen::generate_plugin;
 use bevy_math::Vec3;
 use openpbr_core::{
     SurfaceSampleCtx,
@@ -82,15 +81,20 @@ fn attribute_alpha_reaches_the_shader_as_w() {
     let (vertex, fragment) = shaders(surface.clone());
     assert!(vertex.contains("custom_attr_0: vec4<f32>"), "{vertex}");
     assert!(fragment.contains("bbn_attr_0.w"), "{fragment}");
-    let files = generate_plugin(&bundle(surface), "probe", None, None).unwrap();
+    let files = generated(surface);
     assert!(
-        files.lib_rs.contains("format: AttributeFormatIr::Float32x4"),
+        files
+            .lib_rs
+            .contains("format: AttributeFormatIr::Float32x4"),
         "{}",
         files.lib_rs
     );
 }
 
-fn surface_node(bl_idname: &str, inputs: Vec<bevy_blender_nodes_ir::NodeSocketIr>) -> bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial {
+fn surface_node(
+    bl_idname: &str,
+    inputs: Vec<bevy_blender_nodes_ir::NodeSocketIr>,
+) -> bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial {
     lower(
         vec![node("BSDF", bl_idname, &[], inputs, vec![shader_out()])],
         vec![super::link("BSDF", "BSDF", "Output", "Surface", 0)],
@@ -105,10 +109,7 @@ fn subsurface_albedo_follows_the_authored_color() {
         ("ShaderNodeBsdfTranslucent", vec![color("Color", red)]),
         (
             "ShaderNodeBsdfPrincipled",
-            vec![
-                color("Base Color", red),
-                float("Subsurface Weight", 1.0),
-            ],
+            vec![color("Base Color", red), float("Subsurface Weight", 1.0)],
         ),
     ] {
         let lowered = surface_node(bl_idname, inputs);
@@ -124,7 +125,9 @@ fn subsurface_albedo_follows_the_authored_color() {
     }
 }
 
-fn bevy_base_color(lowered: &bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial) -> Vec3 {
+fn bevy_base_color(
+    lowered: &bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial,
+) -> Vec3 {
     let ctx = SurfaceSampleCtx::standard_test();
     let evaluated = evaluate_openpbr(&lowered.surface, &lowered.expressions, &ctx);
     let [r, g, b, _] = map_openpbr_to_bevy_pbr(&evaluated, ctx.ndotv).base_color;
@@ -145,10 +148,7 @@ fn transmission_tint_reaches_bevy_base_color() {
     }
     let principled = surface_node(
         "ShaderNodeBsdfPrincipled",
-        vec![
-            color("Base Color", tint),
-            float("Transmission Weight", 1.0),
-        ],
+        vec![color("Base Color", tint), float("Transmission Weight", 1.0)],
     );
     close(bevy_base_color(&principled), Vec3::from_array(tint));
 }
@@ -172,7 +172,7 @@ fn glass_color_and_lobes_are_in_the_generated_crate() {
         "{fragment}"
     );
     // Bevy compiles a lobe only when the base `StandardMaterial` enables it.
-    let files = generate_plugin(&bundle(surface), "probe", None, None).unwrap();
+    let files = generated(surface);
     assert!(
         files
             .static_asset_json
@@ -212,7 +212,7 @@ fn principled_anisotropy_tangent_and_thin_wall_are_emitted() {
     ] {
         assert!(fragment.contains(needle), "missing {needle}: {fragment}");
     }
-    let files = generate_plugin(&bundle(surface), "probe", None, None).unwrap();
+    let files = generated(surface);
     assert!(
         files
             .static_asset_json

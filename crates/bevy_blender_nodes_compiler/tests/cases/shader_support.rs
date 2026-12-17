@@ -1,10 +1,11 @@
 //! Builders shared by the shader node tests.
 
 use super::{link, node, sock};
+use bevy_blender_nodes_compiler::codegen::{GeneratedCrateFiles, generate_plugin};
 use bevy_blender_nodes_compiler::{
-    analysis::CompiledAssetBundle, analyze_project,
-    codegen::wesl_fragment::emit_fragment_wesl, codegen::wesl_vertex::emit_vertex_wesl,
-    lower_blender_material, shader_lower::LoweredBlenderMaterial,
+    analysis::CompiledAssetBundle, analyze_project, codegen::wesl_fragment::emit_fragment_wesl,
+    codegen::wesl_vertex::emit_vertex_wesl, lower_blender_material,
+    shader_lower::LoweredBlenderMaterial,
 };
 use bevy_blender_nodes_ir::{
     AlphaModeIr, DiagnosticSeverity, GeoTreeIr, GraphNodeIr, MaterialIr, NodeLinkIr, NodeSocketIr,
@@ -24,10 +25,6 @@ pub fn color(name: &str, value: [f32; 3]) -> NodeSocketIr {
         "NodeSocketColor",
         Some(SocketValue::Vec4([value[0], value[1], value[2], 1.0])),
     )
-}
-
-pub fn vector(name: &str, value: [f32; 3]) -> NodeSocketIr {
-    sock(name, "NodeSocketVector", Some(SocketValue::Vec3(value)))
 }
 
 pub fn out(name: &str, bl_idname: &str) -> NodeSocketIr {
@@ -95,12 +92,17 @@ pub fn warnings(lowered: &LoweredBlenderMaterial) -> String {
         .diagnostics
         .iter()
         .filter(|d| d.severity == DiagnosticSeverity::Warning)
-        .map(|d| format!("{}\n", d.message))
-        .collect()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Feed `from_node.from_socket` into an Emission shader and lower the material.
-pub fn emission(mut nodes: Vec<GraphNodeIr>, mut links: Vec<NodeLinkIr>, from: (&str, &str)) -> LoweredBlenderMaterial {
+pub fn emission(
+    mut nodes: Vec<GraphNodeIr>,
+    mut links: Vec<NodeLinkIr>,
+    from: (&str, &str),
+) -> LoweredBlenderMaterial {
     nodes.push(node(
         "Emit",
         "ShaderNodeEmission",
@@ -176,10 +178,22 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
 /// Generated `(vertex, fragment)` shaders for a material, after checking WESL syntax.
 pub fn shaders(tree: RawShaderTreeIr) -> (String, String) {
     let bundle = bundle(tree);
-    assert!(!bundle.report.has_errors(), "{:?}", bundle.report.diagnostics);
+    assert!(
+        !bundle.report.has_errors(),
+        "{:?}",
+        bundle.report.diagnostics
+    );
     super::assert_valid_shader_syntax(&bundle);
     (
         emit_vertex_wesl(&bundle, "TestAsset"),
         emit_fragment_wesl(&bundle, "TestAsset"),
     )
+}
+
+/// The generated plugin crate for a single-material tree.
+pub fn generated(surface: RawShaderTreeIr) -> GeneratedCrateFiles {
+    match generate_plugin(&bundle(surface), "probe", None, None) {
+        Ok(files) => files,
+        Err(error) => panic!("code generation failed: {error}"),
+    }
 }

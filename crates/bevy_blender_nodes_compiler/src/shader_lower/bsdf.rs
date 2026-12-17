@@ -1,7 +1,7 @@
 use super::{
     LowerCtx, ScopeEnv, assign_openpbr_port, emission_surface, eval_node_output, eval_socket,
-    eval_socket_in, lower_principled_bsdf, lower_surface, shader_error, simplify_scalar_input,
-    simplify_vec3_input,
+    eval_socket_in, lobes, lower_principled_bsdf, lower_surface, shader_error,
+    simplify_scalar_input, simplify_vec3_input,
 };
 use bevy_blender_nodes_ir::{GraphNodeIr, NodeSocketIr, SocketValue};
 use openpbr_core::{
@@ -111,6 +111,7 @@ fn lower_single_lobe(
 ) {
     let kind = node.bl_idname.as_str();
     let color_port = configure_lobe_defaults(kind, surface);
+    let mut rotation = None;
     for sock in &node.inputs {
         let connected = is_socket_connected(node, sock, env);
         if !connected
@@ -138,13 +139,10 @@ fn lower_single_lobe(
             "Thin Film Thickness" => "thin_film_thickness",
             "Thin Film IOR" => "thin_film_ior",
             "Smooth" | "Weight" => continue,
-            "Rotation"
-                if !connected
-                    && sock
-                        .default_value
-                        .as_ref()
-                        .is_some_and(|v| v.as_f32() == 0.0) =>
-            {
+            "Rotation" => {
+                if !lobes::is_zero(sock, connected) {
+                    rotation = Some(eval_socket(node, sock, env, ctx, depth + 1));
+                }
                 continue;
             }
             other => {
@@ -166,6 +164,13 @@ fn lower_single_lobe(
         {
             assign_openpbr_port(surface, "subsurface_color", id, ctx.graph);
         }
+        // Keeps the base color of a mixed glass lobe from washing out to white.
+        if color_port == "transmission_color" && sock.identifier == "Color" {
+            assign_openpbr_port(surface, "base_color", id, ctx.graph);
+        }
+    }
+    if let Some(angle) = rotation {
+        lobes::rotate_tangent(surface, angle, ctx.graph);
     }
 }
 
@@ -227,6 +232,12 @@ fn lower_metallic_bsdf(
         };
         let id = eval_socket(node, sock, env, ctx, depth + 1);
         assign_openpbr_port(surface, port, id, ctx.graph);
+    }
+    if let Some(sock) = node.inputs.iter().find(|s| s.identifier == "Rotation")
+        && !lobes::is_zero(sock, is_socket_connected(node, sock, env))
+    {
+        let angle = eval_socket(node, sock, env, ctx, depth + 1);
+        lobes::rotate_tangent(surface, angle, ctx.graph);
     }
 }
 
@@ -393,6 +404,20 @@ pub(super) fn input_vec3_to_expr(input: &Input<[f32; 3]>, graph: &mut ExprGraph)
     }
 }
 
+/// Mixes a lobe tint, ignoring the unused tint of a side whose lobe is off.
+fn mix_lobe_color(
+    a: (&Input<f32>, &Input<[f32; 3]>),
+    b: (&Input<f32>, &Input<[f32; 3]>),
+    t: ExprId,
+    graph: &mut ExprGraph,
+) -> Input<[f32; 3]> {
+    match (lobes::is_off(a.0), lobes::is_off(b.0)) {
+        (true, false) => b.1.clone(),
+        (false, true) => a.1.clone(),
+        _ => mix_vec3_port(a.1, b.1, t, graph),
+    }
+}
+
 fn world_normal_expr(
     input: &Input<[f32; 3]>,
     space: NormalSpace,
@@ -425,7 +450,7 @@ fn mix_surfaces(
         t,
         graph,
     );
-    out.geometry_tangent = mix_vec3_port(&sa.geometry_tangent, &sb.geometry_tangent, t, graph);
+    out.geometry_tangent = lobes::mix_tangent(sa, sb, t, graph);
     out.coat_weight = mix_scalar_port(&sa.coat_weight, &sb.coat_weight, t, graph);
     out.coat_color = mix_vec3_port(&sa.coat_color, &sb.coat_color, t, graph);
     out.coat_roughness = mix_scalar_port(&sa.coat_roughness, &sb.coat_roughness, t, graph);
@@ -439,7 +464,12 @@ fn mix_surfaces(
         mix_scalar_port(&sa.thin_film_thickness, &sb.thin_film_thickness, t, graph);
     out.thin_film_ior = mix_scalar_port(&sa.thin_film_ior, &sb.thin_film_ior, t, graph);
     out.subsurface_weight = mix_scalar_port(&sa.subsurface_weight, &sb.subsurface_weight, t, graph);
-    out.subsurface_color = mix_vec3_port(&sa.subsurface_color, &sb.subsurface_color, t, graph);
+    out.subsurface_color = mix_lobe_color(
+        (&sa.subsurface_weight, &sa.subsurface_color),
+        (&sb.subsurface_weight, &sb.subsurface_color),
+        t,
+        graph,
+    );
     out.subsurface_radius = mix_scalar_port(&sa.subsurface_radius, &sb.subsurface_radius, t, graph);
     out.subsurface_radius_scale = mix_vec3_port(
         &sa.subsurface_radius_scale,
@@ -455,8 +485,12 @@ fn mix_surfaces(
     );
     out.transmission_weight =
         mix_scalar_port(&sa.transmission_weight, &sb.transmission_weight, t, graph);
-    out.transmission_color =
-        mix_vec3_port(&sa.transmission_color, &sb.transmission_color, t, graph);
+    out.transmission_color = mix_lobe_color(
+        (&sa.transmission_weight, &sa.transmission_color),
+        (&sb.transmission_weight, &sb.transmission_color),
+        t,
+        graph,
+    );
     out.transmission_depth =
         mix_scalar_port(&sa.transmission_depth, &sb.transmission_depth, t, graph);
     out.emission_color = mix_vec3_port(&sa.emission_color, &sb.emission_color, t, graph);

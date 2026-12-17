@@ -309,6 +309,12 @@ struct SerializedMatMeta {
     metallic_factor: f32,
     #[serde(default)]
     clearcoat_factor: f32,
+    #[serde(default)]
+    specular_transmission_factor: f32,
+    #[serde(default)]
+    diffuse_transmission_factor: f32,
+    #[serde(default)]
+    anisotropy_factor: f32,
     base_color_texture: Option<SerializedTexSlot>,
     orm_texture: Option<SerializedTexSlot>,
     normal_map_texture: Option<SerializedTexSlot>,
@@ -348,6 +354,13 @@ struct FormattedParamStructs {
     dynamic_fields: String,
     dynamic_defaults: String,
     lookup_arms: String,
+}
+
+fn lobe_factor(weight: &Input<f32>) -> f32 {
+    match weight {
+        Input::Constant(weight) => weight.clamp(0.0, 1.0),
+        _ => 1.0,
+    }
 }
 
 fn build_static_payload_and_pngs(
@@ -390,12 +403,12 @@ fn build_static_payload_and_pngs(
             base_color_factor: [base_rgb[0], base_rgb[1], base_rgb[2], opacity],
             roughness_factor: roughness,
             metallic_factor: metalness,
-            // A nonzero value specializes Bevy's lighting for the authored dynamic coat.
+            // A nonzero value specializes Bevy's lighting for the authored dynamic lobe.
             // The generated fragment supplies the actual surface weight for each pixel.
-            clearcoat_factor: match mat.surface.coat_weight {
-                Input::Constant(weight) => weight.clamp(0.0, 1.0),
-                _ => 1.0,
-            },
+            clearcoat_factor: lobe_factor(&mat.surface.coat_weight),
+            specular_transmission_factor: lobe_factor(&mat.surface.transmission_weight),
+            diffuse_transmission_factor: lobe_factor(&mat.surface.subsurface_weight),
+            anisotropy_factor: lobe_factor(&mat.surface.specular_roughness_anisotropy),
             base_color_texture: mat
                 .tex_bindings
                 .std_base_color

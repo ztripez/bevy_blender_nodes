@@ -1194,6 +1194,41 @@ fn emit_pbr_lobe_assignments(
     );
 }
 
+fn emit_anisotropy_and_thin_wall(
+    out: &mut String,
+    surface: &OpenPbrSurface,
+    resolver: &dyn WeslBindingResolver,
+) {
+    let strength = &surface.specular_roughness_anisotropy;
+    if !matches!(strength, Input::Constant(s) if *s <= 0.0) {
+        let tangent = match &surface.geometry_tangent {
+            Input::Constant(_) => resolver.resolve_geometry(GeometryInput::WorldTangent),
+            authored => resolve_vec3_input(authored, resolver),
+        };
+        let _ = writeln!(
+            out,
+            "    pbr_input.anisotropy_strength = clamp({}, 0.0, 1.0);",
+            resolve_f32_input(strength, resolver)
+        );
+        let _ = writeln!(
+            out,
+            "    let opbr_t_zup = {tangent};\n    let opbr_t = vec3<f32>(opbr_t_zup.x, opbr_t_zup.z, -opbr_t_zup.y);\n    pbr_input.anisotropy_T = openpbr_unit_or_z(opbr_t - pbr_input.N * dot(pbr_input.N, opbr_t));\n    pbr_input.anisotropy_B = normalize(cross(pbr_input.N, pbr_input.anisotropy_T));"
+        );
+    }
+    match &surface.geometry_thin_walled {
+        Input::Constant(true) => {
+            let _ = writeln!(out, "    pbr_input.material.thickness = 0.0;");
+        }
+        Input::Expression(ExprId(i)) => {
+            let _ = writeln!(
+                out,
+                "    if e{i}.x > 0.5 {{ pbr_input.material.thickness = 0.0; }}"
+            );
+        }
+        _ => {}
+    }
+}
+
 fn fragment_nodes(surface: &OpenPbrSurface, graph: &ExprGraph) -> BTreeSet<ExprId> {
     let mut roots = BTreeSet::new();
     for input in [
@@ -1204,6 +1239,8 @@ fn fragment_nodes(surface: &OpenPbrSurface, graph: &ExprGraph) -> BTreeSet<ExprI
         &surface.coat_color,
         &surface.fuzz_color,
         &surface.emission_color,
+        &surface.transmission_color,
+        &surface.geometry_tangent,
     ] {
         if let Input::Expression(id) = input {
             collect_reachable(graph, *id, &mut roots);
@@ -1228,10 +1265,14 @@ fn fragment_nodes(surface: &OpenPbrSurface, graph: &ExprGraph) -> BTreeSet<ExprI
         &surface.coat_darkening,
         &surface.fuzz_weight,
         &surface.fuzz_roughness,
+        &surface.specular_roughness_anisotropy,
     ] {
         if let Input::Expression(id) = input {
             collect_reachable(graph, *id, &mut roots);
         }
+    }
+    if let Input::Expression(id) = surface.geometry_thin_walled {
+        collect_reachable(graph, id, &mut roots);
     }
     roots
 }
@@ -1302,6 +1343,15 @@ pub fn emit_openpbr_pbr_input_body(
         "    if opbr_sss_w > 0.0 {{ opbr_base = mix(opbr_base, {}, opbr_sss_w * 0.35); }}",
         vec3_in(&surface.subsurface_color)
     );
+    if !matches!(surface.transmission_weight, Input::Constant(w) if w <= 0.0) {
+        // Bevy tints transmitted light with `base_color`.
+        let _ = writeln!(
+            out,
+            "    opbr_base = mix(opbr_base, {}, clamp({}, 0.0, 1.0));",
+            vec3_in(&surface.transmission_color),
+            f32_in(&surface.transmission_weight)
+        );
+    }
     let _ = writeln!(
         out,
         "    let opbr_coat_w = clamp({}, 0.0, 1.0);\n    let opbr_coat_r = clamp({}, 0.045, 1.0);\n    let opbr_coat_ior = clamp({}, 1.0, 3.0);",
@@ -1328,6 +1378,7 @@ pub fn emit_openpbr_pbr_input_body(
     );
 
     emit_pbr_lobe_assignments(&mut out, surface, resolver);
+    emit_anisotropy_and_thin_wall(&mut out, surface, resolver);
 
     out
 }

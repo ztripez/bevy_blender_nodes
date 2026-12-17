@@ -119,6 +119,11 @@ fn emit_material_dispatch(
     @if(VERTEX_UVS_A) {{
         frag_uv0 = in.uv;
     }}
+    // Z-up world tangent; meshes without tangents get Blender's radial default.
+    var bbn_world_tangent = openpbr_unit_or_z(vec3<f32>(-bbn_rest_zup.y, bbn_rest_zup.x, 0.0));
+    @if(VERTEX_TANGENTS) {{
+        bbn_world_tangent = vec3<f32>(in.world_tangent.x, -in.world_tangent.z, in.world_tangent.y);
+    }}
     let base_albedo_sample = pbr_input.material.base_color.rgb;
     let base_alpha_sample = pbr_input.material.base_color.a;
     let base_orm_sample = vec3<f32>(

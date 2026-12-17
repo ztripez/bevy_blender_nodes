@@ -518,6 +518,10 @@ pub fn map_openpbr_to_bevy_pbr(s: &EvaluatedOpenPbr, ndotv: f32) -> BevyPbrMappe
     if s.subsurface_weight > 0.0 {
         base = base.lerp(s.subsurface_color, s.subsurface_weight * 0.35);
     }
+    // Bevy tints transmitted light with `base_color`.
+    if s.transmission_weight > 0.0 {
+        base = base.lerp(s.transmission_color, s.transmission_weight);
+    }
     base = coat_substrate_color(
         base,
         s.coat_ior,
@@ -706,12 +710,7 @@ fn read_attr_vec3(attr: &AttributeBinding, ctx: &SurfaceSampleCtx) -> Vec3 {
         Some(0) => Vec3::splat(v.x),
         Some(1) => Vec3::splat(v.y),
         Some(2) => Vec3::splat(v.z),
-        Some(_) => Vec3::splat(
-            ctx.attribute_alpha
-                .get(&attr.name)
-                .copied()
-                .unwrap_or(1.0),
-        ),
+        Some(_) => Vec3::splat(ctx.attribute_alpha.get(&attr.name).copied().unwrap_or(1.0)),
     }
 }
 
@@ -790,6 +789,10 @@ pub fn eval_expr_vec3(id: ExprId, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> 
             }
             GeometryInput::Backfacing => Vec3::splat(if ctx.backfacing { 1.0 } else { 0.0 }),
             GeometryInput::BakedAmbientOcclusion => Vec3::splat(ctx.baked_ao.clamp(0.0, 1.0)),
+            GeometryInput::WorldTangent => {
+                let [x, y, z, _] = ctx.world_tangent;
+                unit_or_z(Vec3::new(x, y, z))
+            }
         },
         ExprNode::GeneratedPosition => ctx.generated_position.unwrap_or(ctx.object_position),
         ExprNode::TexCoordReflection => {

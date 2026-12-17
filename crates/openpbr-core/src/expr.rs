@@ -26,6 +26,8 @@ pub enum GeometryInput {
     Backfacing,
     /// Statically baked mesh ambient occlusion factor `[0, 1]`.
     BakedAmbientOcclusion,
+    /// World-space +U tangent of the mesh UV frame, in Blender's Z-up axes.
+    WorldTangent,
 }
 
 /// Scalar unary operations matching Blender `ShaderNodeMath` and MaterialX math nodes.
@@ -1206,7 +1208,8 @@ impl ExprGraph {
                 | GeometryInput::WorldNormal
                 | GeometryInput::UpComponent
                 | GeometryInput::Backfacing
-                | GeometryInput::BakedAmbientOcclusion => {
+                | GeometryInput::BakedAmbientOcclusion
+                | GeometryInput::WorldTangent => {
                     deps.uses_spatial_or_view_geometry = true;
                 }
             },
