@@ -5,8 +5,8 @@ use crate::{
     analysis::{CompiledAssetBundle, CompiledMaterialEntry},
     geo_lower::{
         ArcDefinition, ArcMeasurement, AttrStorageType, CurveResampleMode, DomainSizeComponent,
-        GeoInstr, GeoReg, GeoSsaProgram, RandomDataType, SampleCurveOutput, SplineParamKind,
-        StatisticKind, SwitchValueType,
+        GeoInstr, GeoReg, GeoSsaProgram, MatrixSvdOut, RandomDataType, SampleCurveOutput,
+        SeparateTransformOut, SplineParamKind, StatisticKind, SwitchValueType,
     },
 };
 use bevy_blender_nodes_core::{
@@ -29,6 +29,7 @@ enum RustValKind {
     Bool,
     Vec3,
     Quat,
+    Mat4,
 }
 
 impl RustValKind {
@@ -40,6 +41,7 @@ impl RustValKind {
             Self::Bool => "bool",
             Self::Vec3 => "Vec3",
             Self::Quat => "Quat",
+            Self::Mat4 => "Mat4",
         }
     }
 
@@ -51,6 +53,7 @@ impl RustValKind {
             Self::Bool => "false",
             Self::Vec3 => "Vec3::ZERO",
             Self::Quat => "Quat::IDENTITY",
+            Self::Mat4 => "Mat4::IDENTITY",
         }
     }
 }
@@ -95,7 +98,11 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 | GeoInstr::BooleanMath { .. }
                 | GeoInstr::CompareInt { .. }
                 | GeoInstr::CompareVector { .. }
-                | GeoInstr::CompareScalar { .. } => RustValKind::Bool,
+                | GeoInstr::CompareScalar { .. }
+                | GeoInstr::InvertMatrix {
+                    want_invertible: true,
+                    ..
+                } => RustValKind::Bool,
                 GeoInstr::SampleCurve {
                     output: SampleCurveOutput::Radius,
                     ..
@@ -120,7 +127,18 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 | GeoInstr::RotateVector { .. }
                 | GeoInstr::RotationToEuler { .. }
                 | GeoInstr::SampleCurve { .. }
-                | GeoInstr::BoundingBoxBound { .. } => RustValKind::Vec3,
+                | GeoInstr::BoundingBoxBound { .. }
+                | GeoInstr::SeparateTransform {
+                    output: SeparateTransformOut::Translation | SeparateTransformOut::Scale,
+                    ..
+                }
+                | GeoInstr::MatrixSvd {
+                    output: MatrixSvdOut::S,
+                    ..
+                }
+                | GeoInstr::TransformPoint { .. }
+                | GeoInstr::TransformDirection { .. }
+                | GeoInstr::ProjectPoint { .. } => RustValKind::Vec3,
                 GeoInstr::AlignRotationToVector { .. }
                 | GeoInstr::AxesToRotation { .. }
                 | GeoInstr::MixRotation { .. }
@@ -128,13 +146,32 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 | GeoInstr::EulerToRotation { .. }
                 | GeoInstr::AxisAngleToRotation { .. }
                 | GeoInstr::InstanceRotation
-                | GeoInstr::InvertRotation { .. } => RustValKind::Quat,
+                | GeoInstr::InvertRotation { .. }
+                | GeoInstr::SeparateTransform {
+                    output: SeparateTransformOut::Rotation,
+                    ..
+                } => RustValKind::Quat,
+                GeoInstr::ConstMat4(_)
+                | GeoInstr::CombineMatrix(_)
+                | GeoInstr::CombineTransform { .. }
+                | GeoInstr::MatrixMultiply { .. }
+                | GeoInstr::InvertMatrix {
+                    want_invertible: false,
+                    ..
+                }
+                | GeoInstr::TransposeMatrix(_)
+                | GeoInstr::MatrixSvd {
+                    output: MatrixSvdOut::U | MatrixSvdOut::V,
+                    ..
+                } => RustValKind::Mat4,
                 GeoInstr::MeshInput { ty, .. } | GeoInstr::FieldNamedAttribute { ty, .. } => {
                     match ty {
                         AttrStorageType::Float => RustValKind::Float,
                         AttrStorageType::Int => RustValKind::Int,
                         AttrStorageType::Bool => RustValKind::Bool,
                         AttrStorageType::Vec3 => RustValKind::Vec3,
+                        AttrStorageType::Quat => RustValKind::Quat,
+                        AttrStorageType::Mat4 => RustValKind::Mat4,
                     }
                 }
                 GeoInstr::RandomValue { data_type, .. } => match data_type {
@@ -159,6 +196,7 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                         SwitchValueType::Bool => RustValKind::Bool,
                         SwitchValueType::Vec3 => RustValKind::Vec3,
                         SwitchValueType::Quat => RustValKind::Quat,
+                        SwitchValueType::Mat4 => RustValKind::Mat4,
                     }
                 }
                 GeoInstr::SampleIndex { value_field, .. } => kinds
@@ -182,19 +220,21 @@ fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
             RustValKind::Int => format!("(({expr}) as f32)"),
             RustValKind::Bool => format!("(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})"),
             RustValKind::Vec3 | RustValKind::Quat => format!("({expr}).x"),
+            RustValKind::Mat4 => format!("({expr}).x_axis.x"),
             _ => expr.to_string(),
         },
         RustValKind::Int => match actual {
             RustValKind::Float => format!("(({expr}) as i32)"),
             RustValKind::Bool => format!("i32::from({expr})"),
             RustValKind::Vec3 | RustValKind::Quat => format!("(({expr}).x as i32)"),
+            RustValKind::Mat4 => format!("(({expr}).x_axis.x as i32)"),
             _ => expr.to_string(),
         },
         RustValKind::Bool => match actual {
             RustValKind::Float => format!("(({expr}) > 0.0_f32)"),
             RustValKind::Int => format!("(({expr}) != 0)"),
             RustValKind::Vec3 => format!("(({expr}).length_squared() > 0.0_f32)"),
-            RustValKind::Quat => "true".to_string(),
+            RustValKind::Quat | RustValKind::Mat4 => "true".to_string(),
             _ => expr.to_string(),
         },
         RustValKind::Vec3 => match actual {
@@ -204,12 +244,15 @@ fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
                 format!("Vec3::splat(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})")
             }
             RustValKind::Quat => format!("quat_to_euler_xyz({expr})"),
+            RustValKind::Mat4 => format!("({expr}).w_axis.truncate()"),
             _ => expr.to_string(),
         },
         RustValKind::Quat => match actual {
             RustValKind::Vec3 => format!("euler_xyz_to_quat({expr})"),
+            RustValKind::Mat4 => format!("separate_transform({expr}).1"),
             _ => "Quat::IDENTITY".to_string(),
         },
+        RustValKind::Mat4 => "Mat4::IDENTITY".to_string(),
         RustValKind::Geo => expr.to_string(),
     }
 }
@@ -538,6 +581,16 @@ fn emit_attribute_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String
                     call_field_as(*value, kinds, RustValKind::Vec3, "&base", dom, "k"),
                     format!("base.attr_on_domain({dom}, {name:?}, k).as_vec3()"),
                 ),
+                AttrStorageType::Quat => (
+                    "AttrColumn::Quat",
+                    call_field_as(*value, kinds, RustValKind::Quat, "&base", dom, "k"),
+                    format!("base.attr_on_domain({dom}, {name:?}, k).as_quat()"),
+                ),
+                AttrStorageType::Mat4 => (
+                    "AttrColumn::Mat4",
+                    call_field_as(*value, kinds, RustValKind::Mat4, "&base", dom, "k"),
+                    format!("base.attr_on_domain({dom}, {name:?}, k).as_mat4()"),
+                ),
             };
             Some(format!(
                 "Arc::new((*reg_{g}).clone().map_components_on({dom}, |base| {{ let n = base.attribute_domain_len({dom}); let col = {col_ctor}((0..n).map(|k| if {sel_check} {{ {val_call} }} else {{ {fallback} }}).collect()); base.store_attribute_on({dom}, {name:?}, col) }}))"
@@ -587,6 +640,11 @@ fn emit_geo_mesh_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String>
             call_scalar_as(*translation, kinds, RustValKind::Vec3),
             call_scalar_as(*rotation, kinds, RustValKind::Vec3),
             call_scalar_as(*scale, kinds, RustValKind::Vec3),
+        )),
+        GeoInstr::TransformGeometryMatrix { mesh, transform } => Some(format!(
+            "Arc::new((*reg_{}).clone().transform_geometry_mat4({}))",
+            mesh.0,
+            call_scalar_as(*transform, kinds, RustValKind::Mat4),
         )),
         _ => emit_element_expr(kinds, instr),
     }
@@ -1528,6 +1586,7 @@ fn emit_field_leaf_body(
         GeoInstr::ConstInt(v) => Some(format!("{v}_i32")),
         GeoInstr::ConstBool(b) => Some(format!("{b}")),
         GeoInstr::ConstVec3([x, y, z]) => Some(format!("Vec3::new({x:?}, {y:?}, {z:?})")),
+        GeoInstr::ConstMat4(cols) => Some(format!("Mat4::from_cols_array(&{cols:?})")),
         GeoInstr::InstanceRotation => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Quat::IDENTITY, |inst| inst.rotation_scale_zup(&ctx.collections).0) } else { Quat::IDENTITY }".into()),
         GeoInstr::InstanceScale => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Vec3::ZERO, |inst| inst.rotation_scale_zup(&ctx.collections).1) } else { Vec3::ZERO }".into()),
         GeoInstr::FieldPosition => Some(
@@ -1546,6 +1605,8 @@ fn emit_field_leaf_body(
                 AttrStorageType::Int=>"as_i32",
                 AttrStorageType::Bool=>"as_bool",
                 AttrStorageType::Vec3=>"as_vec3",
+                AttrStorageType::Quat=>"as_quat",
+                AttrStorageType::Mat4=>"as_mat4",
             };
             Some(format!("bevy_blender_nodes::core::domain::MeshField::{field:?}.read(&g.points,dom,i,|f|{t}).{conv}()"))
         }
@@ -1581,6 +1642,8 @@ fn emit_field_leaf_body(
                 AttrStorageType::Int => "as_i32()",
                 AttrStorageType::Bool => "as_bool()",
                 AttrStorageType::Vec3 => "as_vec3()",
+                AttrStorageType::Quat => "as_quat()",
+                AttrStorageType::Mat4 => "as_mat4()",
             };
             Some(format!(
                 "g.attr_on_domain({dom_e}, {name:?}, i).{conv}"
@@ -2242,6 +2305,97 @@ fn emit_field_wave_or_switch_body(
                 )
             }
         }
+        _ => emit_field_matrices_and_utils(kinds, instr, out_kind),
+    }
+}
+
+fn emit_field_matrices_and_utils(
+    kinds: &[RustValKind],
+    instr: &GeoInstr,
+    out_kind: RustValKind,
+) -> String {
+    match instr {
+        GeoInstr::CombineMatrix(elems) => {
+            let args: Vec<String> = elems
+                .iter()
+                .map(|r| call_field_as(*r, kinds, RustValKind::Float, "g", "dom", "i"))
+                .collect();
+            format!("combine_matrix([{}])", args.join(", "))
+        }
+        GeoInstr::SeparateMatrix { matrix, col, row } => format!(
+            "separate_matrix_element({}, {col}, {row})",
+            call_field_as(*matrix, kinds, RustValKind::Mat4, "g", "dom", "i"),
+        ),
+        GeoInstr::CombineTransform {
+            translation,
+            rotation,
+            scale,
+        } => format!(
+            "combine_transform({}, {}, {})",
+            call_field_as(*translation, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*rotation, kinds, RustValKind::Quat, "g", "dom", "i"),
+            call_field_as(*scale, kinds, RustValKind::Vec3, "g", "dom", "i"),
+        ),
+        GeoInstr::SeparateTransform { transform, output } => {
+            let m = call_field_as(*transform, kinds, RustValKind::Mat4, "g", "dom", "i");
+            let idx = match output {
+                SeparateTransformOut::Translation => "0",
+                SeparateTransformOut::Rotation => "1",
+                SeparateTransformOut::Scale => "2",
+            };
+            format!("separate_transform({m}).{idx}")
+        }
+        GeoInstr::MatrixMultiply { a, b } => format!(
+            "matrix_multiply({}, {})",
+            call_field_as(*a, kinds, RustValKind::Mat4, "g", "dom", "i"),
+            call_field_as(*b, kinds, RustValKind::Mat4, "g", "dom", "i"),
+        ),
+        GeoInstr::InvertMatrix {
+            matrix,
+            want_invertible,
+        } => {
+            let m = call_field_as(*matrix, kinds, RustValKind::Mat4, "g", "dom", "i");
+            if *want_invertible {
+                format!("invert_matrix({m}).1")
+            } else {
+                format!("invert_matrix({m}).0")
+            }
+        }
+        GeoInstr::TransposeMatrix(matrix) => format!(
+            "transpose_matrix({})",
+            call_field_as(*matrix, kinds, RustValKind::Mat4, "g", "dom", "i"),
+        ),
+        GeoInstr::MatrixDeterminant(matrix) => format!(
+            "matrix_determinant({})",
+            call_field_as(*matrix, kinds, RustValKind::Mat4, "g", "dom", "i"),
+        ),
+        GeoInstr::MatrixSvd { matrix, output } => {
+            let m = call_field_as(*matrix, kinds, RustValKind::Mat4, "g", "dom", "i");
+            let idx = match output {
+                MatrixSvdOut::U => "0",
+                MatrixSvdOut::S => "1",
+                MatrixSvdOut::V => "2",
+            };
+            format!("matrix_svd({m}).{idx}")
+        }
+        GeoInstr::TransformPoint { vector, transform } => format!(
+            "transform_point({}, {})",
+            call_field_as(*vector, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*transform, kinds, RustValKind::Mat4, "g", "dom", "i"),
+        ),
+        GeoInstr::TransformDirection {
+            direction,
+            transform,
+        } => format!(
+            "transform_direction({}, {})",
+            call_field_as(*direction, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*transform, kinds, RustValKind::Mat4, "g", "dom", "i"),
+        ),
+        GeoInstr::ProjectPoint { vector, transform } => format!(
+            "project_point({}, {})",
+            call_field_as(*vector, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*transform, kinds, RustValKind::Mat4, "g", "dom", "i"),
+        ),
         _ => out_kind.default_expr_str().to_string(),
     }
 }

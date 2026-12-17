@@ -5,6 +5,7 @@ pub mod curve_mesh;
 pub mod curves;
 pub mod domain;
 pub mod math_ops;
+pub mod matrix_ops;
 pub mod primitives;
 pub mod rotations;
 pub mod triangulate;
@@ -24,6 +25,11 @@ pub use domain::{
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,
     eval_blender_vec_math, eval_boolean_math, eval_compare_f32, eval_integer_math,
+};
+pub use matrix_ops::{
+    combine_matrix, combine_transform, invert_matrix, matrix_determinant, matrix_multiply,
+    matrix_svd, normalized_mat3_to_quat_safe, project_point, separate_matrix_element,
+    separate_transform, transform_direction, transform_point, transpose_matrix,
 };
 pub use primitives::{
     CircleFillType, CoordSpace, TriangulatedMeshPart, extrude_faces, flip_faces, merge_by_distance,

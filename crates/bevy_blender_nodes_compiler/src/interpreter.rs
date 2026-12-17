@@ -6,23 +6,25 @@ use crate::{
     analysis::CompiledAssetBundle,
     geo_lower::{
         ArcDefinition, ArcMeasurement, AttrStorageType, CurveResampleMode, DomainSizeComponent,
-        GeoInstr, GeoReg, GeoSsaProgram, RandomDataType, SampleCurveOutput, SplineParamKind,
-        StatisticKind,
+        GeoInstr, GeoReg, GeoSsaProgram, MatrixSvdOut, RandomDataType, SampleCurveOutput,
+        SeparateTransformOut, SplineParamKind, StatisticKind,
     },
 };
 use bevy_blender_nodes_core::{
     AttrColumn, EvaluatedCurve, GeoData, PointTable, align_rotation_to_vector, axes_to_rotation,
-    curve_to_mesh, curve_to_points, distribute_points_on_faces, euler_xyz_to_quat,
-    eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
-    eval_integer_math, flip_faces, merge_by_distance, mesh_circle, mesh_cone, mesh_cube,
+    combine_matrix, combine_transform, curve_to_mesh, curve_to_points, distribute_points_on_faces,
+    euler_xyz_to_quat, eval_blender_math, eval_blender_vec_math, eval_boolean_math,
+    eval_compare_f32, eval_integer_math, flip_faces, invert_matrix, matrix_determinant,
+    matrix_multiply, matrix_svd, merge_by_distance, mesh_circle, mesh_cone, mesh_cube,
     mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
-    perlin_fbm_color_3d, polygon_normal, primitives::extrude_faces_with_offset, quat_to_euler_xyz,
-    random_value_bool, random_value_float, random_value_int, random_value_vec3, rotate_rotation,
-    scale_elements_faces, set_material_index, set_shade_smooth, subdivide_mesh, vector_rotate,
-    white_noise_3d,
+    perlin_fbm_color_3d, polygon_normal, primitives::extrude_faces_with_offset, project_point,
+    quat_to_euler_xyz, random_value_bool, random_value_float, random_value_int,
+    random_value_vec3, rotate_rotation, scale_elements_faces, separate_matrix_element,
+    separate_transform, set_material_index, set_shade_smooth, subdivide_mesh, transform_direction,
+    transform_point, transpose_matrix, vector_rotate, white_noise_3d,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3};
 use openpbr_core::{
     expr::{ColorRampStop, GradientKind, RampInterp, WaveKind, WaveProfile},
     math::{eval_color_ramp, eval_float_curve, eval_map_range, shader_fbm_3d, voronoi_f1_3d},
@@ -40,6 +42,7 @@ enum FieldVal {
     Bool(bool),
     Vec3(Vec3),
     Quat(Quat),
+    Mat4(Mat4),
 }
 
 impl FieldVal {
@@ -56,6 +59,7 @@ impl FieldVal {
             }
             Self::Vec3(v) => v.x,
             Self::Quat(q) => q.x,
+            Self::Mat4(m) => m.x_axis.x,
         }
     }
 
@@ -66,6 +70,7 @@ impl FieldVal {
             Self::Bool(b) => i32::from(b),
             Self::Vec3(v) => v.x as i32,
             Self::Quat(q) => q.x as i32,
+            Self::Mat4(m) => m.x_axis.x as i32,
         }
     }
 
@@ -75,7 +80,7 @@ impl FieldVal {
             Self::Int(i) => i != 0,
             Self::Bool(b) => b,
             Self::Vec3(v) => v.length_squared() > 0.0,
-            Self::Quat(_) => true,
+            Self::Quat(_) | Self::Mat4(_) => true,
         }
     }
 
@@ -86,6 +91,7 @@ impl FieldVal {
             Self::Bool(b) => Vec3::splat(if b { 1.0 } else { 0.0 }),
             Self::Vec3(v) => v,
             Self::Quat(q) => quat_to_euler_xyz(q),
+            Self::Mat4(m) => m.w_axis.truncate(),
         }
     }
 
@@ -93,7 +99,15 @@ impl FieldVal {
         match self {
             Self::Quat(q) => q,
             Self::Vec3(e) => euler_xyz_to_quat(e),
+            Self::Mat4(m) => separate_transform(m).1,
             _ => Quat::IDENTITY,
+        }
+    }
+
+    fn as_mat4(self) -> Mat4 {
+        match self {
+            Self::Mat4(m) => m,
+            _ => Mat4::IDENTITY,
         }
     }
 }
@@ -424,6 +438,30 @@ fn eval_geo_attribute_or_edit(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
                             })
                             .collect(),
                     ),
+                    AttrStorageType::Quat => AttrColumn::Quat(
+                        (0..len)
+                            .map(|i| {
+                                if sel(i) {
+                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
+                                        .as_quat()
+                                } else {
+                                    base.attr_on_domain(*domain, name, i).as_quat()
+                                }
+                            })
+                            .collect(),
+                    ),
+                    AttrStorageType::Mat4 => AttrColumn::Mat4(
+                        (0..len)
+                            .map(|i| {
+                                if sel(i) {
+                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
+                                        .as_mat4()
+                                } else {
+                                    base.attr_on_domain(*domain, name, i).as_mat4()
+                                }
+                            })
+                            .collect(),
+                    ),
                 };
                 base.store_attribute_on(*domain, name.clone(), col)
             }))
@@ -473,6 +511,11 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
             let s = eval_scalar(state, *scale).as_vec3();
             let base = (*eval_geo_reg(state, *geo)).clone();
             Some(base.transform_geometry(t, r, s))
+        }
+        GeoInstr::TransformGeometryMatrix { mesh, transform } => {
+            let mat = eval_scalar(state, *transform).as_mat4();
+            let base = (*eval_geo_reg(state, *mesh)).clone();
+            Some(base.transform_geometry_mat4(mat))
         }
         _ => eval_element_op(state, instr),
     }
@@ -1435,6 +1478,7 @@ fn eval_field_leaf_or_query(
         GeoInstr::ConstInt(i) => Some(FieldVal::Int(*i)),
         GeoInstr::ConstBool(b) => Some(FieldVal::Bool(*b)),
         GeoInstr::ConstVec3(v) => Some(FieldVal::Vec3(Vec3::from_array(*v))),
+        GeoInstr::ConstMat4(cols) => Some(FieldVal::Mat4(Mat4::from_cols_array(cols))),
         GeoInstr::RepeatLoopIteration { slot } => Some(FieldVal::Int(
             state.repeat_iter.get(slot).copied().unwrap_or(0),
         )),
@@ -1497,6 +1541,8 @@ fn eval_field_leaf_or_query(
                 AttrStorageType::Int => FieldVal::Int(av.as_i32()),
                 AttrStorageType::Bool => FieldVal::Bool(av.as_bool()),
                 AttrStorageType::Vec3 => FieldVal::Vec3(av.as_vec3()),
+                AttrStorageType::Quat => FieldVal::Quat(av.as_quat()),
+                AttrStorageType::Mat4 => FieldVal::Mat4(av.as_mat4()),
             })
         }
         GeoInstr::FieldId => Some(FieldVal::Int(ectx.geo.element_id(ectx.domain, ectx.idx))),
@@ -1568,6 +1614,8 @@ fn eval_field_attr_or_spatial_queries(
                 AttrStorageType::Int => FieldVal::Int(av.as_i32()),
                 AttrStorageType::Bool => FieldVal::Bool(av.as_bool()),
                 AttrStorageType::Vec3 => FieldVal::Vec3(av.as_vec3()),
+                AttrStorageType::Quat => FieldVal::Quat(av.as_quat()),
+                AttrStorageType::Mat4 => FieldVal::Mat4(av.as_mat4()),
             })
         }
         _ => eval_field_spatial_queries(state, instr, ectx),
@@ -2236,6 +2284,89 @@ fn eval_field_wave_or_switch(
                 FieldVal::Float(0.0)
             }
         }
+        _ => eval_field_matrices_and_utils(state, instr, ectx),
+    }
+}
+
+fn eval_field_matrices_and_utils(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> FieldVal {
+    match instr {
+        GeoInstr::CombineMatrix(elems) => {
+            let mut vals = [0.0_f32; 16];
+            for (dst, &reg) in vals.iter_mut().zip(elems) {
+                *dst = eval_field(state, reg, ectx).as_f32();
+            }
+            FieldVal::Mat4(combine_matrix(vals))
+        }
+        GeoInstr::SeparateMatrix { matrix, col, row } => FieldVal::Float(separate_matrix_element(
+            eval_field(state, *matrix, ectx).as_mat4(),
+            usize::from(*col),
+            usize::from(*row),
+        )),
+        GeoInstr::CombineTransform {
+            translation,
+            rotation,
+            scale,
+        } => FieldVal::Mat4(combine_transform(
+            eval_field(state, *translation, ectx).as_vec3(),
+            eval_field(state, *rotation, ectx).as_quat(),
+            eval_field(state, *scale, ectx).as_vec3(),
+        )),
+        GeoInstr::SeparateTransform { transform, output } => {
+            let (t, r, s) = separate_transform(eval_field(state, *transform, ectx).as_mat4());
+            match output {
+                SeparateTransformOut::Translation => FieldVal::Vec3(t),
+                SeparateTransformOut::Rotation => FieldVal::Quat(r),
+                SeparateTransformOut::Scale => FieldVal::Vec3(s),
+            }
+        }
+        GeoInstr::MatrixMultiply { a, b } => FieldVal::Mat4(matrix_multiply(
+            eval_field(state, *a, ectx).as_mat4(),
+            eval_field(state, *b, ectx).as_mat4(),
+        )),
+        GeoInstr::InvertMatrix {
+            matrix,
+            want_invertible,
+        } => {
+            let (inv, ok) = invert_matrix(eval_field(state, *matrix, ectx).as_mat4());
+            if *want_invertible {
+                FieldVal::Bool(ok)
+            } else {
+                FieldVal::Mat4(inv)
+            }
+        }
+        GeoInstr::TransposeMatrix(matrix) => {
+            FieldVal::Mat4(transpose_matrix(eval_field(state, *matrix, ectx).as_mat4()))
+        }
+        GeoInstr::MatrixDeterminant(matrix) => FieldVal::Float(matrix_determinant(
+            eval_field(state, *matrix, ectx).as_mat4(),
+        )),
+        GeoInstr::MatrixSvd { matrix, output } => {
+            let (u, s, v) = matrix_svd(eval_field(state, *matrix, ectx).as_mat4());
+            match output {
+                MatrixSvdOut::U => FieldVal::Mat4(u),
+                MatrixSvdOut::S => FieldVal::Vec3(s),
+                MatrixSvdOut::V => FieldVal::Mat4(v),
+            }
+        }
+        GeoInstr::TransformPoint { vector, transform } => FieldVal::Vec3(transform_point(
+            eval_field(state, *vector, ectx).as_vec3(),
+            eval_field(state, *transform, ectx).as_mat4(),
+        )),
+        GeoInstr::TransformDirection {
+            direction,
+            transform,
+        } => FieldVal::Vec3(transform_direction(
+            eval_field(state, *direction, ectx).as_vec3(),
+            eval_field(state, *transform, ectx).as_mat4(),
+        )),
+        GeoInstr::ProjectPoint { vector, transform } => FieldVal::Vec3(project_point(
+            eval_field(state, *vector, ectx).as_vec3(),
+            eval_field(state, *transform, ectx).as_mat4(),
+        )),
         _ => FieldVal::Float(0.0),
     }
 }

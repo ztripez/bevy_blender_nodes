@@ -53,6 +53,8 @@ impl GeoData {
                     AttrValue::Bool(_) => AttrColumn::Bool(Vec::new()),
                     AttrValue::Vec3(_) => AttrColumn::Vec3(Vec::new()),
                     AttrValue::Color(_) => AttrColumn::Color(Vec::new()),
+                    AttrValue::Quat(_) => AttrColumn::Quat(Vec::new()),
+                    AttrValue::Mat4(_) => AttrColumn::Mat4(Vec::new()),
                 });
                 fill_to(col, index);
                 match col {
@@ -64,6 +66,8 @@ impl GeoData {
                         AttrValue::Color(c) => c,
                         _ => value.as_vec3().extend(1.).to_array(),
                     }),
+                    AttrColumn::Quat(v) => v.push(value.as_quat()),
+                    AttrColumn::Mat4(v) => v.push(value.as_mat4()),
                 }
             }
         }
@@ -87,5 +91,7 @@ fn fill_to(col: &mut AttrColumn, n: usize) {
         AttrColumn::Bool(v) => v.resize(n, false),
         AttrColumn::Vec3(v) => v.resize(n, Vec3::ZERO),
         AttrColumn::Color(v) => v.resize(n, [0.; 4]),
+        AttrColumn::Quat(v) => v.resize(n, bevy_math::Quat::IDENTITY),
+        AttrColumn::Mat4(v) => v.resize(n, bevy_math::Mat4::IDENTITY),
     }
 }

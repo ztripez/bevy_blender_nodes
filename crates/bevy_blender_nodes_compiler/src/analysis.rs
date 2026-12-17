@@ -445,6 +445,7 @@ const fn is_compile_time_const_instr(instr: Option<&GeoInstr>) -> bool {
                 | GeoInstr::ConstInt(_)
                 | GeoInstr::ConstBool(_)
                 | GeoInstr::ConstVec3(_)
+                | GeoInstr::ConstMat4(_)
                 | GeoInstr::ObjectInfoGeometry { .. }
                 | GeoInstr::CollectionInfo { .. }
         )

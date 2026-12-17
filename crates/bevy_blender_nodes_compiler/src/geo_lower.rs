@@ -7,6 +7,7 @@ mod collections;
 mod compare;
 mod curve_fields;
 mod duplicate;
+mod matrices_utils;
 mod mesh_fields;
 mod options;
 pub(crate) mod scene_time;
@@ -53,6 +54,10 @@ pub enum AttrStorageType {
     Bool,
     /// 3D vector `Vec3`.
     Vec3,
+    /// Quaternion rotation `Quat`.
+    Quat,
+    /// 4x4 matrix `Mat4`.
+    Mat4,
 }
 
 /// Value type carried by `GeometryNodeSwitch` / `GeometryNodeIndexSwitch` / `GeometryNodeMenuSwitch`.
@@ -68,10 +73,34 @@ pub enum SwitchValueType {
     Vec3,
     /// Quaternion rotation `Quat`.
     Quat,
+    /// Column-major 4x4 matrix `Mat4`.
+    Mat4,
     /// Collection references are specialized into geometry branches during lowering.
     Collection,
     /// Object references are specialized into geometry branches during lowering.
     Object,
+}
+
+/// Output selector for `FunctionNodeSeparateTransform`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SeparateTransformOut {
+    /// Translation vector component.
+    Translation,
+    /// Quaternion rotation component.
+    Rotation,
+    /// Scale vector component.
+    Scale,
+}
+
+/// Output selector for `FunctionNodeMatrixSVD`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MatrixSvdOut {
+    /// Left singular vectors matrix `U`.
+    U,
+    /// Singular values vector `S`.
+    S,
+    /// Right singular vectors matrix `V`.
+    V,
 }
 
 /// Inputs specific to one of the two Arc construction modes.
@@ -1405,6 +1434,88 @@ pub enum GeoInstr {
         /// Final body geometry register feeding `GeometryNodeRepeatOutput`.
         body_out_geo: GeoReg,
     },
+    /// Constant column-major 4x4 matrix (`[col0..., col3...]`).
+    ConstMat4([f32; 16]),
+    /// `FunctionNodeCombineMatrix`.
+    CombineMatrix([GeoReg; 16]),
+    /// `FunctionNodeSeparateMatrix`.
+    SeparateMatrix {
+        /// Input matrix register.
+        matrix: GeoReg,
+        /// Column index (`0..4`).
+        col: u8,
+        /// Row index (`0..4`).
+        row: u8,
+    },
+    /// `FunctionNodeCombineTransform`.
+    CombineTransform {
+        /// Translation vector register.
+        translation: GeoReg,
+        /// Rotation register.
+        rotation: GeoReg,
+        /// Scale vector register.
+        scale: GeoReg,
+    },
+    /// `FunctionNodeSeparateTransform`.
+    SeparateTransform {
+        /// Input transform matrix register.
+        transform: GeoReg,
+        /// Selected output socket.
+        output: SeparateTransformOut,
+    },
+    /// `FunctionNodeMatrixMultiply`.
+    MatrixMultiply {
+        /// Left-hand 4x4 matrix register.
+        a: GeoReg,
+        /// Right-hand 4x4 matrix register.
+        b: GeoReg,
+    },
+    /// `FunctionNodeInvertMatrix`.
+    InvertMatrix {
+        /// Input 4x4 matrix register.
+        matrix: GeoReg,
+        /// When `true`, returns the `Invertible` boolean; otherwise returns inverted `Matrix`.
+        want_invertible: bool,
+    },
+    /// `FunctionNodeTransposeMatrix`.
+    TransposeMatrix(GeoReg),
+    /// `FunctionNodeMatrixDeterminant`.
+    MatrixDeterminant(GeoReg),
+    /// `FunctionNodeMatrixSVD`.
+    MatrixSvd {
+        /// Input matrix register.
+        matrix: GeoReg,
+        /// Selected output (`U`, `S`, or `V`).
+        output: MatrixSvdOut,
+    },
+    /// `FunctionNodeTransformPoint`.
+    TransformPoint {
+        /// Input point vector register.
+        vector: GeoReg,
+        /// Transform matrix register.
+        transform: GeoReg,
+    },
+    /// `FunctionNodeTransformDirection`.
+    TransformDirection {
+        /// Input direction vector register.
+        direction: GeoReg,
+        /// Transform matrix register.
+        transform: GeoReg,
+    },
+    /// `FunctionNodeProjectPoint`.
+    ProjectPoint {
+        /// Input point vector register.
+        vector: GeoReg,
+        /// Projection matrix register.
+        transform: GeoReg,
+    },
+    /// `GeometryNodeTransform` in `Mode = Matrix`.
+    TransformGeometryMatrix {
+        /// Input geometry stream register.
+        mesh: GeoReg,
+        /// 4x4 transform matrix register.
+        transform: GeoReg,
+    },
 }
 
 /// Complete lowered Geometry Nodes SSA program for a [`ProjectIr`].
@@ -1476,6 +1587,7 @@ impl GeoInstr {
                 | Self::RemoveNamedAttribute { .. }
                 | Self::SetPosition { .. }
                 | Self::TransformGeometry { .. }
+                | Self::TransformGeometryMatrix { .. }
                 | Self::EditableGeometry { .. }
                 | Self::SortElements { .. }
                 | Self::DuplicateElements { .. }
@@ -2213,7 +2325,7 @@ impl GeoInstr {
                 body_out_geo,
                 ..
             } => vec![*iterations, *init_geo, *body_out_geo],
-            _ => Vec::new(),
+            _ => matrices_utils::operand_regs(self),
         }
     }
 }
@@ -2520,6 +2632,11 @@ fn eval_geo_socket(
     if sock.bl_idname == "NodeSocketObject" {
         return ctx.prog.push(GeoInstr::ConstObject(None));
     }
+    if sock.bl_idname == "NodeSocketMatrix" {
+        return ctx.prog.push(GeoInstr::ConstMat4([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ]));
+    }
     ctx.prog.push(GeoInstr::ConstFloat(0.0))
 }
 
@@ -2561,6 +2678,7 @@ fn literal_to_reg(val: &SocketValue, bl_idname: &str, prog: &mut GeoSsaProgram) 
             SocketValue::Bool(b) => prog.push(GeoInstr::ConstBool(*b)),
             SocketValue::Vec3(v) => prog.push(GeoInstr::ConstVec3(*v)),
             SocketValue::Vec4(v) => prog.push(GeoInstr::ConstVec3([v[0], v[1], v[2]])),
+            SocketValue::Mat4(m) => prog.push(GeoInstr::ConstMat4(*m)),
             _ => prog.push(GeoInstr::ConstFloat(val.as_f32())),
         }
     }
@@ -2589,6 +2707,8 @@ fn parse_attr_storage_type(s: &str) -> AttrStorageType {
         "INT" => AttrStorageType::Int,
         "BOOLEAN" => AttrStorageType::Bool,
         "FLOAT_VECTOR" | "FLOAT_COLOR" | "BYTE_COLOR" => AttrStorageType::Vec3,
+        "QUATERNION" => AttrStorageType::Quat,
+        "FLOAT4X4" => AttrStorageType::Mat4,
         _ => AttrStorageType::Float,
     }
 }
@@ -2599,6 +2719,7 @@ fn parse_switch_value_type(s: &str) -> SwitchValueType {
         "BOOLEAN" => SwitchValueType::Bool,
         "VECTOR" | "RGBA" => SwitchValueType::Vec3,
         "ROTATION" => SwitchValueType::Quat,
+        "MATRIX" => SwitchValueType::Mat4,
         "COLLECTION" => SwitchValueType::Collection,
         "OBJECT" => SwitchValueType::Object,
         _ => SwitchValueType::Float,
@@ -2685,6 +2806,8 @@ fn eval_geo_node_out(
     } else if let Some(r) = lower_math_or_rotation_node(node, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = lower_texture_or_switch_node(node, out_name, scope, ctx, depth) {
+        r
+    } else if let Some(r) = matrices_utils::lower(node, out_name, scope, ctx, depth) {
         r
     } else {
         ctx.diagnostics.push(CompilerDiagnostic {
@@ -3274,15 +3397,28 @@ fn lower_mesh_edit_node(
         }
         "GeometryNodeTransform" => {
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-            let translation = eval_geo_socket_in(node, "Translation", 1, scope, ctx, depth + 1);
-            let rotation = eval_geo_socket_in(node, "Rotation", 2, scope, ctx, depth + 1);
-            let scale = eval_geo_socket_in(node, "Scale", 3, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::TransformGeometry {
-                geo,
-                translation,
-                rotation,
-                scale,
-            }))
+            let mode = sockets::input(node, "Mode")
+                .and_then(|s| s.default_value.as_ref())
+                .and_then(SocketValue::as_str)
+                .unwrap_or("Components");
+            if mode.eq_ignore_ascii_case("matrix") {
+                let transform = eval_geo_socket_in(node, "Transform", 5, scope, ctx, depth + 1);
+                Some(ctx.prog.push(GeoInstr::TransformGeometryMatrix {
+                    mesh: geo,
+                    transform,
+                }))
+            } else {
+                let translation =
+                    eval_geo_socket_in(node, "Translation", 1, scope, ctx, depth + 1);
+                let rotation = eval_geo_socket_in(node, "Rotation", 2, scope, ctx, depth + 1);
+                let scale = eval_geo_socket_in(node, "Scale", 3, scope, ctx, depth + 1);
+                Some(ctx.prog.push(GeoInstr::TransformGeometry {
+                    geo,
+                    translation,
+                    rotation,
+                    scale,
+                }))
+            }
         }
         "GeometryNodeExtrudeMesh" => Some(lower_extrude(node, out_name, scope, ctx, depth)),
         "GeometryNodeScaleElements" => {
@@ -3392,6 +3528,7 @@ fn only_triangle_quad_faces(ctx: &GeoLowerCtx<'_>, output: GeoReg) -> bool {
                     .is_some_and(small_mesh) => {}
             GeoInstr::SetPosition { geo, .. }
             | GeoInstr::TransformGeometry { geo, .. }
+            | GeoInstr::TransformGeometryMatrix { mesh: geo, .. }
             | GeoInstr::SortElements { geo, .. }
             | GeoInstr::RemoveNamedAttribute { geo, .. }
             | GeoInstr::StoreNamedAttribute { geo, .. }
