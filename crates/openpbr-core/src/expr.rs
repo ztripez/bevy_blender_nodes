@@ -28,6 +28,30 @@ pub enum GeometryInput {
     BakedAmbientOcclusion,
     /// World-space +U tangent of the mesh UV frame, in Blender's Z-up axes.
     WorldTangent,
+    /// Stable-per-placement random value in `[0, 1]` (`Object Info.Random`).
+    ObjectRandom,
+}
+
+/// Coordinate space of a [`ExprNode::SpaceTransform`] operand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoordinateSpace {
+    /// Blender's Z-up world.
+    World,
+    /// Z-up object space.
+    Object,
+    /// Cycles camera space: `+X` right, `+Y` up, `+Z` forward.
+    Camera,
+}
+
+/// How a [`ExprNode::SpaceTransform`] operand responds to the transform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TransformKind {
+    /// Affected by rotation, scale and translation.
+    Point,
+    /// Affected by rotation and scale.
+    Vector,
+    /// Transformed by the inverse transpose and renormalized.
+    Normal,
 }
 
 /// Scalar unary operations matching Blender `ShaderNodeMath` and MaterialX math nodes.
@@ -972,6 +996,17 @@ pub enum ExprNode {
         /// Selected output socket.
         output: VoronoiOutput,
     },
+    /// `ShaderNodeVectorTransform` between world, object and camera space.
+    SpaceTransform {
+        /// Vector operand.
+        vector: ExprId,
+        /// Space the operand is in.
+        from: CoordinateSpace,
+        /// Space of the result.
+        to: CoordinateSpace,
+        /// Point, direction or normal.
+        kind: TransformKind,
+    },
     /// `ShaderNodeBlackbody` color for a temperature in kelvin.
     Blackbody {
         /// Temperature operand.
@@ -1214,7 +1249,8 @@ impl ExprGraph {
                 | GeometryInput::UpComponent
                 | GeometryInput::Backfacing
                 | GeometryInput::BakedAmbientOcclusion
-                | GeometryInput::WorldTangent => {
+                | GeometryInput::WorldTangent
+                | GeometryInput::ObjectRandom => {
                     deps.uses_spatial_or_view_geometry = true;
                 }
             },
@@ -1225,6 +1261,10 @@ impl ExprGraph {
             ExprNode::LayerWeightFresnel { blend } | ExprNode::LayerWeightFacing { blend } => {
                 deps.uses_spatial_or_view_geometry = true;
                 self.collect_deps(*blend, deps, visited);
+            }
+            ExprNode::SpaceTransform { vector, .. } => {
+                deps.uses_spatial_or_view_geometry = true;
+                self.collect_deps(*vector, deps, visited);
             }
             ExprNode::GeneratedPosition
             | ExprNode::TexCoordReflection
@@ -1278,6 +1318,7 @@ impl ExprNode {
             | Self::SeparateColor { color: input, .. }
             | Self::TexProjection { coord: input, .. }
             | Self::Blackbody { temperature: input }
+            | Self::SpaceTransform { vector: input, .. }
             | Self::ExtractComponent { vec: input, .. } => vec![*input],
             Self::ScalarBinary { lhs, rhs, .. }
             | Self::VecBinary { lhs, rhs, .. }

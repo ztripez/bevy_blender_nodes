@@ -37,6 +37,8 @@ import bevy_pbr::render::{{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing, calculate_tbn_mikktspace, apply_normal_mapping, winding_corrected_front_facing}},
     forward_io::{{VertexOutput, FragmentOutput}},
+    mesh_functions::get_world_from_local,
+    mesh_view_bindings::view,
 }};
 
 {decls}
@@ -118,6 +120,10 @@ fn emit_material_dispatch(
     var frag_uv0 = vec2<f32>(0.0, 0.0);
     @if(VERTEX_UVS_A) {{
         frag_uv0 = in.uv;
+    }}
+    var bbn_model = mat4x4<f32>(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) {{
+        bbn_model = get_world_from_local(in.instance_index);
     }}
     // Z-up world tangent; meshes without tangents get Blender's radial default.
     var bbn_world_tangent = openpbr_unit_or_z(vec3<f32>(-bbn_rest_zup.y, bbn_rest_zup.x, 0.0));

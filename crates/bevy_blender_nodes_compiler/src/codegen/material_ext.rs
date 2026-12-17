@@ -196,6 +196,7 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
                 GeometryInput::WorldTangent => {
                     "openpbr_unit_or_z(vec3<f32>(-rest_zup.y, rest_zup.x, 0.0))".to_string()
                 }
+                GeometryInput::ObjectRandom => object_random_wgsl("model"),
             }
         } else {
             match input {
@@ -212,8 +213,21 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
                 GeometryInput::Backfacing => "vec3<f32>(select(1.0, 0.0, is_front))".to_string(),
                 GeometryInput::BakedAmbientOcclusion => self.resolve_baked_ao_wgsl(),
                 GeometryInput::WorldTangent => "bbn_world_tangent".to_string(),
+                GeometryInput::ObjectRandom => object_random_wgsl("bbn_model"),
             }
         }
+    }
+
+    fn resolve_object_matrix(&self) -> String {
+        if self.is_vertex_stage {
+            "model".to_string()
+        } else {
+            "bbn_model".to_string()
+        }
+    }
+
+    fn resolve_view_matrix(&self) -> String {
+        "view.view_from_world".to_string()
     }
 
     fn resolve_ndotv(&self) -> String {
@@ -223,6 +237,13 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
             "clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0)".to_string()
         }
     }
+}
+
+/// Bevy has no per-object random id, so hash the object's position.
+fn object_random_wgsl(model: &str) -> String {
+    format!(
+        "vec3<f32>(openpbr_pcg3d(bitcast<i32>({model}[3].x), bitcast<i32>({model}[3].y), bitcast<i32>({model}[3].z)).x)"
+    )
 }
 
 impl GenericWeslResolver<'_> {

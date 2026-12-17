@@ -1,6 +1,7 @@
 //! Shared OpenPBR `1.1.2` optical mathematics, procedural noise/ramp/curve evaluation,
 //! deterministic CPU evaluator, and compile-time UV texture & normal-map bakers.
 
+use crate::expr::{CoordinateSpace, TransformKind};
 use crate::{
     AttributeBinding, BakedRgba8Image, BevyPbrMappedSample, EvaluatedOpenPbr, Input,
     OpenPbrSurface, SurfaceSampleCtx, TextureBinding, TextureEncoding, TextureSwizzle,
@@ -793,6 +794,7 @@ pub fn eval_expr_vec3(id: ExprId, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> 
                 let [x, y, z, _] = ctx.world_tangent;
                 unit_or_z(Vec3::new(x, y, z))
             }
+            GeometryInput::ObjectRandom => Vec3::splat(ctx.object_random),
         },
         ExprNode::GeneratedPosition => ctx.generated_position.unwrap_or(ctx.object_position),
         ExprNode::TexCoordReflection => {
@@ -1482,6 +1484,12 @@ fn eval_blender_voronoi_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
             *normalize,
             *output,
         ),
+        ExprNode::SpaceTransform {
+            vector,
+            from,
+            to,
+            kind,
+        } => space_transform(eval_expr_vec3(*vector, graph, ctx), *from, *to, *kind, ctx),
         ExprNode::Blackbody { temperature } => {
             crate::blackbody::blackbody_rec709(eval_expr_vec3(*temperature, graph, ctx).x)
         }
@@ -1489,6 +1497,38 @@ fn eval_blender_voronoi_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
             crate::procedural::eval_tex_projection(eval_expr_vec3(*coord, graph, ctx), *kind)
         }
         _ => Vec3::ZERO,
+    }
+}
+
+/// Cycles `svm_node_vector_transform`.
+fn space_transform(
+    v: Vec3,
+    from: CoordinateSpace,
+    to: CoordinateSpace,
+    kind: TransformKind,
+    ctx: &SurfaceSampleCtx,
+) -> Vec3 {
+    if from == to {
+        return v;
+    }
+    let apply = |m: bevy_math::Affine3A, v: Vec3| match kind {
+        TransformKind::Point => m.transform_point3(v),
+        TransformKind::Vector => m.transform_vector3(v),
+        TransformKind::Normal => bevy_math::Mat3::from(m.matrix3)
+            .inverse()
+            .transpose()
+            .mul_vec3(v)
+            .normalize_or_zero(),
+    };
+    let world = match from {
+        CoordinateSpace::World => v,
+        CoordinateSpace::Object => apply(ctx.world_from_object, v),
+        CoordinateSpace::Camera => apply(ctx.camera_from_world.inverse(), v),
+    };
+    match to {
+        CoordinateSpace::World => world,
+        CoordinateSpace::Object => apply(ctx.world_from_object.inverse(), world),
+        CoordinateSpace::Camera => apply(ctx.camera_from_world, world),
     }
 }
 

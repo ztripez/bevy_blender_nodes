@@ -89,7 +89,7 @@ impl WeslBindingResolver for MockWeslResolver {
             }
             GeometryInput::WorldNormal => "normalize(in.world_normal)".to_string(),
             GeometryInput::UpComponent => "vec3<f32>(normalize(in.world_normal).y)".to_string(),
-            GeometryInput::Backfacing => "vec3<f32>(0.0)".to_string(),
+            GeometryInput::Backfacing | GeometryInput::ObjectRandom => "vec3<f32>(0.0)".to_string(),
             GeometryInput::BakedAmbientOcclusion => "vec3<f32>(1.0)".to_string(),
             GeometryInput::WorldTangent => "in.world_tangent.xyz".to_string(),
         }

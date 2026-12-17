@@ -118,11 +118,13 @@ impl CompiledMaterialEntry {
             )
             || !matches!(surface.geometry_tangent, Input::Constant([1., 0., 0.]))
             || !matches!(surface.specular_roughness_anisotropy, Input::Constant(0.))
-            || self
-                .expressions
-                .nodes
-                .iter()
-                .any(|e| matches!(e, ExprNode::TangentNormalMap { .. }))
+            || self.expressions.nodes.iter().any(|e| {
+                matches!(
+                    e,
+                    ExprNode::TangentNormalMap { .. }
+                        | ExprNode::Geometry(GeometryInput::WorldTangent)
+                )
+            })
     }
 }
 

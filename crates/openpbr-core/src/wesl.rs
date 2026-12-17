@@ -20,6 +20,11 @@ const OPENPBR_WESL_LIBRARY: &str = concat!(
     include_str!("wesl_library_bump.wgsl"),
 );
 
+fn identity_matrix() -> String {
+    "mat4x4<f32>(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)"
+        .to_string()
+}
+
 /// Reusable WESL helper library implementing OpenPBR `1.1.2` optical bridges (`openpbr_rnm`,
 /// `openpbr_axis_mix`, `openpbr_coat_roughness`, `openpbr_coat_substrate`, `openpbr_thin_film`)
 /// and procedural noise/bump/color-space helpers shared by vertex and fragment stages.
@@ -40,6 +45,16 @@ pub trait WeslBindingResolver {
     fn resolve_texture_scalar(&self, tex: &TextureBinding) -> String;
     /// Resolves a built-in [`GeometryInput`] to a WGSL `vec3<f32>` expression.
     fn resolve_geometry(&self, input: GeometryInput) -> String;
+    /// Object-to-world `mat4x4<f32>` in Bevy axes.
+    fn resolve_object_matrix(&self) -> String {
+        identity_matrix()
+    }
+
+    /// World-to-view `mat4x4<f32>` in Bevy axes.
+    fn resolve_view_matrix(&self) -> String {
+        identity_matrix()
+    }
+
     /// Whether Bevy has already applied this exact texture to the substrate normal.
     fn standard_normal_applied(&self, _tex: &TextureBinding) -> bool {
         false
@@ -840,6 +855,23 @@ fn emit_blender_tex_wgsl(
                 vref(*location),
                 vref(*rotation),
                 vref(*scale),
+                *kind as u32
+            );
+        }
+        ExprNode::SpaceTransform {
+            vector,
+            from,
+            to,
+            kind,
+        } => {
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = openpbr_space_transform({}, {}, {}, {}u, {}u, {}u);",
+                vref(*vector),
+                resolver.resolve_object_matrix(),
+                resolver.resolve_view_matrix(),
+                *from as u32,
+                *to as u32,
                 *kind as u32
             );
         }

@@ -107,6 +107,7 @@ import bevy_pbr::render::{{
         mesh_tangent_local_to_world,
     }},
     view_transformations::position_world_to_clip,
+    mesh_view_bindings::view,
 }};
 
 {decls}

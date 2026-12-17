@@ -3,7 +3,7 @@
 use super::node;
 use super::shader_support::*;
 use bevy_blender_nodes_ir::{GraphNodeIr, NodeSocketIr, SocketValue};
-use bevy_math::Vec3;
+use bevy_math::{Affine3A, Quat, Vec3, Vec3A};
 use openpbr_core::SurfaceSampleCtx;
 
 /// Evaluates output `socket` of `source` through an Emission shader.
@@ -164,4 +164,139 @@ fn radial_tiling_sharp_square() {
 fn rounded_radial_tiling_is_rejected() {
     let lowered = emission(vec![tiling(4.0, 0.5)], vec![], ("Node", "Segment ID"));
     assert!(!errors(&lowered).is_empty());
+}
+
+/// A sample one unit above the origin, seen by a camera looking down from `z = 5`.
+fn viewed_context() -> SurfaceSampleCtx {
+    let mut ctx = SurfaceSampleCtx::standard_test();
+    ctx.world_position = Vec3::new(0.0, 0.0, 1.0);
+    ctx.object_position = Vec3::new(1.0, 0.0, 0.0);
+    ctx.camera_from_world =
+        Affine3A::from_cols(Vec3A::X, Vec3A::Y, Vec3A::NEG_Z, Vec3A::new(0.0, 0.0, 5.0));
+    ctx.world_from_object = Affine3A::from_scale_rotation_translation(
+        Vec3::splat(2.0),
+        Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        Vec3::new(10.0, 0.0, 0.0),
+    );
+    ctx
+}
+
+fn viewed(source: GraphNodeIr, socket: &str) -> Vec3 {
+    let lowered = emission(vec![source], vec![], ("Node", socket));
+    assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+    sample(&lowered, &viewed_context())
+}
+
+#[test]
+fn camera_data_is_in_cycles_camera_space() {
+    let camera = || {
+        converter(
+            "ShaderNodeCameraData",
+            &[],
+            vec![],
+            &["View Vector", "View Z Depth", "View Distance"],
+        )
+    };
+    close(viewed(camera(), "View Vector"), Vec3::Z);
+    close(viewed(camera(), "View Z Depth"), Vec3::splat(4.0));
+    close(viewed(camera(), "View Distance"), Vec3::splat(4.0));
+}
+
+#[test]
+fn vector_transform_follows_the_object_matrix() {
+    let transform = |kind: &str, from: &str, to: &str, value: [f32; 3]| {
+        converter(
+            "ShaderNodeVectorTransform",
+            &[
+                ("vector_type", text(kind)),
+                ("convert_from", text(from)),
+                ("convert_to", text(to)),
+            ],
+            vec![vector("Vector", value)],
+            &["Vector"],
+        )
+    };
+    let x = [1.0, 0.0, 0.0];
+    for (kind, expected) in [
+        ("POINT", Vec3::new(10.0, 2.0, 0.0)),
+        ("VECTOR", Vec3::new(0.0, 2.0, 0.0)),
+        ("NORMAL", Vec3::Y),
+    ] {
+        close(
+            viewed(transform(kind, "OBJECT", "WORLD", x), "Vector"),
+            expected,
+        );
+    }
+    let point = [10.0, 2.0, 0.0];
+    close(
+        viewed(transform("POINT", "WORLD", "OBJECT", point), "Vector"),
+        Vec3::X,
+    );
+    close(
+        viewed(transform("POINT", "WORLD", "CAMERA", [0.0; 3]), "Vector"),
+        Vec3::new(0.0, 0.0, 5.0),
+    );
+}
+
+#[test]
+fn object_info_and_light_path() {
+    let info = converter("ShaderNodeObjectInfo", &[], vec![], &["Location", "Alpha"]);
+    close(viewed(info, "Location"), Vec3::new(10.0, 0.0, 0.0));
+    let path = || {
+        converter(
+            "ShaderNodeLightPath",
+            &[],
+            vec![],
+            &["Is Camera Ray", "Is Shadow Ray"],
+        )
+    };
+    close(viewed(path(), "Is Camera Ray"), Vec3::ONE);
+    let shadow = emission(vec![path()], vec![], ("Node", "Is Shadow Ray"));
+    assert!(warnings(&shadow).contains("always 0"), "{shadow:?}");
+}
+
+#[test]
+fn geometry_outputs_are_not_substituted() {
+    let geometry = || {
+        converter(
+            "ShaderNodeNewGeometry",
+            &[],
+            vec![],
+            &["Incoming", "Tangent", "Pointiness"],
+        )
+    };
+    close(viewed(geometry(), "Incoming"), Vec3::Z);
+    // Radial around object Z at object +X points along object +Y, turned by the object.
+    close(viewed(geometry(), "Tangent"), Vec3::NEG_X);
+    let pointiness = emission(vec![geometry()], vec![], ("Node", "Pointiness"));
+    assert!(!errors(&pointiness).is_empty());
+}
+
+#[test]
+fn input_nodes_bind_matrices_in_the_generated_shader() {
+    let camera = converter("ShaderNodeCameraData", &[], vec![], &["View Vector"]);
+    let emit = node(
+        "Emit",
+        "ShaderNodeEmission",
+        &[],
+        vec![color("Color", [0.0; 3]), float("Strength", 1.0)],
+        vec![shader_out()],
+    );
+    let (_, fragment) = shaders(tree(
+        vec![camera, emit],
+        vec![
+            super::link("Node", "View Vector", "Emit", "Color", 0),
+            super::link("Emit", "BSDF", "Output", "Surface", 0),
+        ],
+    ));
+    assert!(
+        fragment.contains("bbn_model, view.view_from_world, 0u, 2u, 0u)"),
+        "{fragment}"
+    );
+    assert!(
+        fragment
+            .parse::<wgsl_parse::syntax::TranslationUnit>()
+            .is_ok(),
+        "{fragment}"
+    );
 }

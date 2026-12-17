@@ -339,3 +339,48 @@ fn openpbr_blackbody(t: f32) -> vec3<f32> {
         ((b.x * t + b.y) * t + b.z) * t + b.w,
     ), vec3<f32>(0.0));
 }
+
+fn openpbr_inverse3(m: mat3x3<f32>) -> mat3x3<f32> {
+    let det = dot(m[0], cross(m[1], m[2]));
+    let adjugate = transpose(mat3x3<f32>(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])));
+    return adjugate * select(0.0, 1.0 / det, abs(det) > 1e-12);
+}
+
+// Matrices are in Bevy axes. Spaces: 0 world (Z-up), 1 object (Z-up), 2 camera (+Z forward).
+// Kinds: 0 point, 1 vector, 2 normal.
+fn openpbr_space_transform(
+    v: vec3<f32>,
+    object: mat4x4<f32>,
+    view: mat4x4<f32>,
+    src: u32,
+    dst: u32,
+    kind: u32,
+) -> vec3<f32> {
+    if src == dst { return v; }
+    let linear = mat3x3<f32>(object[0].xyz, object[1].xyz, object[2].xyz);
+    let inverse = openpbr_inverse3(linear);
+    let rotation = mat3x3<f32>(view[0].xyz, view[1].xyz, view[2].xyz);
+    let point = select(0.0, 1.0, kind == 0u);
+    var w = vec3<f32>(v.x, v.z, -v.y);
+    if src == 1u {
+        if kind == 2u {
+            w = openpbr_unit_or_z(transpose(inverse) * w);
+        } else {
+            w = linear * w + object[3].xyz * point;
+        }
+    } else if src == 2u {
+        w = transpose(rotation) * (vec3<f32>(v.x, v.y, -v.z) - view[3].xyz * point);
+    }
+    if dst == 2u {
+        let c = rotation * w + view[3].xyz * point;
+        return vec3<f32>(c.x, c.y, -c.z);
+    }
+    if dst == 1u {
+        if kind == 2u {
+            w = openpbr_unit_or_z(transpose(linear) * w);
+        } else {
+            w = inverse * (w - object[3].xyz * point);
+        }
+    }
+    return vec3<f32>(w.x, -w.z, w.y);
+}

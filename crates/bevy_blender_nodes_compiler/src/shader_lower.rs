@@ -15,6 +15,7 @@
 #[path = "shader_lower/bsdf.rs"]
 mod bsdf;
 mod cie;
+mod inputs;
 mod lobes;
 mod math;
 mod nodes;
@@ -580,6 +581,30 @@ fn shader_error(
         node: node.name.clone(),
         bl_idname: node.bl_idname.clone(),
         message: message.into(),
+    });
+}
+
+fn shader_warning(
+    ctx: &mut LowerCtx<'_>,
+    tree: &RawShaderTreeIr,
+    node: &GraphNodeIr,
+    message: impl Into<String>,
+) {
+    let message = message.into();
+    // One output is often read several times.
+    if ctx
+        .diagnostics
+        .iter()
+        .any(|d| d.node == node.name && d.message == message)
+    {
+        return;
+    }
+    ctx.diagnostics.push(CompilerDiagnostic {
+        severity: DiagnosticSeverity::Warning,
+        tree: tree.name.clone(),
+        node: node.name.clone(),
+        bl_idname: node.bl_idname.clone(),
+        message,
     });
 }
 
@@ -1361,28 +1386,7 @@ fn lower_shader_geometry_or_attr_node(
             Some(ctx.graph.push(ExprNode::Attribute(binding)))
         }
         "ShaderNodeUVMap" => Some(ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0))),
-        "ShaderNodeTexCoord" => {
-            if node
-                .properties
-                .get("from_instancer")
-                .is_some_and(SocketValue::as_bool)
-                && matches!(sock_key, "UV" | "Generated")
-            {
-                return Some(ctx.graph.const_vec3([0.0; 3]));
-            }
-            Some(match sock_key {
-                "Generated" => ctx.graph.push(ExprNode::GeneratedPosition),
-                "Normal" => ctx
-                    .graph
-                    .push(ExprNode::Geometry(GeometryInput::WorldNormal)),
-                "UV" => ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0)),
-                "Reflection" => ctx.graph.push(ExprNode::TexCoordReflection),
-                "Window" => ctx.graph.push(ExprNode::TexCoordWindow),
-                _ => ctx
-                    .graph
-                    .push(ExprNode::Geometry(GeometryInput::ObjectPosition)),
-            })
-        }
+        "ShaderNodeTexCoord" => Some(inputs::texture_coordinate(node, sock_key, env, ctx)),
         "ShaderNodeMapping" => {
             let vec = eval_socket_in(node, "Vector", 0, env, ctx, depth + 1);
             let loc = eval_socket_const_vec3(node, "Location", 1, [0.0; 3], env, ctx, depth + 1);
@@ -1395,14 +1399,7 @@ fn lower_shader_geometry_or_attr_node(
                 scale: sc,
             }))
         }
-        "ShaderNodeNewGeometry" => {
-            let g = match sock_key {
-                "Normal" | "True Normal" | "Tangent" => GeometryInput::WorldNormal,
-                "Backfacing" => GeometryInput::Backfacing,
-                _ => GeometryInput::WorldPosition,
-            };
-            Some(ctx.graph.push(ExprNode::Geometry(g)))
-        }
+        "ShaderNodeNewGeometry" => Some(inputs::geometry(node, sock_key, env, ctx)),
         _ => lower_shader_view_weight_node(node, sock_key, env, ctx, depth),
     }
 }

@@ -34,7 +34,7 @@ pub(super) fn lower(
         }
         "ShaderNodeWavelength" => wavelength(node, env, ctx, depth),
         "ShaderNodeRadialTiling" => radial_tiling::lower(node, output, env, ctx, depth),
-        _ => return None,
+        _ => return super::inputs::lower(node, output, env, ctx, depth),
     })
 }
 

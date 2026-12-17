@@ -499,6 +499,10 @@ pub struct SurfaceSampleCtx {
     pub baked_ao: f32,
     /// Per-object deterministic random scalar (`ShaderNodeObjectInfo.Random`).
     pub object_random: f32,
+    /// Object-to-world transform in Blender's Z-up axes.
+    pub world_from_object: bevy_math::Affine3A,
+    /// World-to-camera transform into Cycles camera space (`+Z` forward).
+    pub camera_from_world: bevy_math::Affine3A,
     /// Dynamic runtime parameter values keyed by parameter name.
     pub params: BTreeMap<String, f32>,
     /// Mesh or instance vector attributes keyed by attribute name.
@@ -532,6 +536,8 @@ impl SurfaceSampleCtx {
             backfacing: false,
             baked_ao: 1.0,
             object_random: 0.0,
+            world_from_object: bevy_math::Affine3A::IDENTITY,
+            camera_from_world: bevy_math::Affine3A::IDENTITY,
             params: BTreeMap::new(),
             vec_attributes: BTreeMap::new(),
             attribute_alpha: BTreeMap::new(),
