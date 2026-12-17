@@ -1,7 +1,7 @@
 //! Attribute operations, domain adaptation, blurring, renaming, transfer, and field reductions.
 
 use super::{AttrColumn, AttrDomainIr, AttrValue, EvaluatedCurve, GeoData, PointTable};
-use bevy_math::Vec3;
+use bevy_math::{Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -312,7 +312,23 @@ impl PointTable {
             return col.zeros_like(1).get(0);
         }
 
-        let incident: Vec<usize> = match (src_domain, target_domain) {
+        let incident = self.incident_domain_indices(src_domain, target_domain, idx);
+        if matches!(col, AttrColumn::Bool(_)) {
+            return adapt_bool_mesh(col, src_domain, target_domain, &incident);
+        }
+        if incident.is_empty() {
+            return col.zeros_like(1).get(0);
+        }
+        col.adapted_value(target_domain, incident.into_iter())
+    }
+
+    pub(crate) fn incident_domain_indices(
+        &self,
+        src_domain: AttrDomainIr,
+        target_domain: AttrDomainIr,
+        idx: usize,
+    ) -> Vec<usize> {
+        match (src_domain, target_domain) {
             (AttrDomainIr::Point, AttrDomainIr::Edge) => {
                 let [a, b] = self.edges[idx];
                 vec![a as usize, b as usize]
@@ -363,16 +379,504 @@ impl PointTable {
                 (s..e).collect()
             }
             _ => Vec::new(),
-        };
-
-        if matches!(col, AttrColumn::Bool(_)) {
-            return adapt_bool_mesh(col, src_domain, target_domain, &incident);
         }
-        if incident.is_empty() {
-            return col.zeros_like(1).get(0);
-        }
-        col.adapted_value(target_domain, incident.into_iter())
     }
+}
+
+impl GeoData {
+    /// Validates and resolves a signed element index on `domain` (`GeometryNodeFieldAtIndex`).
+    pub fn field_at_index_target(&self, domain: AttrDomainIr, raw_idx: i32) -> Option<usize> {
+        usize::try_from(raw_idx)
+            .ok()
+            .filter(|&i| i < self.attribute_domain_len(domain))
+    }
+
+    /// Adapts a `Mat4` slice (on `src_domain`) to `dst_domain` at `dst_idx`.
+    pub fn adapt_mat4_at(
+        &self,
+        src_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        vals: &[Mat4],
+        dst_idx: usize,
+    ) -> Mat4 {
+        if src_domain == dst_domain {
+            return vals.get(dst_idx).copied().unwrap_or(Mat4::IDENTITY);
+        }
+        if dst_domain == AttrDomainIr::Instance || src_domain == AttrDomainIr::Instance {
+            return Mat4::IDENTITY;
+        }
+        if self.points.is_empty()
+            && let Some(curve) = &self.curves
+        {
+            match (src_domain, dst_domain) {
+                (AttrDomainIr::Curve, AttrDomainIr::Point) => {
+                    let mut offset = dst_idx;
+                    for (si, sp) in curve.splines.iter().enumerate() {
+                        if offset < sp.control_point_count {
+                            return vals.get(si).copied().unwrap_or(Mat4::IDENTITY);
+                        }
+                        offset -= sp.control_point_count;
+                    }
+                    return Mat4::IDENTITY;
+                }
+                (AttrDomainIr::Point, AttrDomainIr::Curve) => {
+                    let Some(sp) = curve.splines.get(dst_idx) else {
+                        return Mat4::IDENTITY;
+                    };
+                    let start: usize = curve
+                        .splines
+                        .iter()
+                        .take(dst_idx)
+                        .map(|s| s.control_point_count)
+                        .sum();
+                    let range = start..(start + sp.control_point_count);
+                    return average_mat4_slice(vals, range);
+                }
+                _ => return Mat4::IDENTITY,
+            }
+        }
+        if self.points.is_point_cloud || dst_idx >= self.points.domain_len(dst_domain) {
+            return Mat4::IDENTITY;
+        }
+        let incident = self
+            .points
+            .incident_domain_indices(src_domain, dst_domain, dst_idx);
+        average_mat4_slice(vals, incident)
+    }
+
+    /// Evaluates `GeometryNodeFieldOnDomain` for `f32` from `src_domain` onto `(dst_domain, dst_idx)`.
+    pub fn field_on_domain_f32(
+        &self,
+        src_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        val_fn: impl Fn(usize) -> f32,
+    ) -> f32 {
+        if src_domain == dst_domain {
+            return val_fn(dst_idx);
+        }
+        let n = self.attribute_domain_len(src_domain);
+        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
+            return 0.0;
+        }
+        let col = AttrColumn::Float((0..n).map(val_fn).collect());
+        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+            .as_f32()
+    }
+
+    /// Evaluates `GeometryNodeFieldOnDomain` for `i32` from `src_domain` onto `(dst_domain, dst_idx)`.
+    pub fn field_on_domain_i32(
+        &self,
+        src_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        val_fn: impl Fn(usize) -> i32,
+    ) -> i32 {
+        if src_domain == dst_domain {
+            return val_fn(dst_idx);
+        }
+        let n = self.attribute_domain_len(src_domain);
+        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
+            return 0;
+        }
+        let col = AttrColumn::Int((0..n).map(val_fn).collect());
+        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+            .as_i32()
+    }
+
+    /// Evaluates `GeometryNodeFieldOnDomain` for `bool` from `src_domain` onto `(dst_domain, dst_idx)`.
+    pub fn field_on_domain_bool(
+        &self,
+        src_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        val_fn: impl Fn(usize) -> bool,
+    ) -> bool {
+        if src_domain == dst_domain {
+            return val_fn(dst_idx);
+        }
+        let n = self.attribute_domain_len(src_domain);
+        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
+            return false;
+        }
+        let col = AttrColumn::Bool((0..n).map(val_fn).collect());
+        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+            .as_bool()
+    }
+
+    /// Evaluates `GeometryNodeFieldOnDomain` for `Vec3` from `src_domain` onto `(dst_domain, dst_idx)`.
+    pub fn field_on_domain_vec3(
+        &self,
+        src_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        val_fn: impl Fn(usize) -> Vec3,
+    ) -> Vec3 {
+        if src_domain == dst_domain {
+            return val_fn(dst_idx);
+        }
+        let n = self.attribute_domain_len(src_domain);
+        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
+            return Vec3::ZERO;
+        }
+        let col = AttrColumn::Vec3((0..n).map(val_fn).collect());
+        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+            .as_vec3()
+    }
+
+    /// Evaluates `GeometryNodeFieldOnDomain` for `Mat4` from `src_domain` onto `(dst_domain, dst_idx)`.
+    pub fn field_on_domain_mat4(
+        &self,
+        src_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        val_fn: impl Fn(usize) -> Mat4,
+    ) -> Mat4 {
+        if src_domain == dst_domain {
+            return val_fn(dst_idx);
+        }
+        let n = self.attribute_domain_len(src_domain);
+        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
+            return Mat4::IDENTITY;
+        }
+        let vals: Vec<Mat4> = (0..n).map(val_fn).collect();
+        self.adapt_mat4_at(src_domain, dst_domain, &vals, dst_idx)
+    }
+
+    /// Evaluates `GeometryNodeAccumulateField` for scalar `f32` values.
+    pub fn accumulate_field_f32(
+        &self,
+        eval_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        mode: AccumulateMode,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> f32,
+    ) -> f32 {
+        let n = self.attribute_domain_len(eval_domain);
+        if n == 0 {
+            return 0.0;
+        }
+        let outs = accumulate_slice(n, mode, 0.0_f32, |a, b| a + b, group_fn, val_fn);
+        if eval_domain == dst_domain {
+            return outs.get(dst_idx).copied().unwrap_or(0.0);
+        }
+        let col = AttrColumn::Float(outs);
+        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
+            .as_f32()
+    }
+
+    /// Evaluates `GeometryNodeAccumulateField` for integer `i32` values.
+    pub fn accumulate_field_i32(
+        &self,
+        eval_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        mode: AccumulateMode,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> i32,
+    ) -> i32 {
+        let n = self.attribute_domain_len(eval_domain);
+        if n == 0 {
+            return 0;
+        }
+        let outs = accumulate_slice(n, mode, 0_i32, i32::wrapping_add, group_fn, val_fn);
+        if eval_domain == dst_domain {
+            return outs.get(dst_idx).copied().unwrap_or(0);
+        }
+        let col = AttrColumn::Int(outs);
+        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
+            .as_i32()
+    }
+
+    /// Evaluates `GeometryNodeAccumulateField` for `Vec3` values.
+    pub fn accumulate_field_vec3(
+        &self,
+        eval_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        mode: AccumulateMode,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> Vec3,
+    ) -> Vec3 {
+        let n = self.attribute_domain_len(eval_domain);
+        if n == 0 {
+            return Vec3::ZERO;
+        }
+        let outs = accumulate_slice(n, mode, Vec3::ZERO, |a, b| a + b, group_fn, val_fn);
+        if eval_domain == dst_domain {
+            return outs.get(dst_idx).copied().unwrap_or(Vec3::ZERO);
+        }
+        let col = AttrColumn::Vec3(outs);
+        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
+            .as_vec3()
+    }
+
+    /// Evaluates `GeometryNodeAccumulateField` for `Mat4` transforms.
+    pub fn accumulate_field_mat4(
+        &self,
+        eval_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        mode: AccumulateMode,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> Mat4,
+    ) -> Mat4 {
+        let n = self.attribute_domain_len(eval_domain);
+        if n == 0 {
+            return Mat4::IDENTITY;
+        }
+        let outs = accumulate_slice(n, mode, Mat4::IDENTITY, |a, b| a * b, group_fn, val_fn);
+        if eval_domain == dst_domain {
+            return outs.get(dst_idx).copied().unwrap_or(Mat4::IDENTITY);
+        }
+        self.adapt_mat4_at(eval_domain, dst_domain, &outs, dst_idx)
+    }
+
+    /// Evaluates `FieldAverage`, `FieldMinAndMax`, or `FieldVariance` for `f32`.
+    pub fn field_stat_f32(
+        &self,
+        eval_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        op: FieldStatOp,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> f32,
+    ) -> f32 {
+        let n = self.attribute_domain_len(eval_domain);
+        if n == 0 {
+            return 0.0;
+        }
+        let groups: Vec<i32> = (0..n).map(group_fn).collect();
+        let vals: Vec<f32> = (0..n).map(val_fn).collect();
+        let per_group = compute_group_stats_f32(&groups, &vals, op);
+        if eval_domain == dst_domain {
+            return groups
+                .get(dst_idx)
+                .and_then(|g| per_group.get(g).copied())
+                .unwrap_or(0.0);
+        }
+        let outs: Vec<f32> = groups.iter().map(|g| per_group[g]).collect();
+        let col = AttrColumn::Float(outs);
+        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
+            .as_f32()
+    }
+
+    /// Evaluates `FieldMinAndMax` (or grouped stat) for `i32`.
+    pub fn field_stat_i32(
+        &self,
+        eval_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        op: FieldStatOp,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> i32,
+    ) -> i32 {
+        let n = self.attribute_domain_len(eval_domain);
+        if n == 0 {
+            return 0;
+        }
+        let groups: Vec<i32> = (0..n).map(group_fn).collect();
+        let vals: Vec<i32> = (0..n).map(val_fn).collect();
+        let per_group = compute_group_stats_i32(&groups, &vals, op);
+        if eval_domain == dst_domain {
+            return groups
+                .get(dst_idx)
+                .and_then(|g| per_group.get(g).copied())
+                .unwrap_or(0);
+        }
+        let outs: Vec<i32> = groups.iter().map(|g| per_group[g]).collect();
+        let col = AttrColumn::Int(outs);
+        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
+            .as_i32()
+    }
+
+    /// Evaluates `FieldAverage`, `FieldMinAndMax`, or `FieldVariance` component-wise for `Vec3`.
+    pub fn field_stat_vec3(
+        &self,
+        eval_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        op: FieldStatOp,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> Vec3,
+    ) -> Vec3 {
+        let n = self.attribute_domain_len(eval_domain);
+        if n == 0 {
+            return Vec3::ZERO;
+        }
+        let groups: Vec<i32> = (0..n).map(group_fn).collect();
+        let vals: Vec<Vec3> = (0..n).map(val_fn).collect();
+        let per_group = compute_group_stats_vec3(&groups, &vals, op);
+        if eval_domain == dst_domain {
+            return groups
+                .get(dst_idx)
+                .and_then(|g| per_group.get(g).copied())
+                .unwrap_or(Vec3::ZERO);
+        }
+        let outs: Vec<Vec3> = groups.iter().map(|g| per_group[g]).collect();
+        let col = AttrColumn::Vec3(outs);
+        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
+            .as_vec3()
+    }
+}
+
+fn average_mat4_slice(vals: &[Mat4], indices: impl IntoIterator<Item = usize>) -> Mat4 {
+    let mut sum = [0.0_f32; 16];
+    let mut count = 0_usize;
+    for i in indices {
+        if let Some(m) = vals.get(i) {
+            let cols = m.to_cols_array();
+            for (dst, &src) in sum.iter_mut().zip(&cols) {
+                *dst += src;
+            }
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Mat4::IDENTITY;
+    }
+    let inv = 1.0 / (count as f32);
+    for x in &mut sum {
+        *x *= inv;
+    }
+    Mat4::from_cols_array(&sum)
+}
+
+fn accumulate_slice<T: Copy>(
+    n: usize,
+    mode: AccumulateMode,
+    init: T,
+    combine: impl Fn(T, T) -> T,
+    group_fn: impl Fn(usize) -> i32,
+    val_fn: impl Fn(usize) -> T,
+) -> Vec<T> {
+    let mut accum: BTreeMap<i32, T> = BTreeMap::new();
+    let mut outs = Vec::with_capacity(n);
+    let mut groups = Vec::with_capacity(n);
+    for i in 0..n {
+        let g = group_fn(i);
+        let v = val_fn(i);
+        let acc = accum.entry(g).or_insert(init);
+        match mode {
+            AccumulateMode::Leading => {
+                *acc = combine(*acc, v);
+                outs.push(*acc);
+            }
+            AccumulateMode::Trailing | AccumulateMode::Total => {
+                outs.push(*acc);
+                *acc = combine(*acc, v);
+            }
+        }
+        groups.push(g);
+    }
+    if mode == AccumulateMode::Total {
+        for (o, g) in outs.iter_mut().zip(&groups) {
+            *o = accum[g];
+        }
+    }
+    outs
+}
+
+fn scalar_stat(slice: &mut [f32], op: FieldStatOp) -> f32 {
+    if slice.is_empty() {
+        return 0.0;
+    }
+    match op {
+        FieldStatOp::Mean => slice.iter().copied().sum::<f32>() / (slice.len() as f32),
+        FieldStatOp::Median => {
+            slice.sort_by(f32::total_cmp);
+            let mid = slice.len() / 2;
+            if slice.len().is_multiple_of(2) {
+                f32::midpoint(slice[mid - 1], slice[mid])
+            } else {
+                slice[mid]
+            }
+        }
+        FieldStatOp::Min => slice.iter().copied().reduce(f32::min).unwrap_or(0.0),
+        FieldStatOp::Max => slice.iter().copied().reduce(f32::max).unwrap_or(0.0),
+        FieldStatOp::Variance | FieldStatOp::StdDev => {
+            let n = slice.len() as f32;
+            let mean = slice.iter().copied().sum::<f32>() / n;
+            let var = slice.iter().map(|&x| (mean - x) * (mean - x)).sum::<f32>() / n;
+            if op == FieldStatOp::StdDev {
+                var.sqrt()
+            } else {
+                var
+            }
+        }
+    }
+}
+
+fn compute_group_stats_f32(groups: &[i32], vals: &[f32], op: FieldStatOp) -> BTreeMap<i32, f32> {
+    let mut grouped: BTreeMap<i32, Vec<f32>> = BTreeMap::new();
+    for (&g, &v) in groups.iter().zip(vals) {
+        grouped.entry(g).or_default().push(v);
+    }
+    grouped
+        .into_iter()
+        .map(|(g, mut s)| (g, scalar_stat(&mut s, op)))
+        .collect()
+}
+
+fn compute_group_stats_i32(groups: &[i32], vals: &[i32], op: FieldStatOp) -> BTreeMap<i32, i32> {
+    let mut grouped: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+    for (&g, &v) in groups.iter().zip(vals) {
+        grouped.entry(g).or_default().push(v);
+    }
+    grouped
+        .into_iter()
+        .map(|(g, mut s)| {
+            let out = match op {
+                FieldStatOp::Min => s.iter().copied().min().unwrap_or(0),
+                FieldStatOp::Max => s.iter().copied().max().unwrap_or(0),
+                FieldStatOp::Median => {
+                    s.sort_unstable();
+                    let mid = s.len() / 2;
+                    if s.len().is_multiple_of(2) {
+                        i32::midpoint(s[mid - 1], s[mid])
+                    } else {
+                        s[mid]
+                    }
+                }
+                FieldStatOp::Mean => {
+                    (s.iter().map(|&v| i64::from(v)).sum::<i64>() / (s.len() as i64)) as i32
+                }
+                FieldStatOp::Variance | FieldStatOp::StdDev => {
+                    let mut fs: Vec<f32> = s.iter().map(|&v| v as f32).collect();
+                    scalar_stat(&mut fs, op).round() as i32
+                }
+            };
+            (g, out)
+        })
+        .collect()
+}
+
+fn compute_group_stats_vec3(
+    groups: &[i32],
+    vals: &[Vec3],
+    op: FieldStatOp,
+) -> BTreeMap<i32, Vec3> {
+    let mut grouped: BTreeMap<i32, [Vec<f32>; 3]> = BTreeMap::new();
+    for (&g, &v) in groups.iter().zip(vals) {
+        let entry = grouped
+            .entry(g)
+            .or_insert_with(|| [Vec::new(), Vec::new(), Vec::new()]);
+        entry[0].push(v.x);
+        entry[1].push(v.y);
+        entry[2].push(v.z);
+    }
+    grouped
+        .into_iter()
+        .map(|(g, [mut xs, mut ys, mut zs])| {
+            let out = Vec3::new(
+                scalar_stat(&mut xs, op),
+                scalar_stat(&mut ys, op),
+                scalar_stat(&mut zs, op),
+            );
+            (g, out)
+        })
+        .collect()
 }
 
 impl GeoData {

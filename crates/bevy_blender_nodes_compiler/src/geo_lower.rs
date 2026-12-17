@@ -15,9 +15,9 @@ mod strings;
 
 use crate::sockets;
 use bevy_blender_nodes_core::{
-    AlignAxis, AlignPivot, AttributeFilterSpec, BlenderMathOp, BlenderVecMathOp, BooleanMathOp,
-    CircleFillType, CompareOp, DeleteMode, GeometryComponent, IntegerMathOp, RenameAttrMode,
-    TransferPatternMode, VectorRotateMode,
+    AccumulateMode, AlignAxis, AlignPivot, AttributeFilterSpec, BlenderMathOp, BlenderVecMathOp,
+    BooleanMathOp, CircleFillType, CompareOp, DeleteMode, FieldStatOp, FieldValueType,
+    GeometryComponent, IntegerMathOp, RenameAttrMode, TransferPatternMode, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, CompilerDiagnostic, CurveMapIr, DiagnosticSeverity, DriverExprIr,
@@ -248,6 +248,8 @@ pub enum GeoInstr {
     ConstBool(bool),
     /// Compile-time `Vec3` literal.
     ConstVec3([f32; 3]),
+    /// Compile-time `Mat4` column-major literal.
+    ConstMat4([f32; 16]),
     /// Datablock bound at export time. An unset socket has no datablock.
     ConstCollection(Option<String>),
     /// Exported object binding, or an unset Object socket.
@@ -788,6 +790,52 @@ pub enum GeoInstr {
         weight: GeoReg,
         /// Blender attribute storage type (`Float`, `Int`, `Bool`, `Vec3`).
         ty: AttrStorageType,
+    },
+    /// `GeometryNodeAccumulateField`.
+    AccumulateField {
+        /// Input value field evaluated on `domain`.
+        value: GeoReg,
+        /// Group ID field evaluated on `domain`.
+        group_id: GeoReg,
+        /// Accumulation evaluation domain.
+        domain: AttrDomainIr,
+        /// Leading, Trailing, or Total output mode.
+        mode: AccumulateMode,
+        /// Field value type.
+        ty: FieldValueType,
+    },
+    /// `GeometryNodeFieldAtIndex`.
+    FieldAtIndex {
+        /// Input value field evaluated on `domain` at `index`.
+        value: GeoReg,
+        /// Element index evaluated in the caller domain.
+        index: GeoReg,
+        /// Target domain to index into.
+        domain: AttrDomainIr,
+        /// Field value type.
+        ty: FieldValueType,
+    },
+    /// `GeometryNodeFieldOnDomain`.
+    FieldOnDomain {
+        /// Source value field evaluated on `domain` and adapted to caller domain.
+        value: GeoReg,
+        /// Evaluation domain before adaptation.
+        domain: AttrDomainIr,
+        /// Field value type.
+        ty: FieldValueType,
+    },
+    /// `GeometryNodeFieldAverage` / `FieldMinAndMax` / `FieldVariance`.
+    FieldStat {
+        /// Input value field evaluated on `domain`.
+        value: GeoReg,
+        /// Group ID field evaluated on `domain`.
+        group_id: GeoReg,
+        /// Source domain for reduction.
+        domain: AttrDomainIr,
+        /// Reduction operator (`Mean`, `Median`, `Min`, `Max`, `StdDev`, `Variance`).
+        op: FieldStatOp,
+        /// Field value type.
+        ty: FieldValueType,
     },
     /// `GeometryNodeRenameAttribute`.
     RenameAttribute {
@@ -1692,6 +1740,7 @@ impl GeoInstr {
             | Self::ConstCollection(_)
             | Self::ConstObject(_)
             | Self::ConstVec3(_)
+            | Self::ConstMat4(_)
             | Self::ObjectInfoGeometry { .. }
             | Self::CollectionInfo { .. }
             | Self::InstanceRotation
@@ -1904,6 +1953,14 @@ impl GeoInstr {
                 weight,
                 ..
             } => vec![*value, *iterations, *weight],
+            Self::AccumulateField {
+                value, group_id, ..
+            }
+            | Self::FieldStat {
+                value, group_id, ..
+            } => vec![*value, *group_id],
+            Self::FieldAtIndex { value, index, .. } => vec![*value, *index],
+            Self::FieldOnDomain { value, .. } => vec![*value],
             Self::RenameAttribute { geo, overwrite, .. } => vec![*geo, *overwrite],
             Self::TransferAttributes {
                 target,
@@ -2641,6 +2698,11 @@ pub(super) fn eval_geo_socket(
     }
     if sock.bl_idname == "NodeSocketObject" {
         return ctx.prog.push(GeoInstr::ConstObject(None));
+    }
+    if sock.bl_idname == "NodeSocketMatrix" {
+        return ctx.prog.push(GeoInstr::ConstMat4([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ]));
     }
     ctx.prog.push(GeoInstr::ConstFloat(0.0))
 }

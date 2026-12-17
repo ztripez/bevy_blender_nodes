@@ -11,8 +11,8 @@ use crate::{
     },
 };
 use bevy_blender_nodes_core::{
-    AttrColumn, EvaluatedCurve, GeoData, PointTable, TransferDomainIds, TransferPatternMode,
-    align_rotation_to_vector, axes_to_rotation,
+    AccumulateMode, AttrColumn, EvaluatedCurve, FieldStatOp, FieldValueType, GeoData, PointTable,
+    TransferDomainIds, TransferPatternMode, align_rotation_to_vector, axes_to_rotation,
     curve_to_mesh, curve_to_points, distribute_points_on_faces, euler_xyz_to_quat,
     eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
     eval_integer_math, flip_faces, merge_by_distance, mesh_circle, mesh_cone, mesh_cube,
@@ -23,7 +23,7 @@ use bevy_blender_nodes_core::{
     white_noise_3d,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3};
 use openpbr_core::{
     expr::{ColorRampStop, GradientKind, RampInterp, WaveKind, WaveProfile},
     math::{eval_color_ramp, eval_float_curve, eval_map_range, shader_fbm_3d, voronoi_f1_3d},
@@ -41,6 +41,7 @@ enum FieldVal {
     Bool(bool),
     Vec3(Vec3),
     Quat(Quat),
+    Mat4(Mat4),
 }
 
 impl FieldVal {
@@ -57,6 +58,7 @@ impl FieldVal {
             }
             Self::Vec3(v) => v.x,
             Self::Quat(q) => q.x,
+            Self::Mat4(_) => 0.0,
         }
     }
 
@@ -67,6 +69,7 @@ impl FieldVal {
             Self::Bool(b) => i32::from(b),
             Self::Vec3(v) => v.x as i32,
             Self::Quat(q) => q.x as i32,
+            Self::Mat4(_) => 0,
         }
     }
 
@@ -77,6 +80,7 @@ impl FieldVal {
             Self::Bool(b) => b,
             Self::Vec3(v) => v.length_squared() > 0.0,
             Self::Quat(_) => true,
+            Self::Mat4(_) => false,
         }
     }
 
@@ -87,6 +91,7 @@ impl FieldVal {
             Self::Bool(b) => Vec3::splat(if b { 1.0 } else { 0.0 }),
             Self::Vec3(v) => v,
             Self::Quat(q) => quat_to_euler_xyz(q),
+            Self::Mat4(_) => Vec3::ZERO,
         }
     }
 
@@ -95,6 +100,13 @@ impl FieldVal {
             Self::Quat(q) => q,
             Self::Vec3(e) => euler_xyz_to_quat(e),
             _ => Quat::IDENTITY,
+        }
+    }
+
+    fn as_mat4(self) -> Mat4 {
+        match self {
+            Self::Mat4(m) => m,
+            _ => Mat4::IDENTITY,
         }
     }
 }
@@ -523,8 +535,8 @@ fn eval_geo_transfer_attributes(
         AttrDomainIr::Curve,
         AttrDomainIr::Instance,
     ];
-    let tgt_cols = eval_transfer_id_cols(state, &tgt, &domains, target_ids);
-    let src_cols = eval_transfer_id_cols(state, &src, &domains, source_ids);
+    let tgt_cols = eval_transfer_id_cols(state, &tgt, domains, target_ids);
+    let src_cols = eval_transfer_id_cols(state, &src, domains, source_ids);
     let domain_ids: [TransferDomainIds<'_>; 6] = std::array::from_fn(|idx| TransferDomainIds {
         target_ids: tgt_cols[idx].as_deref(),
         source_ids: src_cols[idx].as_deref(),
@@ -535,7 +547,7 @@ fn eval_geo_transfer_attributes(
 fn eval_transfer_id_cols(
     state: &mut InterpState<'_>,
     geo: &GeoData,
-    domains: &[AttrDomainIr; 6],
+    domains: [AttrDomainIr; 6],
     regs: &[Option<GeoReg>; 6],
 ) -> [Option<Vec<i32>>; 6] {
     std::array::from_fn(|idx| {
@@ -1546,6 +1558,7 @@ fn eval_field_leaf_or_query(
         GeoInstr::ConstInt(i) => Some(FieldVal::Int(*i)),
         GeoInstr::ConstBool(b) => Some(FieldVal::Bool(*b)),
         GeoInstr::ConstVec3(v) => Some(FieldVal::Vec3(Vec3::from_array(*v))),
+        GeoInstr::ConstMat4(m) => Some(FieldVal::Mat4(Mat4::from_cols_array(m))),
         GeoInstr::RepeatLoopIteration { slot } => Some(FieldVal::Int(
             state.repeat_iter.get(slot).copied().unwrap_or(0),
         )),
@@ -1695,7 +1708,156 @@ fn eval_field_attr_or_spatial_queries(
                 state, ectx, *value, *weight, iters, *ty,
             ))
         }
+        GeoInstr::AccumulateField { .. }
+        | GeoInstr::FieldAtIndex { .. }
+        | GeoInstr::FieldOnDomain { .. }
+        | GeoInstr::FieldStat { .. } => eval_field_stats_and_domain_ops(state, instr, ectx),
         _ => eval_field_spatial_queries(state, instr, ectx),
+    }
+}
+
+fn eval_field_stats_and_domain_ops(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> Option<FieldVal> {
+    let g = ectx.geo;
+    let caller_dom = ectx.domain;
+    match instr {
+        GeoInstr::AccumulateField {
+            value,
+            group_id,
+            domain,
+            mode,
+            ty,
+        } => Some(eval_accumulate_field(
+            state, ectx, *value, *group_id, *domain, *mode, *ty,
+        )),
+        GeoInstr::FieldAtIndex {
+            value,
+            index,
+            domain,
+            ty,
+        } => {
+            let raw_i = eval_field(state, *index, ectx).as_i32();
+            Some(match g.field_at_index_target(*domain, raw_i) {
+                Some(idx) => eval_field(state, *value, EvalContext::on(g, *domain, idx)),
+                None => match ty {
+                    FieldValueType::Float => FieldVal::Float(0.0),
+                    FieldValueType::Int => FieldVal::Int(0),
+                    FieldValueType::Bool => FieldVal::Bool(false),
+                    FieldValueType::Vec3 | FieldValueType::Color => FieldVal::Vec3(Vec3::ZERO),
+                    FieldValueType::Mat4 => FieldVal::Mat4(Mat4::IDENTITY),
+                },
+            })
+        }
+        GeoInstr::FieldOnDomain { value, domain, ty } => Some(match ty {
+            FieldValueType::Int => FieldVal::Int(g.field_on_domain_i32(
+                *domain,
+                caller_dom,
+                ectx.idx,
+                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_i32(),
+            )),
+            FieldValueType::Bool => FieldVal::Bool(g.field_on_domain_bool(
+                *domain,
+                caller_dom,
+                ectx.idx,
+                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_bool(),
+            )),
+            FieldValueType::Vec3 | FieldValueType::Color => FieldVal::Vec3(
+                g.field_on_domain_vec3(*domain, caller_dom, ectx.idx, |k| {
+                    eval_field(state, *value, EvalContext::on(g, *domain, k)).as_vec3()
+                }),
+            ),
+            FieldValueType::Mat4 => FieldVal::Mat4(g.field_on_domain_mat4(
+                *domain,
+                caller_dom,
+                ectx.idx,
+                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_mat4(),
+            )),
+            FieldValueType::Float => FieldVal::Float(g.field_on_domain_f32(
+                *domain,
+                caller_dom,
+                ectx.idx,
+                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_f32(),
+            )),
+        }),
+        GeoInstr::FieldStat {
+            value,
+            group_id,
+            domain,
+            op,
+            ty,
+        } => Some(eval_field_stat_op(
+            state, ectx, *value, *group_id, *domain, *op, *ty,
+        )),
+        _ => None,
+    }
+}
+
+fn eval_accumulate_field(
+    state: &InterpState<'_>,
+    ectx: EvalContext<'_>,
+    value: GeoReg,
+    group_id: GeoReg,
+    domain: AttrDomainIr,
+    mode: AccumulateMode,
+    ty: FieldValueType,
+) -> FieldVal {
+    let g = ectx.geo;
+    let caller_dom = ectx.domain;
+    let grp = |k: usize| eval_field(state, group_id, EvalContext::on(g, domain, k)).as_i32();
+    match ty {
+        FieldValueType::Int => {
+            FieldVal::Int(g.accumulate_field_i32(domain, caller_dom, ectx.idx, mode, grp, |k| {
+                eval_field(state, value, EvalContext::on(g, domain, k)).as_i32()
+            }))
+        }
+        FieldValueType::Vec3 | FieldValueType::Color => FieldVal::Vec3(g.accumulate_field_vec3(
+            domain,
+            caller_dom,
+            ectx.idx,
+            mode,
+            grp,
+            |k| eval_field(state, value, EvalContext::on(g, domain, k)).as_vec3(),
+        )),
+        FieldValueType::Mat4 => {
+            FieldVal::Mat4(g.accumulate_field_mat4(domain, caller_dom, ectx.idx, mode, grp, |k| {
+                eval_field(state, value, EvalContext::on(g, domain, k)).as_mat4()
+            }))
+        }
+        _ => FieldVal::Float(g.accumulate_field_f32(domain, caller_dom, ectx.idx, mode, grp, |k| {
+            eval_field(state, value, EvalContext::on(g, domain, k)).as_f32()
+        })),
+    }
+}
+
+fn eval_field_stat_op(
+    state: &InterpState<'_>,
+    ectx: EvalContext<'_>,
+    value: GeoReg,
+    group_id: GeoReg,
+    domain: AttrDomainIr,
+    op: FieldStatOp,
+    ty: FieldValueType,
+) -> FieldVal {
+    let g = ectx.geo;
+    let caller_dom = ectx.domain;
+    let grp = |k: usize| eval_field(state, group_id, EvalContext::on(g, domain, k)).as_i32();
+    match ty {
+        FieldValueType::Int => {
+            FieldVal::Int(g.field_stat_i32(domain, caller_dom, ectx.idx, op, grp, |k| {
+                eval_field(state, value, EvalContext::on(g, domain, k)).as_i32()
+            }))
+        }
+        FieldValueType::Vec3 | FieldValueType::Color => {
+            FieldVal::Vec3(g.field_stat_vec3(domain, caller_dom, ectx.idx, op, grp, |k| {
+                eval_field(state, value, EvalContext::on(g, domain, k)).as_vec3()
+            }))
+        }
+        _ => FieldVal::Float(g.field_stat_f32(domain, caller_dom, ectx.idx, op, grp, |k| {
+            eval_field(state, value, EvalContext::on(g, domain, k)).as_f32()
+        })),
     }
 }
 

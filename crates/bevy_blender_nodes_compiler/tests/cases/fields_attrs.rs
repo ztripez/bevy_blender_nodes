@@ -399,3 +399,153 @@ fn transfer_attributes_with_field_to_list_and_get_attribute_names() -> Result<()
     assert_eq!(out.points.attributes.get(&(Domain::Point, "float_val".into())), Some(&AttrColumn::Float(vec![9.0; 3])));
     Ok(())
 }
+
+fn stats_graph_nodes() -> Vec<GraphNodeIr> {
+    let geom = || sock("Geometry", "NodeSocketGeometry", None);
+    vec![
+        node("In", "NodeGroupInput", &[], vec![], vec![geom()]),
+        named_attr_node("ReadW", "w", "FLOAT", "NodeSocketFloat"),
+        named_attr_node("ReadGrp", "grp", "INT", "NodeSocketInt"),
+        node(
+            "Accum",
+            "GeometryNodeAccumulateField",
+            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
+            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(1.0))), sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
+            vec![sock("Leading", "NodeSocketFloat", None), sock("Trailing", "NodeSocketFloat", None), sock("Total", "NodeSocketFloat", None)],
+        ),
+        node(
+            "AtIdx",
+            "GeometryNodeFieldAtIndex",
+            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
+            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
+            vec![sock("Value", "NodeSocketFloat", None)],
+        ),
+        node("Idx", "GeometryNodeInputIndex", &[], vec![], vec![sock("Index", "NodeSocketInt", None)]),
+        node(
+            "SubIdx",
+            "FunctionNodeIntegerMath",
+            &[("operation", SocketValue::Str("SUBTRACT".into()))],
+            vec![sock("Value", "NodeSocketInt", Some(SocketValue::Int(3))), sock("Value_001", "NodeSocketInt", Some(SocketValue::Int(0)))],
+            vec![sock("Value", "NodeSocketInt", None)],
+        ),
+        node(
+            "OnDom",
+            "GeometryNodeFieldOnDomain",
+            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
+            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0)))],
+            vec![sock("Value", "NodeSocketFloat", None)],
+        ),
+        node(
+            "Avg",
+            "GeometryNodeFieldAverage",
+            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
+            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
+            vec![sock("Mean", "NodeSocketFloat", None), sock("Median", "NodeSocketFloat", None)],
+        ),
+        node(
+            "MinMax",
+            "GeometryNodeFieldMinAndMax",
+            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
+            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
+            vec![sock("Min", "NodeSocketFloat", None), sock("Max", "NodeSocketFloat", None)],
+        ),
+        node(
+            "Var",
+            "GeometryNodeFieldVariance",
+            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
+            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
+            vec![sock("Standard Deviation", "NodeSocketFloat", None), sock("Variance", "NodeSocketFloat", None)],
+        ),
+        store_attr_node("SLead", "FLOAT", "POINT", "lead", "NodeSocketFloat"),
+        store_attr_node("STrail", "FLOAT", "POINT", "trail", "NodeSocketFloat"),
+        store_attr_node("STotal", "FLOAT", "POINT", "total", "NodeSocketFloat"),
+        store_attr_node("SAt", "FLOAT", "POINT", "at_idx", "NodeSocketFloat"),
+        store_attr_node("SFace", "FLOAT", "FACE", "face_avg", "NodeSocketFloat"),
+        store_attr_node("SMean", "FLOAT", "POINT", "mean", "NodeSocketFloat"),
+        store_attr_node("SMed", "FLOAT", "POINT", "median", "NodeSocketFloat"),
+        store_attr_node("SMin", "FLOAT", "POINT", "min_v", "NodeSocketFloat"),
+        store_attr_node("SMax", "FLOAT", "POINT", "max_v", "NodeSocketFloat"),
+        store_attr_node("SStd", "FLOAT", "POINT", "stddev", "NodeSocketFloat"),
+        store_attr_node("SVar", "FLOAT", "POINT", "variance", "NodeSocketFloat"),
+        node("Out", "NodeGroupOutput", &[], vec![geom()], vec![]),
+    ]
+}
+
+fn stats_graph_links() -> Vec<bevy_blender_nodes_ir::NodeLinkIr> {
+    vec![
+        link("ReadW", "Attribute", "Accum", "Value", 0),
+        link("ReadGrp", "Attribute", "Accum", "Group Index", 0),
+        link("Idx", "Index", "SubIdx", "Value_001", 0),
+        link("ReadW", "Attribute", "AtIdx", "Value", 0),
+        link("SubIdx", "Value", "AtIdx", "Index", 0),
+        link("ReadW", "Attribute", "OnDom", "Value", 0),
+        link("ReadW", "Attribute", "Avg", "Value", 0),
+        link("ReadGrp", "Attribute", "Avg", "Group Index", 0),
+        link("ReadW", "Attribute", "MinMax", "Value", 0),
+        link("ReadGrp", "Attribute", "MinMax", "Group Index", 0),
+        link("ReadW", "Attribute", "Var", "Value", 0),
+        link("ReadGrp", "Attribute", "Var", "Group Index", 0),
+        link("In", "Geometry", "SLead", "Geometry", 0),
+        link("Accum", "Leading", "SLead", "Value", 0),
+        link("SLead", "Geometry", "STrail", "Geometry", 0),
+        link("Accum", "Trailing", "STrail", "Value", 0),
+        link("STrail", "Geometry", "STotal", "Geometry", 0),
+        link("Accum", "Total", "STotal", "Value", 0),
+        link("STotal", "Geometry", "SAt", "Geometry", 0),
+        link("AtIdx", "Value", "SAt", "Value", 0),
+        link("SAt", "Geometry", "SFace", "Geometry", 0),
+        link("OnDom", "Value", "SFace", "Value", 0),
+        link("SFace", "Geometry", "SMean", "Geometry", 0),
+        link("Avg", "Mean", "SMean", "Value", 0),
+        link("SMean", "Geometry", "SMed", "Geometry", 0),
+        link("Avg", "Median", "SMed", "Value", 0),
+        link("SMed", "Geometry", "SMin", "Geometry", 0),
+        link("MinMax", "Min", "SMin", "Value", 0),
+        link("SMin", "Geometry", "SMax", "Geometry", 0),
+        link("MinMax", "Max", "SMax", "Value", 0),
+        link("SMax", "Geometry", "SStd", "Geometry", 0),
+        link("Var", "Standard Deviation", "SStd", "Value", 0),
+        link("SStd", "Geometry", "SVar", "Geometry", 0),
+        link("Var", "Variance", "SVar", "Value", 0),
+        link("SVar", "Geometry", "Out", "Geometry", 0),
+    ]
+}
+
+#[test]
+fn field_eval_accumulate_at_index_on_domain_and_stats() -> Result<()> {
+    let mut project = ProjectIr::new("FieldStats", "Main");
+    project.input_mesh = Some(MeshIr {
+        positions: vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+        edges: vec![[0, 1], [1, 2], [2, 3], [3, 0]],
+        face_offsets: vec![0, 4],
+        face_corners: vec![0, 1, 2, 3],
+        attributes: vec![
+            NamedAttributeIr { name: "w".into(), domain: Domain::Point, values: Values::Float(vec![1.0, 3.0, 2.0, 6.0]) },
+            NamedAttributeIr { name: "grp".into(), domain: Domain::Point, values: Values::Int(vec![0, 0, 1, 1]) },
+        ],
+        ..MeshIr::default()
+    });
+    let tree = GeoTreeIr { name: "Main".into(), interface_inputs: vec![], nodes: stats_graph_nodes(), links: stats_graph_links() };
+    project.geo_trees.insert(tree.name.clone(), tree);
+    let bundle = analyze_project(&project);
+    check_codegen(&bundle, "field_stats")?;
+    let out = eval_full_geometry(&bundle, &BTreeMap::new());
+    let get_f = |dom, k: &str| out.points.attributes.get(&(dom, k.into()));
+    assert_eq!(get_f(Domain::Point, "lead"), Some(&AttrColumn::Float(vec![1.0, 4.0, 2.0, 8.0])));
+    assert_eq!(get_f(Domain::Point, "trail"), Some(&AttrColumn::Float(vec![0.0, 1.0, 0.0, 2.0])));
+    assert_eq!(get_f(Domain::Point, "total"), Some(&AttrColumn::Float(vec![4.0, 4.0, 8.0, 8.0])));
+    assert_eq!(get_f(Domain::Point, "at_idx"), Some(&AttrColumn::Float(vec![6.0, 2.0, 3.0, 1.0])));
+    assert_eq!(get_f(Domain::Face, "face_avg"), Some(&AttrColumn::Float(vec![3.0])));
+    assert_eq!(get_f(Domain::Point, "mean"), Some(&AttrColumn::Float(vec![2.0, 2.0, 4.0, 4.0])));
+    assert_eq!(get_f(Domain::Point, "median"), Some(&AttrColumn::Float(vec![2.0, 2.0, 4.0, 4.0])));
+    assert_eq!(get_f(Domain::Point, "min_v"), Some(&AttrColumn::Float(vec![1.0, 1.0, 2.0, 2.0])));
+    assert_eq!(get_f(Domain::Point, "max_v"), Some(&AttrColumn::Float(vec![3.0, 3.0, 6.0, 6.0])));
+    assert_eq!(get_f(Domain::Point, "stddev"), Some(&AttrColumn::Float(vec![1.0, 1.0, 2.0, 2.0])));
+    assert_eq!(get_f(Domain::Point, "variance"), Some(&AttrColumn::Float(vec![1.0, 1.0, 4.0, 4.0])));
+
+    let t1 = bevy_math::Mat4::from_translation(bevy_math::Vec3::new(1.0, 2.0, 0.0));
+    let t2 = bevy_math::Mat4::from_translation(bevy_math::Vec3::new(3.0, -1.0, 4.0));
+    let acc_mat = out.accumulate_field_mat4(Domain::Point, Domain::Point, 3, bevy_blender_nodes_core::AccumulateMode::Leading, |i| i32::from(i >= 2), |i| if i % 2 == 0 { t1 } else { t2 });
+    assert!((acc_mat.w_axis.truncate() - bevy_math::Vec3::new(4.0, 1.0, 4.0)).length() < 1e-5);
+    Ok(())
+}

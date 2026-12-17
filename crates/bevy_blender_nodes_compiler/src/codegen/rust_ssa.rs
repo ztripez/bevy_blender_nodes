@@ -10,8 +10,8 @@ use crate::{
     },
 };
 use bevy_blender_nodes_core::{
-    AlignAxis, AlignPivot, CircleFillType, DeleteMode, RenameAttrMode, TransferPatternMode,
-    VectorRotateMode,
+    AccumulateMode, AlignAxis, AlignPivot, CircleFillType, DeleteMode, FieldStatOp, FieldValueType,
+    RenameAttrMode, TransferPatternMode, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc, ExecStage,
@@ -30,6 +30,7 @@ enum RustValKind {
     Bool,
     Vec3,
     Quat,
+    Mat4,
 }
 
 impl RustValKind {
@@ -41,6 +42,7 @@ impl RustValKind {
             Self::Bool => "bool",
             Self::Vec3 => "Vec3",
             Self::Quat => "Quat",
+            Self::Mat4 => "Mat4",
         }
     }
 
@@ -52,6 +54,7 @@ impl RustValKind {
             Self::Bool => "false",
             Self::Vec3 => "Vec3::ZERO",
             Self::Quat => "Quat::IDENTITY",
+            Self::Mat4 => "Mat4::IDENTITY",
         }
     }
 }
@@ -139,6 +142,11 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                     AttrStorageType::Bool => RustValKind::Bool,
                     AttrStorageType::Vec3 => RustValKind::Vec3,
                 },
+                GeoInstr::ConstMat4(_) => RustValKind::Mat4,
+                GeoInstr::AccumulateField { ty, .. }
+                | GeoInstr::FieldAtIndex { ty, .. }
+                | GeoInstr::FieldOnDomain { ty, .. }
+                | GeoInstr::FieldStat { ty, .. } => rust_kind_for_field_ty(*ty),
                 GeoInstr::RandomValue { data_type, .. } => match data_type {
                     RandomDataType::Float => RustValKind::Float,
                     RandomDataType::Int => RustValKind::Int,
@@ -184,12 +192,14 @@ fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
             RustValKind::Int => format!("(({expr}) as f32)"),
             RustValKind::Bool => format!("(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})"),
             RustValKind::Vec3 | RustValKind::Quat => format!("({expr}).x"),
+            RustValKind::Mat4 => "0.0_f32".to_string(),
             _ => expr.to_string(),
         },
         RustValKind::Int => match actual {
             RustValKind::Float => format!("(({expr}) as i32)"),
             RustValKind::Bool => format!("i32::from({expr})"),
             RustValKind::Vec3 | RustValKind::Quat => format!("(({expr}).x as i32)"),
+            RustValKind::Mat4 => "0_i32".to_string(),
             _ => expr.to_string(),
         },
         RustValKind::Bool => match actual {
@@ -197,6 +207,7 @@ fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
             RustValKind::Int => format!("(({expr}) != 0)"),
             RustValKind::Vec3 => format!("(({expr}).length_squared() > 0.0_f32)"),
             RustValKind::Quat => "true".to_string(),
+            RustValKind::Mat4 => "false".to_string(),
             _ => expr.to_string(),
         },
         RustValKind::Vec3 => match actual {
@@ -206,11 +217,16 @@ fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
                 format!("Vec3::splat(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})")
             }
             RustValKind::Quat => format!("quat_to_euler_xyz({expr})"),
+            RustValKind::Mat4 => "Vec3::ZERO".to_string(),
             _ => expr.to_string(),
         },
         RustValKind::Quat => match actual {
             RustValKind::Vec3 => format!("euler_xyz_to_quat({expr})"),
             _ => "Quat::IDENTITY".to_string(),
+        },
+        RustValKind::Mat4 => match actual {
+            RustValKind::Mat4 => expr.to_string(),
+            _ => "Mat4::IDENTITY".to_string(),
         },
         RustValKind::Geo => expr.to_string(),
     }
@@ -1686,6 +1702,7 @@ fn emit_field_leaf_body(
         GeoInstr::ConstInt(v) => Some(format!("{v}_i32")),
         GeoInstr::ConstBool(b) => Some(format!("{b}")),
         GeoInstr::ConstVec3([x, y, z]) => Some(format!("Vec3::new({x:?}, {y:?}, {z:?})")),
+        GeoInstr::ConstMat4(m) => Some(format!("Mat4::from_cols_array(&{m:?})")),
         GeoInstr::InstanceRotation => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Quat::IDENTITY, |inst| inst.rotation_scale_zup(&ctx.collections).0) } else { Quat::IDENTITY }".into()),
         GeoInstr::InstanceScale => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Vec3::ZERO, |inst| inst.rotation_scale_zup(&ctx.collections).1) } else { Vec3::ZERO }".into()),
         GeoInstr::FieldPosition => Some(
@@ -1892,6 +1909,108 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
                 DomainSizeComponent::InstanceCount => format!("reg_{g}.instances.len() as i32"),
             };
             Some(expr)
+        }
+        GeoInstr::AccumulateField { .. }
+        | GeoInstr::FieldAtIndex { .. }
+        | GeoInstr::FieldOnDomain { .. }
+        | GeoInstr::FieldStat { .. } => emit_field_stats_or_domain_body(kinds, instr),
+        _ => None,
+    }
+}
+
+fn rust_kind_for_field_ty(ty: FieldValueType) -> RustValKind {
+    match ty {
+        FieldValueType::Float => RustValKind::Float,
+        FieldValueType::Int => RustValKind::Int,
+        FieldValueType::Bool => RustValKind::Bool,
+        FieldValueType::Vec3 | FieldValueType::Color => RustValKind::Vec3,
+        FieldValueType::Mat4 => RustValKind::Mat4,
+    }
+}
+
+fn emit_field_stats_or_domain_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
+        GeoInstr::AccumulateField {
+            value,
+            group_id,
+            domain,
+            mode,
+            ty,
+        } => {
+            let dom = domain_tokens(*domain);
+            let mode_tok = match mode {
+                AccumulateMode::Leading => "AccumulateMode::Leading",
+                AccumulateMode::Trailing => "AccumulateMode::Trailing",
+                AccumulateMode::Total => "AccumulateMode::Total",
+            };
+            let target_k = rust_kind_for_field_ty(*ty);
+            let grp = call_field_as(*group_id, kinds, RustValKind::Int, "g", dom, "k");
+            let val = call_field_as(*value, kinds, target_k, "g", dom, "k");
+            let method = match target_k {
+                RustValKind::Int => "accumulate_field_i32",
+                RustValKind::Vec3 => "accumulate_field_vec3",
+                RustValKind::Mat4 => "accumulate_field_mat4",
+                _ => "accumulate_field_f32",
+            };
+            Some(format!(
+                "g.{method}({dom}, dom, i, {mode_tok}, |k| {grp}, |k| {val})"
+            ))
+        }
+        GeoInstr::FieldAtIndex {
+            value,
+            index,
+            domain,
+            ty,
+        } => {
+            let dom = domain_tokens(*domain);
+            let target_k = rust_kind_for_field_ty(*ty);
+            let idx = call_field_as(*index, kinds, RustValKind::Int, "g", "dom", "i");
+            let val = call_field_as(*value, kinds, target_k, "g", dom, "ti");
+            let def = target_k.default_expr_str();
+            Some(format!(
+                "g.field_at_index_target({dom}, {idx}).map_or({def}, |ti| {val})"
+            ))
+        }
+        GeoInstr::FieldOnDomain { value, domain, ty } => {
+            let dom = domain_tokens(*domain);
+            let target_k = rust_kind_for_field_ty(*ty);
+            let val = call_field_as(*value, kinds, target_k, "g", dom, "k");
+            let method = match target_k {
+                RustValKind::Int => "field_on_domain_i32",
+                RustValKind::Bool => "field_on_domain_bool",
+                RustValKind::Vec3 => "field_on_domain_vec3",
+                RustValKind::Mat4 => "field_on_domain_mat4",
+                _ => "field_on_domain_f32",
+            };
+            Some(format!("g.{method}({dom}, dom, i, |k| {val})"))
+        }
+        GeoInstr::FieldStat {
+            value,
+            group_id,
+            domain,
+            op,
+            ty,
+        } => {
+            let dom = domain_tokens(*domain);
+            let op_tok = match op {
+                FieldStatOp::Mean => "FieldStatOp::Mean",
+                FieldStatOp::Median => "FieldStatOp::Median",
+                FieldStatOp::Min => "FieldStatOp::Min",
+                FieldStatOp::Max => "FieldStatOp::Max",
+                FieldStatOp::StdDev => "FieldStatOp::StdDev",
+                FieldStatOp::Variance => "FieldStatOp::Variance",
+            };
+            let target_k = rust_kind_for_field_ty(*ty);
+            let grp = call_field_as(*group_id, kinds, RustValKind::Int, "g", dom, "k");
+            let val = call_field_as(*value, kinds, target_k, "g", dom, "k");
+            let method = match target_k {
+                RustValKind::Int => "field_stat_i32",
+                RustValKind::Vec3 => "field_stat_vec3",
+                _ => "field_stat_f32",
+            };
+            Some(format!(
+                "g.{method}({dom}, dom, i, {op_tok}, |k| {grp}, |k| {val})"
+            ))
         }
         _ => None,
     }

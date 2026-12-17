@@ -6,7 +6,10 @@ use super::{
     eval_geo_socket_optional, find_geo_node, has_incoming_link, node_prop_str,
     parse_attr_storage_type, parse_domain, sockets, strings, unsupported_operation,
 };
-use bevy_blender_nodes_core::{AttributeFilterSpec, RenameAttrMode, TransferPatternMode};
+use bevy_blender_nodes_core::{
+    AccumulateMode, AttributeFilterSpec, FieldStatOp, FieldValueType, RenameAttrMode,
+    TransferPatternMode,
+};
 use bevy_blender_nodes_ir::{AttrDomainIr, GeoTreeIr, NodeLinkIr};
 
 /// Result of attempting to lower a node inside [`lower`].
@@ -45,6 +48,47 @@ pub(super) fn lower(
         "GeometryNodeSampleNearest" => Some(lower_sample_nearest(node, scope, ctx, depth)),
         "GeometryNodeSetID" => Some(lower_set_id(node, scope, ctx, depth)),
         "GeometryNodeReplaceMaterial" => lower_replace_material(node, scope, ctx, depth),
+        "GeometryNodeAccumulateField" => {
+            Some(lower_accumulate_field(node, out_name, scope, ctx, depth))
+        }
+        "GeometryNodeFieldAtIndex" => Some(lower_field_at_index(node, scope, ctx, depth)),
+        "GeometryNodeFieldOnDomain" => Some(lower_field_on_domain(node, scope, ctx, depth)),
+        "GeometryNodeFieldAverage" => Some(lower_field_stat(
+            node,
+            out_name,
+            scope,
+            ctx,
+            depth,
+            if out_name == "Median" {
+                FieldStatOp::Median
+            } else {
+                FieldStatOp::Mean
+            },
+        )),
+        "GeometryNodeFieldMinAndMax" => Some(lower_field_stat(
+            node,
+            out_name,
+            scope,
+            ctx,
+            depth,
+            if out_name == "Max" {
+                FieldStatOp::Max
+            } else {
+                FieldStatOp::Min
+            },
+        )),
+        "GeometryNodeFieldVariance" => Some(lower_field_stat(
+            node,
+            out_name,
+            scope,
+            ctx,
+            depth,
+            if out_name == "Variance" {
+                FieldStatOp::Variance
+            } else {
+                FieldStatOp::StdDev
+            },
+        )),
         _ => return LowerOutcome::Unhandled,
     };
     LowerOutcome::Handled(reg)
@@ -550,4 +594,92 @@ fn parse_attr_domain_menu(s: &str) -> Result<AttrDomainIr, String> {
         "INSTANCE" => Ok(AttrDomainIr::Instance),
         _ => Err(format!("unsupported attribute domain `{s}`")),
     }
+}
+
+fn parse_field_value_type(s: &str) -> FieldValueType {
+    match s {
+        "INT" => FieldValueType::Int,
+        "BOOLEAN" => FieldValueType::Bool,
+        "FLOAT_VECTOR" | "FLOAT_COLOR" | "BYTE_COLOR" | "FLOAT2" | "VECTOR" | "RGBA" => {
+            FieldValueType::Vec3
+        }
+        "FLOAT4X4" | "MATRIX" => FieldValueType::Mat4,
+        _ => FieldValueType::Float,
+    }
+}
+
+fn lower_accumulate_field(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let ty = parse_field_value_type(node_prop_str(node, "data_type", "FLOAT"));
+    let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
+    let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
+    let group_id = eval_geo_socket_in(node, "Group Index", 1, scope, ctx, depth + 1);
+    let mode = match out_name {
+        "Trailing" => AccumulateMode::Trailing,
+        "Total" => AccumulateMode::Total,
+        _ => AccumulateMode::Leading,
+    };
+    ctx.prog.push(GeoInstr::AccumulateField {
+        value,
+        group_id,
+        domain,
+        mode,
+        ty,
+    })
+}
+
+fn lower_field_at_index(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let ty = parse_field_value_type(node_prop_str(node, "data_type", "FLOAT"));
+    let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
+    let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
+    let index = eval_geo_socket_in(node, "Index", 1, scope, ctx, depth + 1);
+    ctx.prog.push(GeoInstr::FieldAtIndex {
+        value,
+        index,
+        domain,
+        ty,
+    })
+}
+
+fn lower_field_on_domain(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let ty = parse_field_value_type(node_prop_str(node, "data_type", "FLOAT"));
+    let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
+    let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
+    ctx.prog.push(GeoInstr::FieldOnDomain { value, domain, ty })
+}
+
+fn lower_field_stat(
+    node: &GraphNodeIr,
+    _out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+    op: FieldStatOp,
+) -> GeoReg {
+    let ty = parse_field_value_type(node_prop_str(node, "data_type", "FLOAT"));
+    let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
+    let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
+    let group_id = eval_geo_socket_in(node, "Group Index", 1, scope, ctx, depth + 1);
+    ctx.prog.push(GeoInstr::FieldStat {
+        value,
+        group_id,
+        domain,
+        op,
+        ty,
+    })
 }
