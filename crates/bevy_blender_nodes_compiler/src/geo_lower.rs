@@ -103,6 +103,38 @@ pub enum MatrixSvdOut {
     V,
 }
 
+/// Value type selector for `FunctionNodeHashValue`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HashDataType {
+    /// Signed 32-bit integer hash.
+    Int,
+    /// Single-precision float hash.
+    Float,
+    /// 3D vector hash.
+    Vector,
+    /// RGBA color hash.
+    Color,
+    /// Quaternion rotation hash.
+    Rotation,
+    /// 4x4 matrix hash.
+    Matrix,
+    /// UTF-8 string hash.
+    String,
+}
+
+/// Output selector for `ShaderNodeRadialTiling`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RadialTilingOut {
+    /// `(x, y, 0)` segment coordinates.
+    SegmentCoordinates,
+    /// Segment integer ID as float.
+    SegmentId,
+    /// Width normalization factor at radius 1.
+    SegmentWidth,
+    /// CCW bisector angle in radians.
+    SegmentRotation,
+}
+
 /// Inputs specific to one of the two Arc construction modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArcDefinition {
@@ -1367,7 +1399,7 @@ pub enum GeoInstr {
     SubdivideMesh {
         /// Input mesh.
         mesh: GeoReg,
-        /// Subdivision levels (`0..=4`).
+        /// Subdivision levels (`0..=6`).
         level: GeoReg,
     },
     /// `GeometryNodeTriangulate`.
@@ -1515,6 +1547,90 @@ pub enum GeoInstr {
         mesh: GeoReg,
         /// 4x4 transform matrix register.
         transform: GeoReg,
+    },
+    /// `FunctionNodeAlignEulerToVector`.
+    AlignEulerToVector {
+        /// Input Euler XYZ rotation.
+        rotation: GeoReg,
+        /// Blend factor.
+        factor: GeoReg,
+        /// Target direction vector.
+        vector: GeoReg,
+        /// Axis to align (`0=X, 1=Y, 2=Z`).
+        axis: u8,
+        /// Pivot constraint (`0=AUTO, 1=X, 2=Y, 3=Z`).
+        pivot: u8,
+    },
+    /// `FunctionNodeRotateEuler`.
+    RotateEuler {
+        /// Input Euler XYZ rotation.
+        rotation: GeoReg,
+        /// Secondary Euler XYZ rotation.
+        rotate_by: GeoReg,
+        /// Axis-angle axis vector.
+        axis: GeoReg,
+        /// Axis-angle angle in radians.
+        angle: GeoReg,
+        /// `true` for `AXIS_ANGLE` mode, `false` for `EULER`.
+        is_axis_angle: bool,
+        /// `true` for `LOCAL` space, `false` for `OBJECT`.
+        is_local: bool,
+    },
+    /// `FunctionNodeQuaternionToRotation`.
+    QuaternionToRotation {
+        /// Quaternion `W`.
+        w: GeoReg,
+        /// Quaternion `X`.
+        x: GeoReg,
+        /// Quaternion `Y`.
+        y: GeoReg,
+        /// Quaternion `Z`.
+        z: GeoReg,
+    },
+    /// `FunctionNodeRotationToQuaternion`.
+    RotationToQuaternion {
+        /// Input quaternion rotation.
+        rotation: GeoReg,
+        /// Component index (`0=W, 1=X, 2=Y, 3=Z`).
+        comp: u8,
+    },
+    /// `FunctionNodeRotationToAxisAngle`.
+    RotationToAxisAngle {
+        /// Input quaternion rotation.
+        rotation: GeoReg,
+        /// `true` for `Angle`, `false` for `Axis`.
+        want_angle: bool,
+    },
+    /// `FunctionNodeHashValue`.
+    HashValue {
+        /// Value data type.
+        data_type: HashDataType,
+        /// Input value register.
+        value: GeoReg,
+        /// Optional alpha register for `RGBA`.
+        alpha: Option<GeoReg>,
+        /// Static string value for `STRING` mode.
+        string_val: Option<String>,
+        /// Integer hash seed.
+        seed: GeoReg,
+    },
+    /// `ShaderNodeBlackbody`.
+    Blackbody {
+        /// Color temperature in Kelvin.
+        temperature: GeoReg,
+    },
+    /// `ShaderNodeRadialTiling`.
+    RadialTiling {
+        /// Input 2D/3D coordinates.
+        vector: GeoReg,
+        /// Number of angular sides.
+        sides: GeoReg,
+        /// Corner roundness in `[0, 1]`.
+        roundness: GeoReg,
+        /// Normalize X into `[0, 1]` and shift Y by `+1`.
+        normalize: bool,
+        /// Selected output socket.
+        output: RadialTilingOut,
     },
 }
 
@@ -2402,11 +2518,18 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
                 default_value: inp.default_value.as_vec3(),
             })
         } else {
+            let default_value = if inp.value_type == ValueType::Menu
+                && let Some(label) = inp.default_value.as_str()
+            {
+                bevy_blender_nodes_core::menu_tag(label) as f32
+            } else {
+                inp.default_value.as_f32()
+            };
             prog.push(GeoInstr::InputParam {
                 name: inp.name.clone(),
                 rust_ident: inp.rust_ident.clone(),
-                default_value: inp.default_value.as_f32(),
-                is_int: inp.value_type == ValueType::Int,
+                default_value,
+                is_int: matches!(inp.value_type, ValueType::Int | ValueType::Menu),
                 is_bool: inp.value_type == ValueType::Bool,
             })
         };
@@ -2659,6 +2782,10 @@ fn literal_to_reg(val: &SocketValue, bl_idname: &str, prog: &mut GeoSsaProgram) 
         && let SocketValue::Str(name) = val
     {
         collections::object_binding(prog, name)
+    } else if bl_idname == "NodeSocketMenu"
+        && let SocketValue::Str(label) = val
+    {
+        prog.push(GeoInstr::ConstInt(bevy_blender_nodes_core::menu_tag(label)))
     } else if bl_idname == "NodeSocketCollection"
         && let SocketValue::Str(name) = val
     {
@@ -2713,9 +2840,9 @@ fn parse_attr_storage_type(s: &str) -> AttrStorageType {
     }
 }
 
-fn parse_switch_value_type(s: &str) -> SwitchValueType {
+pub(super) fn parse_switch_value_type(s: &str) -> SwitchValueType {
     match s {
-        "INT" => SwitchValueType::Int,
+        "INT" | "MENU" => SwitchValueType::Int,
         "BOOLEAN" => SwitchValueType::Bool,
         "VECTOR" | "RGBA" => SwitchValueType::Vec3,
         "ROTATION" => SwitchValueType::Quat,
@@ -4252,20 +4379,23 @@ fn lower_math_or_rotation_node(
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
         "GeometryNodeMenuSwitch" => {
-            let item = match sockets::selected_menu_item(node, &scope.tree.nodes, &scope.tree.links)
-            {
-                Ok(item) => item,
-                Err(message) => return unsupported_operation(message, node, scope, ctx),
-            };
-            if out_name == "Output" {
-                Some(eval_geo_socket(node, item, scope, ctx, depth + 1))
-            } else if node.dynamic_items.iter().any(|i| i.identifier == out_name) {
-                Some(
-                    ctx.prog
-                        .push(GeoInstr::ConstBool(item.identifier == out_name)),
-                )
-            } else {
-                unsupported_operation(out_name, node, scope, ctx)
+            match sockets::selected_menu_item(node, &scope.tree.nodes, &scope.tree.links) {
+                Ok(item) => {
+                    if out_name == "Output" {
+                        Some(eval_geo_socket(node, item, scope, ctx, depth + 1))
+                    } else if node.dynamic_items.iter().any(|i| i.identifier == out_name) {
+                        Some(
+                            ctx.prog
+                                .push(GeoInstr::ConstBool(item.identifier == out_name)),
+                        )
+                    } else {
+                        unsupported_operation(out_name, node, scope, ctx)
+                    }
+                }
+                Err(message) => {
+                    matrices_utils::lower_dynamic_menu_switch(node, out_name, scope, ctx, depth)
+                        .or_else(|| unsupported_operation(message, node, scope, ctx))
+                }
             }
         }
         "ShaderNodeMath" => {

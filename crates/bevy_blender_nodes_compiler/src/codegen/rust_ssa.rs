@@ -5,8 +5,9 @@ use crate::{
     analysis::{CompiledAssetBundle, CompiledMaterialEntry},
     geo_lower::{
         ArcDefinition, ArcMeasurement, AttrStorageType, CurveResampleMode, DomainSizeComponent,
-        GeoInstr, GeoReg, GeoSsaProgram, MatrixSvdOut, RandomDataType, SampleCurveOutput,
-        SeparateTransformOut, SplineParamKind, StatisticKind, SwitchValueType,
+        GeoInstr, GeoReg, GeoSsaProgram, HashDataType, MatrixSvdOut, RadialTilingOut,
+        RandomDataType, SampleCurveOutput, SeparateTransformOut, SplineParamKind, StatisticKind,
+        SwitchValueType,
     },
 };
 use bevy_blender_nodes_core::{
@@ -91,7 +92,8 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 | GeoInstr::DomainSize { .. }
                 | GeoInstr::SplineParameter {
                     kind: SplineParamKind::Index,
-                } => RustValKind::Int,
+                }
+                | GeoInstr::HashValue { .. } => RustValKind::Int,
                 GeoInstr::ConstBool(_)
                 | GeoInstr::CurveEndpointSelection { .. }
                 | GeoInstr::OffsetPointInCurve { validity: true, .. }
@@ -109,6 +111,17 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 }
                 | GeoInstr::ArcMeasure {
                     output: ArcMeasurement::Radius,
+                    ..
+                }
+                | GeoInstr::RotationToQuaternion { .. }
+                | GeoInstr::RotationToAxisAngle {
+                    want_angle: true, ..
+                }
+                | GeoInstr::RadialTiling {
+                    output:
+                        RadialTilingOut::SegmentId
+                        | RadialTilingOut::SegmentWidth
+                        | RadialTilingOut::SegmentRotation,
                     ..
                 } => RustValKind::Float,
                 GeoInstr::VectorParam { .. }
@@ -138,7 +151,17 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 }
                 | GeoInstr::TransformPoint { .. }
                 | GeoInstr::TransformDirection { .. }
-                | GeoInstr::ProjectPoint { .. } => RustValKind::Vec3,
+                | GeoInstr::ProjectPoint { .. }
+                | GeoInstr::AlignEulerToVector { .. }
+                | GeoInstr::RotateEuler { .. }
+                | GeoInstr::RotationToAxisAngle {
+                    want_angle: false, ..
+                }
+                | GeoInstr::Blackbody { .. }
+                | GeoInstr::RadialTiling {
+                    output: RadialTilingOut::SegmentCoordinates,
+                    ..
+                } => RustValKind::Vec3,
                 GeoInstr::AlignRotationToVector { .. }
                 | GeoInstr::AxesToRotation { .. }
                 | GeoInstr::MixRotation { .. }
@@ -150,7 +173,8 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 | GeoInstr::SeparateTransform {
                     output: SeparateTransformOut::Rotation,
                     ..
-                } => RustValKind::Quat,
+                }
+                | GeoInstr::QuaternionToRotation { .. } => RustValKind::Quat,
                 GeoInstr::ConstMat4(_)
                 | GeoInstr::CombineMatrix(_)
                 | GeoInstr::CombineTransform { .. }
@@ -909,7 +933,7 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
             ))
         }
         GeoInstr::SubdivideMesh { mesh, level } => Some(format!(
-            "Arc::new(subdivide_mesh((*reg_{}).clone(), ({}).clamp(0, 4) as u32))",
+            "Arc::new(subdivide_mesh((*reg_{}).clone(), ({}).clamp(0, 6) as u32))",
             mesh.0,
             call_scalar_as(*level, kinds, RustValKind::Int),
         )),
@@ -2396,6 +2420,120 @@ fn emit_field_matrices_and_utils(
             call_field_as(*vector, kinds, RustValKind::Vec3, "g", "dom", "i"),
             call_field_as(*transform, kinds, RustValKind::Mat4, "g", "dom", "i"),
         ),
+        GeoInstr::AlignEulerToVector {
+            rotation,
+            factor,
+            vector,
+            axis,
+            pivot,
+        } => format!(
+            "align_euler_to_vector({}, {}, {}, {axis}, {pivot})",
+            call_field_as(*rotation, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*factor, kinds, RustValKind::Float, "g", "dom", "i"),
+            call_field_as(*vector, kinds, RustValKind::Vec3, "g", "dom", "i"),
+        ),
+        GeoInstr::RotateEuler {
+            rotation,
+            rotate_by,
+            axis,
+            angle,
+            is_axis_angle,
+            is_local,
+        } => format!(
+            "rotate_euler({}, {}, {}, {}, {is_axis_angle}, {is_local})",
+            call_field_as(*rotation, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*rotate_by, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*axis, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*angle, kinds, RustValKind::Float, "g", "dom", "i"),
+        ),
+        GeoInstr::QuaternionToRotation { w, x, y, z } => format!(
+            "quaternion_to_rotation({}, {}, {}, {})",
+            call_field_as(*w, kinds, RustValKind::Float, "g", "dom", "i"),
+            call_field_as(*x, kinds, RustValKind::Float, "g", "dom", "i"),
+            call_field_as(*y, kinds, RustValKind::Float, "g", "dom", "i"),
+            call_field_as(*z, kinds, RustValKind::Float, "g", "dom", "i"),
+        ),
+        GeoInstr::RotationToQuaternion { rotation, comp } => format!(
+            "rotation_to_quaternion_elem({}, {comp})",
+            call_field_as(*rotation, kinds, RustValKind::Quat, "g", "dom", "i"),
+        ),
+        GeoInstr::RotationToAxisAngle {
+            rotation,
+            want_angle,
+        } => {
+            let idx = if *want_angle { "1" } else { "0" };
+            format!(
+                "rotation_to_axis_angle({}).{idx}",
+                call_field_as(*rotation, kinds, RustValKind::Quat, "g", "dom", "i"),
+            )
+        }
+        GeoInstr::HashValue {
+            data_type,
+            value,
+            alpha,
+            string_val,
+            seed,
+        } => {
+            let s = call_field_as(*seed, kinds, RustValKind::Int, "g", "dom", "i");
+            match data_type {
+                HashDataType::Int => format!(
+                    "hash_value_int({}, {s})",
+                    call_field_as(*value, kinds, RustValKind::Int, "g", "dom", "i")
+                ),
+                HashDataType::Float => format!(
+                    "hash_value_float({}, {s})",
+                    call_field_as(*value, kinds, RustValKind::Float, "g", "dom", "i")
+                ),
+                HashDataType::Vector => format!(
+                    "hash_value_vec3({}, {s})",
+                    call_field_as(*value, kinds, RustValKind::Vec3, "g", "dom", "i")
+                ),
+                HashDataType::Color => {
+                    let c = call_field_as(*value, kinds, RustValKind::Vec3, "g", "dom", "i");
+                    let a = alpha.map_or_else(
+                        || "1.0_f32".to_owned(),
+                        |r| call_field_as(r, kinds, RustValKind::Float, "g", "dom", "i"),
+                    );
+                    format!("{{ let c = {c}; hash_value_color([c.x, c.y, c.z, {a}], {s}) }}")
+                }
+                HashDataType::Rotation => format!(
+                    "hash_value_quat({}, {s})",
+                    call_field_as(*value, kinds, RustValKind::Quat, "g", "dom", "i")
+                ),
+                HashDataType::Matrix => format!(
+                    "hash_value_mat4({}, {s})",
+                    call_field_as(*value, kinds, RustValKind::Mat4, "g", "dom", "i")
+                ),
+                HashDataType::String => format!(
+                    "hash_value_string({:?}, {s})",
+                    string_val.as_deref().unwrap_or("")
+                ),
+            }
+        }
+        GeoInstr::Blackbody { temperature } => format!(
+            "{{ let c = blackbody_temperature_to_rgb({}); Vec3::new(c[0], c[1], c[2]) }}",
+            call_field_as(*temperature, kinds, RustValKind::Float, "g", "dom", "i"),
+        ),
+        GeoInstr::RadialTiling {
+            vector,
+            sides,
+            roundness,
+            normalize,
+            output,
+        } => {
+            let idx = match output {
+                RadialTilingOut::SegmentCoordinates => "0",
+                RadialTilingOut::SegmentId => "1",
+                RadialTilingOut::SegmentWidth => "2",
+                RadialTilingOut::SegmentRotation => "3",
+            };
+            format!(
+                "radial_tiling({}, {}, {}, {normalize}).{idx}",
+                call_field_as(*vector, kinds, RustValKind::Vec3, "g", "dom", "i"),
+                call_field_as(*sides, kinds, RustValKind::Float, "g", "dom", "i"),
+                call_field_as(*roundness, kinds, RustValKind::Float, "g", "dom", "i"),
+            )
+        }
         _ => out_kind.default_expr_str().to_string(),
     }
 }

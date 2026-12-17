@@ -644,7 +644,7 @@ where
 /// Uniformly quad-subdivides every polygon face `level` times (`GeometryNodeSubdivideMesh`).
 #[must_use]
 pub fn subdivide_mesh(mut geo: GeoData, level: u32) -> GeoData {
-    for _ in 0..level.min(4) {
+    for _ in 0..level.min(6) {
         let pt = &mut geo.points;
         let fc = pt.face_count();
         if fc == 0 {
