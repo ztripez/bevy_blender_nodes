@@ -13,7 +13,8 @@ impl Options<'_> {
         let mode = node_prop_str(self.node, "mode", "ALL");
         if matches!(
             (domain, mode),
-            ("POINT" | "INSTANCE", "ALL") | ("FACE", "ONLY_FACE")
+            ("POINT" | "EDGE" | "FACE", "ALL" | "EDGE_FACE" | "ONLY_FACE")
+                | ("INSTANCE", "ALL")
         ) {
             return Ok(());
         }
@@ -130,8 +131,8 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             }
         }
         "GeometryNodeExtrudeMesh" => {
-            opts.property("mode", "FACES", &["FACES"])?;
-            opts.fixed("Individual", &yes)?;
+            opts.property("mode", "FACES", &["VERTICES", "EDGES", "FACES"])?;
+            output(out, &["Mesh", "Top", "Side"])?;
         }
         "GeometryNodeSortElements" => {
             opts.property(
@@ -164,7 +165,7 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
         }
         "GeometryNodeDeleteGeometry" => opts.delete_geometry()?,
         "GeometryNodeSeparateGeometry" => {
-            opts.property("domain", "POINT", &["POINT", "INSTANCE"])?;
+            opts.property("domain", "POINT", &["POINT", "EDGE", "FACE", "INSTANCE"])?;
         }
         "GeometryNodeTransform" => {
             opts.fixed("Mode", &SocketValue::Str("Components".into()))?;
@@ -195,14 +196,13 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             opts.fixed("Selection", &yes)?;
         }
         "GeometryNodeMeshCylinder" | "GeometryNodeMeshCone" => {
-            output(out, &["Mesh"])?;
-            opts.property("fill_type", "NGON", &["NGON"])?;
-            opts.fixed("Fill Segments", &SocketValue::Int(1))?;
+            output(out, &["Mesh", "Top", "Side", "Bottom", "UV Map"])?;
+            opts.property("fill_type", "NGON", &["NONE", "NGON", "TRIANGLE_FAN"])?;
         }
         "GeometryNodeMeshCube"
         | "GeometryNodeMeshGrid"
         | "GeometryNodeMeshUVSphere"
-        | "GeometryNodeMeshIcoSphere" => output(out, &["Mesh"])?,
+        | "GeometryNodeMeshIcoSphere" => output(out, &["Mesh", "UV Map"])?,
         "GeometryNodeDistributePointsOnFaces" => {
             opts.property("distribute_method", "RANDOM", &["RANDOM", "POISSON"])?;
             if node_prop_str(node, "distribute_method", "RANDOM") == "POISSON" {

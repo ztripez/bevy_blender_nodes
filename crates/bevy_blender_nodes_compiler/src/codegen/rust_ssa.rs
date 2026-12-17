@@ -169,6 +169,7 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                     .copied()
                     .unwrap_or(RustValKind::Float),
                 GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::infer_rust_kind(zv, &kinds),
+                GeoInstr::MeshTopo(op) => op.val_kind(),
                 _ => RustValKind::Float,
             }
         };
@@ -254,7 +255,9 @@ pub fn emit_creation_cache_struct(bundle: &CompiledAssetBundle, pascal: &str) ->
 /// Emits the body of `CompiledNodeAsset::evaluate_creation(&self, ctx: &StaticAssetContext)`.
 pub fn emit_evaluate_creation_body(bundle: &CompiledAssetBundle, pascal: &str) -> String {
     let kinds = infer_register_kinds(&bundle.geo_ssa);
-    let mut out = String::from("        let empty_geo = GeoData::default();\n");
+    let mut out = String::from(
+        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_geo = GeoData::default();\n",
+    );
     emit_ssa_region(
         &mut out,
         bundle,
@@ -274,7 +277,9 @@ pub fn emit_evaluate_creation_body(bundle: &CompiledAssetBundle, pascal: &str) -
 /// Emits the body of `CompiledNodeAsset::evaluate_dynamic(&self, cache, dynamic, ctx)`.
 pub fn emit_evaluate_dynamic_body(bundle: &CompiledAssetBundle) -> String {
     let kinds = infer_register_kinds(&bundle.geo_ssa);
-    let mut out = String::from("        let empty_geo = GeoData::default();\n");
+    let mut out = String::from(
+        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_geo = GeoData::default();\n",
+    );
     let mut prebound = BTreeSet::new();
     for &b_reg in &bundle.boundary_geo_regs {
         let _ = writeln!(
@@ -409,6 +414,10 @@ fn emit_geo_instr_rust(
             "            let mut cur_geo = Arc::clone(&reg_{init});"
         );
         let _ = writeln!(out, "            for step in 0..iters {{");
+        let _ = writeln!(
+            out,
+            "                bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();"
+        );
         let _ = writeln!(
             out,
             "                let reg_{bstart} = Arc::clone(&cur_geo);"
@@ -919,6 +928,7 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
                 mesh.0
             ))
         }
+        GeoInstr::MeshOp(op) => Some(crate::geo_lower::mesh_ops::emit_mesh_op_expr(kinds, op)),
         _ => None,
     }
 }
@@ -1563,7 +1573,7 @@ fn emit_field_leaf_body(
                 .to_string(),
         ),
         GeoInstr::FieldNormal => Some(
-            "if dom == AttrDomainIr::Face && i < g.points.face_count() { let (s, e) = (g.points.face_offsets[i] as usize, g.points.face_offsets[i + 1] as usize); polygon_normal(&g.points.positions, &g.points.face_corners[s..e]) } else { g.points.normals.get(i).copied().unwrap_or(Vec3::Z) }"
+            "if !g.points.is_point_cloud && (!g.points.face_offsets.is_empty() || !g.points.edges.is_empty()) { bevy_blender_nodes::core::domain::mesh_topology::domain_normal(&g.points, dom, i) } else { g.points.normals.get(i).copied().unwrap_or(Vec3::Z) }"
                 .to_string(),
         ),
         GeoInstr::FieldIndex => Some("(i as i32)".to_string()),
@@ -1577,6 +1587,7 @@ fn emit_field_leaf_body(
             };
             Some(format!("bevy_blender_nodes::core::domain::MeshField::{field:?}.read(&g.points,dom,i,|f|{t}).{conv}()"))
         }
+        GeoInstr::MeshTopo(op) => Some(crate::geo_lower::mesh_ops::emit_mesh_topo_body(kinds, op)),
         GeoInstr::FieldId => Some("g.element_id(dom, i)".to_string()),
         GeoInstr::FieldRadius => Some("g.domain_radius(dom, i)".to_string()),
         GeoInstr::SplineLength => Some("g.spline_at(dom, i).map_or(0.0_f32, |s| s.total_length)".to_string()),

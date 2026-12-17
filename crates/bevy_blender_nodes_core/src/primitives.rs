@@ -9,10 +9,7 @@ use crate::{
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    f32::consts::{PI, TAU},
-};
+use std::collections::BTreeMap;
 
 /// Output coordinate convention when triangulating procedural geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -84,6 +81,7 @@ pub(crate) fn complete_edges(pt: &mut PointTable) {
     }
 }
 
+#[allow(dead_code)]
 fn finish_mesh_geo(mut pt: PointTable) -> GeoData {
     complete_edges(&mut pt);
     let fc = pt.face_count();
@@ -100,150 +98,29 @@ fn finish_mesh_geo(mut pt: PointTable) -> GeoData {
     }
 }
 
-fn push_quad_grid(pt: &mut PointTable, origin: Vec3, u_axis: Vec3, v_axis: Vec3, nu: u32, nv: u32) {
-    let base = pt.positions.len() as u32;
-    let stride = nu + 1;
-    for j in 0..=nv {
-        let tv = (j as f32) / (nv as f32);
-        for i in 0..=nu {
-            let tu = (i as f32) / (nu as f32);
-            pt.positions.push(origin + u_axis * tu + v_axis * tv);
-        }
-    }
-    if pt.face_offsets.is_empty() {
-        pt.face_offsets.push(0);
-    }
-    for j in 0..nv {
-        for i in 0..nu {
-            let a = base + j * stride + i;
-            let b = a + 1;
-            let c = b + stride;
-            let d = a + stride;
-            pt.face_corners.extend_from_slice(&[a, b, c, d]);
-            pt.face_offsets.push(pt.face_corners.len() as u32);
-            pt.face_materials.push(0);
-            pt.face_smooth.push(false);
-            let u0 = (i as f32) / (nu as f32);
-            let u1 = ((i + 1) as f32) / (nu as f32);
-            let v0 = (j as f32) / (nv as f32);
-            let v1 = ((j + 1) as f32) / (nv as f32);
-            pt.corner_uvs
-                .extend_from_slice(&[[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
-        }
-    }
-}
-
 /// Builds a subdivided box (`GeometryNodeMeshCube`) centered at the origin.
 pub fn mesh_cube(size: Vec3, vx: u32, vy: u32, vz: u32) -> GeoData {
-    let (sx, sy, sz) = (vx.max(2) - 1, vy.max(2) - 1, vz.max(2) - 1);
-    let h = size * 0.5;
-    let mut pt = PointTable::default();
-    push_quad_grid(
-        &mut pt,
-        Vec3::new(-h.x, -h.y, h.z),
-        Vec3::X * size.x,
-        Vec3::Y * size.y,
-        sx,
-        sy,
-    );
-    push_quad_grid(
-        &mut pt,
-        Vec3::new(-h.x, h.y, -h.z),
-        Vec3::X * size.x,
-        -Vec3::Y * size.y,
-        sx,
-        sy,
-    );
-    push_quad_grid(
-        &mut pt,
-        Vec3::new(h.x, h.y, -h.z),
-        -Vec3::X * size.x,
-        Vec3::Z * size.z,
-        sx,
-        sz,
-    );
-    push_quad_grid(
-        &mut pt,
-        Vec3::new(-h.x, -h.y, -h.z),
-        Vec3::X * size.x,
-        Vec3::Z * size.z,
-        sx,
-        sz,
-    );
-    push_quad_grid(
-        &mut pt,
-        Vec3::new(h.x, -h.y, -h.z),
-        Vec3::Y * size.y,
-        Vec3::Z * size.z,
-        sy,
-        sz,
-    );
-    push_quad_grid(
-        &mut pt,
-        Vec3::new(-h.x, h.y, -h.z),
-        -Vec3::Y * size.y,
-        Vec3::Z * size.z,
-        sy,
-        sz,
-    );
-    let tol = (size.min_element().abs() * 1e-5).max(1e-6);
-    // Weld the six grids before collecting shared edges.
-    let cube = merge_by_distance(
-        GeoData {
-            points: pt,
-            ..GeoData::default()
-        },
-        tol,
-    );
-    finish_mesh_geo(cube.points)
+    crate::domain::mesh_ops::mesh_cube_with_attrs(size, vx, vy, vz, None)
 }
 
 /// Builds a subdivided planar XY grid (`GeometryNodeMeshGrid`) with `+Z` normal.
 pub fn mesh_grid(size_x: f32, size_y: f32, vertices_x: u32, vertices_y: u32) -> GeoData {
-    let nx = vertices_x.max(1);
-    let ny = vertices_y.max(1);
-    let mut pt = PointTable::default();
-    let fraction = |index: u32, count: u32| {
-        if count == 1 {
-            0.5
-        } else {
-            index as f32 / (count - 1) as f32
-        }
-    };
-    pt.face_offsets.push(0);
-    // Blender numbers points along Y first. Index fields and seeded variation
-    // are observable even when two grids have the same silhouette.
-    for x in 0..nx {
-        for y in 0..ny {
-            let u = fraction(x, nx);
-            let v = fraction(y, ny);
-            pt.positions
-                .push(Vec3::new(size_x * (u - 0.5), size_y * (v - 0.5), 0.0));
-            let a = x * ny + y;
-            if y + 1 < ny {
-                pt.edges.push([a, a + 1]);
-            }
-            if x + 1 < nx && y + 1 < ny {
-                pt.face_corners.extend([a, a + ny, a + ny + 1, a + 1]);
-                pt.face_offsets.push(pt.face_corners.len() as u32);
-                let u1 = fraction(x + 1, nx);
-                let v1 = fraction(y + 1, ny);
-                pt.corner_uvs.extend([[u, v], [u1, v], [u1, v1], [u, v1]]);
-            }
-        }
-    }
-    for y in 0..ny {
-        for x in 0..nx - 1 {
-            let a = x * ny + y;
-            pt.edges.push([a, a + ny]);
-        }
-    }
-    finish_mesh_geo(pt)
+    crate::domain::mesh_ops::mesh_grid_with_attrs(size_x, size_y, vertices_x, vertices_y, None)
 }
 
 /// Builds a cylinder along `+Z` (`GeometryNodeMeshCylinder`).
 pub fn mesh_cylinder(vertices: u32, side_segments: u32, radius: f32, depth: f32) -> GeoData {
-    mesh_cone(vertices, side_segments, radius, radius, depth)
+    crate::domain::mesh_ops::mesh_cone_with_attrs(
+        vertices,
+        side_segments,
+        1,
+        radius,
+        radius,
+        depth,
+        CircleFillType::Ngon,
+        false,
+        &crate::domain::mesh_ops::ConeAttrNames::default(),
+    )
 }
 
 /// Builds a tapered cone or frustum along `+Z` (`GeometryNodeMeshCone`).
@@ -254,224 +131,32 @@ pub fn mesh_cone(
     radius_bottom: f32,
     depth: f32,
 ) -> GeoData {
-    let sides = vertices.max(3);
-    let rings = side_segments.max(1);
-    let mut pt = PointTable {
-        face_offsets: vec![0],
-        ..PointTable::default()
-    };
-
-    for r in 0..=rings {
-        let tz = (r as f32) / (rings as f32);
-        let z = (tz - 0.5) * depth;
-        let rad = radius_bottom + (radius_top - radius_bottom) * tz;
-        for s in 0..sides {
-            let a = TAU * (s as f32) / (sides as f32);
-            pt.positions
-                .push(Vec3::new(rad * a.cos(), rad * a.sin(), z));
-        }
-    }
-    for r in 0..rings {
-        for s in 0..sides {
-            let sn = (s + 1) % sides;
-            let (a, b, c, d) = (
-                r * sides + s,
-                r * sides + sn,
-                (r + 1) * sides + sn,
-                (r + 1) * sides + s,
-            );
-            pt.face_corners.extend_from_slice(&[a, b, c, d]);
-            pt.face_offsets.push(pt.face_corners.len() as u32);
-            let (u0, u1) = (
-                (s as f32) / (sides as f32),
-                ((s + 1) as f32) / (sides as f32),
-            );
-            let (v0, v1) = (
-                (r as f32) / (rings as f32),
-                ((r + 1) as f32) / (rings as f32),
-            );
-            pt.corner_uvs
-                .extend_from_slice(&[[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
-        }
-    }
-    if radius_top > 1e-7 {
-        let top_start = rings * sides;
-        for s in 0..sides {
-            let a = TAU * (s as f32) / (sides as f32);
-            pt.face_corners.push(top_start + s);
-            pt.corner_uvs
-                .push([0.5 + 0.5 * a.cos(), 0.5 + 0.5 * a.sin()]);
-        }
-        pt.face_offsets.push(pt.face_corners.len() as u32);
-    }
-    if radius_bottom > 1e-7 {
-        for s in (0..sides).rev() {
-            let a = TAU * (s as f32) / (sides as f32);
-            pt.face_corners.push(s);
-            pt.corner_uvs
-                .push([0.5 + 0.5 * a.cos(), 0.5 - 0.5 * a.sin()]);
-        }
-        pt.face_offsets.push(pt.face_corners.len() as u32);
-    }
-    finish_mesh_geo(pt)
+    crate::domain::mesh_ops::mesh_cone_with_attrs(
+        vertices,
+        side_segments,
+        1,
+        radius_top,
+        radius_bottom,
+        depth,
+        CircleFillType::Ngon,
+        true,
+        &crate::domain::mesh_ops::ConeAttrNames::default(),
+    )
 }
 
 /// Builds a UV sphere (`GeometryNodeMeshUVSphere`).
 pub fn mesh_uv_sphere(segments: u32, rings: u32, radius: f32) -> GeoData {
-    let segs = segments.max(3);
-    let rngs = rings.max(2);
-    let mut pt = PointTable {
-        face_offsets: vec![0],
-        ..PointTable::default()
-    };
-    for r in 0..=rngs {
-        let phi = PI * (r as f32) / (rngs as f32);
-        let (z, rr) = (radius * phi.cos(), radius * phi.sin());
-        for s in 0..segs {
-            let theta = TAU * (s as f32) / (segs as f32);
-            pt.positions
-                .push(Vec3::new(rr * theta.cos(), rr * theta.sin(), z));
-        }
-    }
-    for r in 0..rngs {
-        for s in 0..segs {
-            let sn = (s + 1) % segs;
-            let (a, b, c, d) = (
-                r * segs + s,
-                r * segs + sn,
-                (r + 1) * segs + sn,
-                (r + 1) * segs + s,
-            );
-            pt.face_corners.extend_from_slice(&[a, d, c, b]);
-            pt.face_offsets.push(pt.face_corners.len() as u32);
-            let (u0, u1) = ((s as f32) / (segs as f32), ((s + 1) as f32) / (segs as f32));
-            let (v0, v1) = ((r as f32) / (rngs as f32), ((r + 1) as f32) / (rngs as f32));
-            pt.corner_uvs
-                .extend_from_slice(&[[u0, v0], [u0, v1], [u1, v1], [u1, v0]]);
-        }
-    }
-    finish_mesh_geo(pt)
+    crate::domain::mesh_ops::mesh_uv_sphere_with_attrs(segments, rings, radius, None)
 }
 
 /// Builds a subdivided icosahedral sphere (`GeometryNodeMeshIcoSphere`).
 pub fn mesh_ico_sphere(radius: f32, subdivisions: u32) -> GeoData {
-    let t = f32::midpoint(1.0, 5.0_f32.sqrt());
-    let base_verts = [
-        Vec3::new(-1.0, t, 0.0),
-        Vec3::new(1.0, t, 0.0),
-        Vec3::new(-1.0, -t, 0.0),
-        Vec3::new(1.0, -t, 0.0),
-        Vec3::new(0.0, -1.0, t),
-        Vec3::new(0.0, 1.0, t),
-        Vec3::new(0.0, -1.0, -t),
-        Vec3::new(0.0, 1.0, -t),
-        Vec3::new(t, 0.0, -1.0),
-        Vec3::new(t, 0.0, 1.0),
-        Vec3::new(-t, 0.0, -1.0),
-        Vec3::new(-t, 0.0, 1.0),
-    ];
-    let mut verts: Vec<Vec3> = base_verts
-        .into_iter()
-        .map(|v| v.normalize() * radius)
-        .collect();
-    let mut tris: Vec<[u32; 3]> = vec![
-        [0, 11, 5],
-        [0, 5, 1],
-        [0, 1, 7],
-        [0, 7, 10],
-        [0, 10, 11],
-        [1, 5, 9],
-        [5, 11, 4],
-        [11, 10, 2],
-        [10, 7, 6],
-        [7, 1, 8],
-        [3, 9, 4],
-        [3, 4, 2],
-        [3, 2, 6],
-        [3, 6, 8],
-        [3, 8, 9],
-        [4, 9, 5],
-        [2, 4, 11],
-        [6, 2, 10],
-        [8, 6, 7],
-        [9, 8, 1],
-    ];
-    for _ in 0..subdivisions.min(5) {
-        let mut mid_cache: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-        let mut next_tris = Vec::with_capacity(tris.len() * 4);
-        let mut midpoint = |a: u32, b: u32| -> u32 {
-            let key = if a < b { (a, b) } else { (b, a) };
-            *mid_cache.entry(key).or_insert_with(|| {
-                let m = (verts[a as usize] + verts[b as usize]).normalize() * radius;
-                verts.push(m);
-                (verts.len() - 1) as u32
-            })
-        };
-        for [a, b, c] in tris {
-            let (ab, bc, ca) = (midpoint(a, b), midpoint(b, c), midpoint(c, a));
-            next_tris.extend_from_slice(&[[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]);
-        }
-        tris = next_tris;
-    }
-    let mut pt = PointTable {
-        positions: verts,
-        face_offsets: vec![0],
-        ..PointTable::default()
-    };
-    for [a, b, c] in tris {
-        pt.face_corners.extend_from_slice(&[a, b, c]);
-        pt.face_offsets.push(pt.face_corners.len() as u32);
-        for vi in [a, b, c] {
-            let n = pt.positions[vi as usize].normalize_or_zero();
-            let u = n.y.atan2(n.x) / TAU + 0.5;
-            let v = n.z.clamp(-1.0, 1.0).acos() / PI;
-            pt.corner_uvs.push([u, 1.0 - v]);
-        }
-    }
-    finish_mesh_geo(pt)
+    crate::domain::mesh_ops::mesh_ico_sphere_with_attrs(radius, subdivisions.max(1), None)
 }
 
 /// Builds a planar XY circle mesh (`GeometryNodeMeshCircle`).
 pub fn mesh_circle(vertices: u32, radius: f32, fill: CircleFillType) -> GeoData {
-    let n = vertices.max(3);
-    let mut pt = PointTable::default();
-    for i in 0..n {
-        let a = TAU * (i as f32) / (n as f32);
-        pt.positions
-            .push(Vec3::new(radius * a.cos(), radius * a.sin(), 0.0));
-        pt.edges.push([i, (i + 1) % n]);
-    }
-    match fill {
-        CircleFillType::None => {}
-        CircleFillType::Ngon => {
-            pt.face_offsets.push(0);
-            for i in 0..n {
-                let a = TAU * (i as f32) / (n as f32);
-                pt.face_corners.push(i);
-                pt.corner_uvs
-                    .push([0.5 + 0.5 * a.cos(), 0.5 + 0.5 * a.sin()]);
-            }
-            pt.face_offsets.push(pt.face_corners.len() as u32);
-        }
-        CircleFillType::TriangleFan => {
-            let center = pt.positions.len() as u32;
-            pt.positions.push(Vec3::ZERO);
-            pt.face_offsets.push(0);
-            for i in 0..n {
-                let j = (i + 1) % n;
-                let ai = TAU * (i as f32) / (n as f32);
-                let aj = TAU * (j as f32) / (n as f32);
-                pt.face_corners.extend_from_slice(&[center, i, j]);
-                pt.face_offsets.push(pt.face_corners.len() as u32);
-                pt.corner_uvs.extend_from_slice(&[
-                    [0.5, 0.5],
-                    [0.5 + 0.5 * ai.cos(), 0.5 + 0.5 * ai.sin()],
-                    [0.5 + 0.5 * aj.cos(), 0.5 + 0.5 * aj.sin()],
-                ]);
-            }
-        }
-    }
-    finish_mesh_geo(pt)
+    crate::domain::mesh_ops::mesh_circle_exact(vertices, radius, fill)
 }
 
 /// Builds a 1D edge-chain mesh line (`GeometryNodeMeshLine`).

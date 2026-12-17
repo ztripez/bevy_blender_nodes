@@ -16,6 +16,8 @@ mod curve_fields;
 mod duplicate;
 mod mesh_fields;
 pub use mesh_fields::MeshField;
+pub mod mesh_ops;
+pub mod mesh_topology;
 mod point_fields;
 mod realize;
 mod sort;
@@ -348,7 +350,7 @@ impl PointTable {
             AttrDomainIr::Corner if idx < self.face_corners.len() => {
                 points.get(self.face_corners[idx] as usize)
             }
-            _ => AttrValue::Float(0.0),
+            _ => mesh_topology::adapt_attr_on_domain(self, target_domain, name, idx),
         }
     }
 
@@ -884,7 +886,8 @@ impl GeoData {
     pub fn remove_attribute_pattern(mut self, name: &str, wildcard: bool) -> Self {
         let pattern = if wildcard { name.split_once('*') } else { None };
         let matches = |key: &str| {
-            !key.starts_with("_cap_")
+            !key.starts_with('\0')
+                && !key.starts_with("_cap_")
                 && !key.starts_with(".a_")
                 && pattern.map_or_else(
                     || key == name,
@@ -934,7 +937,7 @@ impl GeoData {
     pub fn delete_geometry<FMask>(
         mut self,
         domain: AttrDomainIr,
-        _mode: DeleteMode,
+        mode: DeleteMode,
         delete_mask: FMask,
     ) -> Self
     where
@@ -953,19 +956,35 @@ impl GeoData {
                     .collect();
                 self
             }
-            AttrDomainIr::Face => self.map_inline_geometry(|mut g| {
-                let keep = (0..g.points.face_count())
-                    .map(|i| !delete_mask(&g, i))
-                    .collect::<Vec<_>>();
-                retain_faces(&mut g.points, &keep);
+            AttrDomainIr::Face | AttrDomainIr::Edge => self.map_inline_geometry(|mut g| {
+                if !g.points.is_point_cloud {
+                    let count = if domain == AttrDomainIr::Face {
+                        g.points.face_count()
+                    } else {
+                        g.points.edges.len()
+                    };
+                    let del: Vec<bool> = (0..count).map(|i| delete_mask(&g, i)).collect();
+                    crate::domain::mesh_ops::delete_mesh_domain(&mut g.points, domain, mode, &del);
+                }
                 g
             }),
             _ => self.map_inline_geometry(|root| {
                 root.map_point_components(|mut g| {
-                    let keep = (0..g.points.len())
-                        .map(|i| !delete_mask(&g, i))
-                        .collect::<Vec<_>>();
-                    retain_points(&mut g.points, &keep);
+                    if !g.points.is_point_cloud && mode != DeleteMode::All {
+                        let del: Vec<bool> =
+                            (0..g.points.len()).map(|i| delete_mask(&g, i)).collect();
+                        crate::domain::mesh_ops::delete_mesh_domain(
+                            &mut g.points,
+                            domain,
+                            mode,
+                            &del,
+                        );
+                    } else {
+                        let keep = (0..g.points.len())
+                            .map(|i| !delete_mask(&g, i))
+                            .collect::<Vec<_>>();
+                        retain_points(&mut g.points, &keep);
+                    }
                     g
                 })
             }),

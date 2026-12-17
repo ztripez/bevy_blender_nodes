@@ -8,6 +8,7 @@ mod compare;
 mod curve_fields;
 mod duplicate;
 mod mesh_fields;
+pub mod mesh_ops;
 mod options;
 pub(crate) mod scene_time;
 mod strings;
@@ -1408,6 +1409,10 @@ pub enum GeoInstr {
     },
     /// Zone, list, bundle, importer, sparse volume, Grease Pencil, and dynamic string ops.
     ZonesVol(Box<zones_vol::ZonesVolInstr>),
+    /// Mesh primitives, mesh editing operations, and mesh conversion nodes.
+    MeshOp(mesh_ops::MeshOpInstr),
+    /// Mesh topology queries and shortest-path field nodes.
+    MeshTopo(mesh_ops::MeshTopoInstr),
 }
 
 /// Complete lowered Geometry Nodes SSA program for a [`ProjectIr`].
@@ -1537,7 +1542,7 @@ impl GeoInstr {
                 | Self::SetMaterialIndex { .. }
                 | Self::RepeatLoopGeo { .. }
                 | Self::RepeatZone { .. }
-        )
+        ) || matches!(self, Self::MeshOp(op) if op.produces_geometry())
     }
 
     /// Returns `true` when this instruction builds topology, stochastic samples, spline frames, or
@@ -1595,7 +1600,7 @@ impl GeoInstr {
                 | Self::FlipFaces { .. }
                 | Self::MergeByDistance { .. }
                 | Self::RepeatZone { .. }
-        )
+        ) || matches!(self, Self::MeshOp(op) if op.is_creation_anchor())
     }
 
     /// Direct SSA operand registers read by this instruction.
@@ -2223,6 +2228,8 @@ impl GeoInstr {
                 ..
             } => vec![*iterations, *init_geo, *body_out_geo],
             Self::ZonesVol(zv) => zv.operand_regs(),
+            Self::MeshOp(op) => op.operand_regs(),
+            Self::MeshTopo(op) => op.operand_regs(),
             _ => Vec::new(),
         }
     }
@@ -2703,6 +2710,8 @@ pub(super) fn eval_geo_node_out(
     } else if let Some(r) = lower_group_or_io_node(node, out_ident, scope, ctx, depth) {
         r
     } else if let Some(r) = curve_fields::lower(node, out_name, scope, ctx, depth) {
+        r
+    } else if let Some(r) = mesh_ops::lower(node, out_ident, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = lower_attribute_or_query_node(node, out_name, scope, ctx, depth) {
         r
@@ -3413,6 +3422,7 @@ fn only_triangle_quad_faces(ctx: &GeoLowerCtx<'_>, output: GeoReg) -> bool {
             | GeoInstr::MeshUvSphere { .. }
             | GeoInstr::TriangulateMesh { .. }
             | GeoInstr::BoundingBoxMesh { .. } => {}
+            GeoInstr::MeshOp(op) if op.is_tri_quad_only() => {}
             GeoInstr::InputGeometry if ctx.project.input_mesh.as_ref().is_none_or(small_mesh) => {}
             GeoInstr::ObjectInfoGeometry { object_name, .. }
                 if ctx
