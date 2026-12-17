@@ -119,7 +119,8 @@ pub fn random_value_int(min: i32, max: i32, id: i32, seed: i32) -> i32 {
 /// Port of Blender 5.x `FunctionNodeRandomValue` (`data_type = "BOOLEAN"`).
 #[inline]
 pub fn random_value_bool(probability: f32, id: i32, seed: i32) -> bool {
-    hash_uint2_to_unit_f32(seed as u32, id as u32) <= probability.clamp(0.0, 1.0)
+    // Unlike the float type, Blender hashes booleans with the ID first.
+    hash_uint2_to_unit_f32(id as u32, seed as u32) <= probability.clamp(0.0, 1.0)
 }
 
 /// Port of Blender 5.x `FunctionNodeRandomValue` (`data_type = "FLOAT_VECTOR"`).

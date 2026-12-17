@@ -194,3 +194,12 @@ fn splitting_curve_points_keeps_them_in_their_groups() {
     let geo = both("split_curve_points");
     assert_eq!(geo.instances.len(), 2);
 }
+
+#[test]
+fn random_booleans_match_blender() {
+    // Blender 5.2, probability 0.5, seed 0, IDs 0 to 9.
+    let picked: Vec<_> = (0..10)
+        .filter(|&id| bevy_blender_nodes_core::blender_hash::random_value_bool(0.5, id, 0))
+        .collect();
+    assert_eq!(picked, [1, 2, 8]);
+}
