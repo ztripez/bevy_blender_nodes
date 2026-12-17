@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use bevy_blender_nodes_core::{
-    AlignAxis, AlignPivot, CircleFillType, DeleteMode, VectorRotateMode,
+    AlignAxis, AlignPivot, CircleFillType, DeleteMode, QuadMode, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc, ExecStage,
@@ -119,6 +119,7 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 | GeoInstr::VectorRotate { .. }
                 | GeoInstr::RotateVector { .. }
                 | GeoInstr::RotationToEuler { .. }
+                | GeoInstr::CurveCircleCenter { .. }
                 | GeoInstr::SampleCurve { .. }
                 | GeoInstr::BoundingBoxBound { .. } => RustValKind::Vec3,
                 GeoInstr::AlignRotationToVector { .. }
@@ -129,7 +130,9 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 | GeoInstr::AxisAngleToRotation { .. }
                 | GeoInstr::InstanceRotation
                 | GeoInstr::InvertRotation { .. } => RustValKind::Quat,
-                GeoInstr::MeshInput { ty, .. } | GeoInstr::FieldNamedAttribute { ty, .. } => {
+                GeoInstr::MeshInput { ty, .. }
+                | GeoInstr::FieldNamedAttribute { ty, .. }
+                | GeoInstr::SampleCurveValue { ty, .. } => {
                     match ty {
                         AttrStorageType::Float => RustValKind::Float,
                         AttrStorageType::Int => RustValKind::Int,
@@ -1178,16 +1181,54 @@ fn emit_curve_primitive_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<
             call_scalar_as(*start, kinds, RustValKind::Vec3),
             call_scalar_as(*end, kinds, RustValKind::Vec3)
         )),
+        GeoInstr::CurveLineDirection {
+            start,
+            direction,
+            length,
+        } => Some(format!(
+            "Arc::new(GeoData::from_curves(Arc::new(bevy_blender_nodes::core::curves::ops::curve_line_direction({}, {}, {}))))",
+            call_scalar_as(*start, kinds, RustValKind::Vec3),
+            call_scalar_as(*direction, kinds, RustValKind::Vec3),
+            call_scalar_as(*length, kinds, RustValKind::Float)
+        )),
         GeoInstr::CurveCircle { resolution, radius } => Some(format!(
             "Arc::new(GeoData::from_curves(Arc::new(EvaluatedCurve::circle(({}).max(3) as u32, {}))))",
             call_scalar_as(*resolution, kinds, RustValKind::Int),
             call_scalar_as(*radius, kinds, RustValKind::Float)
+        )),
+        GeoInstr::CurveCirclePoints {
+            resolution,
+            p1,
+            p2,
+            p3,
+        } => Some(format!(
+            "Arc::new(GeoData::from_curves(Arc::new(bevy_blender_nodes::core::curves::ops::circle_from_points({}, {}, {}, {}).1)))",
+            call_scalar_as(*resolution, kinds, RustValKind::Int),
+            call_scalar_as(*p1, kinds, RustValKind::Vec3),
+            call_scalar_as(*p2, kinds, RustValKind::Vec3),
+            call_scalar_as(*p3, kinds, RustValKind::Vec3)
         )),
         GeoInstr::CurveQuadrilateral { width, height } => Some(format!(
             "Arc::new(GeoData::from_curves(Arc::new(EvaluatedCurve::quadrilateral({}, {}))))",
             call_scalar_as(*width, kinds, RustValKind::Float),
             call_scalar_as(*height, kinds, RustValKind::Float)
         )),
+        GeoInstr::CurveQuadrilateralMode { mode, a, b, c, d } => {
+            let mode_tok = match mode {
+                QuadMode::Rectangle => "bevy_blender_nodes::core::QuadMode::Rectangle",
+                QuadMode::Parallelogram => "bevy_blender_nodes::core::QuadMode::Parallelogram",
+                QuadMode::Trapezoid => "bevy_blender_nodes::core::QuadMode::Trapezoid",
+                QuadMode::Kite => "bevy_blender_nodes::core::QuadMode::Kite",
+                QuadMode::Points => "bevy_blender_nodes::core::QuadMode::Points",
+            };
+            Some(format!(
+                "Arc::new(GeoData::from_curves(Arc::new(bevy_blender_nodes::core::curves::ops::quadrilateral_mode({mode_tok}, {}, {}, {}, {}))))",
+                call_scalar_as(*a, kinds, RustValKind::Vec3),
+                call_scalar_as(*b, kinds, RustValKind::Vec3),
+                call_scalar_as(*c, kinds, RustValKind::Vec3),
+                call_scalar_as(*d, kinds, RustValKind::Vec3)
+            ))
+        }
         GeoInstr::CurveSpiral {
             resolution,
             rotations,
@@ -1371,17 +1412,17 @@ fn emit_geo_curve_edit_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<S
         } => {
             let args = match mode {
                 CurveResampleMode::Count => format!(
-                    "Some(({}).max(2) as u32), None",
-                    call_scalar_as(*count, kinds, RustValKind::Int)
+                    "Some(&|g, k| {}), None",
+                    call_field_as(*count, kinds, RustValKind::Int, "g", "AttrDomainIr::Curve", "k")
                 ),
                 CurveResampleMode::Length => format!(
-                    "None, Some(({}).max(1e-4))",
-                    call_scalar_as(*length, kinds, RustValKind::Float)
+                    "None, Some(&|g, k| {})",
+                    call_field_as(*length, kinds, RustValKind::Float, "g", "AttrDomainIr::Curve", "k")
                 ),
                 CurveResampleMode::Evaluated => "None, None".to_string(),
             };
             Some(format!(
-                "Arc::new(reg_{}.curves.as_ref().map_or_else(GeoData::default, |c| curve_to_points(c, {args})))",
+                "Arc::new(bevy_blender_nodes::core::curves::ops::curve_to_points_with_fields(&reg_{}, {args}))",
                 curves.0
             ))
         }
@@ -1606,10 +1647,17 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
                 "EvaluatedCurve::arc_properties({res}, [{a},{b},{c}]).{index}"
             ))
         }
+        GeoInstr::CurveCircleCenter { p1, p2, p3 } => Some(format!(
+            "bevy_blender_nodes::core::curves::ops::circle_from_points(3, {}, {}, {}).0",
+            call_field_as(*p1, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*p2, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            call_field_as(*p3, kinds, RustValKind::Vec3, "g", "dom", "i")
+        )),
         GeoInstr::SampleCurve {
             curves,
             param,
             use_length,
+            use_all_curves,
             curve_index,
             output,
         } => {
@@ -1622,7 +1670,37 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
                 SampleCurveOutput::Radius => ("radius", "0.0_f32"),
             };
             Some(format!(
-                "reg_{}.curves.as_ref().map_or({default}, |c| c.sample_spline_full({ci}, {p}, {use_length}).{field})",
+                "reg_{}.curves.as_ref().map_or({default}, |c| bevy_blender_nodes::core::curves::ops::sample_curve_full(c, {ci}, {p}, {use_length}, {use_all_curves}).{field})",
+                curves.0
+            ))
+        }
+        GeoInstr::SampleCurveValue {
+            curves,
+            value_field,
+            param,
+            use_length,
+            use_all_curves,
+            curve_index,
+            ty,
+        } => {
+            let p = call_field_as(*param, kinds, RustValKind::Float, "g", "dom", "i");
+            let ci = call_field_as(*curve_index, kinds, RustValKind::Int, "g", "dom", "i");
+            let (target, elem_ty, helper, default) = match ty {
+                AttrStorageType::Float => (RustValKind::Float, "f32", "sample_curve_value_f32", "0.0_f32"),
+                AttrStorageType::Int => (RustValKind::Int, "i32", "sample_curve_value_i32", "0_i32"),
+                AttrStorageType::Bool => (RustValKind::Bool, "bool", "sample_curve_value_bool", "false"),
+                AttrStorageType::Vec3 => (RustValKind::Vec3, "Vec3", "sample_curve_value_vec3", "Vec3::ZERO"),
+            };
+            let v_expr = call_field_as(
+                *value_field,
+                kinds,
+                target,
+                &format!("&*reg_{}", curves.0),
+                "AttrDomainIr::Point",
+                "ctrl_start + j",
+            );
+            Some(format!(
+                "reg_{0}.curves.as_ref().map_or({default}, |c| bevy_blender_nodes::core::curves::ops::sample_curve_location(c, {ci}, {p}, {use_length}, {use_all_curves}).map_or({default}, |(si, ctrl_start, i0, i1, frac)| {{ let sp = &c.splines[si]; let vals: Vec<{elem_ty}> = (0..sp.control_point_count).map(|j| {v_expr}).collect(); bevy_blender_nodes::core::curves::ops::{helper}(sp, &vals, i0, i1, frac) }}))",
                 curves.0
             ))
         }

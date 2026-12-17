@@ -57,7 +57,7 @@ impl HandleType {
         match s.to_ascii_uppercase().as_str() {
             "FREE" => Self::Free,
             "VECTOR" => Self::Vector,
-            "ALIGN" => Self::Align,
+            "ALIGN" | "ALIGNED" => Self::Align,
             _ => Self::Auto,
         }
     }
@@ -1362,4 +1362,410 @@ pub fn delete_curves(geo: GeoData, delete_mask: &impl Fn(&GeoData, usize) -> boo
         Some(Arc::new(EvaluatedCurve { splines }))
     };
     out
+}
+
+/// Computes Blender's full orientation quaternion `(normal, binormal, tangent)` and converts
+/// to XYZ Euler angles in radians (`node_geo_curve_to_points.cc:78-91`).
+pub fn tangent_normal_to_rotation_euler(tangent: Vec3, normal: Vec3) -> Vec3 {
+    let t = tangent.normalize_or(Vec3::Z);
+    let binormal = t.cross(normal).normalize_or_zero();
+    if binormal.length_squared() < 1.0e-12 {
+        return crate::quat_to_euler_xyz(crate::align_rotation_to_vector_z_auto(t));
+    }
+    let ortho_normal = binormal.cross(t).normalize_or(normal);
+    let mat = bevy_math::Mat3::from_cols(ortho_normal, binormal, t);
+    crate::quat_to_euler_xyz(Quat::from_mat3(&mat))
+}
+
+/// Per-curve integer count callback for curve-to-points resampling.
+pub type CurveCountField<'a> = &'a dyn Fn(&GeoData, usize) -> i32;
+
+/// Per-curve arc-length step callback for curve-to-points resampling.
+pub type CurveLengthField<'a> = &'a dyn Fn(&GeoData, usize) -> f32;
+
+fn sample_resampled_frame(sp: &EvaluatedSpline, i: usize, count: usize) -> (Vec3, Vec3) {
+    if sp.polyline.is_empty() || sp.tangents.is_empty() || sp.normals.is_empty() {
+        return (Vec3::Z, Vec3::X);
+    }
+    if count <= 1 || sp.total_length <= 0.0 || sp.polyline.len() <= 1 {
+        return (sp.tangents[0], sp.normals[0]);
+    }
+    let steps = count.saturating_sub(usize::from(!sp.cyclic)).max(1) as f32;
+    let target = (i as f32 / steps).clamp(0.0, 1.0) * sp.total_length;
+    let (i0, frac) = sp.sample_segment(target);
+    let i1 = (i0 + 1).min(sp.polyline.len() - 1);
+    let t = sp.tangents[i0].lerp(sp.tangents[i1], frac).normalize_or_zero();
+    let n = sp.normals[i0].lerp(sp.normals[i1], frac).normalize_or_zero();
+    (t, n)
+}
+
+/// Converts curve splines into a point cloud using Curve-domain `count` / `length` fields,
+/// storing tangent, normal, and rotation under anonymous `\0ctp_*` point attributes.
+pub fn curve_to_points_with_fields(
+    geo: &GeoData,
+    count_fn: Option<CurveCountField<'_>>,
+    length_fn: Option<CurveLengthField<'_>>,
+) -> GeoData {
+    let Some(curve) = &geo.curves else {
+        return GeoData::default();
+    };
+    let mut points = crate::domain::PointTable {
+        is_point_cloud: true,
+        ..Default::default()
+    };
+    let mut normals = Vec::new();
+    let mut tangents = Vec::new();
+    let mut rotations = Vec::new();
+    let mut radii = Vec::new();
+
+    for (si, sp) in curve.splines.iter().enumerate() {
+        let resampled;
+        let (active, is_resampled) = if let Some(f) = count_fn {
+            let cnt = f(geo, si).max(1) as u32;
+            resampled = sp.resample_count(cnt);
+            (&resampled, true)
+        } else if let Some(f) = length_fn {
+            let len = f(geo, si).max(0.0);
+            resampled = sp.resample_length(len, true);
+            (&resampled, true)
+        } else {
+            (sp, false)
+        };
+
+        let start = points.len();
+        let out_count = active.evaluated_point_count();
+        for i in 0..out_count {
+            let (t, n) = if is_resampled {
+                sample_resampled_frame(sp, i, out_count)
+            } else {
+                (active.tangents[i], active.normals[i])
+            };
+            points.positions.push(active.polyline[i]);
+            normals.push(n);
+            tangents.push(t);
+            rotations.push(tangent_normal_to_rotation_euler(t, n));
+            radii.push(active.radii[i]);
+        }
+        active.append_attributes(&mut points, start);
+    }
+
+    GeoData {
+        points: crate::domain::PointTable {
+            normals: normals.clone(),
+            radii,
+            ..points
+        },
+        ..GeoData::default()
+    }
+    .store_attribute("\0ctp_tangent", crate::domain::AttrColumn::Vec3(tangents))
+    .store_attribute("\0ctp_normal", crate::domain::AttrColumn::Vec3(normals))
+    .store_attribute("\0ctp_rotation", crate::domain::AttrColumn::Vec3(rotations))
+}
+
+/// Three-point circle calculation matching `node_geo_curve_primitive_circle.cc`.
+/// Returns `(center, curve)`; returns `(Vec3::ZERO, empty)` if points are colinear or coincident.
+pub fn circle_from_points(resolution: i32, p1: Vec3, p2: Vec3, p3: Vec3) -> (Vec3, EvaluatedCurve) {
+    use bevy_math::DVec3;
+
+    let res = resolution.max(3) as usize;
+    let d12 = p2 - p1;
+    let d23 = p3 - p2;
+    let d13 = p3 - p1;
+    if d12.length_squared() < 1.0e-12
+        || d23.length_squared() < 1.0e-12
+        || d13.length_squared() < 1.0e-12
+    {
+        return (Vec3::ZERO, EvaluatedCurve::default());
+    }
+    let a = d12.normalize();
+    let b = d13.normalize();
+    if a.abs_diff_eq(b, 1.0e-6) || a.abs_diff_eq(-b, 1.0e-6) {
+        return (Vec3::ZERO, EvaluatedCurve::default());
+    }
+
+    let p1d = p1.as_dvec3();
+    let p2d = p2.as_dvec3();
+    let p3d = p3.as_dvec3();
+    let q1 = (p1d + p2d) * 0.5;
+    let q2 = (p2d + p3d) * 0.5;
+    let v1 = (p2d - p1d).normalize();
+    let v2 = (p3d - p2d).normalize();
+    let cross = v1.cross(v2);
+    if cross.length_squared() < 1.0e-16 {
+        return (Vec3::ZERO, EvaluatedCurve::default());
+    }
+    let v3 = cross.normalize();
+    let v4 = v3.cross(v1).normalize();
+
+    let c23 = v1.cross(v2);
+    let c31 = v2.cross(v3);
+    let c12 = v3.cross(v1);
+    let det = v3.dot(c23);
+    if det.abs() < 1.0e-14 {
+        return (Vec3::ZERO, EvaluatedCurve::default());
+    }
+    let rhs1 = v3.dot(q1);
+    let rhs2 = v1.dot(q1);
+    let rhs3 = v2.dot(q2);
+    let center_d: DVec3 = (rhs1 * c23 + rhs2 * c31 + rhs3 * c12) / det;
+    let r = p1d.distance(center_d);
+    let center = center_d.as_vec3();
+    let v1_f = v1.as_vec3();
+    let v4_f = v4.as_vec3();
+    let step = std::f32::consts::TAU / (res as f32);
+    let mut pts = Vec::with_capacity(res);
+    for i in 0..res {
+        let theta = step * (i as f32);
+        pts.push(center + (r as f32) * (theta.sin() * v1_f + theta.cos() * v4_f));
+    }
+    (
+        center,
+        EvaluatedCurve {
+            splines: vec![EvaluatedSpline::from_polyline(
+                pts,
+                vec![1.0; res],
+                vec![0.0; res],
+                true,
+            )],
+        },
+    )
+}
+
+/// Builds a two-point poly line curve from start point, direction, and length.
+pub fn curve_line_direction(start: Vec3, direction: Vec3, length: f32) -> EvaluatedCurve {
+    let end = start + direction.normalize_or_zero() * length;
+    EvaluatedCurve::line(start, end)
+}
+
+/// Builds a cyclic 4-point poly quadrilateral matching `node_geo_curve_primitive_quadrilateral.cc`.
+pub fn quadrilateral_mode(mode: QuadMode, a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> EvaluatedCurve {
+    let pts = match mode {
+        QuadMode::Rectangle => {
+            let hw = a.x.max(0.0) * 0.5;
+            let hh = b.x.max(0.0) * 0.5;
+            vec![
+                Vec3::new(hw, hh, 0.0),
+                Vec3::new(-hw, hh, 0.0),
+                Vec3::new(-hw, -hh, 0.0),
+                Vec3::new(hw, -hh, 0.0),
+            ]
+        }
+        QuadMode::Parallelogram => {
+            let hw = a.x.max(0.0) * 0.5;
+            let hh = b.x.max(0.0) * 0.5;
+            let ho = c.x * 0.5;
+            vec![
+                Vec3::new(hw + ho, hh, 0.0),
+                Vec3::new(-hw + ho, hh, 0.0),
+                Vec3::new(-hw - ho, -hh, 0.0),
+                Vec3::new(hw - ho, -hh, 0.0),
+            ]
+        }
+        QuadMode::Trapezoid => {
+            let hb = a.x.max(0.0) * 0.5;
+            let ht = b.x.max(0.0) * 0.5;
+            let off = c.x;
+            let hh = d.x.max(0.0) * 0.5;
+            vec![
+                Vec3::new(ht + off, hh, 0.0),
+                Vec3::new(-ht + off, hh, 0.0),
+                Vec3::new(-hb, -hh, 0.0),
+                Vec3::new(hb, -hh, 0.0),
+            ]
+        }
+        QuadMode::Kite => {
+            let hw = a.x.max(0.0) * 0.5;
+            let bh = b.x.max(0.0);
+            let th = c.x;
+            vec![
+                Vec3::new(0.0, -bh, 0.0),
+                Vec3::new(hw, 0.0, 0.0),
+                Vec3::new(0.0, th, 0.0),
+                Vec3::new(-hw, 0.0, 0.0),
+            ]
+        }
+        QuadMode::Points => vec![a, b, c, d],
+    };
+    EvaluatedCurve {
+        splines: vec![EvaluatedSpline::from_polyline(
+            pts,
+            vec![1.0; 4],
+            vec![0.0; 4],
+            true,
+        )],
+    }
+}
+
+/// Resolves `(spline_idx, control_offset, eval_i0, eval_i1, frac)` for `SampleCurve`.
+pub fn sample_curve_location(
+    curve: &EvaluatedCurve,
+    curve_index: i32,
+    param: f32,
+    use_length: bool,
+    use_all_curves: bool,
+) -> Option<(usize, usize, usize, usize, f32)> {
+    if curve.splines.is_empty() {
+        return None;
+    }
+    let (si, len_in_curve) = if use_all_curves {
+        let total = curve.total_length();
+        let mut target = if use_length {
+            param.clamp(0.0, total)
+        } else {
+            param.clamp(0.0, 1.0) * total
+        };
+        let mut picked = curve.splines.len() - 1;
+        for (idx, sp) in curve.splines.iter().enumerate() {
+            if target <= sp.total_length || idx + 1 == curve.splines.len() {
+                picked = idx;
+                break;
+            }
+            target -= sp.total_length;
+        }
+        (picked, target.clamp(0.0, curve.splines[picked].total_length))
+    } else {
+        if curve_index < 0 || (curve_index as usize) >= curve.splines.len() {
+            return None;
+        }
+        let idx = curve_index as usize;
+        let sp = &curve.splines[idx];
+        let l = if use_length {
+            param
+        } else {
+            param.clamp(0.0, 1.0) * sp.total_length
+        };
+        (idx, l)
+    };
+    let ctrl_start: usize = curve.splines[..si]
+        .iter()
+        .map(|s| s.control_point_count)
+        .sum();
+    let sp = &curve.splines[si];
+    if sp.polyline.len() <= 1 || sp.total_length <= 0.0 {
+        return Some((si, ctrl_start, 0, 0, 0.0));
+    }
+    let (i0, frac) = sp.sample_segment(len_in_curve);
+    let i1 = (i0 + 1).min(sp.polyline.len() - 1);
+    Some((si, ctrl_start, i0, i1, frac))
+}
+
+/// Samples full position, tangent, normal, radius, and tilt with `use_all_curves` support.
+pub fn sample_curve_full(
+    curve: &EvaluatedCurve,
+    curve_index: i32,
+    param: f32,
+    use_length: bool,
+    use_all_curves: bool,
+) -> super::CurveSample {
+    let empty = super::CurveSample {
+        position: Vec3::ZERO,
+        tangent: Vec3::ZERO,
+        normal: Vec3::ZERO,
+        radius: 0.0,
+        tilt: 0.0,
+    };
+    let Some((si, _, i0, i1, frac)) =
+        sample_curve_location(curve, curve_index, param, use_length, use_all_curves)
+    else {
+        return empty;
+    };
+    let sp = &curve.splines[si];
+    if sp.polyline.is_empty() {
+        return empty;
+    }
+    if i0 == i1 {
+        return super::CurveSample {
+            position: sp.polyline[i0],
+            tangent: sp.tangents.get(i0).copied().unwrap_or(Vec3::Z),
+            normal: sp.normals.get(i0).copied().unwrap_or(Vec3::X),
+            radius: sp.radii.get(i0).copied().unwrap_or(1.0),
+            tilt: sp.tilts.get(i0).copied().unwrap_or(0.0),
+        };
+    }
+    let pos = sp.polyline[i0].lerp(sp.polyline[i1], frac);
+    let tan = sp.tangents[i0]
+        .lerp(sp.tangents[i1], frac)
+        .try_normalize()
+        .unwrap_or_else(|| (sp.polyline[i1] - sp.polyline[i0]).normalize_or(Vec3::Z));
+    let n = sp.normals[i0]
+        .lerp(sp.normals[i1], frac)
+        .try_normalize()
+        .unwrap_or_else(|| fallback_z_up_normal(tan));
+    super::CurveSample {
+        position: pos,
+        tangent: tan,
+        normal: n,
+        radius: sp.radii[i0] + (sp.radii[i1] - sp.radii[i0]) * frac,
+        tilt: sp.tilts[i0] + (sp.tilts[i1] - sp.tilts[i0]) * frac,
+    }
+}
+
+/// Evaluates an `f32` control-point slice at sampled `(i0, i1, frac)` along `sp`.
+pub fn sample_curve_value_f32(
+    sp: &EvaluatedSpline,
+    vals: &[f32],
+    i0: usize,
+    i1: usize,
+    frac: f32,
+) -> f32 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    let mut eval = interpolate_point_f32_to_evaluated(sp, vals);
+    if eval.is_empty() {
+        return 0.0;
+    }
+    if sp.cyclic && eval.len() >= 2 {
+        eval.push(eval[0]);
+    }
+    let a = eval.get(i0).copied().unwrap_or(eval[0]);
+    let b = eval.get(i1).copied().unwrap_or(a);
+    a + (b - a) * frac
+}
+
+/// Evaluates an `i32` control-point slice at sampled `(i0, i1, frac)` along `sp`.
+pub fn sample_curve_value_i32(
+    sp: &EvaluatedSpline,
+    vals: &[i32],
+    i0: usize,
+    i1: usize,
+    frac: f32,
+) -> i32 {
+    let as_f: Vec<f32> = vals.iter().map(|&v| v as f32).collect();
+    sample_curve_value_f32(sp, &as_f, i0, i1, frac).round() as i32
+}
+
+/// Evaluates a `bool` control-point slice at sampled `(i0, i1, frac)` along `sp`.
+pub fn sample_curve_value_bool(
+    sp: &EvaluatedSpline,
+    vals: &[bool],
+    i0: usize,
+    i1: usize,
+    frac: f32,
+) -> bool {
+    let as_f: Vec<f32> = vals.iter().map(|&b| if b { 1.0 } else { 0.0 }).collect();
+    sample_curve_value_f32(sp, &as_f, i0, i1, frac) >= 0.5
+}
+
+/// Evaluates a `Vec3` control-point slice at sampled `(i0, i1, frac)` along `sp`.
+pub fn sample_curve_value_vec3(
+    sp: &EvaluatedSpline,
+    vals: &[Vec3],
+    i0: usize,
+    i1: usize,
+    frac: f32,
+) -> Vec3 {
+    if vals.is_empty() {
+        return Vec3::ZERO;
+    }
+    let mut eval = interpolate_point_vec3_to_evaluated(sp, vals);
+    if eval.is_empty() {
+        return Vec3::ZERO;
+    }
+    if sp.cyclic && eval.len() >= 2 {
+        eval.push(eval[0]);
+    }
+    let a = eval.get(i0).copied().unwrap_or(eval[0]);
+    let b = eval.get(i1).copied().unwrap_or(a);
+    a.lerp(b, frac)
 }

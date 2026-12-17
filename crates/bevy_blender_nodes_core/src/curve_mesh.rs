@@ -2,12 +2,11 @@
 //! and deterministic surface point scatter (`GeometryNodeDistributePointsOnFaces`).
 
 use crate::{
-    EvaluatedCurve, align_rotation_to_vector_z_auto,
+    EvaluatedCurve,
     blender_hash::random_value_float,
-    curves::EvaluatedSpline,
+    curves::{EvaluatedSpline, ops::curve_to_points_with_fields},
     domain::{AttrColumn, GeoData, PointTable},
     primitives::{polygon_normal, recompute_vertex_normals},
-    quat_to_euler_xyz,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
@@ -151,55 +150,23 @@ fn sweep_single_spline_pair(
     }
 }
 
-/// Converts curve splines into a point cloud storing `tangent`, `normal`, `rotation`, and `radius`
-/// point attributes (`GeometryNodeCurveToPoints`).
+/// Converts curve splines into a point cloud storing anonymous `\0ctp_*` tangent/normal/rotation
+/// attributes and per-point radii (`GeometryNodeCurveToPoints`).
 pub fn curve_to_points(
     curve: &EvaluatedCurve,
     resample_count: Option<u32>,
     resample_length: Option<f32>,
 ) -> GeoData {
-    let working = if let Some(c) = resample_count {
-        curve.resample_count(c)
+    let geo = GeoData::from_curves(std::sync::Arc::new(curve.clone()));
+    if let Some(c) = resample_count {
+        let f = |_: &GeoData, _: usize| c as i32;
+        curve_to_points_with_fields(&geo, Some(&f), None)
     } else if let Some(l) = resample_length {
-        curve.resample_length(l)
+        let f = |_: &GeoData, _: usize| l;
+        curve_to_points_with_fields(&geo, None, Some(&f))
     } else {
-        curve.clone()
-    };
-
-    let mut points = PointTable {
-        is_point_cloud: true,
-        ..PointTable::default()
-    };
-    let mut normals = Vec::new();
-    let mut tangents = Vec::new();
-    let mut rotations = Vec::new();
-    let mut radii = Vec::new();
-
-    for sp in &working.splines {
-        let start = points.len();
-        for i in 0..sp.evaluated_point_count() {
-            let t = sp.tangents[i];
-            points.positions.push(sp.polyline[i]);
-            normals.push(sp.normals[i]);
-            tangents.push(t);
-            rotations.push(quat_to_euler_xyz(align_rotation_to_vector_z_auto(t)));
-            radii.push(sp.radii[i]);
-        }
-        sp.append_attributes(&mut points, start);
+        curve_to_points_with_fields(&geo, None, None)
     }
-
-    GeoData {
-        points: PointTable {
-            normals: normals.clone(),
-            radii: radii.clone(),
-            ..points
-        },
-        ..GeoData::default()
-    }
-    .store_attribute("tangent", AttrColumn::Vec3(tangents))
-    .store_attribute("normal", AttrColumn::Vec3(normals))
-    .store_attribute("rotation", AttrColumn::Vec3(rotations))
-    .store_attribute("radius", AttrColumn::Float(radii))
 }
 
 /// Converts mesh vertices or face centroids into a point cloud (`GeometryNodeMeshToPoints`).
@@ -367,7 +334,7 @@ where
             continue;
         }
         let fnrm = polygon_normal(&pt.positions, corners);
-        let rot_eul = quat_to_euler_xyz(align_rotation_to_vector_z_auto(fnrm));
+        let rot_eul = crate::quat_to_euler_xyz(crate::align_rotation_to_vector_z_auto(fnrm));
         let p0 = pt.positions[corners[0] as usize];
 
         for k in 1..(corners.len() - 1) {
