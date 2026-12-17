@@ -651,13 +651,14 @@ fn intercept_string_or_switch(
                 if sock.identifier == "Delimiter" || sock.identifier == "__extend__" {
                     continue;
                 }
-                let links: Vec<_> = scope
+                let mut links: Vec<_> = scope
                     .tree
                     .links
                     .iter()
                     .filter(|l| l.to_node == node.name && l.to_socket == sock.identifier)
                     .cloned()
                     .collect();
+                links.sort_by_key(|l| l.multi_input_sort_id);
                 if links.is_empty() {
                     joined.push(eval_geo_socket(node, sock, scope, ctx, depth + 1));
                 } else {

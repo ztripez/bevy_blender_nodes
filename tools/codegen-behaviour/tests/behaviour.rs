@@ -70,3 +70,9 @@ fn for_each_element_returns_main_and_generated_geometry() {
     assert_eq!(geo.points.face_offsets.len() - 1, 4);
     assert_eq!(ints(&geo, Domain::Face, "main")[..2], [7, 9]);
 }
+
+#[test]
+fn string_join_follows_socket_order() {
+    let geo = both("string_join");
+    assert_eq!(ints(&geo, Domain::Point, "found"), [5; 6]);
+}

@@ -5,6 +5,7 @@ use bevy_blender_nodes_ir::{
     NodeSocketIr, ProjectIr, SocketValue,
 };
 
+mod strings;
 mod zones;
 
 /// One fixture graph; `project.asset_name` names it and must be a Rust module name.
@@ -15,7 +16,9 @@ pub struct Case {
 
 /// Every fixture, in the order the build script generates them.
 pub fn all() -> Vec<Case> {
-    zones::all()
+    let mut cases = zones::all();
+    cases.extend(strings::all());
+    cases
 }
 
 /// Socket with identifier and display name `ident` and type `NodeSocket<ty>`.
