@@ -4,7 +4,12 @@ use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
-    vec![instance_fields(), split_instances(), components()]
+    vec![
+        instance_fields(),
+        split_instances(),
+        split_curve_points(),
+        components(),
+    ]
 }
 
 fn vector(ident: &str, v: [f32; 3]) -> bevy_blender_nodes_ir::NodeSocketIr {
@@ -127,6 +132,36 @@ fn split_instances() -> Case {
             ("Split.Instances", "group.Geometry"),
             ("Split.Group ID", "group.Value"),
             ("group.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// A curve split by points keeps the points of each group.
+fn split_curve_points() -> Case {
+    case(
+        "split_curve_points",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Line",
+                "GeometryNodeCurvePrimitiveLine",
+                &[("mode", "POINTS")],
+                vec![vector("Start", [0.; 3]), vector("End", [1., 0., 0.])],
+                vec![sock("Curve", "Geometry")],
+            ),
+            node(
+                "Split",
+                "GeometryNodeSplitToInstances",
+                &[("domain", "POINT")],
+                vec![sock("Geometry", "Geometry"), sock("Group ID", "Int")],
+                vec![sock("Instances", "Geometry"), sock("Group ID", "Int")],
+            ),
+            source("Index", "GeometryNodeInputIndex", "Index", "Int"),
+        ],
+        &[
+            ("Line.Curve", "Split.Geometry"),
+            ("Index.Index", "Split.Group ID"),
+            ("Split.Instances", "Out.Geometry"),
         ],
     )
 }
