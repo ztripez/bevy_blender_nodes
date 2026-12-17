@@ -841,7 +841,11 @@ fn sock_index_default(
     }
 }
 
-fn topo_node_cache_key(node: &GraphNodeIr, scope: &mut TreeScope<'_>, ctx: &GeoLowerCtx<'_>) -> u64 {
+fn topo_node_cache_key(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &GeoLowerCtx<'_>,
+) -> u64 {
     if let Some(&existing) = scope.node_primary_geo.get(&node.name) {
         return u64::from(existing.0) + 1;
     }
@@ -1278,11 +1282,12 @@ pub(super) fn lower(
                 eval_geo_socket_in(node, "Start Vertices", 1, scope, ctx, depth + 1);
             let next_vertex =
                 eval_geo_socket_in(node, "Next Vertex Index", 2, scope, ctx, depth + 1);
-            ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::EdgePathsToCurves {
-                mesh,
-                start_vertices,
-                next_vertex,
-            }))
+            ctx.prog
+                .push(GeoInstr::MeshOp(MeshOpInstr::EdgePathsToCurves {
+                    mesh,
+                    start_vertices,
+                    next_vertex,
+                }))
         }
         _ => return None,
     };
@@ -1894,12 +1899,20 @@ pub(crate) fn eval_mesh_topo(
                 ectx.idx,
                 *cache_key,
                 |vi| {
-                    eval_field(state, *end_vertex, EvalContext::on(ectx.geo, AttrDomainIr::Point, vi))
-                        .as_bool()
+                    eval_field(
+                        state,
+                        *end_vertex,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Point, vi),
+                    )
+                    .as_bool()
                 },
                 |ei| {
-                    eval_field(state, *edge_cost, EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei))
-                        .as_f32()
+                    eval_field(
+                        state,
+                        *edge_cost,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei),
+                    )
+                    .as_f32()
                 },
             );
             if *is_cost {
@@ -2506,8 +2519,22 @@ pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> 
             is_cost,
             cache_key,
         } => {
-            let ev = call_field_as(*end_vertex, kinds, RustValKind::Bool, "g", "AttrDomainIr::Point", "vi");
-            let ec = call_field_as(*edge_cost, kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "ei");
+            let ev = call_field_as(
+                *end_vertex,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            let ec = call_field_as(
+                *edge_cost,
+                kinds,
+                RustValKind::Float,
+                "g",
+                "AttrDomainIr::Edge",
+                "ei",
+            );
             let sel = usize::from(*is_cost);
             format!(
                 "bevy_blender_nodes::core::domain::mesh_topology::shortest_edge_paths(&g.points, dom, i, {cache_key}_u64, |vi: usize| {ev}, |ei: usize| {ec}).{sel}"
@@ -2518,8 +2545,22 @@ pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> 
             next_vertex,
             cache_key,
         } => {
-            let sv = call_field_as(*start_vertices, kinds, RustValKind::Bool, "g", "AttrDomainIr::Point", "vi");
-            let nv = call_field_as(*next_vertex, kinds, RustValKind::Int, "g", "AttrDomainIr::Point", "vi");
+            let sv = call_field_as(
+                *start_vertices,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            let nv = call_field_as(
+                *next_vertex,
+                kinds,
+                RustValKind::Int,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
             format!(
                 "bevy_blender_nodes::core::domain::mesh_topology::edge_paths_to_selection(&g.points, dom, i, {cache_key}_u64, |vi: usize| {sv}, |vi: usize| {nv})"
             )

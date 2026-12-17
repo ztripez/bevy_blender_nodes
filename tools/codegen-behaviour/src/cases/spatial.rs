@@ -274,7 +274,10 @@ fn edge_paths_and_curves() -> Case {
                 "PathSel",
                 "GeometryNodeEdgePathsToSelection",
                 &[],
-                vec![sock("Start Vertices", "Bool"), sock("Next Vertex Index", "Int")],
+                vec![
+                    sock("Start Vertices", "Bool"),
+                    sock("Next Vertex Index", "Int"),
+                ],
                 vec![sock("Selection", "Bool")],
             ),
             node(
