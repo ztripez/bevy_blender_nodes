@@ -17,6 +17,7 @@ mod curve_nodes;
 pub use curve_nodes::HandleSides;
 mod duplicate;
 pub mod fields_ops;
+mod instance_nodes;
 mod mesh_fields;
 pub use mesh_fields::MeshField;
 pub mod mesh_ops;

@@ -70,7 +70,9 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
     "ShaderNodeSeparateRGB": "Removed in Blender 5.0 (replaced by `ShaderNodeSeparateColor`); kept for legacy IR.",
 }
 
-GEO_MISSING_NOTES: dict[str, str] = {}
+GEO_MISSING_NOTES: dict[str, str] = {
+    "GeometryNodeSelfObject": "The host object's geometry and transform are not exported.",
+}
 
 SHADER_MISSING_NOTES: dict[str, str] = {
     "GeometryNodeRepeatInput": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
@@ -82,6 +84,14 @@ SHADER_MISSING_NOTES: dict[str, str] = {
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
 GEO_PARTIAL: dict[str, str] = {
+    "GeometryNodeSetCurveNormal": "`Mode` must be literal (unlinked).",
+    "GeometryNodeSetInstanceTransform": "Shear and projective parts of the matrix are dropped.",
+    "GeometryNodeInputInstanceReference": "Numbers collection entries in collection order and other sources by first appearance; Blender's reference order can differ.",
+    "GeometryNodeSplitToInstances": "Instances are ordered by ascending `Group ID`; Blender's order can differ for sparse or negative IDs.",
+    "GeometryNodeGetGeometryComponent": "`Volume` and `Grease Pencil` rejected; `Exists` is false for an empty component; `Type` must be literal.",
+    "GeometryNodeSetGeometryName": "Geometry names are not stored; they do not affect evaluated geometry.",
+    "GeometryNodeIsViewport": "Always false (final evaluation); Blender's viewport evaluation returns true.",
+    "GeometryNodeBake": "Never baked: passes inputs through. Linked non-geometry items are rejected.",
     **dict.fromkeys((
         "FunctionNodeInputSpecialCharacters", "FunctionNodeReverseString", "FunctionNodeReplaceString",
         "FunctionNodeSetStringCase", "FunctionNodeSliceString", "FunctionNodeTrimString",

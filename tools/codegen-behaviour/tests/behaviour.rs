@@ -121,3 +121,34 @@ fn curve_nurbs_settings_agree() {
         .collect();
     assert_eq!(orders, [3]);
 }
+
+#[test]
+fn instance_transforms_bounds_and_references_agree() {
+    let geo = both("instance_fields");
+    assert_eq!(geo.instances.len(), 6);
+    let read = |name| geo.attr_on_domain(Domain::Instance, name, 5);
+    assert!(
+        read("moved")
+            .as_vec3()
+            .abs_diff_eq(Vec3::new(1., 2., 3.), 1e-5)
+    );
+    assert!(read("top").as_vec3().abs_diff_eq(Vec3::splat(0.5), 1e-5));
+    assert_eq!(read("reference").as_i32(), 0);
+}
+
+#[test]
+fn split_to_instances_makes_one_instance_per_group() {
+    let geo = both("split_instances");
+    let group = |i| geo.attr_on_domain(Domain::Instance, "group", i).as_i32();
+    assert_eq!(geo.instances.len(), 2);
+    assert_eq!([group(0), group(1)], [0, 1]);
+}
+
+#[test]
+fn geometry_components_and_pass_through_nodes_agree() {
+    let geo = both("components");
+    assert_eq!(geo.points.positions.len(), 6);
+    let flag = |name| geo.attr_on_domain(Domain::Point, name, 0).as_bool();
+    assert!(flag("exists"));
+    assert!(!flag("viewport"));
+}

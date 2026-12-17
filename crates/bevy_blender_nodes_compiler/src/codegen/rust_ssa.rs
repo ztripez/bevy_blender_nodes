@@ -120,6 +120,7 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
         GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::infer_rust_kind(zv, kinds),
         GeoInstr::MeshTopo(op) => op.val_kind(),
         GeoInstr::CurveNode(op) => op.val_kind(),
+        GeoInstr::InstanceNode(op) => op.val_kind(),
         _ => fixed_scalar_kind(instr)
             .or_else(|| fixed_compound_kind(instr))
             .unwrap_or(RustValKind::Float),
@@ -1278,6 +1279,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
         }
         GeoInstr::MeshOp(op) => Some(crate::geo_lower::mesh_ops::emit_mesh_op_expr(kinds, op)),
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::emit_geo_expr(kinds, op),
+        GeoInstr::InstanceNode(op) => crate::geo_lower::instance_nodes::emit_geo_expr(kinds, op),
         _ => None,
     }
 }
@@ -2160,6 +2162,9 @@ fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<St
         }
         GeoInstr::MeshTopo(op) => Some(crate::geo_lower::mesh_ops::emit_mesh_topo_body(kinds, op)),
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::emit_field_body(kinds, op),
+        GeoInstr::InstanceNode(op) => {
+            crate::geo_lower::instance_nodes::emit_field_body(kinds, op)
+        }
         GeoInstr::FieldId => Some("g.element_id(dom, i)".to_string()),
         GeoInstr::FieldRadius => Some("g.domain_radius(dom, i)".to_string()),
         GeoInstr::SplineLength => Some("g.spline_at(dom, i).map_or(0.0_f32, |s| s.total_length)".to_string()),
