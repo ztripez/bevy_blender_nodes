@@ -181,19 +181,12 @@ fn object_info(
             );
             geometry_input(ctx.graph, GeometryInput::ObjectRandom)
         }
-        _ => {
-            shader_warning(
-                ctx,
-                env.tree,
-                node,
-                "Object color and pass indices are not exported; Blender's defaults are used",
-            );
-            match output {
-                "Color" => ctx.graph.const_vec3([1.0; 3]),
-                "Alpha" => ctx.graph.const_f32(1.0),
-                _ => ctx.graph.const_f32(0.0),
-            }
-        }
+        _ => reject(
+            node,
+            env,
+            ctx,
+            &format!("Object Info `{output}` is not exported"),
+        ),
     }
 }
 

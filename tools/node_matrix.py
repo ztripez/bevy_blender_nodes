@@ -194,7 +194,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeMixShader": "Blends surface parameters rather than closures.",
     "ShaderNodeNewGeometry": "`Position`, `Normal`, `True Normal` (same smoothed normal), radial `Tangent`, `Incoming` and `Backfacing`; `Parametric`, `Pointiness` and `Random Per Island` are errors.",
     "ShaderNodeNormalMap": "`space=TANGENT` on active UV map only (rejects non-tangent space or named UV map; ignores `convention`/`base`).",
-    "ShaderNodeObjectInfo": "`Random` is hashed from the object's position; `Color`, `Alpha` and pass indices read Blender's defaults (both warned).",
+    "ShaderNodeObjectInfo": "`Random` is hashed from the object's position (warned); `Color`, `Alpha` and pass indices are not exported and are errors.",
     "ShaderNodeOutputMaterial": "Surface closures are flattened into one OpenPBR surface; `Displacement` must link directly from `ShaderNodeDisplacement`; `Volume` rejected, `Thickness` ignored.",
     "ShaderNodeRadialTiling": "Only a constant zero `Roundness`; rounded tiles are an error.",
     "ShaderNodeSubsurfaceScattering": "Approximated as diffuse transmission with the authored color; `Scale`, `Radius`, `Anisotropy`, `IOR` and method have no Bevy equivalent (warned).",

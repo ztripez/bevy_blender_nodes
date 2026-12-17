@@ -243,6 +243,9 @@ fn vector_transform_follows_the_object_matrix() {
 fn object_info_and_light_path() {
     let info = converter("ShaderNodeObjectInfo", &[], vec![], &["Location", "Alpha"]);
     close(viewed(info, "Location"), Vec3::new(10.0, 0.0, 0.0));
+    let index = converter("ShaderNodeObjectInfo", &[], vec![], &["Material Index"]);
+    let index = emission(vec![index], vec![], ("Node", "Material Index"));
+    assert!(!errors(&index).is_empty(), "{index:?}");
     let path = || {
         converter(
             "ShaderNodeLightPath",
