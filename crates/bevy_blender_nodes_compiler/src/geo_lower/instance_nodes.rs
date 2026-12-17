@@ -274,9 +274,11 @@ impl Lowering<'_, '_, '_> {
     /// Bake without a baked cache evaluates its inputs directly.
     fn bake(&mut self, output: &str) -> Option<GeoReg> {
         let socket = self.node.inputs.iter().find(|s| s.identifier == output)?;
-        if socket.bl_idname != "NodeSocketGeometry"
-            && has_incoming_link(self.scope.tree, &self.node.name, &socket.identifier)
-        {
+        let linked = has_incoming_link(self.scope.tree, &self.node.name, &socket.identifier);
+        let geometry = socket.bl_idname == "NodeSocketGeometry";
+        if geometry && !linked {
+            self.report("an unlinked Bake input needs baked data, which is not exported".into());
+        } else if !geometry && linked {
             self.report(
                 "linked non-geometry Bake items are unsupported: the exporter does not say whether a field is captured"
                     .into(),

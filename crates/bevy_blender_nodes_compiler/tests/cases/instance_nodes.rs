@@ -50,3 +50,20 @@ fn volume_components_are_rejected() {
         "{reported:?}"
     );
 }
+
+#[test]
+fn bake_without_a_linked_geometry_input_is_rejected() {
+    let geometry = || sock("Geometry", "NodeSocketGeometry", None);
+    let bake = node(
+        "Bake",
+        "GeometryNodeBake",
+        &[],
+        vec![geometry()],
+        vec![geometry()],
+    );
+    let reported = messages(bake, "Geometry");
+    assert!(
+        reported.iter().any(|m| m.contains("baked data")),
+        "{reported:?}"
+    );
+}
