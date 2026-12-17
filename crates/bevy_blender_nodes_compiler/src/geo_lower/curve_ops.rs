@@ -6,7 +6,19 @@ use super::{
     node_prop_str, unsupported_operation,
 };
 use crate::sockets;
-use bevy_blender_nodes_core::QuadMode;
+use bevy_blender_nodes_core::{CurveType, FillMode, FillRule, FilletMode, QuadMode};
+
+fn menu_socket_or_prop<'a>(
+    node: &'a GraphNodeIr,
+    socket_name: &str,
+    prop_name: &str,
+    default: &'a str,
+) -> &'a str {
+    sockets::input(node, socket_name)
+        .and_then(|s| s.default_value.as_ref())
+        .and_then(SocketValue::as_str)
+        .unwrap_or_else(|| node_prop_str(node, prop_name, default))
+}
 
 fn parse_sample_curve_type(node: &GraphNodeIr) -> AttrStorageType {
     if let Some(dt) = node.properties.get("data_type").and_then(SocketValue::as_str) {
@@ -46,6 +58,11 @@ pub(super) fn lower(
         "GeometryNodeCurvePrimitiveQuadrilateral" => lower_quad(node, scope, ctx, depth),
         "GeometryNodeSampleCurve" => Some(lower_sample_curve(node, out_name, scope, ctx, depth)),
         "GeometryNodeCurveToPoints" => Some(lower_curve_to_points(node, out_name, scope, ctx, depth)),
+        "GeometryNodeCurveSplineType" => Some(lower_spline_type(node, scope, ctx, depth)),
+        "GeometryNodeSubdivideCurve" => Some(lower_subdivide_curve(node, scope, ctx, depth)),
+        "GeometryNodeFilletCurve" => Some(lower_fillet_curve(node, scope, ctx, depth)),
+        "GeometryNodeFillCurve" => Some(lower_fill_curve(node, scope, ctx, depth)),
+        "GeometryNodePointsToCurves" => Some(lower_points_to_curves(node, scope, ctx, depth)),
         _ => None,
     }
 }
@@ -266,4 +283,128 @@ fn lower_curve_to_points(
         }
     };
     ctx.prog.push(instr)
+}
+
+fn lower_spline_type(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
+    let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+    let spline_type = CurveType::from_blender_str(node_prop_str(node, "spline_type", "POLY"));
+    ctx.prog.push(GeoInstr::SetSplineType {
+        curves,
+        selection,
+        spline_type,
+    })
+}
+
+fn lower_subdivide_curve(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
+    let cuts = if sockets::input(node, "Cuts").is_some() {
+        eval_geo_socket_in(node, "Cuts", 1, scope, ctx, depth + 1)
+    } else {
+        ctx.prog.push(GeoInstr::ConstInt(1))
+    };
+    ctx.prog.push(GeoInstr::SubdivideCurve { curves, cuts })
+}
+
+fn lower_fillet_curve(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
+    let radius = if sockets::input(node, "Radius").is_some() {
+        eval_geo_socket_in(node, "Radius", 1, scope, ctx, depth + 1)
+    } else {
+        ctx.prog.push(GeoInstr::ConstFloat(0.25))
+    };
+    let limit_radius = if sockets::input(node, "Limit Radius").is_some() {
+        eval_geo_socket_in(node, "Limit Radius", 2, scope, ctx, depth + 1)
+    } else {
+        ctx.prog.push(GeoInstr::ConstBool(false))
+    };
+    let mode_s = menu_socket_or_prop(node, "Mode", "mode", "BEZIER");
+    let mode = if mode_s.eq_ignore_ascii_case("POLY") {
+        FilletMode::Poly
+    } else {
+        FilletMode::Bezier
+    };
+    let count = if mode == FilletMode::Poly && sockets::input(node, "Count").is_some() {
+        eval_geo_socket_in(node, "Count", 4, scope, ctx, depth + 1)
+    } else {
+        ctx.prog.push(GeoInstr::ConstInt(1))
+    };
+    ctx.prog.push(GeoInstr::FilletCurve {
+        curves,
+        mode,
+        radius,
+        limit_radius,
+        count,
+    })
+}
+
+fn lower_fill_curve(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
+    let group_id = if sockets::input(node, "Group ID").is_some() {
+        eval_geo_socket_in(node, "Group ID", 1, scope, ctx, depth + 1)
+    } else {
+        ctx.prog.push(GeoInstr::ConstInt(0))
+    };
+    let mode_s = menu_socket_or_prop(node, "Mode", "mode", "TRIANGLES");
+    let mode = if mode_s.eq_ignore_ascii_case("NGONS") || mode_s.eq_ignore_ascii_case("N-gons") {
+        FillMode::Ngons
+    } else {
+        FillMode::Triangles
+    };
+    let rule_s = menu_socket_or_prop(node, "Fill Rule", "fill_rule", "EVEN_ODD");
+    let fill_rule = if rule_s.eq_ignore_ascii_case("NON_ZERO") || rule_s.eq_ignore_ascii_case("Non-Zero") {
+        FillRule::NonZero
+    } else {
+        FillRule::EvenOdd
+    };
+    ctx.prog.push(GeoInstr::FillCurve {
+        curves,
+        group_id,
+        mode,
+        fill_rule,
+    })
+}
+
+fn lower_points_to_curves(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let points = eval_geo_socket_in(node, "Points", 0, scope, ctx, depth + 1);
+    let group_id = if sockets::input(node, "Curve Group ID").is_some() {
+        eval_geo_socket_in(node, "Curve Group ID", 1, scope, ctx, depth + 1)
+    } else {
+        ctx.prog.push(GeoInstr::ConstInt(0))
+    };
+    let weight = if sockets::input(node, "Weight").is_some() {
+        eval_geo_socket_in(node, "Weight", 2, scope, ctx, depth + 1)
+    } else {
+        ctx.prog.push(GeoInstr::ConstFloat(0.0))
+    };
+    ctx.prog.push(GeoInstr::PointsToCurves {
+        points,
+        group_id,
+        weight,
+    })
 }

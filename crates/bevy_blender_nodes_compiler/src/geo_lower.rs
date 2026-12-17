@@ -16,7 +16,8 @@ mod strings;
 use crate::sockets;
 use bevy_blender_nodes_core::{
     AlignAxis, AlignPivot, BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CircleFillType,
-    CompareOp, DeleteMode, GeometryComponent, IntegerMathOp, QuadMode, VectorRotateMode,
+    CompareOp, CurveType, DeleteMode, FillMode, FillRule, FilletMode, GeometryComponent,
+    IntegerMathOp, QuadMode, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, CompilerDiagnostic, CurveMapIr, DiagnosticSeverity, DriverExprIr,
@@ -1233,6 +1234,55 @@ pub enum GeoInstr {
         #[serde(default)]
         selection: Option<GeoReg>,
     },
+    /// `GeometryNodeCurveSplineType`.
+    SetSplineType {
+        /// Input curves.
+        curves: GeoReg,
+        /// Optional `Curve`-domain selection field.
+        selection: Option<GeoReg>,
+        /// Destination curve type (`Poly`, `CatmullRom`, `Bezier`, `Nurbs`).
+        spline_type: CurveType,
+    },
+    /// `GeometryNodeSubdivideCurve`.
+    SubdivideCurve {
+        /// Input curves.
+        curves: GeoReg,
+        /// `Point`-domain integer subdivision cuts per segment.
+        cuts: GeoReg,
+    },
+    /// `GeometryNodeFilletCurve`.
+    FilletCurve {
+        /// Input curves.
+        curves: GeoReg,
+        /// Corner rounding mode (`Bezier` or `Poly`).
+        mode: FilletMode,
+        /// `Point`-domain corner fillet radius.
+        radius: GeoReg,
+        /// Scalar boolean clamping adjacent fillet radii to edge length.
+        limit_radius: GeoReg,
+        /// `Point`-domain arc segment count in `Poly` mode.
+        count: GeoReg,
+    },
+    /// `GeometryNodeFillCurve`.
+    FillCurve {
+        /// Input curves projected to the XY plane.
+        curves: GeoReg,
+        /// `Curve`-domain integer grouping key.
+        group_id: GeoReg,
+        /// Output polygon mode (`Triangles` or `Ngons`).
+        mode: FillMode,
+        /// Winding fill rule (`EvenOdd` or `NonZero`).
+        fill_rule: FillRule,
+    },
+    /// `GeometryNodePointsToCurves`.
+    PointsToCurves {
+        /// Input point cloud.
+        points: GeoReg,
+        /// `Point`-domain curve group ID.
+        group_id: GeoReg,
+        /// `Point`-domain sort weight within each curve group.
+        weight: GeoReg,
+    },
     /// `GeometryNodeSetCurveRadius`.
     SetCurveRadius {
         /// Input curves.
@@ -1573,6 +1623,11 @@ impl GeoInstr {
                 | Self::ResampleCurve { .. }
                 | Self::TrimCurve { .. }
                 | Self::ReverseCurve { .. }
+                | Self::SetSplineType { .. }
+                | Self::SubdivideCurve { .. }
+                | Self::FilletCurve { .. }
+                | Self::FillCurve { .. }
+                | Self::PointsToCurves { .. }
                 | Self::SetCurveRadius { .. }
                 | Self::SetCurveTilt { .. }
                 | Self::SetSplineCyclic { .. }
@@ -1635,6 +1690,11 @@ impl GeoInstr {
                 | Self::ResampleCurve { .. }
                 | Self::TrimCurve { .. }
                 | Self::ReverseCurve { .. }
+                | Self::SetSplineType { .. }
+                | Self::SubdivideCurve { .. }
+                | Self::FilletCurve { .. }
+                | Self::FillCurve { .. }
+                | Self::PointsToCurves { .. }
                 | Self::SetCurveRadius { .. }
                 | Self::SetCurveTilt { .. }
                 | Self::SetSplineCyclic { .. }
@@ -2162,11 +2222,30 @@ impl GeoInstr {
                 deps.extend(selection);
                 deps
             }
-            Self::ReverseCurve { curves, selection } => {
+            Self::ReverseCurve { curves, selection }
+            | Self::SetSplineType {
+                curves, selection, ..
+            } => {
                 let mut deps = vec![*curves];
                 deps.extend(selection);
                 deps
             }
+            Self::SubdivideCurve { curves, cuts } => vec![*curves, *cuts],
+            Self::FilletCurve {
+                curves,
+                radius,
+                limit_radius,
+                count,
+                ..
+            } => vec![*curves, *radius, *limit_radius, *count],
+            Self::FillCurve {
+                curves, group_id, ..
+            } => vec![*curves, *group_id],
+            Self::PointsToCurves {
+                points,
+                group_id,
+                weight,
+            } => vec![*points, *group_id, *weight],
             Self::SetCurveRadius {
                 curves,
                 selection,

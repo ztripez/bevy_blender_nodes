@@ -10,7 +10,8 @@ use crate::{
     },
 };
 use bevy_blender_nodes_core::{
-    AlignAxis, AlignPivot, CircleFillType, DeleteMode, QuadMode, VectorRotateMode,
+    AlignAxis, AlignPivot, CircleFillType, CurveType, DeleteMode, FillMode, FillRule, FilletMode,
+    QuadMode, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc, ExecStage,
@@ -1424,6 +1425,95 @@ fn emit_geo_curve_edit_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<S
             Some(format!(
                 "Arc::new(bevy_blender_nodes::core::curves::ops::curve_to_points_with_fields(&reg_{}, {args}))",
                 curves.0
+            ))
+        }
+        _ => emit_curve_ops_tier1(kinds, instr),
+    }
+}
+
+fn emit_curve_ops_tier1(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
+        GeoInstr::SetSplineType {
+            curves,
+            selection,
+            spline_type,
+        } => {
+            let st_tok = match spline_type {
+                CurveType::Poly => "bevy_blender_nodes::core::CurveType::Poly",
+                CurveType::CatmullRom => "bevy_blender_nodes::core::CurveType::CatmullRom",
+                CurveType::Bezier => "bevy_blender_nodes::core::CurveType::Bezier",
+                CurveType::Nurbs => "bevy_blender_nodes::core::CurveType::Nurbs",
+            };
+            let sel_expr = selection.map_or_else(
+                || "true".to_string(),
+                |s| call_field_as(s, kinds, RustValKind::Bool, "g", "AttrDomainIr::Curve", "k"),
+            );
+            Some(format!(
+                "Arc::new(bevy_blender_nodes::core::curves::ops::set_spline_type_with_selection((*reg_{}).clone(), {st_tok}, &|g, k| {sel_expr}))",
+                curves.0
+            ))
+        }
+        GeoInstr::SubdivideCurve { curves, cuts } => {
+            let c_expr = call_field_as(*cuts, kinds, RustValKind::Int, "g", "AttrDomainIr::Point", "k");
+            Some(format!(
+                "Arc::new(bevy_blender_nodes::core::curves::ops::subdivide_curves_with_field((*reg_{}).clone(), &|g, k| {c_expr}))",
+                curves.0
+            ))
+        }
+        GeoInstr::FilletCurve {
+            curves,
+            mode,
+            radius,
+            limit_radius,
+            count,
+        } => {
+            let mode_tok = match mode {
+                FilletMode::Bezier => "bevy_blender_nodes::core::FilletMode::Bezier",
+                FilletMode::Poly => "bevy_blender_nodes::core::FilletMode::Poly",
+            };
+            let r_expr =
+                call_field_as(*radius, kinds, RustValKind::Float, "g", "AttrDomainIr::Point", "k");
+            let l_expr = call_scalar_as(*limit_radius, kinds, RustValKind::Bool);
+            let c_expr =
+                call_field_as(*count, kinds, RustValKind::Int, "g", "AttrDomainIr::Point", "k");
+            Some(format!(
+                "Arc::new(bevy_blender_nodes::core::curves::ops::fillet_curves_with_fields((*reg_{}).clone(), {mode_tok}, {l_expr}, &|g, k| {r_expr}, Some(&|g, k| {c_expr})))",
+                curves.0
+            ))
+        }
+        GeoInstr::FillCurve {
+            curves,
+            group_id,
+            mode,
+            fill_rule,
+        } => {
+            let mode_tok = match mode {
+                FillMode::Triangles => "bevy_blender_nodes::core::FillMode::Triangles",
+                FillMode::Ngons => "bevy_blender_nodes::core::FillMode::Ngons",
+            };
+            let rule_tok = match fill_rule {
+                FillRule::EvenOdd => "bevy_blender_nodes::core::FillRule::EvenOdd",
+                FillRule::NonZero => "bevy_blender_nodes::core::FillRule::NonZero",
+            };
+            let g_expr =
+                call_field_as(*group_id, kinds, RustValKind::Int, "g", "AttrDomainIr::Curve", "k");
+            Some(format!(
+                "Arc::new(bevy_blender_nodes::core::curves::ops::fill_curves_with_fields(&reg_{}, {mode_tok}, {rule_tok}, &|g, k| {g_expr}))",
+                curves.0
+            ))
+        }
+        GeoInstr::PointsToCurves {
+            points,
+            group_id,
+            weight,
+        } => {
+            let g_expr =
+                call_field_as(*group_id, kinds, RustValKind::Int, "g", "AttrDomainIr::Point", "k");
+            let w_expr =
+                call_field_as(*weight, kinds, RustValKind::Float, "g", "AttrDomainIr::Point", "k");
+            Some(format!(
+                "Arc::new(bevy_blender_nodes::core::curves::ops::points_to_curves_with_fields(&reg_{}, &|g, k| {g_expr}, &|g, k| {w_expr}))",
+                points.0
             ))
         }
         _ => None,

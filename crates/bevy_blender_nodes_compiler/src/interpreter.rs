@@ -1426,6 +1426,158 @@ fn eval_geo_curve_edit_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opt
             };
             Some(pts)
         }
+        _ => eval_curve_ops_tier1(state, instr),
+    }
+}
+
+fn eval_curve_ops_tier1(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
+    match instr {
+        GeoInstr::SetSplineType {
+            curves,
+            selection,
+            spline_type,
+        } => {
+            if let Some(s) = selection {
+                prewarm_geo_deps(state, *s);
+            }
+            let base = (*eval_geo_reg(state, *curves)).clone();
+            let nc = base.curves.as_ref().map_or(0, |c| c.splines.len());
+            let mask: Vec<bool> = match selection {
+                Some(s) => (0..nc)
+                    .map(|si| {
+                        eval_field(state, *s, EvalContext::on(&base, AttrDomainIr::Curve, si))
+                            .as_bool()
+                    })
+                    .collect(),
+                None => vec![true; nc],
+            };
+            Some(curve_ops::set_spline_type_with_selection(
+                base,
+                *spline_type,
+                &|_, si| mask[si],
+            ))
+        }
+        GeoInstr::SubdivideCurve { curves, cuts } => {
+            prewarm_geo_deps(state, *cuts);
+            let base = (*eval_geo_reg(state, *curves)).clone();
+            let np = base
+                .curves
+                .as_ref()
+                .map_or(0, |c| c.splines.iter().map(|s| s.control_point_count).sum());
+            let cuts_v: Vec<i32> = (0..np)
+                .map(|pi| {
+                    eval_field(state, *cuts, EvalContext::on(&base, AttrDomainIr::Point, pi))
+                        .as_i32()
+                })
+                .collect();
+            Some(curve_ops::subdivide_curves_with_field(base, &|_, pi| {
+                cuts_v[pi]
+            }))
+        }
+        GeoInstr::FilletCurve {
+            curves,
+            mode,
+            radius,
+            limit_radius,
+            count,
+        } => {
+            prewarm_geo_deps(state, *radius);
+            prewarm_geo_deps(state, *count);
+            let lim = eval_scalar(state, *limit_radius).as_bool();
+            let base = (*eval_geo_reg(state, *curves)).clone();
+            let np = base
+                .curves
+                .as_ref()
+                .map_or(0, |c| c.splines.iter().map(|s| s.control_point_count).sum());
+            let radii: Vec<f32> = (0..np)
+                .map(|pi| {
+                    eval_field(
+                        state,
+                        *radius,
+                        EvalContext::on(&base, AttrDomainIr::Point, pi),
+                    )
+                    .as_f32()
+                })
+                .collect();
+            let counts: Vec<i32> = (0..np)
+                .map(|pi| {
+                    eval_field(
+                        state,
+                        *count,
+                        EvalContext::on(&base, AttrDomainIr::Point, pi),
+                    )
+                    .as_i32()
+                })
+                .collect();
+            Some(curve_ops::fillet_curves_with_fields(
+                base,
+                *mode,
+                lim,
+                &|_, pi| radii[pi],
+                Some(&|_, pi| counts[pi]),
+            ))
+        }
+        GeoInstr::FillCurve {
+            curves,
+            group_id,
+            mode,
+            fill_rule,
+        } => {
+            prewarm_geo_deps(state, *group_id);
+            let base = eval_geo_reg(state, *curves);
+            let nc = base.curves.as_ref().map_or(0, |c| c.splines.len());
+            let gids: Vec<i32> = (0..nc)
+                .map(|si| {
+                    eval_field(
+                        state,
+                        *group_id,
+                        EvalContext::on(&base, AttrDomainIr::Curve, si),
+                    )
+                    .as_i32()
+                })
+                .collect();
+            Some(curve_ops::fill_curves_with_fields(
+                &base,
+                *mode,
+                *fill_rule,
+                &|_, si| gids[si],
+            ))
+        }
+        GeoInstr::PointsToCurves {
+            points,
+            group_id,
+            weight,
+        } => {
+            prewarm_geo_deps(state, *group_id);
+            prewarm_geo_deps(state, *weight);
+            let base = eval_geo_reg(state, *points);
+            let np = base.points.len();
+            let gids: Vec<i32> = (0..np)
+                .map(|pi| {
+                    eval_field(
+                        state,
+                        *group_id,
+                        EvalContext::on(&base, AttrDomainIr::Point, pi),
+                    )
+                    .as_i32()
+                })
+                .collect();
+            let weights: Vec<f32> = (0..np)
+                .map(|pi| {
+                    eval_field(
+                        state,
+                        *weight,
+                        EvalContext::on(&base, AttrDomainIr::Point, pi),
+                    )
+                    .as_f32()
+                })
+                .collect();
+            Some(curve_ops::points_to_curves_with_fields(
+                &base,
+                &|_, pi| gids[pi],
+                &|_, pi| weights[pi],
+            ))
+        }
         _ => None,
     }
 }

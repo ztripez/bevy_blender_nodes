@@ -1,11 +1,14 @@
 //! Core Blender v5.2.0 curve spline evaluators, frame computations, and curve editing ops.
 
 use super::{EvaluatedCurve, EvaluatedSpline};
-use crate::domain::GeoData;
+use crate::domain::{AttrColumn, GeoData, PointTable};
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+};
 
 /// Blender curve spline interpolation model.
 #[derive(
@@ -1768,4 +1771,1475 @@ pub fn sample_curve_value_vec3(
     let a = eval.get(i0).copied().unwrap_or(eval[0]);
     let b = eval.get(i1).copied().unwrap_or(a);
     a.lerp(b, frac)
+}
+
+/// Per-element boolean field callback for curve / point selections.
+pub type CurveBoolField<'a> = &'a dyn Fn(&GeoData, usize) -> bool;
+
+/// Per-element integer field callback for curve / point integer sockets.
+pub type CurveIntField<'a> = &'a dyn Fn(&GeoData, usize) -> i32;
+
+/// Per-element float field callback for curve / point float sockets.
+pub type CurveFloatField<'a> = &'a dyn Fn(&GeoData, usize) -> f32;
+
+fn blank_spline_like(sp: &EvaluatedSpline, curve_type: CurveType) -> EvaluatedSpline {
+    EvaluatedSpline {
+        attributes: BTreeMap::new(),
+        control_point_count: 0,
+        curve_type,
+        resolution_u: sp.resolution_u,
+        control_positions: Vec::new(),
+        control_radii: Vec::new(),
+        control_tilts: Vec::new(),
+        bezier_handles: None,
+        bezier_handle_types: None,
+        nurbs_order: sp.nurbs_order,
+        nurbs_knots_mode: sp.nurbs_knots_mode,
+        nurbs_weights: None,
+        normal_mode: sp.normal_mode,
+        custom_normals: None,
+        eval_offsets: Vec::new(),
+        polyline: Vec::new(),
+        tangents: Vec::new(),
+        normals: Vec::new(),
+        radii: Vec::new(),
+        tilts: Vec::new(),
+        cumulative_lengths: Vec::new(),
+        total_length: 0.0,
+        cyclic: sp.cyclic,
+    }
+}
+
+fn mix_f32_rows(src: &[f32], weights: &[Vec<(usize, f32)>]) -> Vec<f32> {
+    weights
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|&(idx, w)| src.get(idx).copied().unwrap_or(0.0) * w)
+                .sum()
+        })
+        .collect()
+}
+
+fn mix_vec3_rows(src: &[Vec3], weights: &[Vec<(usize, f32)>]) -> Vec<Vec3> {
+    weights
+        .iter()
+        .map(|row| {
+            row.iter().fold(Vec3::ZERO, |acc, &(idx, w)| {
+                acc + src.get(idx).copied().unwrap_or(Vec3::ZERO) * w
+            })
+        })
+        .collect()
+}
+
+fn mix_spline_attributes(
+    attrs: &BTreeMap<(AttrDomainIr, String), AttrColumn>,
+    weights: &[Vec<(usize, f32)>],
+) -> BTreeMap<(AttrDomainIr, String), AttrColumn> {
+    let mut out = BTreeMap::new();
+    for ((dom, name), col) in attrs {
+        if *dom != AttrDomainIr::Point {
+            out.insert((*dom, name.clone()), col.clone());
+            continue;
+        }
+        let mixed = match col {
+            AttrColumn::Float(v) => AttrColumn::Float(mix_f32_rows(v, weights)),
+            AttrColumn::Int(v) => AttrColumn::Int(
+                weights
+                    .iter()
+                    .map(|row| {
+                        let sum: f32 = row
+                            .iter()
+                            .map(|&(idx, w)| v.get(idx).copied().unwrap_or(0) as f32 * w)
+                            .sum();
+                        sum.round() as i32
+                    })
+                    .collect(),
+            ),
+            AttrColumn::Bool(v) => AttrColumn::Bool(
+                weights
+                    .iter()
+                    .map(|row| {
+                        let sum: f32 = row
+                            .iter()
+                            .map(|&(idx, w)| if v.get(idx).copied().unwrap_or(false) { w } else { 0.0 })
+                            .sum();
+                        sum >= 0.5
+                    })
+                    .collect(),
+            ),
+            AttrColumn::Vec3(v) => AttrColumn::Vec3(mix_vec3_rows(v, weights)),
+            AttrColumn::Color(v) => AttrColumn::Color(
+                weights
+                    .iter()
+                    .map(|row| {
+                        row.iter().fold([0.0; 4], |acc, &(idx, w)| {
+                            let c = v.get(idx).copied().unwrap_or([0.0; 4]);
+                            [
+                                acc[0] + c[0] * w,
+                                acc[1] + c[1] * w,
+                                acc[2] + c[2] * w,
+                                acc[3] + c[3] * w,
+                            ]
+                        })
+                    })
+                    .collect(),
+            ),
+        };
+        out.insert((*dom, name.clone()), mixed);
+    }
+    out
+}
+
+fn finish_remixed_spline(
+    sp: &EvaluatedSpline,
+    mut out: EvaluatedSpline,
+    weights: &[Vec<(usize, f32)>],
+) -> EvaluatedSpline {
+    out.control_point_count = out.control_positions.len();
+    out.control_radii = mix_f32_rows(&sp.control_radii, weights);
+    out.control_tilts = mix_f32_rows(&sp.control_tilts, weights);
+    out.custom_normals = sp.custom_normals.as_deref().map(|cn| mix_vec3_rows(cn, weights));
+    out.attributes = mix_spline_attributes(&sp.attributes, weights);
+    evaluate_spline(&mut out);
+    out
+}
+
+fn combine_weight_rows(a: &[(usize, f32)], b: &[(usize, f32)], alpha: f32) -> Vec<(usize, f32)> {
+    let mut map: BTreeMap<usize, f32> = BTreeMap::new();
+    for &(i, w) in a {
+        *map.entry(i).or_default() += w * (1.0 - alpha);
+    }
+    for &(i, w) in b {
+        *map.entry(i).or_default() += w * alpha;
+    }
+    map.into_iter().collect()
+}
+
+fn convert_poly_catmull_or_nurbs_to_bezier(sp: &EvaluatedSpline) -> EvaluatedSpline {
+    let n = sp.control_positions.len();
+    let mut out = blank_spline_like(sp, CurveType::Bezier);
+    if sp.curve_type == CurveType::Nurbs {
+        return convert_nurbs_to_bezier(sp);
+    }
+    out.control_positions.clone_from(&sp.control_positions);
+    out.control_point_count = n;
+    let mut types = vec![[HandleType::Vector, HandleType::Vector]; n];
+    let mut handles = vec![[Vec3::ZERO, Vec3::ZERO]; n];
+    if sp.curve_type == CurveType::CatmullRom {
+        types = vec![[HandleType::Align, HandleType::Align]; n];
+        for i in 0..n {
+            let p = sp.control_positions[i];
+            if n <= 1 {
+                handles[i] = [p, p];
+                continue;
+            }
+            let prev = if i > 0 {
+                sp.control_positions[i - 1]
+            } else if sp.cyclic {
+                sp.control_positions[n - 1]
+            } else {
+                p
+            };
+            let next = if i + 1 < n {
+                sp.control_positions[i + 1]
+            } else if sp.cyclic {
+                sp.control_positions[0]
+            } else {
+                p
+            };
+            let d = (next - prev) / 6.0;
+            handles[i] = [p - d, p + d];
+        }
+    } else {
+        calculate_auto_handles(sp.cyclic, &types, &out.control_positions, &mut handles);
+    }
+    out.bezier_handle_types = Some(types);
+    out.bezier_handles = Some(handles);
+    let weights: Vec<Vec<(usize, f32)>> = (0..n).map(|i| vec![(i, 1.0)]).collect();
+    finish_remixed_spline(sp, out, &weights)
+}
+
+fn convert_bezier_to_nurbs(sp: &EvaluatedSpline) -> EvaluatedSpline {
+    let n = sp.control_positions.len();
+    let mut out = blank_spline_like(sp, CurveType::Nurbs);
+    let handles = sp.bezier_handles.as_deref().unwrap_or(&[]);
+    let mut pos = Vec::with_capacity(n * 3);
+    let mut w_rows = Vec::with_capacity(n * 3);
+    for (i, &p) in sp.control_positions.iter().enumerate() {
+        let [hl, hr] = handles.get(i).copied().unwrap_or([p, p]);
+        pos.extend_from_slice(&[hl, p, hr]);
+        w_rows.extend_from_slice(&[vec![(i, 1.0)], vec![(i, 1.0)], vec![(i, 1.0)]]);
+    }
+    out.control_positions = pos;
+    out.nurbs_order = 4;
+    out.nurbs_knots_mode = NurbsKnotsMode::Bezier;
+    out.nurbs_weights = Some(vec![1.0; n * 3]);
+    finish_remixed_spline(sp, out, &w_rows)
+}
+
+fn convert_nurbs_bezier_mode(sp: &EvaluatedSpline) -> EvaluatedSpline {
+    let n = sp.control_positions.len();
+    let mut out = blank_spline_like(sp, CurveType::Bezier);
+    if n == 4 {
+        let p = sp.control_positions[0];
+        out.control_positions = vec![p];
+        out.bezier_handles = Some(vec![[p, p]]);
+        out.bezier_handle_types = Some(vec![[HandleType::Free, HandleType::Free]]);
+        return finish_remixed_spline(sp, out, &[vec![(0, 1.0)]]);
+    }
+    let out_n = (n + 1) / 3;
+    let mut handles = Vec::with_capacity(out_n);
+    let mut w_rows = Vec::with_capacity(out_n);
+    for i in 0..out_n {
+        let pi = (1 + 3 * i).min(n - 1);
+        let p = sp.control_positions[pi];
+        let hl = sp.control_positions[pi.saturating_sub(1)];
+        let hr = if pi + 1 < n {
+            sp.control_positions[pi + 1]
+        } else {
+            2.0 * p - hl
+        };
+        out.control_positions.push(p);
+        handles.push([hl, hr]);
+        w_rows.push(vec![(pi, 1.0)]);
+    }
+    out.bezier_handles = Some(handles);
+    out.bezier_handle_types = Some(vec![[HandleType::Align, HandleType::Align]; out_n]);
+    finish_remixed_spline(sp, out, &w_rows)
+}
+
+fn convert_nurbs_normal_cubic(sp: &EvaluatedSpline) -> EvaluatedSpline {
+    let n = sp.control_positions.len();
+    let mut out = blank_spline_like(sp, CurveType::Bezier);
+    let out_n = if sp.cyclic { n } else { n.saturating_sub(2) };
+    let mut handles = Vec::with_capacity(out_n);
+    let mut w_rows = Vec::with_capacity(out_n);
+    for i in 0..out_n {
+        let i0 = i % n;
+        let i1 = (i + 1) % n;
+        let i2 = (i + 2) % n;
+        let a = sp.control_positions[i0];
+        let b = sp.control_positions[i1];
+        let c = sp.control_positions[i2];
+        let pos = (a + 4.0 * b + c) / 6.0;
+        let hl = (a + 2.0 * b) / 3.0;
+        let hr = (2.0 * b + c) / 3.0;
+        out.control_positions.push(pos);
+        handles.push([hl, hr]);
+        w_rows.push(vec![(i0, 1.0 / 6.0), (i1, 4.0 / 6.0), (i2, 1.0 / 6.0)]);
+    }
+    out.bezier_handles = Some(handles);
+    out.bezier_handle_types = Some(vec![[HandleType::Align, HandleType::Align]; out_n]);
+    finish_remixed_spline(sp, out, &w_rows)
+}
+
+fn convert_nurbs_endpoint_cubic(sp: &EvaluatedSpline) -> EvaluatedSpline {
+    let n = sp.control_positions.len();
+    let mut out = blank_spline_like(sp, CurveType::Bezier);
+    let deg = 3usize;
+    let k_max = n - deg;
+    let mut knots: Vec<f32> = std::iter::repeat_n(0.0, 4)
+        .chain((1..k_max).map(|i| i as f32))
+        .chain(std::iter::repeat_n(k_max as f32, 4))
+        .collect();
+    let mut ctrl = sp.control_positions.clone();
+    let mut ctrl_w: Vec<Vec<(usize, f32)>> = (0..n).map(|i| vec![(i, 1.0)]).collect();
+    for knot_i in 1..k_max {
+        let u = knot_i as f32;
+        for _ in 0..2 {
+            let k = knots
+                .iter()
+                .enumerate()
+                .take(knots.len() - 1)
+                .filter(|&(_, &kv)| kv <= u)
+                .map(|(idx, _)| idx)
+                .max()
+                .unwrap_or(deg);
+            let mut ins_p = Vec::with_capacity(deg);
+            let mut ins_w = Vec::with_capacity(deg);
+            for i in (k + 1 - deg)..=k {
+                let denom = (knots[i + deg] - knots[i]).max(1e-8);
+                let alpha = (u - knots[i]) / denom;
+                ins_p.push(ctrl[i - 1].lerp(ctrl[i], alpha));
+                ins_w.push(combine_weight_rows(&ctrl_w[i - 1], &ctrl_w[i], alpha));
+            }
+            ctrl.splice((k + 1 - deg)..k, ins_p);
+            ctrl_w.splice((k + 1 - deg)..k, ins_w);
+            knots.insert(k + 1, u);
+        }
+    }
+    let out_n = k_max + 1;
+    let mut handles = Vec::with_capacity(out_n);
+    let mut w_rows = Vec::with_capacity(out_n);
+    for i in 0..out_n {
+        let pos = ctrl[3 * i];
+        let hl = if i > 0 {
+            ctrl[3 * i - 1]
+        } else {
+            2.0 * pos - ctrl[1]
+        };
+        let hr = if i + 1 < out_n {
+            ctrl[3 * i + 1]
+        } else {
+            2.0 * pos - ctrl[3 * i - 1]
+        };
+        out.control_positions.push(pos);
+        handles.push([hl, hr]);
+        w_rows.push(ctrl_w[3 * i].clone());
+    }
+    out.bezier_handles = Some(handles);
+    out.bezier_handle_types = Some(vec![[HandleType::Align, HandleType::Align]; out_n]);
+    finish_remixed_spline(sp, out, &w_rows)
+}
+
+fn convert_nurbs_to_bezier(sp: &EvaluatedSpline) -> EvaluatedSpline {
+    let n = sp.control_positions.len();
+    if n == 0 {
+        return blank_spline_like(sp, CurveType::Bezier);
+    }
+    if sp.nurbs_order == 4
+        && !sp.cyclic
+        && matches!(
+            sp.nurbs_knots_mode,
+            NurbsKnotsMode::Bezier | NurbsKnotsMode::EndpointBezier
+        )
+        && n >= 4
+    {
+        return convert_nurbs_bezier_mode(sp);
+    }
+    if sp.nurbs_order == 4
+        && matches!(sp.nurbs_knots_mode, NurbsKnotsMode::Normal)
+        && ((sp.cyclic && n >= 1) || (!sp.cyclic && n >= 3))
+    {
+        return convert_nurbs_normal_cubic(sp);
+    }
+    if sp.nurbs_order == 4 && !sp.cyclic && n >= 4 {
+        return convert_nurbs_endpoint_cubic(sp);
+    }
+    let mut out = blank_spline_like(sp, CurveType::Bezier);
+    out.control_positions.clone_from(&sp.control_positions);
+    let htype = if sp.nurbs_order <= 2 {
+        HandleType::Vector
+    } else {
+        HandleType::Auto
+    };
+    let types = vec![[htype, htype]; n];
+    let mut handles = vec![[Vec3::ZERO, Vec3::ZERO]; n];
+    calculate_auto_handles(sp.cyclic, &types, &out.control_positions, &mut handles);
+    out.bezier_handle_types = Some(types);
+    out.bezier_handles = Some(handles);
+    let w_rows: Vec<Vec<(usize, f32)>> = (0..n).map(|i| vec![(i, 1.0)]).collect();
+    finish_remixed_spline(sp, out, &w_rows)
+}
+
+fn convert_spline_type(sp: &EvaluatedSpline, dst: CurveType) -> EvaluatedSpline {
+    if sp.curve_type == dst || sp.control_positions.is_empty() {
+        return sp.clone();
+    }
+    let n = sp.control_positions.len();
+    match (sp.curve_type, dst) {
+        (_, CurveType::Poly | CurveType::CatmullRom) => {
+            let mut out = sp.clone();
+            out.curve_type = dst;
+            out.bezier_handles = None;
+            out.bezier_handle_types = None;
+            out.nurbs_weights = None;
+            evaluate_spline(&mut out);
+            out
+        }
+        (_, CurveType::Bezier) => convert_poly_catmull_or_nurbs_to_bezier(sp),
+        (CurveType::Poly | CurveType::Nurbs, CurveType::Nurbs) => {
+            let mut out = sp.clone();
+            out.curve_type = CurveType::Nurbs;
+            out.bezier_handles = None;
+            out.bezier_handle_types = None;
+            out.nurbs_order = 4;
+            out.nurbs_knots_mode = if sp.cyclic {
+                NurbsKnotsMode::Normal
+            } else {
+                NurbsKnotsMode::Endpoint
+            };
+            out.nurbs_weights = Some(vec![1.0; n]);
+            evaluate_spline(&mut out);
+            out
+        }
+        (CurveType::Bezier, CurveType::Nurbs) => convert_bezier_to_nurbs(sp),
+        (CurveType::CatmullRom, CurveType::Nurbs) => {
+            let bez = convert_poly_catmull_or_nurbs_to_bezier(sp);
+            convert_bezier_to_nurbs(&bez)
+        }
+    }
+}
+
+/// Converts selected splines in `geo` to `target` curve type (`GeometryNodeCurveSplineType`).
+pub fn set_spline_type_with_selection(
+    geo: GeoData,
+    target: CurveType,
+    selection: CurveBoolField<'_>,
+) -> GeoData {
+    let Some(curve) = &geo.curves else {
+        return geo;
+    };
+    let mut splines = Vec::with_capacity(curve.splines.len());
+    for (si, sp) in curve.splines.iter().enumerate() {
+        if selection(&geo, si) {
+            splines.push(convert_spline_type(sp, target));
+        } else {
+            splines.push(sp.clone());
+        }
+    }
+    let mut out = geo;
+    out.curves = Some(Arc::new(EvaluatedCurve { splines }));
+    out
+}
+
+fn catmull_rom_eval_pos(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: f32) -> Vec3 {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let w0 = -t + 2.0 * t2 - t3;
+    let w1 = 2.0 - 5.0 * t2 + 3.0 * t3;
+    let w2 = t + 4.0 * t2 - 3.0 * t3;
+    let w3 = -t2 + t3;
+    0.5 * (w0 * p0 + w1 * p1 + w2 * p2 + w3 * p3)
+}
+
+fn de_casteljau_split(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: f32) -> [Vec3; 7] {
+    let p01 = p0.lerp(p1, t);
+    let p12 = p1.lerp(p2, t);
+    let p23 = p2.lerp(p3, t);
+    let p012 = p01.lerp(p12, t);
+    let p123 = p12.lerp(p23, t);
+    let mid = p012.lerp(p123, t);
+    [p0, p01, p012, mid, p123, p23, p3]
+}
+
+fn split_bezier_end_type(ty: HandleType, is_vec_vec: bool) -> HandleType {
+    if is_vec_vec {
+        ty
+    } else if ty == HandleType::Vector {
+        HandleType::Free
+    } else if ty == HandleType::Auto {
+        HandleType::Align
+    } else {
+        ty
+    }
+}
+
+fn subdivide_bezier_spline(sp: &EvaluatedSpline, cuts: &[usize]) -> EvaluatedSpline {
+    let n = sp.control_positions.len();
+    let handles = sp.bezier_handles.as_deref().unwrap_or(&[]);
+    let types = sp.bezier_handle_types.as_deref().unwrap_or(&[]);
+    let mut out_handles: Vec<[Vec3; 2]> = sp
+        .control_positions
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| handles.get(i).copied().unwrap_or([p, p]))
+        .collect();
+    let mut out_types: Vec<[HandleType; 2]> = (0..n)
+        .map(|i| types.get(i).copied().unwrap_or([HandleType::Align; 2]))
+        .collect();
+    let mut dst_pos = Vec::new();
+    let mut dst_handles = Vec::new();
+    let mut dst_types = Vec::new();
+    let mut dst_w = Vec::new();
+
+    for (i, &p_i) in sp.control_positions.iter().enumerate() {
+        let has_seg = sp.cyclic || i + 1 < n;
+        let c = if has_seg { cuts[i] } else { 0 };
+        let j = (i + 1) % n;
+        if c == 0 {
+            dst_pos.push(p_i);
+            dst_handles.push(out_handles[i]);
+            dst_types.push(out_types[i]);
+            dst_w.push(vec![(i, 1.0)]);
+            continue;
+        }
+        let m = c + 1;
+        let mut p0 = p_i;
+        let mut hr = out_handles[i][1];
+        let p1 = sp.control_positions[j];
+        let mut hl_next = out_handles[j][0];
+        let is_vec_vec =
+            out_types[i][1] == HandleType::Vector && out_types[j][0] == HandleType::Vector;
+        let start_out_idx = dst_pos.len();
+        dst_pos.push(p0);
+        dst_handles.push(out_handles[i]);
+        let mut start_t = out_types[i];
+        start_t[1] = split_bezier_end_type(start_t[1], is_vec_vec);
+        dst_types.push(start_t);
+        dst_w.push(vec![(i, 1.0)]);
+
+        for s in 0..c {
+            let t = 1.0 / ((m - s) as f32);
+            let frac_global = ((s + 1) as f32) / (m as f32);
+            let [_, l1, l2, mid, r1, r2, _] = if is_vec_vec {
+                let mid = p0.lerp(p1, t);
+                [
+                    p0,
+                    calculate_vector_handle(p0, mid),
+                    calculate_vector_handle(mid, p0),
+                    mid,
+                    calculate_vector_handle(mid, p1),
+                    calculate_vector_handle(p1, mid),
+                    p1,
+                ]
+            } else {
+                de_casteljau_split(p0, hr, hl_next, p1, t)
+            };
+            let prev_idx = if s == 0 { start_out_idx } else { dst_handles.len() - 1 };
+            dst_handles[prev_idx][1] = l1;
+            dst_pos.push(mid);
+            dst_handles.push([l2, r1]);
+            let htype = if is_vec_vec { HandleType::Vector } else { HandleType::Align };
+            dst_types.push([htype, htype]);
+            dst_w.push(vec![(i, 1.0 - frac_global), (j, frac_global)]);
+            p0 = mid;
+            hr = r1;
+            hl_next = r2;
+        }
+        if i + 1 < n {
+            out_handles[j][0] = hl_next;
+            out_types[j][0] = split_bezier_end_type(out_types[j][0], is_vec_vec);
+        } else if sp.cyclic && !dst_handles.is_empty() {
+            dst_handles[0][0] = hl_next;
+            dst_types[0][0] = split_bezier_end_type(dst_types[0][0], is_vec_vec);
+        }
+    }
+
+    let mut out = blank_spline_like(sp, CurveType::Bezier);
+    out.control_positions = dst_pos;
+    out.bezier_handles = Some(dst_handles);
+    out.bezier_handle_types = Some(dst_types);
+    finish_remixed_spline(sp, out, &dst_w)
+}
+
+fn subdivide_spline(sp: &EvaluatedSpline, cuts_slice: &[i32]) -> EvaluatedSpline {
+    let n = sp.control_positions.len();
+    if n <= 1 {
+        return sp.clone();
+    }
+    let cuts: Vec<usize> = (0..n)
+        .map(|i| {
+            let has_seg = sp.cyclic || i + 1 < n;
+            if has_seg {
+                cuts_slice.get(i).copied().unwrap_or(0).clamp(0, 1000) as usize
+            } else {
+                0
+            }
+        })
+        .collect();
+    if cuts.iter().all(|&c| c == 0) {
+        return sp.clone();
+    }
+    if sp.curve_type == CurveType::Bezier {
+        return subdivide_bezier_spline(sp, &cuts);
+    }
+    let mut out = blank_spline_like(sp, sp.curve_type);
+    let mut w_rows = Vec::new();
+    let mut new_nurbs_w = Vec::new();
+    let src_nw = sp.nurbs_weights.as_deref();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let p_i = sp.control_positions[i];
+        out.control_positions.push(p_i);
+        w_rows.push(vec![(i, 1.0)]);
+        if let Some(nw) = src_nw {
+            new_nurbs_w.push(nw.get(i).copied().unwrap_or(1.0));
+        }
+        let c = cuts[i];
+        if c == 0 {
+            continue;
+        }
+        let p_j = sp.control_positions[j];
+        let p_prev = if i > 0 {
+            sp.control_positions[i - 1]
+        } else if sp.cyclic {
+            sp.control_positions[n - 1]
+        } else {
+            p_i
+        };
+        let p_next2 = if i + 2 < n {
+            sp.control_positions[i + 2]
+        } else if sp.cyclic {
+            sp.control_positions[(i + 2) % n]
+        } else {
+            p_j
+        };
+        let wi = src_nw.and_then(|nw| nw.get(i).copied()).unwrap_or(1.0);
+        let wj = src_nw.and_then(|nw| nw.get(j).copied()).unwrap_or(1.0);
+        for k in 1..=c {
+            let t = (k as f32) / ((c + 1) as f32);
+            let pos = if sp.curve_type == CurveType::CatmullRom {
+                catmull_rom_eval_pos(p_prev, p_i, p_j, p_next2, t)
+            } else {
+                p_i.lerp(p_j, t)
+            };
+            out.control_positions.push(pos);
+            w_rows.push(vec![(i, 1.0 - t), (j, t)]);
+            if src_nw.is_some() {
+                new_nurbs_w.push(wi + (wj - wi) * t);
+            }
+        }
+    }
+    if src_nw.is_some() {
+        out.nurbs_weights = Some(new_nurbs_w);
+    }
+    finish_remixed_spline(sp, out, &w_rows)
+}
+
+/// Subdivides curve segments according to Point-domain `Cuts` (`GeometryNodeSubdivideCurve`).
+pub fn subdivide_curves_with_field(geo: GeoData, cuts_fn: CurveIntField<'_>) -> GeoData {
+    let Some(curve) = &geo.curves else {
+        return geo;
+    };
+    let mut splines = Vec::with_capacity(curve.splines.len());
+    let mut pt_offset = 0usize;
+    for sp in &curve.splines {
+        let n = sp.control_point_count;
+        let cuts_slice: Vec<i32> = (0..n).map(|i| cuts_fn(&geo, pt_offset + i)).collect();
+        pt_offset += n;
+        splines.push(subdivide_spline(sp, &cuts_slice));
+    }
+    let mut out = geo;
+    out.curves = Some(Arc::new(EvaluatedCurve { splines }));
+    out
+}
+
+#[derive(Clone, Copy)]
+struct FilletCorner {
+    active: bool,
+    u: Vec3,
+    v: Vec3,
+    dist: f32,
+    radius: f32,
+    phi: f32,
+}
+
+fn compute_fillet_corners(
+    sp: &EvaluatedSpline,
+    radii: &[f32],
+    limit_radius: bool,
+) -> Vec<FilletCorner> {
+    let n = sp.control_positions.len();
+    let empty = FilletCorner {
+        active: false,
+        u: Vec3::X,
+        v: Vec3::Y,
+        dist: 0.0,
+        radius: 0.0,
+        phi: 0.0,
+    };
+    let mut corners = vec![empty; n];
+    if n < 3 {
+        return corners;
+    }
+    for i in 0..n {
+        if !sp.cyclic && (i == 0 || i + 1 == n) {
+            continue;
+        }
+        let r = radii.get(i).copied().unwrap_or(0.0).max(0.0);
+        if r <= 1e-6 {
+            continue;
+        }
+        let p_prev = sp.control_positions[(i + n - 1) % n];
+        let p_curr = sp.control_positions[i];
+        let p_next = sp.control_positions[(i + 1) % n];
+        let len_p = p_prev.distance(p_curr);
+        let len_n = p_next.distance(p_curr);
+        if len_p <= 1e-6 || len_n <= 1e-6 {
+            continue;
+        }
+        let u = (p_prev - p_curr) / len_p;
+        let v = (p_next - p_curr) / len_n;
+        let dot = u.dot(v).clamp(-1.0, 1.0);
+        if dot <= -1.0 + 1e-5 || dot >= 1.0 - 1e-5 {
+            continue;
+        }
+        let alpha = dot.acos();
+        let half_alpha = 0.5 * alpha;
+        let tan_half = half_alpha.tan();
+        if tan_half <= 1e-5 {
+            continue;
+        }
+        corners[i] = FilletCorner {
+            active: true,
+            u,
+            v,
+            dist: r / tan_half,
+            radius: r,
+            phi: std::f32::consts::PI - alpha,
+        };
+    }
+    if limit_radius {
+        let mut scale = vec![1.0_f32; n];
+        for i in 0..n {
+            if !sp.cyclic && i + 1 >= n {
+                continue;
+            }
+            let j = (i + 1) % n;
+            let edge_len = sp.control_positions[j].distance(sp.control_positions[i]);
+            let sum_d = corners[i].dist + corners[j].dist;
+            if sum_d > edge_len && sum_d > 1e-7 {
+                let s = edge_len / sum_d;
+                scale[i] = scale[i].min(s);
+                scale[j] = scale[j].min(s);
+            }
+        }
+        for (i, c) in corners.iter_mut().enumerate() {
+            if c.active {
+                c.dist *= scale[i];
+                c.radius *= scale[i];
+                if c.radius <= 1e-6 {
+                    c.active = false;
+                }
+            }
+        }
+    }
+    corners
+}
+
+fn recompute_vector_handles_only(
+    cyclic: bool,
+    types: &[[HandleType; 2]],
+    positions: &[Vec3],
+    handles: &mut [[Vec3; 2]],
+) {
+    let n = positions.len();
+    if n <= 1 {
+        return;
+    }
+    for i in 0..n {
+        let prev = if i == 0 {
+            if cyclic {
+                positions[n - 1]
+            } else {
+                2.0 * positions[0] - positions[1]
+            }
+        } else {
+            positions[i - 1]
+        };
+        let next = if i + 1 == n {
+            if cyclic {
+                positions[0]
+            } else {
+                2.0 * positions[n - 1] - positions[n - 2]
+            }
+        } else {
+            positions[i + 1]
+        };
+        if types[i][0] == HandleType::Vector {
+            handles[i][0] = calculate_vector_handle(positions[i], prev);
+        }
+        if types[i][1] == HandleType::Vector {
+            handles[i][1] = calculate_vector_handle(positions[i], next);
+        }
+    }
+}
+
+fn fillet_spline(
+    sp: &EvaluatedSpline,
+    mode: FilletMode,
+    limit_radius: bool,
+    radii: &[f32],
+    counts: &[usize],
+) -> EvaluatedSpline {
+    let n = sp.control_positions.len();
+    if n < 3 {
+        return sp.clone();
+    }
+    let corners = compute_fillet_corners(sp, radii, limit_radius);
+    if corners.iter().all(|c| !c.active) {
+        return sp.clone();
+    }
+    let src_handles = sp.bezier_handles.as_deref().unwrap_or(&[]);
+    let src_types = sp.bezier_handle_types.as_deref().unwrap_or(&[]);
+    let src_nw = sp.nurbs_weights.as_deref();
+
+    let mut out = blank_spline_like(sp, sp.curve_type);
+    let mut dst_handles = Vec::new();
+    let mut dst_types = Vec::new();
+    let mut w_rows = Vec::new();
+    let mut dst_nw = Vec::new();
+
+    for (i, c) in corners.iter().enumerate() {
+        let p = sp.control_positions[i];
+        let nw_i = src_nw.and_then(|w| w.get(i).copied()).unwrap_or(1.0);
+        if !c.active {
+            out.control_positions.push(p);
+            if sp.curve_type == CurveType::Bezier {
+                dst_handles.push(src_handles.get(i).copied().unwrap_or([p, p]));
+                dst_types.push(src_types.get(i).copied().unwrap_or([HandleType::Align; 2]));
+            }
+            w_rows.push(vec![(i, 1.0)]);
+            if src_nw.is_some() {
+                dst_nw.push(nw_i);
+            }
+            continue;
+        }
+        let p_start = p + c.u * c.dist;
+        let p_end = p + c.v * c.dist;
+        match mode {
+            FilletMode::Bezier => {
+                out.control_positions.extend_from_slice(&[p_start, p_end]);
+                if sp.curve_type == CurveType::Bezier {
+                    let h_len = (4.0 / 3.0) * (c.phi * 0.25).tan() * c.radius;
+                    let hr_start = p_start - c.u * h_len;
+                    let hl_end = p_end - c.v * h_len;
+                    dst_handles.push([p_start, hr_start]);
+                    dst_handles.push([hl_end, p_end]);
+                    dst_types.push([HandleType::Vector, HandleType::Align]);
+                    dst_types.push([HandleType::Align, HandleType::Vector]);
+                }
+                w_rows.extend_from_slice(&[vec![(i, 1.0)], vec![(i, 1.0)]]);
+                if src_nw.is_some() {
+                    dst_nw.extend_from_slice(&[nw_i, nw_i]);
+                }
+            }
+            FilletMode::Poly => {
+                let count = counts.get(i).copied().unwrap_or(1).max(1);
+                let dot = c.u.dot(c.v);
+                let dir_perp = (c.v - c.u * dot).normalize_or_zero();
+                let center = p_start + dir_perp * c.radius;
+                let a0 = p_start - center;
+                let a1 = p_end - center;
+                let axis = a0.cross(a1).normalize_or_zero();
+                for k in 0..=count {
+                    let pt = if k == 0 {
+                        p_start
+                    } else if k == count || axis.length_squared() < 1e-12 {
+                        p_end
+                    } else {
+                        let theta = c.phi * (k as f32) / (count as f32);
+                        center + Quat::from_axis_angle(axis, theta) * a0
+                    };
+                    out.control_positions.push(pt);
+                    if sp.curve_type == CurveType::Bezier {
+                        dst_handles.push([pt, pt]);
+                        dst_types.push([HandleType::Vector, HandleType::Vector]);
+                    }
+                    w_rows.push(vec![(i, 1.0)]);
+                    if src_nw.is_some() {
+                        dst_nw.push(nw_i);
+                    }
+                }
+            }
+        }
+    }
+    if sp.curve_type == CurveType::Bezier {
+        recompute_vector_handles_only(sp.cyclic, &dst_types, &out.control_positions, &mut dst_handles);
+        out.bezier_handles = Some(dst_handles);
+        out.bezier_handle_types = Some(dst_types);
+    }
+    if src_nw.is_some() {
+        out.nurbs_weights = Some(dst_nw);
+    }
+    finish_remixed_spline(sp, out, &w_rows)
+}
+
+/// Fillets curve corners (`GeometryNodeFilletCurve`).
+pub fn fillet_curves_with_fields(
+    geo: GeoData,
+    mode: FilletMode,
+    limit_radius: bool,
+    radius_fn: CurveFloatField<'_>,
+    count_fn: Option<CurveIntField<'_>>,
+) -> GeoData {
+    let Some(curve) = &geo.curves else {
+        return geo;
+    };
+    let mut splines = Vec::with_capacity(curve.splines.len());
+    let mut pt_offset = 0usize;
+    for sp in &curve.splines {
+        let n = sp.control_point_count;
+        let radii: Vec<f32> = (0..n).map(|i| radius_fn(&geo, pt_offset + i)).collect();
+        let counts: Vec<usize> = match count_fn {
+            Some(cf) => (0..n).map(|i| cf(&geo, pt_offset + i).max(1) as usize).collect(),
+            None => vec![1; n],
+        };
+        pt_offset += n;
+        splines.push(fillet_spline(sp, mode, limit_radius, &radii, &counts));
+    }
+    let mut out = geo;
+    out.curves = Some(Arc::new(EvaluatedCurve { splines }));
+    out
+}
+
+fn orient2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+fn incircle_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> f64 {
+    let ax = a[0] - d[0];
+    let ay = a[1] - d[1];
+    let bx = b[0] - d[0];
+    let by = b[1] - d[1];
+    let cx = c[0] - d[0];
+    let cy = c[1] - d[1];
+    let a2 = ax * ax + ay * ay;
+    let b2 = bx * bx + by * by;
+    let c2 = cx * cx + cy * cy;
+    ax * (by * c2 - b2 * cy) - ay * (bx * c2 - b2 * cx) + a2 * (bx * cy - by * cx)
+}
+
+fn seg_intersect_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> Option<(f64, f64, [f64; 2])> {
+    let r = [b[0] - a[0], b[1] - a[1]];
+    let s = [d[0] - c[0], d[1] - c[1]];
+    let denom = r[0] * s[1] - r[1] * s[0];
+    if denom.abs() <= 1e-12 {
+        return None;
+    }
+    let qp = [c[0] - a[0], c[1] - a[1]];
+    let t = (qp[0] * s[1] - qp[1] * s[0]) / denom;
+    let u = (qp[0] * r[1] - qp[1] * r[0]) / denom;
+    if (-1e-7..=1.0 + 1e-7).contains(&t) && (-1e-7..=1.0 + 1e-7).contains(&u) {
+        let tc = t.clamp(0.0, 1.0);
+        let uc = u.clamp(0.0, 1.0);
+        Some((tc, uc, [a[0] + tc * r[0], a[1] + tc * r[1]]))
+    } else {
+        None
+    }
+}
+
+fn point_seg_t(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Option<f64> {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let l2 = dx * dx + dy * dy;
+    if l2 <= 1e-18 {
+        return None;
+    }
+    let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2;
+    if t <= 1e-6 || t >= 1.0 - 1e-6 {
+        return None;
+    }
+    let px = a[0] + t * dx - p[0];
+    let py = a[1] + t * dy - p[1];
+    if px * px + py * py <= 1e-12 {
+        Some(t)
+    } else {
+        None
+    }
+}
+
+fn planarize_loops_2d(
+    loops: &[Vec<[f64; 2]>],
+) -> (Vec<[f64; 2]>, Vec<[usize; 2]>) {
+    let mut verts: Vec<[f64; 2]> = Vec::new();
+    let add_vert = |verts: &mut Vec<[f64; 2]>, p: [f64; 2]| -> usize {
+        for (idx, q) in verts.iter().enumerate() {
+            let dx = p[0] - q[0];
+            let dy = p[1] - q[1];
+            if dx * dx + dy * dy <= 1e-12 {
+                return idx;
+            }
+        }
+        let idx = verts.len();
+        verts.push(p);
+        idx
+    };
+    let mut segs: Vec<[usize; 2]> = Vec::new();
+    for lp in loops {
+        if lp.len() < 2 {
+            continue;
+        }
+        let ids: Vec<usize> = lp.iter().map(|&p| add_vert(&mut verts, p)).collect();
+        for i in 0..ids.len() {
+            let a = ids[i];
+            let b = ids[(i + 1) % ids.len()];
+            if a != b {
+                segs.push([a, b]);
+            }
+        }
+    }
+    for _pass in 0..12 {
+        let mut splits: Vec<Vec<(f64, usize)>> = vec![Vec::new(); segs.len()];
+        let mut changed = false;
+        let cur_segs_len = segs.len();
+        for i in 0..cur_segs_len {
+            let [a0, b0] = segs[i];
+            let pa = verts[a0];
+            let pb = verts[b0];
+            for (v_idx, &pv) in verts.iter().enumerate() {
+                if v_idx == a0 || v_idx == b0 {
+                    continue;
+                }
+                if let Some(t) = point_seg_t(pv, pa, pb) {
+                    splits[i].push((t, v_idx));
+                    changed = true;
+                }
+            }
+            for j in (i + 1)..cur_segs_len {
+                let [c0, d0] = segs[j];
+                if a0 == c0 || a0 == d0 || b0 == c0 || b0 == d0 {
+                    continue;
+                }
+                if let Some((t, u, ip)) = seg_intersect_2d(pa, pb, verts[c0], verts[d0]) {
+                    let v = add_vert(&mut verts, ip);
+                    if t > 1e-6 && t < 1.0 - 1e-6 {
+                        splits[i].push((t, v));
+                        changed = true;
+                    }
+                    if u > 1e-6 && u < 1.0 - 1e-6 {
+                        splits[j].push((u, v));
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        let mut next_segs = Vec::with_capacity(segs.len());
+        for (i, [a, b]) in segs.into_iter().enumerate() {
+            if splits[i].is_empty() {
+                next_segs.push([a, b]);
+                continue;
+            }
+            let mut list = std::mem::take(&mut splits[i]);
+            list.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut prev = a;
+            for (_, mid) in list {
+                if mid != prev && mid != b {
+                    next_segs.push([prev, mid]);
+                    prev = mid;
+                }
+            }
+            if prev != b {
+                next_segs.push([prev, b]);
+            }
+        }
+        segs = next_segs;
+    }
+    let mut unique_edges = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for [a, b] in segs {
+        if a != b && seen.insert([a.min(b), a.max(b)]) {
+            unique_edges.push([a.min(b), a.max(b)]);
+        }
+    }
+    (verts, unique_edges)
+}
+
+fn cdt_bowyer_watson(pts: &[[f64; 2]]) -> Vec<[usize; 3]> {
+    let n = pts.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for &[x, y] in pts {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let span = (max_x - min_x).max(max_y - min_y).max(1.0) * 100.0;
+    let cx = f64::midpoint(min_x, max_x);
+    let cy = f64::midpoint(min_y, max_y);
+    let mut all = pts.to_vec();
+    let s0 = n;
+    let s1 = n + 1;
+    let s2 = n + 2;
+    all.push([cx - 3.0 * span, cy - span]);
+    all.push([cx + 3.0 * span, cy - span]);
+    all.push([cx, cy + 3.0 * span]);
+    let mut tris = vec![[s0, s1, s2]];
+
+    for (vi, &p) in pts.iter().enumerate() {
+        let mut bad = Vec::new();
+        let mut keep = Vec::new();
+        for tri in tris {
+            let mut ccw = tri;
+            if orient2d(all[ccw[0]], all[ccw[1]], all[ccw[2]]) < 0.0 {
+                ccw.swap(1, 2);
+            }
+            if incircle_2d(all[ccw[0]], all[ccw[1]], all[ccw[2]], p) > 1e-12 {
+                bad.push(ccw);
+            } else {
+                keep.push(ccw);
+            }
+        }
+        let mut edge_counts: BTreeMap<[usize; 2], usize> = BTreeMap::new();
+        let mut dir_edges: Vec<[usize; 2]> = Vec::new();
+        for tri in &bad {
+            for e in 0..3 {
+                let a = tri[e];
+                let b = tri[(e + 1) % 3];
+                *edge_counts.entry([a.min(b), a.max(b)]).or_default() += 1;
+                dir_edges.push([a, b]);
+            }
+        }
+        for [a, b] in dir_edges {
+            if edge_counts.get(&[a.min(b), a.max(b)]).copied().unwrap_or(0) == 1 {
+                if orient2d(all[a], all[b], p) >= 0.0 {
+                    keep.push([a, b, vi]);
+                } else {
+                    keep.push([b, a, vi]);
+                }
+            }
+        }
+        tris = keep;
+    }
+    tris.retain(|t| t[0] < n && t[1] < n && t[2] < n);
+    tris
+}
+
+fn cdt_enforce_constraints(pts: &[[f64; 2]], tris: &mut [[usize; 3]], edges: &[[usize; 2]]) {
+    let constraints: std::collections::BTreeSet<[usize; 2]> =
+        edges.iter().map(|&[a, b]| [a.min(b), a.max(b)]).collect();
+    for &[u, v] in &constraints {
+        if tris.iter().any(|t| {
+            [0, 1, 2].iter().any(|&k| {
+                let a = t[k];
+                let b = t[(k + 1) % 3];
+                [a.min(b), a.max(b)] == [u, v]
+            })
+        }) {
+            continue;
+        }
+        let mut crossing = VecDeque::new();
+        for t in tris.iter() {
+            for k in 0..3 {
+                let a = t[k];
+                let b = t[(k + 1) % 3];
+                let key = [a.min(b), a.max(b)];
+                if a == u || a == v || b == u || b == v {
+                    continue;
+                }
+                if let Some((t_hit, s_hit, _)) = seg_intersect_2d(pts[u], pts[v], pts[a], pts[b])
+                    && t_hit > 1e-6
+                    && t_hit < 1.0 - 1e-6
+                    && s_hit > 1e-6
+                    && s_hit < 1.0 - 1e-6
+                    && !crossing.contains(&key)
+                {
+                    crossing.push_back(key);
+                }
+            }
+        }
+        let mut guard = crossing.len() * crossing.len() + 32;
+        while let Some([a, b]) = crossing.pop_front() {
+            if guard == 0 {
+                break;
+            }
+            guard -= 1;
+            if constraints.contains(&[a, b]) {
+                continue;
+            }
+            let mut adj = Vec::with_capacity(2);
+            for (ti, t) in tris.iter().enumerate() {
+                let has_a = t.contains(&a);
+                let has_b = t.contains(&b);
+                if has_a && has_b {
+                    adj.push(ti);
+                }
+            }
+            if adj.len() != 2 {
+                continue;
+            }
+            let t0 = tris[adj[0]];
+            let t1 = tris[adj[1]];
+            let Some(c) = t0.iter().copied().find(|&x| x != a && x != b) else {
+                continue;
+            };
+            let Some(d) = t1.iter().copied().find(|&x| x != a && x != b) else {
+                continue;
+            };
+            let o1 = orient2d(pts[a], pts[c], pts[b]) * orient2d(pts[a], pts[b], pts[d]);
+            let o2 = orient2d(pts[c], pts[d], pts[a]) * orient2d(pts[c], pts[b], pts[d]);
+            if o1 <= 1e-12 || o2 <= 1e-12 {
+                crossing.push_back([a, b]);
+                continue;
+            }
+            let mut n0 = [c, d, a];
+            if orient2d(pts[n0[0]], pts[n0[1]], pts[n0[2]]) < 0.0 {
+                n0.swap(1, 2);
+            }
+            let mut n1 = [d, c, b];
+            if orient2d(pts[n1[0]], pts[n1[1]], pts[n1[2]]) < 0.0 {
+                n1.swap(1, 2);
+            }
+            tris[adj[0]] = n0;
+            tris[adj[1]] = n1;
+            if [c.min(d), c.max(d)] != [u, v]
+                && let Some((th, sh, _)) = seg_intersect_2d(pts[u], pts[v], pts[c], pts[d])
+                && th > 1e-6
+                && th < 1.0 - 1e-6
+                && sh > 1e-6
+                && sh < 1.0 - 1e-6
+            {
+                crossing.push_back([c.min(d), c.max(d)]);
+            }
+        }
+    }
+}
+
+fn loop_winding_number(loops: &[Vec<[f64; 2]>], pt: [f64; 2]) -> i32 {
+    let mut wn = 0i32;
+    for lp in loops {
+        let m = lp.len();
+        if m < 3 {
+            continue;
+        }
+        for i in 0..m {
+            let a = lp[i];
+            let b = lp[(i + 1) % m];
+            if a[1] <= pt[1] {
+                if b[1] > pt[1] && orient2d(a, b, pt) > 0.0 {
+                    wn += 1;
+                }
+            } else if b[1] <= pt[1] && orient2d(a, b, pt) < 0.0 {
+                wn -= 1;
+            }
+        }
+    }
+    wn
+}
+
+fn merge_polygon_pair(a: &[usize], b: &[usize], edge: [usize; 2]) -> Option<Vec<usize>> {
+    let find_dir_pos = |poly: &[usize], u: usize, v: usize| -> Option<usize> {
+        (0..poly.len()).find(|&i| poly[i] == u && poly[(i + 1) % poly.len()] == v)
+    };
+    let (pa, pb) = if let (Some(i), Some(j)) = (
+        find_dir_pos(a, edge[0], edge[1]),
+        find_dir_pos(b, edge[1], edge[0]),
+    ) {
+        (i, j)
+    } else if let (Some(i), Some(j)) = (
+        find_dir_pos(a, edge[1], edge[0]),
+        find_dir_pos(b, edge[0], edge[1]),
+    ) {
+        (i, j)
+    } else {
+        return None;
+    };
+    let mut out = Vec::with_capacity(a.len() + b.len() - 2);
+    for k in 1..a.len() {
+        out.push(a[(pa + k) % a.len()]);
+    }
+    for k in 1..b.len() {
+        out.push(b[(pb + k) % b.len()]);
+    }
+    let uniq: std::collections::BTreeSet<usize> = out.iter().copied().collect();
+    (uniq.len() == out.len()).then_some(out)
+}
+
+fn merge_faces_ngons(tris: Vec<[usize; 3]>, constraints: &[[usize; 2]]) -> Vec<Vec<usize>> {
+    let cset: std::collections::BTreeSet<[usize; 2]> =
+        constraints.iter().map(|&[a, b]| [a.min(b), a.max(b)]).collect();
+    let mut polys: Vec<Option<Vec<usize>>> = tris.into_iter().map(|t| Some(t.to_vec())).collect();
+    let mut candidates = Vec::new();
+    for p in polys.iter().flatten() {
+        for k in 0..p.len() {
+            let e = [p[k].min(p[(k + 1) % p.len()]), p[k].max(p[(k + 1) % p.len()])];
+            if !cset.contains(&e) {
+                candidates.push(e);
+            }
+        }
+    }
+    candidates.sort_unstable();
+    candidates.dedup();
+    for edge in candidates {
+        let owners: Vec<usize> = polys
+            .iter()
+            .enumerate()
+            .filter_map(|(fi, opt)| {
+                let p = opt.as_ref()?;
+                (0..p.len())
+                    .any(|k| {
+                        let u = p[k];
+                        let v = p[(k + 1) % p.len()];
+                        [u.min(v), u.max(v)] == edge
+                    })
+                    .then_some(fi)
+            })
+            .collect();
+        if owners.len() != 2 {
+            continue;
+        }
+        let (f0, f1) = (owners[0], owners[1]);
+        if let (Some(a), Some(b)) = (&polys[f0], &polys[f1])
+            && let Some(merged) = merge_polygon_pair(a, b, edge)
+        {
+            polys[f0] = Some(merged);
+            polys[f1] = None;
+        }
+    }
+    polys.into_iter().flatten().collect()
+}
+
+fn cdt_2d_fill(
+    loops: &[Vec<[f64; 2]>],
+    mode: FillMode,
+    fill_rule: FillRule,
+) -> (Vec<[f32; 3]>, Vec<Vec<usize>>) {
+    let (pts, constraints) = planarize_loops_2d(loops);
+    if pts.len() < 3 {
+        return (Vec::new(), Vec::new());
+    }
+    let mut tris = cdt_bowyer_watson(&pts);
+    cdt_enforce_constraints(&pts, &mut tris, &constraints);
+    let kept: Vec<[usize; 3]> = tris
+        .into_iter()
+        .filter(|&[a, b, c]| {
+            if orient2d(pts[a], pts[b], pts[c]).abs() <= 1e-12 {
+                return false;
+            }
+            let mid = [
+                (pts[a][0] + pts[b][0] + pts[c][0]) / 3.0,
+                (pts[a][1] + pts[b][1] + pts[c][1]) / 3.0,
+            ];
+            let wn = loop_winding_number(loops, mid);
+            match fill_rule {
+                FillRule::EvenOdd => wn.rem_euclid(2) != 0,
+                FillRule::NonZero => wn != 0,
+            }
+        })
+        .map(|mut t| {
+            if orient2d(pts[t[0]], pts[t[1]], pts[t[2]]) < 0.0 {
+                t.swap(1, 2);
+            }
+            t
+        })
+        .collect();
+    let faces = match mode {
+        FillMode::Triangles => kept.into_iter().map(|t| t.to_vec()).collect(),
+        FillMode::Ngons => merge_faces_ngons(kept, &constraints),
+    };
+    let mut used = vec![None; pts.len()];
+    let mut out_pts = Vec::new();
+    let mut out_faces = Vec::with_capacity(faces.len());
+    for face in faces {
+        let mut nf = Vec::with_capacity(face.len());
+        for vi in face {
+            let mapped = if let Some(m) = used[vi] {
+                m
+            } else {
+                let m = out_pts.len();
+                out_pts.push([pts[vi][0] as f32, pts[vi][1] as f32, 0.0]);
+                used[vi] = Some(m);
+                m
+            };
+            nf.push(mapped);
+        }
+        out_faces.push(nf);
+    }
+    (out_pts, out_faces)
+}
+
+/// Fills closed XY-projected curve loops into a flat mesh (`GeometryNodeFillCurve`).
+pub fn fill_curves_with_fields(
+    geo: &GeoData,
+    mode: FillMode,
+    fill_rule: FillRule,
+    group_id_fn: CurveIntField<'_>,
+) -> GeoData {
+    let Some(curve) = &geo.curves else {
+        return GeoData::default();
+    };
+    if curve.splines.is_empty() {
+        return GeoData::default();
+    }
+    let mut groups: Vec<(i32, Vec<usize>)> = Vec::new();
+    let mut group_pos: BTreeMap<i32, usize> = BTreeMap::new();
+    for si in 0..curve.splines.len() {
+        let gid = group_id_fn(geo, si);
+        if let Some(&pos) = group_pos.get(&gid) {
+            groups[pos].1.push(si);
+        } else {
+            let pos = groups.len();
+            group_pos.insert(gid, pos);
+            groups.push((gid, vec![si]));
+        }
+    }
+
+    let mut pt = PointTable::default();
+    for (_, spline_idxs) in groups {
+        let loops: Vec<Vec<[f64; 2]>> = spline_idxs
+            .iter()
+            .filter_map(|&si| {
+                let sp = &curve.splines[si];
+                let uc = sp.evaluated_point_count();
+                (uc >= 2).then(|| {
+                    (0..uc)
+                        .map(|k| [f64::from(sp.polyline[k].x), f64::from(sp.polyline[k].y)])
+                        .collect()
+                })
+            })
+            .collect();
+        let (v_pts, faces) = cdt_2d_fill(&loops, mode, fill_rule);
+        let base_v = pt.positions.len() as u32;
+        pt.positions.extend(v_pts.into_iter().map(Vec3::from_array));
+        for face in faces {
+            if pt.face_offsets.is_empty() {
+                pt.face_offsets.push(0);
+            }
+            for vi in face {
+                pt.face_corners.push(base_v + vi as u32);
+            }
+            pt.face_offsets.push(pt.face_corners.len() as u32);
+            pt.face_materials.push(0);
+            pt.face_smooth.push(false);
+        }
+    }
+    crate::primitives::complete_edges(&mut pt);
+    crate::primitives::recompute_vertex_normals(&mut pt);
+    GeoData {
+        points: pt,
+        ..GeoData::default()
+    }
+}
+
+/// Converts a point cloud into Poly curves grouped by `Curve Group ID` and ordered by `Weight`
+/// (`GeometryNodePointsToCurves`).
+pub fn points_to_curves_with_fields(
+    geo: &GeoData,
+    group_id_fn: CurveIntField<'_>,
+    weight_fn: CurveFloatField<'_>,
+) -> GeoData {
+    let pt = &geo.points;
+    if !pt.is_point_cloud || pt.is_empty() {
+        return GeoData::default();
+    }
+    let n = pt.len();
+    let weights: Vec<f32> = (0..n).map(|i| weight_fn(geo, i)).collect();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut group_map: BTreeMap<i32, usize> = BTreeMap::new();
+    for i in 0..n {
+        let gid = group_id_fn(geo, i);
+        if let Some(&pos) = group_map.get(&gid) {
+            groups[pos].push(i);
+        } else {
+            let pos = groups.len();
+            group_map.insert(gid, pos);
+            groups.push(vec![i]);
+        }
+    }
+    let mut splines = Vec::with_capacity(groups.len());
+    for mut idxs in groups {
+        idxs.sort_by(|&a, &b| {
+            let wa = weights[a];
+            let wb = weights[b];
+            if wa < wb {
+                std::cmp::Ordering::Less
+            } else if wb < wa {
+                std::cmp::Ordering::Greater
+            } else {
+                a.cmp(&b)
+            }
+        });
+        let positions: Vec<Vec3> = idxs.iter().map(|&i| pt.positions[i]).collect();
+        let radii: Vec<f32> = idxs
+            .iter()
+            .map(|&i| pt.radii.get(i).copied().unwrap_or(1.0))
+            .collect();
+        let tilts = vec![0.0_f32; idxs.len()];
+        let mut sp = EvaluatedSpline::from_polyline(positions, radii, tilts, false);
+        for ((dom, name), col) in &pt.attributes {
+            if *dom == AttrDomainIr::Point && !name.starts_with('\0') {
+                sp.attributes.insert((*dom, name.clone()), col.gather(&idxs));
+            }
+        }
+        splines.push(sp);
+    }
+    GeoData::from_curves(Arc::new(EvaluatedCurve { splines }))
 }
