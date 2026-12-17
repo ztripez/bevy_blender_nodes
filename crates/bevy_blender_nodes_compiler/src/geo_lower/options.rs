@@ -278,7 +278,41 @@ impl Options<'_> {
                 }
                 self.property("mapping", "INTERPOLATED", &["INTERPOLATED", "NEAREST"])
             }
+            "GeometryNodeUVTangent" => {
+                self.menu_or_prop("Method", "method", "EXACT", &["EXACT", "FAST"])
+            }
+            "GeometryNodeUVUnwrap" => self.menu_or_prop(
+                "Method",
+                "method",
+                "ANGLE_BASED",
+                &["ANGLE_BASED", "CONFORMAL", "MINIMUM_STRETCH"],
+            ),
+            "GeometryNodeUVPackIslands" => {
+                self.menu_or_prop("Method", "method", "AABB", &["AABB", "CONVEX", "CONCAVE"])
+            }
             _ => Ok(()),
+        }
+    }
+
+    fn menu_or_prop(
+        &self,
+        sock: &str,
+        prop: &str,
+        default: &str,
+        supported: &[&str],
+    ) -> Result<(), String> {
+        if let Some(m) = self.literal(sock)?.and_then(SocketValue::as_str) {
+            let norm = m.trim().to_ascii_uppercase().replace([' ', '-'], "_");
+            if !supported.contains(&norm.as_str()) {
+                return Err(format!("unsupported `{sock}` value `{m}`"));
+            }
+        }
+        let prop_val = node_prop_str(self.node, prop, default);
+        let norm_prop = prop_val.trim().to_ascii_uppercase().replace([' ', '-'], "_");
+        if supported.contains(&norm_prop.as_str()) {
+            Ok(())
+        } else {
+            Err(format!("unsupported `{prop}` value `{prop_val}`"))
         }
     }
 

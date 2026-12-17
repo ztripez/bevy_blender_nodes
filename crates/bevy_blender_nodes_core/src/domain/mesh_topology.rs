@@ -492,8 +492,8 @@ pub(crate) fn newell_normal(positions: &[Vec3], corners: &[u32]) -> Vec3 {
     crate::primitives::polygon_normal(positions, corners)
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct TopoCacheKey {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct TopoCacheKey {
     epoch: u64,
     pt_ptr: usize,
     nv: usize,
@@ -504,7 +504,7 @@ struct TopoCacheKey {
 }
 
 impl TopoCacheKey {
-    fn from_table(pt: &PointTable) -> Self {
+    pub(crate) fn from_table(pt: &PointTable) -> Self {
         let e0 = pt.edges.first().copied().unwrap_or([0, 0]);
         let el = pt.edges.last().copied().unwrap_or([0, 0]);
         let c0 = pt.face_corners.first().copied().unwrap_or(0);

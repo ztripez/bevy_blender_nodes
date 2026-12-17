@@ -296,3 +296,28 @@ fn cluster_nodes_agree() {
     let geo = both("cluster_nodes");
     assert_eq!(ints(&geo, Domain::Point, "dist_id"), [0, 0, 2, 0, 4, 2]);
 }
+
+#[test]
+fn uv_nodes_agree() {
+    let geo = both("uv_nodes");
+    let Some(AttrColumn::Vec3(uvs)) = geo
+        .points
+        .attributes
+        .get(&(Domain::Corner, "uv_out".to_string()))
+    else {
+        panic!("missing uv_out");
+    };
+    assert_eq!(uvs.len(), 8);
+    assert!(uvs.iter().all(|v| {
+        v.x >= 0.199 && v.x <= 0.801 && v.y >= 0.199 && v.y <= 0.801 && v.z.abs() < 1e-6
+    }));
+    let Some(AttrColumn::Vec3(tans)) = geo
+        .points
+        .attributes
+        .get(&(Domain::Corner, "tan_out".to_string()))
+    else {
+        panic!("missing tan_out");
+    };
+    assert_eq!(tans.len(), 8);
+    assert!(tans.iter().all(|v| v.length() > 0.9 && v.z.abs() < 1e-4));
+}

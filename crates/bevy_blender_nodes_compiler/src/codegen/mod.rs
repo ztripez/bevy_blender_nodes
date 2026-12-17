@@ -543,7 +543,7 @@ use bevy_blender_nodes::{
         BlenderVecMathOp, BooleanMathOp, CircleFillType, CompareOp, CoordSpace, DeleteMode,
         EvaluatedCurve, FieldStatOp, GeoData, IntegerMathOp, MergeDistanceMode, PointTable,
         ProximityTarget, RaycastInterp, RenameAttrMode, TransferDomainIds, TransferPatternMode,
-        VectorRotateMode, align_euler_to_vector,
+        UvPackMethod, UvTangentMethod, UvUnwrapMethod, VectorRotateMode, align_euler_to_vector,
         align_rotation_to_vector, axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix,
         combine_transform, convex_hull, curve_to_mesh, curve_to_points, distribute_points_on_faces,
         euler_xyz_to_quat, eval_blender_math, eval_blender_vec_math, eval_boolean_math,
