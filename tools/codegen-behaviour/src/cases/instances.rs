@@ -1,0 +1,197 @@
+//! Instance and geometry component nodes.
+
+use super::{Case, case, node, sock, store, two_quads, value};
+use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
+
+pub(super) fn all() -> Vec<Case> {
+    vec![instance_fields(), split_instances(), components()]
+}
+
+fn vector(ident: &str, v: [f32; 3]) -> bevy_blender_nodes_ir::NodeSocketIr {
+    value(ident, SocketValue::Vec3(v))
+}
+
+/// A node without inputs whose only output is `output`.
+fn source(name: &str, kind: &str, output: &str, ty: &str) -> GraphNodeIr {
+    node(name, kind, &[], vec![], vec![sock(output, ty)])
+}
+
+/// Cubes placed on the input points, moved, then read back on the instance domain.
+fn instance_fields() -> Case {
+    case(
+        "instance_fields",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Cube",
+                "GeometryNodeMeshCube",
+                &[],
+                vec![vector("Size", [1.; 3])],
+                vec![sock("Mesh", "Geometry")],
+            ),
+            node(
+                "Place",
+                "GeometryNodeInstanceOnPoints",
+                &[],
+                vec![sock("Points", "Geometry"), sock("Instance", "Geometry")],
+                vec![sock("Instances", "Geometry")],
+            ),
+            node(
+                "Combine",
+                "FunctionNodeCombineTransform",
+                &[],
+                vec![
+                    vector("Translation", [1., 2., 3.]),
+                    vector("Rotation", [0.; 3]),
+                    vector("Scale", [2.; 3]),
+                ],
+                vec![sock("Transform", "Matrix")],
+            ),
+            node(
+                "Move",
+                "GeometryNodeSetInstanceTransform",
+                &[],
+                vec![sock("Instances", "Geometry"), sock("Transform", "Matrix")],
+                vec![sock("Instances", "Geometry")],
+            ),
+            source(
+                "Current",
+                "GeometryNodeInstanceTransform",
+                "Transform",
+                "Matrix",
+            ),
+            node(
+                "Separate",
+                "FunctionNodeSeparateTransform",
+                &[],
+                vec![sock("Transform", "Matrix")],
+                vec![
+                    sock("Translation", "Vector"),
+                    sock("Rotation", "Rotation"),
+                    sock("Scale", "Vector"),
+                ],
+            ),
+            node(
+                "Bounds",
+                "GeometryNodeInputInstanceBounds",
+                &[],
+                vec![value("Use Radius", SocketValue::Bool(true))],
+                vec![sock("Min", "Vector"), sock("Max", "Vector")],
+            ),
+            source(
+                "Reference",
+                "GeometryNodeInputInstanceReference",
+                "Reference Index",
+                "Int",
+            ),
+            store("moved", "INSTANCE", "FLOAT_VECTOR", "Vector"),
+            store("top", "INSTANCE", "FLOAT_VECTOR", "Vector"),
+            store("reference", "INSTANCE", "INT", "Int"),
+        ],
+        &[
+            ("In.Geometry", "Place.Points"),
+            ("Cube.Mesh", "Place.Instance"),
+            ("Place.Instances", "Move.Instances"),
+            ("Combine.Transform", "Move.Transform"),
+            ("Move.Instances", "moved.Geometry"),
+            ("Current.Transform", "Separate.Transform"),
+            ("Separate.Translation", "moved.Value"),
+            ("moved.Geometry", "top.Geometry"),
+            ("Bounds.Max", "top.Value"),
+            ("top.Geometry", "reference.Geometry"),
+            ("Reference.Reference Index", "reference.Value"),
+            ("reference.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// One instance per face, carrying its group ID.
+fn split_instances() -> Case {
+    case(
+        "split_instances",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Split",
+                "GeometryNodeSplitToInstances",
+                &[("domain", "FACE")],
+                vec![sock("Geometry", "Geometry"), sock("Group ID", "Int")],
+                vec![sock("Instances", "Geometry"), sock("Group ID", "Int")],
+            ),
+            source("Index", "GeometryNodeInputIndex", "Index", "Int"),
+            store("group", "INSTANCE", "INT", "Int"),
+        ],
+        &[
+            ("In.Geometry", "Split.Geometry"),
+            ("Index.Index", "Split.Group ID"),
+            ("Split.Instances", "group.Geometry"),
+            ("Split.Group ID", "group.Value"),
+            ("group.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// The mesh component passed through Bake and Set Geometry Name, with flags stored on it.
+fn components() -> Case {
+    case(
+        "components",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Get",
+                "GeometryNodeGetGeometryComponent",
+                &[],
+                vec![
+                    sock("Geometry", "Geometry"),
+                    value("Type", SocketValue::Str("MESH".into())),
+                    value("Remove", SocketValue::Bool(true)),
+                ],
+                vec![
+                    sock("Geometry", "Geometry"),
+                    sock("Component", "Geometry"),
+                    sock("Exists", "Bool"),
+                ],
+            ),
+            node(
+                "Bake",
+                "GeometryNodeBake",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            node(
+                "Name",
+                "GeometryNodeSetGeometryName",
+                &[],
+                vec![
+                    sock("Geometry", "Geometry"),
+                    value("Name", SocketValue::Str("part".into())),
+                ],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            source("Viewport", "GeometryNodeIsViewport", "Is Viewport", "Bool"),
+            store("exists", "POINT", "BOOLEAN", "Bool"),
+            store("viewport", "POINT", "BOOLEAN", "Bool"),
+            node(
+                "Join",
+                "GeometryNodeJoinGeometry",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Geometry", "Geometry")],
+            ),
+        ],
+        &[
+            ("In.Geometry", "Get.Geometry"),
+            ("Get.Component", "Bake.Geometry"),
+            ("Bake.Geometry", "Name.Geometry"),
+            ("Name.Geometry", "exists.Geometry"),
+            ("Get.Exists", "exists.Value"),
+            ("exists.Geometry", "viewport.Geometry"),
+            ("Viewport.Is Viewport", "viewport.Value"),
+            // The remainder is empty, so joining it adds nothing.
+            ("viewport.Geometry", "Join.Geometry"),
+            ("Get.Geometry", "Join.Geometry"),
+            ("Join.Geometry", "Out.Geometry"),
+        ],
+    )
+}

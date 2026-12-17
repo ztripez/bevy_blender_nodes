@@ -11,6 +11,7 @@ pub(crate) mod curve_nodes;
 mod curve_ops;
 mod duplicate;
 mod fields_attrs;
+pub(crate) mod instance_nodes;
 mod matrices_utils;
 mod mesh_fields;
 pub mod mesh_ops;
@@ -1864,6 +1865,8 @@ pub enum GeoInstr {
     MeshOp(mesh_ops::MeshOpInstr),
     /// Curve setters and curve field inputs.
     CurveNode(curve_nodes::CurveNodeInstr),
+    /// Instance and geometry component operations.
+    InstanceNode(instance_nodes::InstanceNodeInstr),
     /// Mesh topology queries and shortest-path field nodes.
     MeshTopo(mesh_ops::MeshTopoInstr),
 }
@@ -2011,6 +2014,7 @@ impl GeoInstr {
                 | Self::RepeatZone { .. }
         ) || matches!(self, Self::MeshOp(op) if op.produces_geometry())
             || matches!(self, Self::CurveNode(op) if op.produces_geometry())
+            || matches!(self, Self::InstanceNode(op) if op.produces_geometry())
     }
 
     /// Returns `true` when this instruction builds topology, stochastic samples, spline frames, or
@@ -2083,6 +2087,7 @@ impl GeoInstr {
                 | Self::RepeatZone { .. }
         ) || matches!(self, Self::MeshOp(op) if op.is_creation_anchor())
             || matches!(self, Self::CurveNode(op) if op.produces_geometry())
+            || matches!(self, Self::InstanceNode(op) if op.produces_geometry())
     }
 
     /// Direct SSA operand registers read by this instruction.
@@ -2795,6 +2800,7 @@ impl GeoInstr {
             Self::ZonesVol(zv) => zv.operand_regs(),
             Self::MeshOp(op) => op.operand_regs(),
             Self::CurveNode(op) => op.operand_regs(),
+            Self::InstanceNode(op) => op.operand_regs(),
             Self::MeshTopo(op) => op.operand_regs(),
             _ => matrices_utils::operand_regs(self),
         }
@@ -3266,6 +3272,10 @@ pub(super) fn eval_geo_node_out(
         | "GeometryNodeCurveOfPoint"
         | "GeometryNodeInputCurveHandlePositions"
         | "GeometryNodePointsOfCurve"
+        | "GeometryNodeGetGeometryComponent"
+        | "GeometryNodeInputInstanceBounds"
+        | "GeometryNodeSplitToInstances"
+        | "GeometryNodeBake"
         | "GeometryNodeOffsetPointInCurve"
         | "GeometryNodeSeparateComponents"
         | "GeometryNodeMenuSwitch"
@@ -3317,6 +3327,8 @@ fn lower_resolved_node(
     } else if let Some(r) = curve_fields::lower(node, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = curve_nodes::lower(node, out_name, scope, ctx, depth) {
+        r
+    } else if let Some(r) = instance_nodes::lower(node, out_ident, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = mesh_ops::lower(node, out_ident, out_name, scope, ctx, depth) {
         r

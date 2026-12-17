@@ -3,7 +3,7 @@
 use super::{AttrColumn, AttrDomainIr, AttrValue, GeoData, InstanceSource, PlacedInstance};
 use crate::{euler_xyz_to_mat3, quat_to_euler_xyz};
 use bevy_blender_nodes_ir::{MeshIr, PrototypeCollectionIr, PrototypeEntryIr, PrototypePivotIr};
-use bevy_math::Vec3;
+use bevy_math::{Mat4, Vec3};
 use std::{collections::BTreeMap, sync::Arc};
 
 type Collections = BTreeMap<String, PrototypeCollectionIr>;
@@ -115,7 +115,7 @@ impl GeoData {
 }
 
 impl PlacedInstance {
-    fn entry<'a>(&self, collections: &'a Collections) -> Option<&'a PrototypeEntryIr> {
+    pub(super) fn entry<'a>(&self, collections: &'a Collections) -> Option<&'a PrototypeEntryIr> {
         let InstanceSource::CollectionEntry {
             collection,
             entry_index,
@@ -182,20 +182,25 @@ impl PlacedInstance {
         {
             basis *= euler_xyz_to_mat3(rotation) * bevy_math::Mat3::from_diagonal(scale);
         }
-        let sign = if basis.determinant() < 0.0 { -1. } else { 1. };
-        let scale = sign
-            * Vec3::new(
-                basis.x_axis.length(),
-                basis.y_axis.length(),
-                basis.z_axis.length(),
-            );
-        let rotation = if scale.abs().min_element() == 0. {
-            bevy_math::Quat::IDENTITY
-        } else {
-            bevy_math::Quat::from_mat3(&(basis * bevy_math::Mat3::from_diagonal(scale.recip())))
-                .normalize()
-        };
-        (rotation, scale)
+        rotation_and_scale(basis)
+    }
+
+    /// Makes the instance's full transform equal `matrix`, apart from shear.
+    pub(super) fn set_transform(&mut self, matrix: Mat4, collections: &Collections) {
+        let local = self
+            .entry(collections)
+            .and_then(|e| self.local_frame(e))
+            .map(|(p, r, s)| {
+                Mat4::from_translation(p)
+                    * Mat4::from_mat3(euler_xyz_to_mat3(r))
+                    * Mat4::from_scale(s)
+            })
+            .filter(|local| local.determinant() != 0.0);
+        let placement = local.map_or(matrix, |local| matrix * local.inverse());
+        let (rotation, scale) = rotation_and_scale(bevy_math::Mat3::from_mat4(placement));
+        self.position_zup = placement.w_axis.truncate();
+        self.rotation_euler_zup = quat_to_euler_xyz(rotation);
+        self.scale_zup = scale;
     }
 
     /// Position of this instance's origin including the packed child frame.
@@ -205,6 +210,24 @@ impl PlacedInstance {
         };
         self.position_zup + euler_xyz_to_mat3(self.rotation_euler_zup) * (origin * self.scale_zup)
     }
+}
+
+/// Splits a shear-free basis. Blender gives the determinant sign to every scale.
+fn rotation_and_scale(basis: bevy_math::Mat3) -> (bevy_math::Quat, Vec3) {
+    let sign = if basis.determinant() < 0.0 { -1. } else { 1. };
+    let scale = sign
+        * Vec3::new(
+            basis.x_axis.length(),
+            basis.y_axis.length(),
+            basis.z_axis.length(),
+        );
+    let rotation = if scale.abs().min_element() == 0. {
+        bevy_math::Quat::IDENTITY
+    } else {
+        bevy_math::Quat::from_mat3(&(basis * bevy_math::Mat3::from_diagonal(scale.recip())))
+            .normalize()
+    };
+    (rotation, scale)
 }
 
 impl<'a> Sources<'a> {
