@@ -30,6 +30,7 @@ mod realize;
 mod sort;
 pub mod spatial;
 mod splines;
+pub mod uv_ops;
 
 pub use components::GeometryComponent;
 pub use convex_hull::{convex_hull, convex_hull_points};
@@ -44,6 +45,7 @@ pub use spatial::{
     BaryMix, ProximityOutput, ProximityResult, ProximityTarget, RaycastHit, RaycastInterp,
     RaycastOutput,
 };
+pub use uv_ops::{UvPackMethod, UvTangentMethod, UvUnwrapMethod};
 
 /// Dynamic value read from or written to a named geometry attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

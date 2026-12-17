@@ -10,6 +10,7 @@ pub(super) fn all() -> Vec<Case> {
         convex_hull_and_normals(),
         edge_paths_and_curves(),
         cluster_nodes(),
+        uv_nodes(),
     ]
 }
 
@@ -359,6 +360,58 @@ fn cluster_nodes() -> Case {
             ("conn_id.Geometry", "dist_id.Geometry"),
             ("Dist.Cluster ID", "dist_id.Value"),
             ("dist_id.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+fn uv_nodes() -> Case {
+    case(
+        "uv_nodes",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Unwrap",
+                "GeometryNodeUVUnwrap",
+                &[],
+                vec![
+                    value("Selection", SocketValue::Bool(true)),
+                    value("Seam", SocketValue::Bool(false)),
+                    value("Margin", SocketValue::Float(0.05)),
+                ],
+                vec![sock("UV", "Vector")],
+            ),
+            node(
+                "Pack",
+                "GeometryNodeUVPackIslands",
+                &[],
+                vec![
+                    sock("UV", "Vector"),
+                    value("Selection", SocketValue::Bool(true)),
+                    value("Margin", SocketValue::Float(0.05)),
+                    value("Rotate", SocketValue::Bool(false)),
+                    value("Bottom Left", SocketValue::Vec3([0.2, 0.2, 0.0])),
+                    value("Top Right", SocketValue::Vec3([0.8, 0.8, 0.0])),
+                ],
+                vec![sock("UV", "Vector")],
+            ),
+            node(
+                "Tan",
+                "GeometryNodeUVTangent",
+                &[],
+                vec![sock("UV", "Vector")],
+                vec![sock("Tangent", "Vector")],
+            ),
+            store("uv_out", "CORNER", "FLOAT_VECTOR", "Vector"),
+            store("tan_out", "CORNER", "FLOAT_VECTOR", "Vector"),
+        ],
+        &[
+            ("Unwrap.UV", "Pack.UV"),
+            ("Pack.UV", "Tan.UV"),
+            ("In.Geometry", "uv_out.Geometry"),
+            ("Pack.UV", "uv_out.Value"),
+            ("uv_out.Geometry", "tan_out.Geometry"),
+            ("Tan.Tangent", "tan_out.Value"),
+            ("tan_out.Geometry", "Out.Geometry"),
         ],
     )
 }

@@ -1489,3 +1489,207 @@ fn cluster_by_connected_and_distance_match_blender() {
         Some(&AttrColumn::Int(vec![0, 0, 2, 2]))
     );
 }
+
+#[test]
+fn uv_unwrap_pack_and_tangent() {
+    let mut project = ProjectIr::new("UvTest", "Main");
+    let tree = GeoTreeIr {
+        name: "UvTree".into(),
+        interface_inputs: vec![],
+        nodes: vec![
+            node(
+                "Cube",
+                "GeometryNodeMeshCube",
+                &[],
+                vec![vec_sock("Size", [2.0, 2.0, 2.0])],
+                vec![geo_sock("Mesh")],
+            ),
+            node(
+                "Idx",
+                "GeometryNodeInputIndex",
+                &[],
+                vec![],
+                vec![int_sock("Index", 0)],
+            ),
+            node(
+                "Lt",
+                "FunctionNodeCompare",
+                &[
+                    ("data_type", SocketValue::Str("INT".into())),
+                    ("operation", SocketValue::Str("LESS_THAN".into())),
+                ],
+                vec![
+                    int_sock("A", 0),
+                    sock("B", "NodeSocketInt", Some(SocketValue::Int(4))),
+                ],
+                vec![bool_sock("Result", false)],
+            ),
+            node(
+                "Unwrap",
+                "GeometryNodeUVUnwrap",
+                &[],
+                vec![
+                    bool_sock("Selection", true),
+                    bool_sock("Seam", false),
+                    float_sock("Margin", 0.05),
+                    sock(
+                        "Method",
+                        "NodeSocketMenu",
+                        Some(SocketValue::Str("CONFORMAL".into())),
+                    ),
+                ],
+                vec![vec_sock("UV", [0.0; 3])],
+            ),
+            node(
+                "Pack",
+                "GeometryNodeUVPackIslands",
+                &[],
+                vec![
+                    vec_sock("UV", [0.0; 3]),
+                    bool_sock("Selection", true),
+                    float_sock("Margin", 0.05),
+                    bool_sock("Rotate", false),
+                    sock(
+                        "Method",
+                        "NodeSocketMenu",
+                        Some(SocketValue::Str("AABB".into())),
+                    ),
+                    vec_sock("Bottom Left", [0.1, 0.1, 0.0]),
+                    vec_sock("Top Right", [0.9, 0.9, 0.0]),
+                ],
+                vec![vec_sock("UV", [0.0; 3])],
+            ),
+            node(
+                "TangExact",
+                "GeometryNodeUVTangent",
+                &[],
+                vec![
+                    sock(
+                        "Method",
+                        "NodeSocketMenu",
+                        Some(SocketValue::Str("EXACT".into())),
+                    ),
+                    vec_sock("UV", [0.0; 3]),
+                ],
+                vec![vec_sock("Tangent", [0.0; 3])],
+            ),
+            node(
+                "TangFast",
+                "GeometryNodeUVTangent",
+                &[],
+                vec![
+                    sock(
+                        "Method",
+                        "NodeSocketMenu",
+                        Some(SocketValue::Str("FAST".into())),
+                    ),
+                    vec_sock("UV", [0.0; 3]),
+                ],
+                vec![vec_sock("Tangent", [0.0; 3])],
+            ),
+            node(
+                "StoreUv",
+                "GeometryNodeStoreNamedAttribute",
+                &[
+                    ("domain", SocketValue::Str("CORNER".into())),
+                    ("data_type", SocketValue::Str("FLOAT_VECTOR".into())),
+                ],
+                vec![
+                    geo_sock("Geometry"),
+                    bool_sock("Selection", true),
+                    str_sock("Name", "uv_packed"),
+                    vec_sock("Value", [0.0; 3]),
+                ],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "StoreTan",
+                "GeometryNodeStoreNamedAttribute",
+                &[
+                    ("domain", SocketValue::Str("CORNER".into())),
+                    ("data_type", SocketValue::Str("FLOAT_VECTOR".into())),
+                ],
+                vec![
+                    geo_sock("Geometry"),
+                    bool_sock("Selection", true),
+                    str_sock("Name", "tan_exact"),
+                    vec_sock("Value", [0.0; 3]),
+                ],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "StoreTanF",
+                "GeometryNodeStoreNamedAttribute",
+                &[
+                    ("domain", SocketValue::Str("CORNER".into())),
+                    ("data_type", SocketValue::Str("FLOAT_VECTOR".into())),
+                ],
+                vec![
+                    geo_sock("Geometry"),
+                    bool_sock("Selection", true),
+                    str_sock("Name", "tan_fast"),
+                    vec_sock("Value", [0.0; 3]),
+                ],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![],
+            ),
+        ],
+        links: vec![
+            link("Idx", "Index", "Lt", "A", 0),
+            link("Lt", "Result", "Unwrap", "Seam", 0),
+            link("Unwrap", "UV", "Pack", "UV", 0),
+            link("Pack", "UV", "TangExact", "UV", 0),
+            link("Pack", "UV", "TangFast", "UV", 0),
+            link("Cube", "Mesh", "StoreUv", "Geometry", 0),
+            link("Pack", "UV", "StoreUv", "Value", 0),
+            link("StoreUv", "Geometry", "StoreTan", "Geometry", 0),
+            link("TangExact", "Tangent", "StoreTan", "Value", 0),
+            link("StoreTan", "Geometry", "StoreTanF", "Geometry", 0),
+            link("TangFast", "Tangent", "StoreTanF", "Value", 0),
+            link("StoreTanF", "Geometry", "Out", "Geometry", 0),
+        ],
+    };
+    project.geo_trees.insert("Main".into(), tree);
+    let bundle = analyze_project(&project);
+    assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
+    let generated = generate_bevy_plugin_crate(&bundle, "uv_test", Path::new("../.."))
+        .expect("codegen should succeed");
+    assert!(generated.lib_rs.contains("uv_unwrap("));
+    assert!(generated.lib_rs.contains("uv_pack_islands("));
+    assert!(generated.lib_rs.contains("uv_tangent("));
+
+    let out = eval_full_geometry(&bundle, &std::collections::BTreeMap::new());
+    let Some(AttrColumn::Vec3(uvs)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Corner, "uv_packed".into()))
+    else {
+        panic!("missing uv_packed attribute");
+    };
+    assert_eq!(uvs.len(), 24);
+    assert!(uvs.iter().all(|v| {
+        v.x >= 0.099 && v.x <= 0.901 && v.y >= 0.099 && v.y <= 0.901 && v.z.abs() < 1e-6
+    }));
+    let Some(AttrColumn::Vec3(t_exact)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Corner, "tan_exact".into()))
+    else {
+        panic!("missing tan_exact");
+    };
+    let Some(AttrColumn::Vec3(t_fast)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Corner, "tan_fast".into()))
+    else {
+        panic!("missing tan_fast");
+    };
+    assert!(t_exact.iter().all(|v| v.length() > 0.9));
+    assert!(t_fast.iter().all(|v| v.length() > 0.9));
+}
