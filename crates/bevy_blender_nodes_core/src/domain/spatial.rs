@@ -327,7 +327,7 @@ impl GeoData {
             AttrDomainIr::Edge => nearest_edge_index(pt, query),
             AttrDomainIr::Face => nearest_face_index(pt, query),
             AttrDomainIr::Corner => nearest_corner_index(pt, query),
-            AttrDomainIr::Curve | AttrDomainIr::Instance => 0,
+            AttrDomainIr::Curve | AttrDomainIr::Instance | AttrDomainIr::Layer => 0,
         }
     }
 

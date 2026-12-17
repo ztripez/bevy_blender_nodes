@@ -72,6 +72,50 @@ pub struct CurveObjectIr {
     pub splines: Vec<BezierSplineIr>,
 }
 
+const fn default_identity_mat4() -> [f32; 16] {
+    [
+        1.0, 0.0, 0.0, 0.0, //
+        0.0, 1.0, 0.0, 0.0, //
+        0.0, 0.0, 1.0, 0.0, //
+        0.0, 0.0, 0.0, 1.0,
+    ]
+}
+
+/// One layer inside a [`GreasePencilObjectIr`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GreasePencilLayerIr {
+    /// Layer name.
+    pub name: String,
+    /// Layer opacity in `[0, 1]`.
+    #[serde(default = "default_one")]
+    pub opacity: f32,
+    /// Column-major 4x4 layer local transform in authoring Z-up space.
+    #[serde(default = "default_identity_mat4")]
+    pub local_transform: [f32; 16],
+    /// Strokes of the layer's active drawing.
+    #[serde(default)]
+    pub splines: Vec<BezierSplineIr>,
+    /// Named stroke attributes (`Point` or `Curve` domain) on the active drawing.
+    #[serde(default)]
+    pub attributes: Vec<NamedAttributeIr>,
+}
+
+/// Extracted Blender `GREASEPENCIL` datablock referenced by `GeometryNodeObjectInfo` or as root.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GreasePencilObjectIr {
+    /// Blender object or datablock name.
+    pub name: String,
+    /// Stroke depth order (`"2D"` or `"3D"`).
+    #[serde(default)]
+    pub depth_order: Option<String>,
+    /// Ordered layers from bottom to top.
+    #[serde(default)]
+    pub layers: Vec<GreasePencilLayerIr>,
+    /// Named attributes stored on the `LAYER` domain.
+    #[serde(default)]
+    pub attributes: Vec<NamedAttributeIr>,
+}
+
 /// Topological domain of a named attribute on a [`MeshIr`].
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
@@ -90,6 +134,8 @@ pub enum AttrDomainIr {
     Instance,
     /// One element per spline on the curve component (`CURVE`).
     Curve,
+    /// One element per layer on the Grease Pencil component (`LAYER`).
+    Layer,
 }
 
 /// Typed attribute column values serialized inside a [`NamedAttributeIr`].
@@ -303,12 +349,18 @@ pub struct ProjectIr {
     /// Root object base mesh feeding `NodeGroupInput.Geometry` (if the root object is a `MESH`).
     #[serde(default)]
     pub input_mesh: Option<MeshIr>,
+    /// Root object Grease Pencil datablock feeding `NodeGroupInput.Geometry` (if root is `GREASEPENCIL`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_grease_pencil: Option<GreasePencilObjectIr>,
     /// External `CURVE` objects referenced by `GeometryNodeObjectInfo`.
     #[serde(default)]
     pub referenced_curves: BTreeMap<String, CurveObjectIr>,
     /// External `MESH` objects referenced by `GeometryNodeObjectInfo`.
     #[serde(default)]
     pub referenced_meshes: BTreeMap<String, MeshIr>,
+    /// External `GREASEPENCIL` objects referenced by `GeometryNodeObjectInfo`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub referenced_grease_pencils: BTreeMap<String, GreasePencilObjectIr>,
     /// Source object to modifier host transforms, stored column-major in authoring space.
     /// Required for `RELATIVE` Object Info. Original-space geometry remains in source space.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -340,8 +392,10 @@ impl ProjectIr {
             shader_groups: BTreeMap::new(),
             materials: Vec::new(),
             input_mesh: None,
+            input_grease_pencil: None,
             referenced_curves: BTreeMap::new(),
             referenced_meshes: BTreeMap::new(),
+            referenced_grease_pencils: BTreeMap::new(),
             object_relative_transforms: BTreeMap::new(),
             collections: BTreeMap::new(),
             root_drivers: Vec::new(),

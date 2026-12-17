@@ -360,12 +360,16 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         slots = [material_index.get(s.material, 0) for s in obj.material_slots]
         return mesh.geometry_mesh(obj.data, slots)
 
-    curves, meshes = {}, {}
+    curves, meshes, grease_pencils = {}, {}, {}
     for obj in sorted(objects, key=lambda o: o.name):
         if obj.type == "CURVE":
             curves[obj.name] = mesh.curve_object(obj)
         elif obj.type == "MESH":
             meshes[obj.name] = read_mesh(obj)
+        elif obj.type == "GREASEPENCIL":
+            has_mods = any(m.show_viewport for m in obj.modifiers)
+            gp_data = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data if has_mods else obj.data
+            grease_pencils[obj.name] = mesh.grease_pencil_object(obj, gp_data)
         else:
             raise ValueError(f"{obj.name}: unsupported Object Info target type {obj.type}")
 
@@ -392,7 +396,9 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "inputs": inputs, "root_geo_tree": root_tree.name, "geo_trees": geo_trees,
         "shader_groups": shader_groups, "materials": material_records,
         "input_mesh": read_mesh(root_obj) if root_obj.type == "MESH" else None,
+        "input_grease_pencil": mesh.grease_pencil_object(root_obj) if root_obj.type == "GREASEPENCIL" else None,
         "referenced_curves": curves, "referenced_meshes": meshes,
+        "referenced_grease_pencils": grease_pencils,
         "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
     }

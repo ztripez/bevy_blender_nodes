@@ -128,6 +128,10 @@ impl GeoData {
                 .instances
                 .get(i)
                 .and_then(|item| item.attributes.get(name).copied()),
+            Domain::Layer => self
+                .grease_pencil
+                .as_deref()
+                .map(|gp| gp.layer_attr(name, i)),
             Domain::Curve => self
                 .spline_at(domain, i)
                 .and_then(|spline| spline.attribute(name, None)),
