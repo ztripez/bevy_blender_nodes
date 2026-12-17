@@ -51,8 +51,9 @@ fn errors(mut nodes: Vec<GraphNodeIr>, mut links: Vec<NodeLinkIr>, result: (&str
         .diagnostics
         .iter()
         .filter(|d| d.severity == DiagnosticSeverity::Error)
-        .map(|d| format!("{}: {}\n", d.node, d.message))
-        .collect()
+        .map(|d| [d.node.as_str(), d.message.as_str()].join(": "))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn store_on(domain: &str) -> String {
