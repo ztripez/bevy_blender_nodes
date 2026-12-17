@@ -188,14 +188,7 @@ struct Lowering<'a, 'b, 'c> {
 
 impl Lowering<'_, '_, '_> {
     fn input(&mut self, name: &str, index: usize) -> GeoReg {
-        eval_geo_socket_in(
-            self.node,
-            name,
-            index,
-            self.scope,
-            self.ctx,
-            self.depth + 1,
-        )
+        eval_geo_socket_in(self.node, name, index, self.scope, self.ctx, self.depth + 1)
     }
 
     fn optional(&mut self, name: &str) -> Option<GeoReg> {
@@ -411,11 +404,9 @@ pub(crate) fn eval_field_val(
         CurveNodeInstr::HandleTypeSelection { sides, kind } => {
             FieldVal::Bool(geo.handle_type_selection(domain, i, sides, kind))
         }
-        CurveNodeInstr::HandlePosition { right, relative } => {
-            FieldVal::Vec3(geo.curve_handle_position(domain, i, right, |p| {
-                on_point(relative, p).as_bool()
-            }))
-        }
+        CurveNodeInstr::HandlePosition { right, relative } => FieldVal::Vec3(
+            geo.curve_handle_position(domain, i, right, |p| on_point(relative, p).as_bool()),
+        ),
         CurveNodeInstr::Tangent => FieldVal::Vec3(geo.curve_tangent(domain, i)),
         CurveNodeInstr::PointTotal { curve } => FieldVal::Int(geo.curve_point_total(int(curve))),
         CurveNodeInstr::PointOfCurve {

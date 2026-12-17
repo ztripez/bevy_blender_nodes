@@ -102,3 +102,22 @@ fn attribute_statistic_reduces_each_component() {
         "{largest:?}"
     );
 }
+
+#[test]
+fn curve_handle_edits_and_fields_agree() {
+    let geo = both("curve_handles");
+    let sorted = |i| geo.attr_on_domain(Domain::Point, "sorted", i).as_i32();
+    // Curve 0 has a second point; curve 1 does not exist.
+    assert_eq!([sorted(0), sorted(1)], [1, 0]);
+}
+
+#[test]
+fn curve_nurbs_settings_agree() {
+    let geo = both("curve_nurbs");
+    let orders: Vec<_> = geo
+        .curves
+        .iter()
+        .flat_map(|c| c.splines.iter().map(|s| s.nurbs_order))
+        .collect();
+    assert_eq!(orders, [3]);
+}
