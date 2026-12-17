@@ -19,6 +19,7 @@ mod inputs;
 mod lobes;
 mod math;
 mod nodes;
+mod zones;
 
 use crate::sockets::{self, ShaderDriver, ShaderDrivers};
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
@@ -191,6 +192,8 @@ struct ScopeEnv<'a> {
     shader_group_inputs: BTreeMap<String, OpenPbrSurface>,
     menu_inputs: BTreeMap<String, String>,
     memo: BTreeMap<(String, String), ExprId>,
+    /// Outputs of zone input nodes while their body is being unrolled or inlined.
+    zone_values: BTreeMap<(String, String), zones::ZoneValue>,
 }
 
 impl<'a> ScopeEnv<'a> {
@@ -207,6 +210,7 @@ impl<'a> ScopeEnv<'a> {
             menu_inputs: BTreeMap::new(),
             drivers: sockets::shader_drivers(tree, ctx.diagnostics),
             memo: BTreeMap::new(),
+            zone_values: BTreeMap::new(),
             resolving: std::collections::BTreeSet::new(),
         }
     }
@@ -389,7 +393,42 @@ fn lower_surface(
                 Err(msg) => shader_error(ctx, tree, node, msg),
             }
         }
+        kind if zones::is_zone_output(kind)
+            || env
+                .zone_values
+                .contains_key(&(node.name.clone(), port.identifier.clone())) =>
+        {
+            lower_zone_surface(node, &port.identifier, env, ctx, surface, depth);
+        }
         _ => bsdf::lower_bsdf_surface(node, env, ctx, surface, depth),
+    }
+}
+
+fn lower_zone_surface(
+    node: &GraphNodeIr,
+    output: &str,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    surface: &mut OpenPbrSurface,
+    depth: usize,
+) {
+    let bound = env
+        .zone_values
+        .get(&(node.name.clone(), output.to_owned()))
+        .cloned();
+    let value = match bound {
+        Some(value) => value,
+        None => zones::evaluate(node, output, env, ctx, depth + 1),
+    };
+    match value {
+        zones::ZoneValue::Surface(found) => {
+            let name = std::mem::take(&mut surface.name);
+            *surface = *found;
+            surface.name = name;
+        }
+        zones::ZoneValue::Value(_) => {
+            shader_error(ctx, env.tree, node, "expected a shader from this output");
+        }
     }
 }
 
@@ -1005,6 +1044,9 @@ fn eval_node_output(
     depth: usize,
 ) -> ExprId {
     let memo_key = (node_name.to_string(), out_sock_ident.to_string());
+    if let Some(zones::ZoneValue::Value(bound)) = env.zone_values.get(&memo_key) {
+        return *bound;
+    }
     if let Some(&cached) = env.memo.get(&memo_key) {
         return cached;
     }
@@ -1048,6 +1090,14 @@ fn eval_node_output(
         id
     } else if let Some(id) = nodes::lower(node, out_sock_ident, env, ctx, depth) {
         id
+    } else if zones::is_zone_output(&node.bl_idname) {
+        match zones::evaluate(node, out_sock_ident, env, ctx, depth + 1) {
+            zones::ZoneValue::Value(id) => id,
+            zones::ZoneValue::Surface(_) => {
+                shader_error(ctx, env.tree, node, "a shader cannot be used as a value");
+                ctx.graph.const_f32(0.0)
+            }
+        }
     } else {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
