@@ -71,6 +71,7 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 }
 
 GEO_MISSING_NOTES: dict[str, str] = {
+    "GeometryNodeDeformCurvesOnSurface": "Needs a curves host object attached to a surface; neither the attachment nor the surface is exported.",
     "GeometryNodeSelfObject": "The host object's geometry and transform are not exported.",
 }
 
@@ -84,6 +85,7 @@ SHADER_MISSING_NOTES: dict[str, str] = {
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
 GEO_PARTIAL: dict[str, str] = {
+    "GeometryNodeInterpolateCurves": "Rotation and matrix guide attributes take the closest guide's value; guide materials are not copied.",
     "GeometryNodeSetCurveNormal": "`Mode` must be literal (unlinked).",
     "GeometryNodeSetInstanceTransform": "Shear and projective parts of the matrix are dropped.",
     "GeometryNodeInputInstanceReference": "Numbers collection entries in collection order and other sources by first appearance; Blender's reference order can differ.",

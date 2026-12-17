@@ -152,3 +152,32 @@ fn geometry_components_and_pass_through_nodes_agree() {
     assert!(flag("exists"));
     assert!(!flag("viewport"));
 }
+
+#[test]
+fn interpolated_curves_copy_a_single_guide_to_every_point() {
+    let geo = both("interpolate_curves");
+    let splines = geo.curves.iter().flat_map(|c| &c.splines);
+    let roots: Vec<_> = splines
+        .clone()
+        .filter_map(|s| s.control_positions.first().copied())
+        .collect();
+    assert_eq!(roots, geo_roots());
+    for spline in splines {
+        let last = spline.control_positions.last().copied().unwrap_or_default();
+        let first = spline
+            .control_positions
+            .first()
+            .copied()
+            .unwrap_or_default();
+        assert!((last - first).abs_diff_eq(Vec3::new(3., 0., 0.), 1e-5));
+    }
+    let weight = geo.attr_on_domain(Domain::Curve, "weight", 5).as_f32();
+    assert!((weight - 1.0).abs() < 1e-6);
+}
+
+/// Vertices of the two quads the fixtures run on.
+fn geo_roots() -> Vec<Vec3> {
+    [[0., 0.], [1., 0.], [3., 0.], [0., 1.], [1., 1.], [3., 1.]]
+        .map(|[x, y]| Vec3::new(x, y, 0.))
+        .to_vec()
+}
