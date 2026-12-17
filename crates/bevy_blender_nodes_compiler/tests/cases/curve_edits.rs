@@ -1,5 +1,7 @@
 //! Selection, topology and Blender's duplicated Start/End identifiers in Trim Curve.
 
+#![allow(clippy::float_cmp)]
+
 use super::{link, node, sock};
 use anyhow::Result;
 use bevy_blender_nodes_compiler::{
@@ -53,8 +55,62 @@ fn trim_subdivides_cubic_handles_and_can_change_resolution() {
     );
 }
 
-#[test]
-fn length_sockets_and_selections_distinguish_splines_from_points() -> Result<()> {
+fn curve_edit_source_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    let geom = |name| sock(name, "NodeSocketGeometry", None);
+    let int = |name, v| sock(name, "NodeSocketInt", Some(SocketValue::Int(v)));
+    let boolean = |name| sock(name, "NodeSocketBool", Some(SocketValue::Bool(true)));
+    let selection = || boolean("Selection");
+    vec![
+        node(
+            "Line",
+            "GeometryNodeCurvePrimitiveLine",
+            &[],
+            vec![
+                sock(
+                    "Start",
+                    "NodeSocketVector",
+                    Some(SocketValue::Vec3([0.; 3])),
+                ),
+                sock(
+                    "End",
+                    "NodeSocketVector",
+                    Some(SocketValue::Vec3([6., 0., 0.])),
+                ),
+            ],
+            vec![geom("Curve")],
+        ),
+        node(
+            "Path",
+            "GeometryNodeResampleCurve",
+            &[],
+            vec![geom("Curve"), int("Count", 4)],
+            vec![geom("Curve")],
+        ),
+        node(
+            "Copies",
+            "GeometryNodeDuplicateElements",
+            &[("domain", SocketValue::Str("SPLINE".into()))],
+            vec![geom("Geometry"), int("Amount", 2)],
+            vec![geom("Geometry")],
+        ),
+        node(
+            "Index",
+            "GeometryNodeInputIndex",
+            &[],
+            vec![],
+            vec![int("Index", 0)],
+        ),
+        node(
+            "Ends",
+            "GeometryNodeCurveEndpointSelection",
+            &[],
+            vec![int("Start Size", 1), int("End Size", 1)],
+            vec![selection()],
+        ),
+    ]
+}
+
+fn curve_edit_modifier_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
     let geom = |name| sock(name, "NodeSocketGeometry", None);
     let int = |name, v| sock(name, "NodeSocketInt", Some(SocketValue::Int(v)));
     let float = |name, v| sock(name, "NodeSocketFloat", Some(SocketValue::Float(v)));
@@ -65,114 +121,73 @@ fn length_sockets_and_selections_distinguish_splines_from_points() -> Result<()>
         s.identifier = format!("{name}_001");
         s
     };
-    let mut input = ProjectIr::new("Edits", "Root");
+    vec![
+        node(
+            "Trim",
+            "GeometryNodeTrimCurve",
+            &[("mode", SocketValue::Str("LENGTH".into()))],
+            vec![
+                geom("Curve"),
+                selection(),
+                float("Start", 0.),
+                float("End", 1.),
+                distance("Start", 1.),
+                distance("End", 5.),
+            ],
+            vec![geom("Curve")],
+        ),
+        node(
+            "Reverse",
+            "GeometryNodeReverseCurve",
+            &[],
+            vec![geom("Curve"), selection()],
+            vec![geom("Curve")],
+        ),
+        node(
+            "Cyclic",
+            "GeometryNodeSetSplineCyclic",
+            &[],
+            vec![geom("Geometry"), selection(), boolean("Cyclic")],
+            vec![geom("Geometry")],
+        ),
+        node(
+            "Res",
+            "GeometryNodeSetSplineResolution",
+            &[],
+            vec![geom("Geometry"), selection(), int("Resolution", 8)],
+            vec![geom("Geometry")],
+        ),
+        node(
+            "Tilt",
+            "GeometryNodeSetCurveTilt",
+            &[],
+            vec![geom("Curve"), selection(), float("Tilt", 0.)],
+            vec![geom("Curve")],
+        ),
+        node(
+            "Radii",
+            "GeometryNodeSetCurveRadius",
+            &[],
+            vec![geom("Curve"), selection(), float("Radius", 0.)],
+            vec![geom("Curve")],
+        ),
+        node(
+            "Output",
+            "NodeGroupOutput",
+            &[],
+            vec![geom("Geometry")],
+            vec![],
+        ),
+    ]
+}
+
+fn curve_edit_tree() -> GeoTreeIr {
+    let mut nodes = curve_edit_source_nodes();
+    nodes.extend(curve_edit_modifier_nodes());
     let mut tree = GeoTreeIr {
         name: "Root".into(),
         interface_inputs: vec![],
-        nodes: vec![
-            node(
-                "Line",
-                "GeometryNodeCurvePrimitiveLine",
-                &[],
-                vec![
-                    sock(
-                        "Start",
-                        "NodeSocketVector",
-                        Some(SocketValue::Vec3([0.; 3])),
-                    ),
-                    sock(
-                        "End",
-                        "NodeSocketVector",
-                        Some(SocketValue::Vec3([6., 0., 0.])),
-                    ),
-                ],
-                vec![geom("Curve")],
-            ),
-            node(
-                "Path",
-                "GeometryNodeResampleCurve",
-                &[],
-                vec![geom("Curve"), int("Count", 4)],
-                vec![geom("Curve")],
-            ),
-            node(
-                "Copies",
-                "GeometryNodeDuplicateElements",
-                &[("domain", SocketValue::Str("SPLINE".into()))],
-                vec![geom("Geometry"), int("Amount", 2)],
-                vec![geom("Geometry")],
-            ),
-            node(
-                "Index",
-                "GeometryNodeInputIndex",
-                &[],
-                vec![],
-                vec![int("Index", 0)],
-            ),
-            node(
-                "Ends",
-                "GeometryNodeCurveEndpointSelection",
-                &[],
-                vec![int("Start Size", 1), int("End Size", 1)],
-                vec![selection()],
-            ),
-            node(
-                "Trim",
-                "GeometryNodeTrimCurve",
-                &[("mode", SocketValue::Str("LENGTH".into()))],
-                vec![
-                    geom("Curve"),
-                    selection(),
-                    float("Start", 0.),
-                    float("End", 1.),
-                    distance("Start", 1.),
-                    distance("End", 5.),
-                ],
-                vec![geom("Curve")],
-            ),
-            node(
-                "Reverse",
-                "GeometryNodeReverseCurve",
-                &[],
-                vec![geom("Curve"), selection()],
-                vec![geom("Curve")],
-            ),
-            node(
-                "Cyclic",
-                "GeometryNodeSetSplineCyclic",
-                &[],
-                vec![geom("Geometry"), selection(), boolean("Cyclic")],
-                vec![geom("Geometry")],
-            ),
-            node(
-                "Res",
-                "GeometryNodeSetSplineResolution",
-                &[],
-                vec![geom("Geometry"), selection(), int("Resolution", 8)],
-                vec![geom("Geometry")],
-            ),
-            node(
-                "Tilt",
-                "GeometryNodeSetCurveTilt",
-                &[],
-                vec![geom("Curve"), selection(), float("Tilt", 0.)],
-                vec![geom("Curve")],
-            ),
-            node(
-                "Radii",
-                "GeometryNodeSetCurveRadius",
-                &[],
-                vec![geom("Curve"), selection(), float("Radius", 0.)],
-                vec![geom("Curve")],
-            ),
-            node(
-                "Output",
-                "NodeGroupOutput",
-                &[],
-                vec![geom("Geometry")],
-                vec![],
-            ),
-        ],
+        nodes,
         links: vec![
             link("Line", "Curve", "Path", "Curve", 0),
             link("Path", "Curve", "Copies", "Geometry", 0),
@@ -195,6 +210,13 @@ fn length_sockets_and_selections_distinguish_splines_from_points() -> Result<()>
         tree.links
             .push(link("Ends", "Selection", name, "Selection", 0));
     }
+    tree
+}
+
+#[test]
+fn length_sockets_and_selections_distinguish_splines_from_points() -> Result<()> {
+    let mut input = ProjectIr::new("Edits", "Root");
+    let tree = curve_edit_tree();
     input.geo_trees.insert(tree.name.clone(), tree);
     let bundle = analyze_project(&input);
     assert!(

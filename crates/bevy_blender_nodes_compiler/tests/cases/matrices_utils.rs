@@ -1,5 +1,7 @@
 //! Integration tests for Track 5 geometry nodes: 4x4 matrices, transforms, SVD, and utilities.
 
+#![allow(clippy::float_cmp)]
+
 use super::{link, node, sock};
 use anyhow::{Result, bail};
 use bevy_blender_nodes_compiler::{
@@ -114,14 +116,10 @@ fn matrix_store_node(
     )
 }
 
-fn matrix_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+fn matrix_source_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
     let f = |name, v| sock(name, "NodeSocketFloat", Some(SocketValue::Float(v)));
     let v3 = |name, v: [f32; 3]| sock(name, "NodeSocketVector", Some(SocketValue::Vec3(v)));
     let m_out = |name| sock(name, "NodeSocketMatrix", None);
-    let m_in = |name| sock(name, "NodeSocketMatrix", None);
-    let g_in = || sock("Geometry", "NodeSocketGeometry", None);
-    let g_out = || sock("Geometry", "NodeSocketGeometry", None);
-
     let combine_mat_inputs = vec![
         f("Column 1 Row 1", 2.0),
         f("Column 1 Row 2", 0.0),
@@ -140,12 +138,6 @@ fn matrix_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
         f("Column 4 Row 3", 30.0),
         f("Column 4 Row 4", 1.0),
     ];
-    let sep_mat_outs: Vec<_> = (1..=4)
-        .flat_map(|c| {
-            (1..=4).map(move |r| sock(&format!("Column {c} Row {r}"), "NodeSocketFloat", None))
-        })
-        .collect();
-
     vec![
         node(
             "Line",
@@ -180,6 +172,19 @@ fn matrix_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
             ],
             vec![m_out("Transform")],
         ),
+    ]
+}
+
+fn matrix_operation_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    let m_out = |name| sock(name, "NodeSocketMatrix", None);
+    let m_in = |name| sock(name, "NodeSocketMatrix", None);
+    let sep_mat_outs: Vec<_> = (1..=4)
+        .flat_map(|c| {
+            (1..=4).map(move |r| sock(&format!("Column {c} Row {r}"), "NodeSocketFloat", None))
+        })
+        .collect();
+
+    vec![
         node(
             "MulMat",
             "FunctionNodeMatrixMultiply",
@@ -215,6 +220,16 @@ fn matrix_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
             vec![m_in("Matrix")],
             sep_mat_outs,
         ),
+    ]
+}
+
+fn matrix_query_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    let v3 = |name, v: [f32; 3]| sock(name, "NodeSocketVector", Some(SocketValue::Vec3(v)));
+    let m_out = |name| sock(name, "NodeSocketMatrix", None);
+    let m_in = |name| sock(name, "NodeSocketMatrix", None);
+    let g_in = || sock("Geometry", "NodeSocketGeometry", None);
+    let g_out = || sock("Geometry", "NodeSocketGeometry", None);
+    vec![
         node(
             "SepXf",
             "FunctionNodeSeparateTransform",
@@ -277,6 +292,13 @@ fn matrix_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
             vec![g_out()],
         ),
     ]
+}
+
+fn matrix_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    let mut nodes = matrix_source_nodes();
+    nodes.extend(matrix_operation_nodes());
+    nodes.extend(matrix_query_nodes());
+    nodes
 }
 
 fn build_matrix_nodes_tree() -> GeoTreeIr {
@@ -434,7 +456,7 @@ fn tier21_core_rotations_hash_blackbody_radial_tiling() {
         0,
         3,
     );
-    assert!(al_piv.abs_diff_eq(Vec3::new(0.128_168_73, -0.479_555_0, 0.898_908_5), 1e-5));
+    assert!(al_piv.abs_diff_eq(Vec3::new(0.128_168_73, -0.479_555, 0.898_908_5), 1e-5));
 
     let re_eo = rotate_euler(
         Vec3::new(0.3, -0.4, 0.5),
@@ -487,7 +509,7 @@ fn tier21_core_rotations_hash_blackbody_radial_tiling() {
     assert!((sc.x + 1.202_824_4).abs() < 1e-3);
 }
 
-fn tier21_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+fn menu_switch_node() -> bevy_blender_nodes_ir::GraphNodeIr {
     let mut msw = node(
         "MenuSw",
         "GeometryNodeMenuSwitch",
@@ -515,6 +537,10 @@ fn tier21_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
             data_type: "FLOAT".into(),
         },
     ];
+    msw
+}
+
+fn tier21_menu_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
     vec![
         node(
             "Grid",
@@ -560,7 +586,7 @@ fn tier21_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
             ],
             vec![sock("Output", "NodeSocketMenu", None)],
         ),
-        msw,
+        menu_switch_node(),
         node(
             "InMenu",
             "FunctionNodeInputMenu",
@@ -578,6 +604,11 @@ fn tier21_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
             vec![],
             vec![sock("Vector", "NodeSocketIntVector", None)],
         ),
+    ]
+}
+
+fn tier21_rotation_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    vec![
         node(
             "AlEul",
             "FunctionNodeAlignEulerToVector",
@@ -655,6 +686,11 @@ fn tier21_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
                 sock("Angle", "NodeSocketFloat", None),
             ],
         ),
+    ]
+}
+
+fn tier21_value_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    vec![
         node(
             "HashStr",
             "FunctionNodeHashValue",
@@ -707,8 +743,14 @@ fn tier21_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
     ]
 }
 
-#[test]
-fn tier21_nodes_and_dynamic_menu_compile_and_codegen() -> Result<()> {
+fn tier21_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    let mut nodes = tier21_menu_nodes();
+    nodes.extend(tier21_rotation_nodes());
+    nodes.extend(tier21_value_nodes());
+    nodes
+}
+
+fn tier21_tree() -> GeoTreeIr {
     let mut nodes = tier21_compute_nodes();
     nodes.extend([
         matrix_store_node("StMenuVal", "FLOAT", "msw_v", "FLOAT"),
@@ -728,7 +770,7 @@ fn tier21_nodes_and_dynamic_menu_compile_and_codegen() -> Result<()> {
             vec![],
         ),
     ]);
-    let tree = GeoTreeIr {
+    GeoTreeIr {
         name: "Root".into(),
         interface_inputs: vec![],
         nodes,
@@ -758,7 +800,12 @@ fn tier21_nodes_and_dynamic_menu_compile_and_codegen() -> Result<()> {
             link("RT", "Segment Width", "StRtW", "Value", 0),
             link("StRtW", "Geometry", "Output", "Geometry", 0),
         ],
-    };
+    }
+}
+
+#[test]
+fn tier21_nodes_and_dynamic_menu_compile_and_codegen() -> Result<()> {
+    let tree = tier21_tree();
     let mut project = ProjectIr::new("Tier21Nodes", "Root");
     project.geo_trees.insert(tree.name.clone(), tree);
     let bundle = analyze_project(&project);

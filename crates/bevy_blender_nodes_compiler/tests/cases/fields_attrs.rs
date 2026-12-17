@@ -170,11 +170,9 @@ fn named_attr_node(name: &str, attr: &str, data_type: &str, out_ty: &str) -> Gra
     )
 }
 
-#[test]
-fn input_named_attr_exists_and_capture_multi_item_with_selection() -> Result<()> {
-    let mut project = line_grid_project("CapAndExists");
+fn cap_exists_tree() -> GeoTreeIr {
     let geom = || sock("Geometry", "NodeSocketGeometry", None);
-    let tree = GeoTreeIr {
+    GeoTreeIr {
         name: "Main".into(),
         interface_inputs: vec![],
         nodes: vec![
@@ -257,7 +255,13 @@ fn input_named_attr_exists_and_capture_multi_item_with_selection() -> Result<()>
             link("Cap", "Attribute_001", "StoreCap1", "Value", 0),
             link("StoreCap1", "Geometry", "Out", "Geometry", 0),
         ],
-    };
+    }
+}
+
+#[test]
+fn input_named_attr_exists_and_capture_multi_item_with_selection() -> Result<()> {
+    let mut project = line_grid_project("CapAndExists");
+    let tree = cap_exists_tree();
     project.geo_trees.insert(tree.name.clone(), tree);
     let bundle = analyze_project(&project);
     check_codegen(&bundle, "cap_exists")?;
@@ -287,7 +291,7 @@ fn input_named_attr_exists_and_capture_multi_item_with_selection() -> Result<()>
     Ok(())
 }
 
-fn attr_ops_nodes() -> Vec<GraphNodeIr> {
+fn attr_edit_nodes() -> Vec<GraphNodeIr> {
     let geom = || sock("Geometry", "NodeSocketGeometry", None);
     vec![
         node("In", "NodeGroupInput", &[], vec![], vec![geom()]),
@@ -366,6 +370,12 @@ fn attr_ops_nodes() -> Vec<GraphNodeIr> {
             ],
             vec![geom()],
         ),
+    ]
+}
+
+fn sample_nearest_nodes() -> Vec<GraphNodeIr> {
+    let geom = || sock("Geometry", "NodeSocketGeometry", None);
+    vec![
         node(
             "SamplePos",
             "FunctionNodeInputVector",
@@ -411,6 +421,12 @@ fn attr_ops_nodes() -> Vec<GraphNodeIr> {
         ),
         node("Out", "NodeGroupOutput", &[], vec![geom()], vec![]),
     ]
+}
+
+fn attr_ops_nodes() -> Vec<GraphNodeIr> {
+    let mut nodes = attr_edit_nodes();
+    nodes.extend(sample_nearest_nodes());
+    nodes
 }
 
 #[test]
@@ -524,11 +540,9 @@ fn transfer_node(name: &str, mode: &str) -> GraphNodeIr {
     )
 }
 
-#[test]
-fn transfer_attributes_with_field_to_list_and_get_attribute_names() -> Result<()> {
-    let mut project = ProjectIr::new("TransferTest", "Main");
+fn transfer_tree() -> GeoTreeIr {
     let geom = || sock("Geometry", "NodeSocketGeometry", None);
-    let tree = GeoTreeIr {
+    GeoTreeIr {
         name: "Main".into(),
         interface_inputs: vec![],
         nodes: vec![
@@ -609,7 +623,13 @@ fn transfer_attributes_with_field_to_list_and_get_attribute_names() -> Result<()
             link("GetNames", "Names", "Transfer2", "Attribute Names", 0),
             link("Transfer2", "Target", "Out", "Geometry", 0),
         ],
-    };
+    }
+}
+
+#[test]
+fn transfer_attributes_with_field_to_list_and_get_attribute_names() -> Result<()> {
+    let mut project = ProjectIr::new("TransferTest", "Main");
+    let tree = transfer_tree();
     project.geo_trees.insert(tree.name.clone(), tree);
     let bundle = analyze_project(&project);
     check_codegen(&bundle, "transfer_test")?;
@@ -629,7 +649,7 @@ fn transfer_attributes_with_field_to_list_and_get_attribute_names() -> Result<()
     Ok(())
 }
 
-fn stats_graph_nodes() -> Vec<GraphNodeIr> {
+fn stats_field_nodes() -> Vec<GraphNodeIr> {
     let geom = || sock("Geometry", "NodeSocketGeometry", None);
     vec![
         node("In", "NodeGroupInput", &[], vec![], vec![geom()]),
@@ -696,6 +716,12 @@ fn stats_graph_nodes() -> Vec<GraphNodeIr> {
             )],
             vec![sock("Value", "NodeSocketFloat", None)],
         ),
+    ]
+}
+
+fn stats_summary_nodes() -> Vec<GraphNodeIr> {
+    let geom = || sock("Geometry", "NodeSocketGeometry", None);
+    vec![
         node(
             "Avg",
             "GeometryNodeFieldAverage",
@@ -757,6 +783,12 @@ fn stats_graph_nodes() -> Vec<GraphNodeIr> {
         store_attr_node("SVar", "FLOAT", "POINT", "variance", "NodeSocketFloat"),
         node("Out", "NodeGroupOutput", &[], vec![geom()], vec![]),
     ]
+}
+
+fn stats_graph_nodes() -> Vec<GraphNodeIr> {
+    let mut nodes = stats_field_nodes();
+    nodes.extend(stats_summary_nodes());
+    nodes
 }
 
 fn stats_graph_links() -> Vec<bevy_blender_nodes_ir::NodeLinkIr> {
@@ -892,11 +924,8 @@ fn field_eval_accumulate_at_index_on_domain_and_stats() -> Result<()> {
 }
 
 #[test]
-fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
-    use bevy_blender_nodes_core::{
-        AttrValue, DeleteMode, EvaluatedCurve, EvaluatedSpline, MergeDistanceMode,
-    };
-    use bevy_math::Vec3;
+fn delete_and_separate_mesh_domains() {
+    use bevy_blender_nodes_core::DeleteMode;
 
     // 1. Direct core truth-table checks for DeleteGeometry & SeparateGeometry across domains/modes.
     let grid = make_two_quad_mesh_for_tier1c();
@@ -934,6 +963,12 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
     let (sep_f0, sep_f1) = grid.separate_geometry(Domain::Face, |_, f| f == 0);
     assert_eq!(sep_f0.points.face_count(), 1);
     assert_eq!(sep_f1.points.face_count(), 1);
+}
+
+#[test]
+fn merge_and_delete_on_point_clouds_and_curves() {
+    use bevy_blender_nodes_core::{DeleteMode, EvaluatedCurve, EvaluatedSpline, MergeDistanceMode};
+    use bevy_math::Vec3;
 
     // Point cloud MergeByDistance(All + Selection) & MergeByDistance(Connected ignored on cloud).
     let cloud =
@@ -983,16 +1018,10 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
             Some(5)
         );
     }
+}
 
-    // 2. Compiled dual-backend tests for MergePoints, MergeByDistance(Connected + Selection), DeleteGeometry(EDGE), SeparateGeometry(FACE).
-    let mut project = line_grid_project("Tier1CMergeDelete");
-    let mut tree = GeoTreeIr {
-        name: "Main".into(),
-        interface_inputs: vec![],
-        links: vec![],
-        nodes: vec![],
-    };
-    tree.nodes = vec![
+fn merge_source_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    vec![
         node(
             "Grid",
             "GeometryNodeMeshGrid",
@@ -1050,6 +1079,11 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
             ],
             vec![sock("Geometry", "NodeSocketGeometry", None)],
         ),
+    ]
+}
+
+fn delete_branch_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    vec![
         node(
             "Grid2",
             "GeometryNodeMeshGrid",
@@ -1118,8 +1152,11 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
             vec![sock("Geometry", "NodeSocketGeometry", None)],
             vec![],
         ),
-    ];
-    tree.links = vec![
+    ]
+}
+
+fn merge_delete_links() -> Vec<bevy_blender_nodes_ir::NodeLinkIr> {
+    vec![
         link("Idx", "Index", "Mod", "Value", 0),
         link("Idx", "Index", "SelLt", "A", 0),
         link("Grid", "Mesh", "MergePts", "Geometry", 0),
@@ -1135,8 +1172,21 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
         link("SepFace", "Selection", "Join", "Geometry", 0),
         link("DelEdge", "Geometry", "Join", "Geometry", 0),
         link("Join", "Geometry", "Out", "Geometry", 0),
-    ];
-    let _ = AttrValue::Int(0);
+    ]
+}
+
+#[test]
+fn merge_points_and_delete_geometry_compile_and_evaluate() -> Result<()> {
+    // 2. Compiled dual-backend tests for MergePoints, MergeByDistance(Connected + Selection), DeleteGeometry(EDGE), SeparateGeometry(FACE).
+    let mut project = line_grid_project("Tier1CMergeDelete");
+    let mut nodes = merge_source_nodes();
+    nodes.extend(delete_branch_nodes());
+    let tree = GeoTreeIr {
+        name: "Main".into(),
+        interface_inputs: vec![],
+        nodes,
+        links: merge_delete_links(),
+    };
     project.geo_trees.insert(tree.name.clone(), tree);
     let bundle = analyze_project(&project);
     assert!(

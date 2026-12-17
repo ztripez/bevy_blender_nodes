@@ -1,5 +1,7 @@
 //! Blender repeats display names, including on the two operands of Math > Multiply.
 
+#![allow(clippy::float_cmp)]
+
 use super::{link, mod_input, node, sock};
 use bevy_blender_nodes_compiler::{analyze_project, eval_full_geometry, lower_blender_material};
 use bevy_blender_nodes_ir::{

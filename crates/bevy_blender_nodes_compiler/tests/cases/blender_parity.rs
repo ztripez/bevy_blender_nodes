@@ -442,16 +442,13 @@ fn parity_extrude_and_separate_geometry() {
     assert_eq!(m.face_count(), 5);
 }
 
-#[test]
-fn parity_curve_to_mesh_and_shader_principled_wesl() {
+fn parity_sweep_tree(name: String) -> GeoTreeIr {
     let float = |n, v| sock(n, "NodeSocketFloat", Some(SocketValue::Float(v)));
     let int = |n, v| sock(n, "NodeSocketInt", Some(SocketValue::Int(v)));
     let vec3 = |n, v| sock(n, "NodeSocketVector", Some(SocketValue::Vec3(v)));
     let geo = |n| sock(n, "NodeSocketGeometry", None);
-
-    let mut project = ProjectIr::new("ParityCurveAndShader", "Tree");
-    let tree = GeoTreeIr {
-        name: project.root_geo_tree.clone(),
+    GeoTreeIr {
+        name,
         interface_inputs: vec![],
         nodes: vec![
             node(
@@ -493,10 +490,12 @@ fn parity_curve_to_mesh_and_shader_principled_wesl() {
             link("Profile", "Curve", "Sweep", "Profile Curve", 0),
             link("Sweep", "Mesh", "Output", "Geometry", 0),
         ],
-    };
-    project.geo_trees.insert(tree.name.clone(), tree);
+    }
+}
 
-    // Attach a Principled BSDF shader graph exercising Math, Mix, and MapRange.
+/// A Principled BSDF shader graph exercising Math, Mix, and `MapRange`.
+fn parity_material() -> MaterialIr {
+    let float = |n, v| sock(n, "NodeSocketFloat", Some(SocketValue::Float(v)));
     let shader_tree = RawShaderTreeIr {
         name: "ParityMat".to_string(),
         interface_inputs: vec![],
@@ -570,7 +569,7 @@ fn parity_curve_to_mesh_and_shader_principled_wesl() {
         driven_inputs: BTreeMap::new(),
         drivers: vec![],
     };
-    project.materials.push(MaterialIr {
+    MaterialIr {
         name: "ParityMat".to_string(),
         alpha_mode: AlphaModeIr::Opaque,
         double_sided: true,
@@ -578,7 +577,15 @@ fn parity_curve_to_mesh_and_shader_principled_wesl() {
         raw_blender_tree: Some(shader_tree),
         openpbr: None,
         expressions: None,
-    });
+    }
+}
+
+#[test]
+fn parity_curve_to_mesh_and_shader_principled_wesl() {
+    let mut project = ProjectIr::new("ParityCurveAndShader", "Tree");
+    let tree = parity_sweep_tree(project.root_geo_tree.clone());
+    project.geo_trees.insert(tree.name.clone(), tree);
+    project.materials.push(parity_material());
 
     let out = eval_and_check_two_stage(&project);
     let m = out

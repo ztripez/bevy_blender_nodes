@@ -5,6 +5,7 @@ use bevy_blender_nodes_compiler::{analyze_project, eval_full_geometry};
 use bevy_blender_nodes_core::{AttrColumn, GeoData, InstanceSource};
 use bevy_blender_nodes_ir::{AttrDomainIr, GeoTreeIr, ProjectIr, SocketValue};
 use bevy_math::Vec3;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[test]
@@ -62,101 +63,113 @@ fn wildcard_filters_named_attributes_recursively() {
     assert_eq!(cleared.points.attributes.len(), 1);
 }
 
-#[test]
-fn typed_inputs_feed_gamma_cloud_box_and_instance() {
-    use SocketValue::{Bool, Float, Int, Str, Vec4};
-    let mut project = ProjectIr::new("CloudBox", "Root");
-    let geo = |name| sock(name, "NodeSocketGeometry", None);
+fn cloud_box_value_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    use SocketValue::{Bool, Float, Int, Vec4};
     let color = || sock("Color", "NodeSocketColor", Some(Vec4([0.8; 4])));
     let count = |name| sock(name, "NodeSocketInt", Some(Int(1)));
     let radius = || sock("Use Radius", "NodeSocketBool", Some(Bool(false)));
-    let mut tree = GeoTreeIr {
+    vec![
+        node(
+            "Count",
+            "FunctionNodeInputInt",
+            &[("integer", Int(2))],
+            vec![],
+            vec![count("Integer")],
+        ),
+        node(
+            "Padding",
+            "FunctionNodeInputBool",
+            &[("boolean", Bool(true))],
+            vec![],
+            vec![radius()],
+        ),
+        node(
+            "Color",
+            "FunctionNodeInputColor",
+            &[("value", Vec4([-1., 0.25, 4., 1.]))],
+            vec![],
+            vec![color()],
+        ),
+        node(
+            "Power",
+            "ShaderNodeValue",
+            &[],
+            vec![],
+            vec![sock("Value", "NodeSocketFloat", Some(Float(0.5)))],
+        ),
+        node(
+            "Gamma",
+            "ShaderNodeGamma",
+            &[],
+            vec![color(), sock("Gamma", "NodeSocketFloat", None)],
+            vec![color()],
+        ),
+    ]
+}
+
+fn cloud_box_geometry_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    use SocketValue::{Bool, Float, Int, Str};
+    let geo = |name| sock(name, "NodeSocketGeometry", None);
+    let count = |name| sock(name, "NodeSocketInt", Some(Int(1)));
+    let radius = || sock("Use Radius", "NodeSocketBool", Some(Bool(false)));
+    vec![
+        node(
+            "Points",
+            "GeometryNodePoints",
+            &[],
+            vec![
+                count("Count"),
+                sock("Position", "NodeSocketVector", None),
+                sock("Radius", "NodeSocketFloat", Some(Float(0.25))),
+            ],
+            vec![geo("Points")],
+        ),
+        node(
+            "Box",
+            "GeometryNodeBoundBox",
+            &[],
+            vec![geo("Geometry"), radius()],
+            vec![geo("Bounding Box")],
+        ),
+        node(
+            "Remove",
+            "GeometryNodeRemoveAttribute",
+            &[],
+            vec![
+                geo("Geometry"),
+                sock(
+                    "Pattern Mode",
+                    "NodeSocketMenu",
+                    Some(Str("Wildcard".into())),
+                ),
+                sock("Name", "NodeSocketString", Some(Str("tmp*".into()))),
+            ],
+            vec![geo("Geometry")],
+        ),
+        node(
+            "Wrap",
+            "GeometryNodeGeometryToInstance",
+            &[],
+            vec![geo("Geometry")],
+            vec![geo("Instances")],
+        ),
+        node(
+            "Output",
+            "NodeGroupOutput",
+            &[],
+            vec![geo("Geometry")],
+            vec![],
+        ),
+    ]
+}
+
+fn cloud_box_tree() -> GeoTreeIr {
+    let mut nodes = cloud_box_value_nodes();
+    nodes.extend(cloud_box_geometry_nodes());
+    GeoTreeIr {
         name: "Root".into(),
         interface_inputs: vec![],
-        nodes: vec![
-            node(
-                "Count",
-                "FunctionNodeInputInt",
-                &[("integer", Int(2))],
-                vec![],
-                vec![count("Integer")],
-            ),
-            node(
-                "Padding",
-                "FunctionNodeInputBool",
-                &[("boolean", Bool(true))],
-                vec![],
-                vec![radius()],
-            ),
-            node(
-                "Color",
-                "FunctionNodeInputColor",
-                &[("value", Vec4([-1., 0.25, 4., 1.]))],
-                vec![],
-                vec![color()],
-            ),
-            node(
-                "Power",
-                "ShaderNodeValue",
-                &[],
-                vec![],
-                vec![sock("Value", "NodeSocketFloat", Some(Float(0.5)))],
-            ),
-            node(
-                "Gamma",
-                "ShaderNodeGamma",
-                &[],
-                vec![color(), sock("Gamma", "NodeSocketFloat", None)],
-                vec![color()],
-            ),
-            node(
-                "Points",
-                "GeometryNodePoints",
-                &[],
-                vec![
-                    count("Count"),
-                    sock("Position", "NodeSocketVector", None),
-                    sock("Radius", "NodeSocketFloat", Some(Float(0.25))),
-                ],
-                vec![geo("Points")],
-            ),
-            node(
-                "Box",
-                "GeometryNodeBoundBox",
-                &[],
-                vec![geo("Geometry"), radius()],
-                vec![geo("Bounding Box")],
-            ),
-            node(
-                "Remove",
-                "GeometryNodeRemoveAttribute",
-                &[],
-                vec![
-                    geo("Geometry"),
-                    sock(
-                        "Pattern Mode",
-                        "NodeSocketMenu",
-                        Some(Str("Wildcard".into())),
-                    ),
-                    sock("Name", "NodeSocketString", Some(Str("tmp*".into()))),
-                ],
-                vec![geo("Geometry")],
-            ),
-            node(
-                "Wrap",
-                "GeometryNodeGeometryToInstance",
-                &[],
-                vec![geo("Geometry")],
-                vec![geo("Instances")],
-            ),
-            node(
-                "Output",
-                "NodeGroupOutput",
-                &[],
-                vec![geo("Geometry")],
-                vec![],
-            ),
-        ],
+        nodes,
         links: vec![
             link("Count", "Integer", "Points", "Count", 0),
             link("Color", "Color", "Gamma", "Color", 0),
@@ -169,7 +182,14 @@ fn typed_inputs_feed_gamma_cloud_box_and_instance() {
             link("Remove", "Geometry", "Wrap", "Geometry", 0),
             link("Wrap", "Instances", "Output", "Geometry", 0),
         ],
-    };
+    }
+}
+
+#[test]
+fn typed_inputs_feed_gamma_cloud_box_and_instance() {
+    use SocketValue::Str;
+    let mut project = ProjectIr::new("CloudBox", "Root");
+    let mut tree = cloud_box_tree();
     project.geo_trees.insert(tree.name.clone(), tree.clone());
     let bundle = analyze_project(&project);
     assert!(
@@ -177,7 +197,7 @@ fn typed_inputs_feed_gamma_cloud_box_and_instance() {
         "{:?}",
         bundle.report.diagnostics
     );
-    let result = eval_full_geometry(&bundle, &Default::default());
+    let result = eval_full_geometry(&bundle, &BTreeMap::default());
     assert_eq!(result.instances.len(), 2);
     let InstanceSource::InlineGeometry(first) = &result.instances[0].source else {
         panic!()
@@ -218,7 +238,7 @@ fn instance_fields_and_selected_point_radii_use_local_domains() {
         .insert("last".into(), AttrValue::Bool(true));
     let cloud = group.instances_to_points(|g, i| {
         let inst = &g.instances[i];
-        let (rotation, scale) = inst.rotation_scale_zup(&Default::default());
+        let (rotation, scale) = inst.rotation_scale_zup(&BTreeMap::default());
         assert_eq!(scale, Vec3::new(-1., -2., -3.));
         assert!((rotation * Vec3::Y + Vec3::Y).length() < 1e-6);
         (i % 2 == 1).then_some((inst.position_zup, 0.5))

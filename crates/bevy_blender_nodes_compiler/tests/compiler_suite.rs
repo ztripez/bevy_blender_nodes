@@ -1288,18 +1288,12 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
         )
     };
     let mut cases = vec![(op("GeometryNodeObjectInfo", "Location"), None, "Location")];
-    for (id, out, prop, value) in [(
-        "GeometryNodeObjectInfo",
-        "Geometry",
-        "transform_space",
-        "RELATIVE",
-    )] {
-        let mut operation = op(id, out);
-        operation
-            .properties
-            .insert(prop.into(), SocketValue::Str(value.into()));
-        cases.push((operation, None, value));
-    }
+    let mut relative = op("GeometryNodeObjectInfo", "Geometry");
+    relative.properties.insert(
+        "transform_space".into(),
+        SocketValue::Str("RELATIVE".into()),
+    );
+    cases.push((relative, None, "RELATIVE"));
     let mut rotate = op("GeometryNodeRotateInstances", "Instances");
     rotate.inputs.push(sock(
         "Pivot Point",

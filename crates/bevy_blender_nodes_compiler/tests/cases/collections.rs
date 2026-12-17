@@ -1,5 +1,7 @@
 //! Resource sockets and depth controls must survive the group and stage boundaries.
 
+#![allow(clippy::float_cmp)]
+
 use super::{link, mod_input, node, sock};
 use anyhow::{Context, Result};
 use bevy_blender_nodes_compiler::{

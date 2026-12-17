@@ -10,6 +10,10 @@ fn int(name: &str, value: i32) -> NodeSocketIr {
     sock(name, "NodeSocketInt", Some(SocketValue::Int(value)))
 }
 
+fn float(name: &str, value: f32) -> NodeSocketIr {
+    sock(name, "NodeSocketFloat", Some(SocketValue::Float(value)))
+}
+
 fn probe(function: GraphNodeIr, ty: &str, method: &str) -> AttrValue {
     probe_graph(function, ty, method, |_| {})
 }
@@ -101,13 +105,41 @@ fn bit_math_uses_logical_shifts_and_wraps_rotations() {
     }
 }
 
+/// Data type, mode, operation, inputs, expected result and generated method.
+type CompareCase = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Vec<NodeSocketIr>,
+    bool,
+    &'static str,
+);
+
+fn check_compare<const N: usize>(cases: [CompareCase; N]) {
+    for (ty, mode, op, inputs, expected, method) in cases {
+        let function = node(
+            "Fn",
+            "FunctionNodeCompare",
+            &[
+                ("operation", SocketValue::Str(op.into())),
+                ("data_type", SocketValue::Str(ty.into())),
+                ("mode", SocketValue::Str(mode.into())),
+            ],
+            inputs,
+            vec![sock("Result", "NodeSocketBool", None)],
+        );
+        assert_eq!(
+            probe(function, "BOOLEAN", method),
+            AttrValue::Bool(expected),
+            "{ty} {mode} {op}"
+        );
+    }
+}
+
 #[test]
-fn compare_preserves_integer_precision_and_uses_vector_modes() {
-    let vec = |name, v| sock(name, "NodeSocketVector", Some(SocketValue::Vec3(v)));
-    let float = |name, f| sock(name, "NodeSocketFloat", Some(SocketValue::Float(f)));
+fn compare_preserves_integer_precision() {
     let string = |name, s: &str| sock(name, "NodeSocketString", Some(SocketValue::Str(s.into())));
-    let ab = || [vec("A", [1.0, 0.0, 0.0]), vec("B", [0.0, 2.0, 0.0])];
-    let cases = [
+    check_compare([
         (
             "INT",
             "ELEMENT",
@@ -124,6 +156,22 @@ fn compare_preserves_integer_precision_and_uses_vector_modes() {
             false,
             "eval_compare_f32",
         ),
+        (
+            "STRING",
+            "ELEMENT",
+            "NOT_EQUAL",
+            vec![string("A", "berry"), string("B", "Berry")],
+            true,
+            "true",
+        ),
+    ]);
+}
+
+#[test]
+fn compare_uses_vector_modes() {
+    let vec = |name, v| sock(name, "NodeSocketVector", Some(SocketValue::Vec3(v)));
+    let ab = || [vec("A", [1.0, 0.0, 0.0]), vec("B", [0.0, 2.0, 0.0])];
+    check_compare([
         (
             "VECTOR",
             "ELEMENT",
@@ -185,33 +233,7 @@ fn compare_preserves_integer_precision_and_uses_vector_modes() {
             true,
             "VectorCompareMode::Luminance",
         ),
-        (
-            "STRING",
-            "ELEMENT",
-            "NOT_EQUAL",
-            vec![string("A", "berry"), string("B", "Berry")],
-            true,
-            "true",
-        ),
-    ];
-    for (ty, mode, op, inputs, expected, method) in cases {
-        let function = node(
-            "Fn",
-            "FunctionNodeCompare",
-            &[
-                ("operation", SocketValue::Str(op.into())),
-                ("data_type", SocketValue::Str(ty.into())),
-                ("mode", SocketValue::Str(mode.into())),
-            ],
-            inputs,
-            vec![sock("Result", "NodeSocketBool", None)],
-        );
-        assert_eq!(
-            probe(function, "BOOLEAN", method),
-            AttrValue::Bool(expected),
-            "{ty} {mode} {op}"
-        );
-    }
+    ]);
 }
 
 #[test]

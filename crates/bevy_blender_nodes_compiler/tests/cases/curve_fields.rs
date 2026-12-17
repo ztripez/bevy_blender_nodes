@@ -1,5 +1,7 @@
 //! Blender curve topology uses control indices even on tessellated Bézier splines.
 
+#![allow(clippy::float_cmp)]
+
 use super::{link, node, sock};
 use anyhow::Result;
 use bevy_blender_nodes_compiler::{
@@ -7,7 +9,9 @@ use bevy_blender_nodes_compiler::{
     eval_dynamic_from_boundary, eval_full_geometry,
 };
 use bevy_blender_nodes_core::{EvaluatedCurve, GeoData};
-use bevy_blender_nodes_ir::{AttrDomainIr as Domain, GeoTreeIr, ProjectIr, SocketValue};
+use bevy_blender_nodes_ir::{
+    AttrDomainIr as Domain, GeoTreeIr, NodeSocketIr, ProjectIr, SocketValue,
+};
 use bevy_math::Vec3;
 use std::sync::Arc;
 
@@ -53,13 +57,10 @@ fn bezier_tilt_and_resolution_read_controls() {
     );
 }
 
-#[test]
-fn curve_fields_lower_to_both_stages_and_rust() -> Result<()> {
+fn tilted_quadrilateral_tree() -> GeoTreeIr {
     let geometry = |name| sock(name, "NodeSocketGeometry", None);
-    let int = |name, value| sock(name, "NodeSocketInt", Some(SocketValue::Int(value)));
     let float = |name, value| sock(name, "NodeSocketFloat", Some(SocketValue::Float(value)));
-    let mut input = ProjectIr::new("Fields", "Root");
-    let mut tree = GeoTreeIr {
+    GeoTreeIr {
         name: "Root".into(),
         interface_inputs: vec![],
         nodes: vec![
@@ -86,9 +87,21 @@ fn curve_fields_lower_to_both_stages_and_rust() -> Result<()> {
             ),
         ],
         links: vec![link("Path", "Curve", "Tilt", "Curve", 0)],
-    };
-    let mut source = ("Tilt", "Curve");
-    for (name, kind, output, ty, inputs) in [
+    }
+}
+
+/// Store name, field node type, output socket, data type and field inputs.
+type FieldRead = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Vec<NodeSocketIr>,
+);
+
+fn curve_field_reads() -> [FieldRead; 9] {
+    let int = |name, value| sock(name, "NodeSocketInt", Some(SocketValue::Int(value)));
+    [
         (
             "angles",
             "GeometryNodeInputCurveTilt",
@@ -152,7 +165,14 @@ fn curve_fields_lower_to_both_stages_and_rust() -> Result<()> {
             "FLOAT",
             vec![],
         ),
-    ] {
+    ]
+}
+
+/// Chain one field read and named-attribute store per entry onto the tree.
+fn append_curve_field_stores(tree: &mut GeoTreeIr) {
+    let geometry = |name| sock(name, "NodeSocketGeometry", None);
+    let mut source = ("Tilt", "Curve");
+    for (name, kind, output, ty, inputs) in curve_field_reads() {
         let field = format!("read_{name}");
         let socket = match ty {
             "INT" => "NodeSocketInt",
@@ -192,6 +212,13 @@ fn curve_fields_lower_to_both_stages_and_rust() -> Result<()> {
     }
     tree.links
         .push(link(source.0, source.1, "Output", "Geometry", 0));
+}
+
+#[test]
+fn curve_fields_lower_to_both_stages_and_rust() -> Result<()> {
+    let mut input = ProjectIr::new("Fields", "Root");
+    let mut tree = tilted_quadrilateral_tree();
+    append_curve_field_stores(&mut tree);
     input.geo_trees.insert(tree.name.clone(), tree);
     let bundle = analyze_project(&input);
     assert!(
