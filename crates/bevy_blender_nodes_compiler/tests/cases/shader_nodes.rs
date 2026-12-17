@@ -164,7 +164,7 @@ fn radial_tiling_sharp_square() {
 #[test]
 fn rounded_radial_tiling_is_rejected() {
     let lowered = emission(vec![tiling(4.0, 0.5)], vec![], ("Node", "Segment ID"));
-    assert!(!errors(&lowered).is_empty());
+    assert_ne!(errors(&lowered), [] as [String; 0]);
 }
 
 /// A sample one unit above the origin, seen by a camera looking down from `z = 5`.
@@ -273,7 +273,7 @@ fn geometry_outputs_are_not_substituted() {
     // Radial around object Z at object +X points along object +Y, turned by the object.
     close(viewed(geometry(), "Tangent"), Vec3::NEG_X);
     let pointiness = emission(vec![geometry()], vec![], ("Node", "Pointiness"));
-    assert!(!errors(&pointiness).is_empty());
+    assert_ne!(errors(&pointiness), [] as [String; 0]);
 }
 
 #[test]

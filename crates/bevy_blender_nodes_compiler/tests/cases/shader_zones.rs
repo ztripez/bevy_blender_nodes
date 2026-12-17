@@ -85,7 +85,7 @@ fn repeat_zone_is_unrolled() {
     }
     let (nodes, links) = repeat_nodes(1000.0);
     let lowered = emission(nodes, links, ("Out", "Item_0"));
-    assert!(!errors(&lowered).is_empty());
+    assert_ne!(errors(&lowered), [] as [String; 0]);
 }
 
 #[test]
