@@ -53,6 +53,7 @@ SHADER_NA: dict[str, str] = {
     "ShaderNodeOutputLight": "Light shader output; outside surface-material profile.",
     "ShaderNodeOutputLineStyle": "Freestyle line-style output; outside surface-material profile.",
     "ShaderNodeUVAlongStroke": "Freestyle line-style input; outside surface-material profile.",
+    "ShaderNodeWireframe": "Needs triangle edge distances, which Bevy meshes do not carry; rejected with an error.",
     "ShaderNodeOutputAOV": "Compositor AOV pass output; outside surface-material profile.",
 }
 
@@ -73,11 +74,7 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 GEO_MISSING_NOTES: dict[str, str] = {}
 
 SHADER_MISSING_NOTES: dict[str, str] = {
-    "GeometryNodeRepeatInput": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
-    "GeometryNodeRepeatOutput": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
     "ShaderNodeTexWhiteNoise": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
-    "ShaderNodeVectorRotate": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
-    "ShaderNodeSqueeze": "Legacy deprecated shader node.",
 }
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
@@ -164,6 +161,14 @@ GEO_PARTIAL: dict[str, str] = {
 
 # Audited partial support notes for Shader Nodes (shader_lower.rs + openpbr-core)
 SHADER_PARTIAL: dict[str, str] = {
+    "GeometryNodeRepeatInput": "Unrolled at compile time: `Iterations` must be a constant no larger than 64, else it is an error.",
+    "GeometryNodeRepeatOutput": "Unrolled at compile time: `Iterations` must be a constant no larger than 64, else it is an error.",
+    "NodeClosureInput": "Resolved at compile time: the closure must be defined in the same node tree, else it is an error.",
+    "NodeClosureOutput": "Resolved at compile time: the closure must be defined in the same node tree, else it is an error.",
+    "NodeCombineBundle": "Resolved at compile time: the bundle must come from a `Combine Bundle` in the same node tree, else it is an error.",
+    "NodeJoinBundle": "Resolved at compile time: every joined bundle must come from a `Combine Bundle` in the same node tree, else it is an error.",
+    "NodeEvaluateClosure": "Resolved at compile time: the closure must be defined in the same node tree, else it is an error.",
+    "NodeSeparateBundle": "Resolved at compile time: the bundle must come from a `Combine Bundle` in the same node tree, else it is an error.",
     "ShaderNodeAddShader": "Sums color, lobe weights, emission and opacity; roughness, IOR and normals come from the first shader.",
     "ShaderNodeAmbientOcclusion": "Static-baked only (requires exported `bbn_baked_ao` and undriven `Distance`/`Color`); sibling visibility only with `only_local=false` and a linked constant `Normal`.",
     "ShaderNodeAttribute": "`attribute_type=GEOMETRY` only (`OBJECT`, `INSTANCER`, `VIEW_LAYER` rejected); `Alpha` reads the attribute's fourth channel (1.0 when the mesh has none).",
@@ -178,19 +183,24 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeBsdfTranslucent": "Approximated as diffuse transmission with the authored color.",
     "ShaderNodeBsdfTransparent": "Rendered as zero opacity; `Color` tints `base_color`, not the background seen through a masked or opaque material.",
     "ShaderNodeBump": "Supports `Strength`, `Distance`, `Height`, `Normal`, `invert`; ignores Blender 5.2 `Filter Width`.",
+    "ShaderNodeCameraData": "Camera space follows Cycles (+Z forward).",
     "ShaderNodeDisplacement": "Supports `Height`, `Midlevel`, `Scale`, and `OBJECT`/`WORLD` space; ignores custom `Normal` input socket.",
     "ShaderNodeEeveeSpecular": "`Specular` color ignored.",
     "ShaderNodeFresnel": "Ignores custom `Normal` input socket.",
     "ShaderNodeHoldout": "Rendered as zero opacity; no film holdout.",
     "ShaderNodeLayerWeight": "Ignores custom `Normal` input socket.",
+    "ShaderNodeLightPath": "Bevy shades camera rays only: `Is Camera Ray` is 1, `Ray Length` is the camera distance, other outputs are 0 (warned).",
     "ShaderNodeMapping": "Non-constant `Location`/`Rotation`/`Scale` silently use defaults; `vector_type` ignored (`POINT` only).",
     "ShaderNodeMixShader": "Blends surface parameters rather than closures.",
-    "ShaderNodeNewGeometry": "`Normal`/`True Normal`/`Tangent` all map to `WorldNormal`; `Backfacing` supported; other outputs (`Incoming`, `Parametric`, `Pointiness`, `Random Per Island`) map to `WorldPosition`.",
+    "ShaderNodeNewGeometry": "`Position`, `Normal`, `True Normal` (same smoothed normal), radial `Tangent`, `Incoming` and `Backfacing`; `Parametric`, `Pointiness` and `Random Per Island` are errors.",
     "ShaderNodeNormalMap": "`space=TANGENT` on active UV map only (rejects non-tangent space or named UV map; ignores `convention`/`base`).",
+    "ShaderNodeObjectInfo": "`Random` is hashed from the object's position; `Color`, `Alpha` and pass indices read Blender's defaults (both warned).",
     "ShaderNodeOutputMaterial": "Surface closures are flattened into one OpenPBR surface; `Displacement` must link directly from `ShaderNodeDisplacement`; `Volume` rejected, `Thickness` ignored.",
+    "ShaderNodeRadialTiling": "Only a constant zero `Roundness`; rounded tiles are an error.",
     "ShaderNodeSubsurfaceScattering": "Approximated as diffuse transmission with the authored color; `Scale`, `Radius`, `Anisotropy`, `IOR` and method have no Bevy equivalent (warned).",
+    "ShaderNodeTangent": "Named UV maps are not exported; the primary one is used (warned).",
     "ShaderNodeTexChecker": "An unlinked `Vector` uses object position, not Generated coordinates.",
-    "ShaderNodeTexCoord": "`Generated` and `Object` map to object position (`Object` reference ignored), as does `Camera`; `Window` is zero; `Normal` is world space.",
+    "ShaderNodeTexCoord": "`Object` reference ignored; `Camera` follows Cycles; `Window` reads zero (warned); `Normal` is world space.",
     "ShaderNodeTexGradient": "An unlinked `Vector` uses object position, not Generated coordinates.",
     "ShaderNodeTexImage": "Only reads `uv_scale`/`uv_offset` from a directly linked `ShaderNodeMapping` (ignores rotation & arbitrary vector expressions, `projection`, `interpolation`).",
     "ShaderNodeTexNoise": "3D FBM only (`noise_dimensions`, `noise_type`, `Offset`, `Gain`, `Distortion`, `normalize` ignored); pattern does not match Cycles; unlinked `Vector` uses object position, not Generated coordinates.",
@@ -198,6 +208,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeTexWave": "`BANDS` are always diagonal and `RINGS` spherical (direction ignored); ignores `Detail Scale`, `Detail Roughness`, `Phase Offset`; unlinked `Vector` uses object position, not Generated coordinates.",
     "ShaderNodeUVMap": "Always reads `Uv0` (ignores `uv_map` name).",
     "ShaderNodeValToRGB": "`Color` output only (`Alpha` ignored); `B_SPLINE`/`CARDINAL` approximated as `Ease`; RGB interpolation only.",
+    "ShaderNodeVectorDisplacement": "`TANGENT` space assumes non-mirrored UVs.",
     "ShaderNodeVertexColor": "An empty layer name means `Col`, not the active color attribute.",
 }
 
