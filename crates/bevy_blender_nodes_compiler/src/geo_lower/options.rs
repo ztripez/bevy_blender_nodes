@@ -126,6 +126,12 @@ impl Options<'_> {
                 output(out, &["Target"])?;
             }
             "GeometryNodeSetShadeSmooth" => self.property("domain", "FACE", &["FACE"])?,
+            "GeometryNodeSetMeshNormal" => {
+                self.property("mode", "SHARPNESS", &["SHARPNESS", "FREE", "TANGENT_SPACE"])?;
+                if node_prop_str(self.node, "mode", "SHARPNESS") == "FREE" {
+                    self.property("domain", "POINT", &["POINT", "FACE", "CORNER"])?;
+                }
+            }
             "GeometryNodeScaleElements" => {
                 self.property("domain", "FACE", &["FACE"])?;
                 self.property("scale_mode", "UNIFORM", &["UNIFORM"])?;

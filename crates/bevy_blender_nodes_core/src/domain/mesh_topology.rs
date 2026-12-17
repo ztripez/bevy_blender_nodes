@@ -234,6 +234,18 @@ pub(crate) fn adapt_column_all(
 
 /// Evaluates the Blender-exact surface/edge/vertex normal on `domain` at `idx`.
 pub fn domain_normal(pt: &PointTable, domain: AttrDomainIr, idx: usize) -> Vec3 {
+    let has_custom = [
+        AttrDomainIr::Corner,
+        AttrDomainIr::Point,
+        AttrDomainIr::Face,
+    ]
+    .iter()
+    .any(|&d| pt.attributes.contains_key(&(d, "custom_normal".to_owned())));
+    if has_custom {
+        return adapt_attr_on_domain(pt, domain, "custom_normal", idx)
+            .as_vec3()
+            .normalize_or_zero();
+    }
     match domain {
         AttrDomainIr::Face if idx < pt.face_count() => {
             let s = pt.face_offsets[idx] as usize;

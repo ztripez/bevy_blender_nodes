@@ -29,7 +29,8 @@ pub use domain::{
     CollectionEdits, DeleteMode, FieldStatOp, FieldValueType, GeoData, GeometryComponent,
     InstanceSource, MergeDistanceMode, PlacedInstance, PointTable, ProximityOutput,
     ProximityResult, ProximityTarget, RaycastHit, RaycastInterp, RaycastOutput, RenameAttrMode,
-    TransferDomainIds, TransferPatternMode,
+    TransferDomainIds, TransferPatternMode, convex_hull, convex_hull_points, set_mesh_normal_free,
+    set_mesh_normal_sharpness, set_mesh_normal_tangent_space,
 };
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,

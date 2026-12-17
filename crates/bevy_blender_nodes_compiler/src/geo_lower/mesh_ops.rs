@@ -16,7 +16,10 @@ use crate::{
 use bevy_blender_nodes_core::{
     CircleFillType,
     domain::{
-        GeoData,
+        GeoData, convex_hull,
+        mesh_normals::{
+            set_mesh_normal_free, set_mesh_normal_sharpness, set_mesh_normal_tangent_space,
+        },
         mesh_ops::{
             ConeAttrNames, ExtrudeAttrNames, ExtrudeMode, MeshToCurveMode, SubdivBoundarySmooth,
             SubdivUvSmooth, TriangulateNgonMode, TriangulateQuadMode, dual_mesh, extrude_mesh,
@@ -32,7 +35,19 @@ use bevy_blender_nodes_core::{
     },
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
+use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
+
+/// Storage mode for `GeometryNodeSetMeshNormal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SetMeshNormalMode {
+    /// Set `sharp_edge` and `sharp_face` (`SHARPNESS`).
+    Sharpness,
+    /// Store free vector `custom_normal` on Point/Face/Corner (`FREE`).
+    Free,
+    /// Store tangent-space corner `custom_normal` (`TANGENT_SPACE`).
+    TangentSpace,
+}
 
 /// Mesh primitive and mesh editing instructions lowered outside the monolithic `GeoInstr` enum.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +232,28 @@ pub enum MeshOpInstr {
         /// Optional element selection field on `Edge` or `Face`.
         selection: Option<GeoReg>,
     },
+    /// Blender `GeometryNodeConvexHull`.
+    ConvexHull {
+        /// Upstream geometry.
+        geo: GeoReg,
+    },
+    /// Blender `GeometryNodeSetMeshNormal`.
+    SetMeshNormal {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// Storage mode (`SHARPNESS`, `FREE`, `TANGENT_SPACE`).
+        mode: SetMeshNormalMode,
+        /// Target domain for `FREE` mode.
+        domain: AttrDomainIr,
+        /// `Remove Custom` boolean register (`SHARPNESS`).
+        remove_custom: Option<GeoReg>,
+        /// `Edge Sharpness` boolean field (`SHARPNESS`).
+        edge_sharpness: Option<GeoReg>,
+        /// `Face Sharpness` boolean field (`SHARPNESS`).
+        face_sharpness: Option<GeoReg>,
+        /// `Custom Normal` vector field (`FREE` / `TANGENT_SPACE`).
+        custom_normal: Option<GeoReg>,
+    },
 }
 
 /// Mesh topology query and path field instructions lowered outside the monolithic `GeoInstr` enum.
@@ -333,6 +370,7 @@ impl MeshOpInstr {
                 | Self::MeshUvSphere { .. }
                 | Self::MeshIcoSphere { .. }
                 | Self::MeshCircle { .. }
+                | Self::ConvexHull { .. }
         )
     }
 
@@ -443,6 +481,22 @@ impl MeshOpInstr {
                 let mut v = vec![*mesh, *individual, *offset_scale];
                 v.extend(*selection);
                 v.extend(*offset);
+                v
+            }
+            Self::ConvexHull { geo } => vec![*geo],
+            Self::SetMeshNormal {
+                mesh,
+                remove_custom,
+                edge_sharpness,
+                face_sharpness,
+                custom_normal,
+                ..
+            } => {
+                let mut v = vec![*mesh];
+                v.extend(*remove_custom);
+                v.extend(*edge_sharpness);
+                v.extend(*face_sharpness);
+                v.extend(*custom_normal);
                 v
             }
         }
@@ -839,6 +893,8 @@ pub(super) fn lower(
             | "GeometryNodeSubdivideMesh"
             | "GeometryNodeSubdivisionSurface"
             | "GeometryNodeMeshToCurve"
+            | "GeometryNodeConvexHull"
+            | "GeometryNodeSetMeshNormal"
     );
     if !handled {
         return None;
@@ -970,6 +1026,8 @@ pub(super) fn lower(
         }
         "GeometryNodeSplitEdges" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::SplitEdges {
                 mesh,
@@ -978,6 +1036,8 @@ pub(super) fn lower(
         }
         "GeometryNodeDualMesh" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let keep_boundaries = sock_bool(node, "Keep Boundaries", false, scope, ctx, depth + 1);
             ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::DualMesh {
                 mesh,
@@ -992,6 +1052,8 @@ pub(super) fn lower(
                 other => return unsupported_operation(other, node, scope, ctx),
             };
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let offset = eval_geo_socket_optional(node, "Offset", scope, ctx, depth + 1);
             let offset_scale = sock_float(node, "Offset Scale", 1.0, scope, ctx, depth + 1);
@@ -1012,6 +1074,8 @@ pub(super) fn lower(
         }
         "GeometryNodeTriangulate" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let quad_str = match resolve_menu_str(
                 node,
@@ -1043,12 +1107,16 @@ pub(super) fn lower(
         }
         "GeometryNodeSubdivideMesh" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let level = sock_int(node, "Level", 1, scope, ctx, depth + 1);
             ctx.prog
                 .push(GeoInstr::MeshOp(MeshOpInstr::SubdivideMesh { mesh, level }))
         }
         "GeometryNodeSubdivisionSurface" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let level = sock_int(node, "Level", 1, scope, ctx, depth + 1);
             let edge_crease = eval_float_if_nonzero(node, "Edge Crease", scope, ctx, depth + 1);
             let vert_crease = eval_float_if_nonzero(node, "Vertex Crease", scope, ctx, depth + 1);
@@ -1087,6 +1155,8 @@ pub(super) fn lower(
         }
         "GeometryNodeMeshToCurve" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let mode = match resolve_menu_str(node, "Mode", "mode", "EDGES", scope) {
                 Ok(s) => match s.trim().to_ascii_uppercase().as_str() {
@@ -1102,6 +1172,14 @@ pub(super) fn lower(
                 selection,
             }))
         }
+        "GeometryNodeConvexHull" => {
+            let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
+            let geo =
+                super::collections::editable_input(geo, AttrDomainIr::Point, node, scope, ctx);
+            ctx.prog
+                .push(GeoInstr::MeshOp(MeshOpInstr::ConvexHull { geo }))
+        }
+        "GeometryNodeSetMeshNormal" => lower_set_mesh_normal(node, scope, ctx, depth),
         _ => return None,
     };
 
@@ -1418,6 +1496,120 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
             mesh_to_curve((*base).clone(), *mode, |g, idx| {
                 selection
                     .is_none_or(|r| eval_field(state, r, EvalContext::on(g, dom, idx)).as_bool())
+            })
+        }
+        MeshOpInstr::ConvexHull { geo } => convex_hull((*eval_geo_reg(state, *geo)).clone()),
+        MeshOpInstr::SetMeshNormal { .. } => eval_set_mesh_normal(state, op),
+    }
+}
+
+fn lower_set_mesh_normal(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+    let mesh = super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
+    let mode = match node_prop_str(node, "mode", "SHARPNESS") {
+        "FREE" => SetMeshNormalMode::Free,
+        "TANGENT_SPACE" => SetMeshNormalMode::TangentSpace,
+        _ => SetMeshNormalMode::Sharpness,
+    };
+    let domain = super::parse_domain(node_prop_str(node, "domain", "POINT"));
+    let (remove_custom, edge_sharpness, face_sharpness, custom_normal) = match mode {
+        SetMeshNormalMode::Sharpness => (
+            Some(eval_geo_socket_in(
+                node,
+                "Remove Custom",
+                1,
+                scope,
+                ctx,
+                depth + 1,
+            )),
+            Some(eval_geo_socket_in(
+                node,
+                "Edge Sharpness",
+                2,
+                scope,
+                ctx,
+                depth + 1,
+            )),
+            Some(eval_geo_socket_in(
+                node,
+                "Face Sharpness",
+                3,
+                scope,
+                ctx,
+                depth + 1,
+            )),
+            None,
+        ),
+        SetMeshNormalMode::Free | SetMeshNormalMode::TangentSpace => (
+            None,
+            None,
+            None,
+            Some(
+                eval_geo_socket_optional(node, "Custom Normal", scope, ctx, depth + 1)
+                    .unwrap_or_else(|| ctx.prog.push(GeoInstr::FieldNormal)),
+            ),
+        ),
+    };
+    ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::SetMeshNormal {
+        mesh,
+        mode,
+        domain,
+        remove_custom,
+        edge_sharpness,
+        face_sharpness,
+        custom_normal,
+    }))
+}
+
+fn eval_set_mesh_normal(state: &mut InterpState<'_>, op: &MeshOpInstr) -> GeoData {
+    let MeshOpInstr::SetMeshNormal {
+        mesh,
+        mode,
+        domain,
+        remove_custom,
+        edge_sharpness,
+        face_sharpness,
+        custom_normal,
+    } = op
+    else {
+        return GeoData::default();
+    };
+    let base = eval_geo_reg(state, *mesh);
+    for dep in op.operand_regs().into_iter().skip(1) {
+        prewarm_geo_deps(state, dep);
+    }
+    let rm = remove_custom.is_none_or(|r| eval_scalar(state, r).as_bool());
+    let ro: &InterpState<'_> = state;
+    match mode {
+        SetMeshNormalMode::Sharpness => set_mesh_normal_sharpness(
+            (*base).clone(),
+            rm,
+            |g, ei| {
+                edge_sharpness.is_some_and(|r| {
+                    eval_field(ro, r, EvalContext::on(g, AttrDomainIr::Edge, ei)).as_bool()
+                })
+            },
+            |g, fi| {
+                face_sharpness.is_some_and(|r| {
+                    eval_field(ro, r, EvalContext::on(g, AttrDomainIr::Face, fi)).as_bool()
+                })
+            },
+        ),
+        SetMeshNormalMode::Free => set_mesh_normal_free((*base).clone(), *domain, |g, dom, i| {
+            custom_normal.map_or(Vec3::Z, |r| {
+                eval_field(ro, r, EvalContext::on(g, dom, i)).as_vec3()
+            })
+        }),
+        SetMeshNormalMode::TangentSpace => {
+            set_mesh_normal_tangent_space((*base).clone(), |g, dom, i| {
+                custom_normal.map_or(Vec3::Z, |r| {
+                    eval_field(ro, r, EvalContext::on(g, dom, i)).as_vec3()
+                })
             })
         }
     }
@@ -1861,6 +2053,72 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
                 "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::mesh_to_curve((*reg_{0}).clone(), bevy_blender_nodes::core::domain::mesh_ops::MeshToCurveMode::{mode:?}, {sel}))",
                 mesh.0
             )
+        }
+        MeshOpInstr::ConvexHull { geo } => {
+            format!("Arc::new(convex_hull((*reg_{}).clone()))", geo.0)
+        }
+        MeshOpInstr::SetMeshNormal { .. } => emit_set_mesh_normal_expr(kinds, op),
+    }
+}
+
+fn emit_set_mesh_normal_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> String {
+    let MeshOpInstr::SetMeshNormal {
+        mesh,
+        mode,
+        domain,
+        remove_custom,
+        edge_sharpness,
+        face_sharpness,
+        custom_normal,
+    } = op
+    else {
+        return String::new();
+    };
+    let m = mesh.0;
+    match mode {
+        SetMeshNormalMode::Sharpness => {
+            let rm = remove_custom.map_or_else(
+                || "true".to_string(),
+                |r| call_scalar_as(r, kinds, RustValKind::Bool),
+            );
+            let es = edge_sharpness.map_or_else(
+                || "|_g: &GeoData, _i: usize| false".to_string(),
+                |r| {
+                    let c =
+                        call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            let fs = face_sharpness.map_or_else(
+                || "|_g: &GeoData, _i: usize| false".to_string(),
+                |r| {
+                    let c =
+                        call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Face", "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            format!("Arc::new(set_mesh_normal_sharpness((*reg_{m}).clone(), {rm}, {es}, {fs}))")
+        }
+        SetMeshNormalMode::Free => {
+            let dom = domain_tokens(*domain);
+            let cn = custom_normal.map_or_else(
+                || "|_g: &GeoData, _d: AttrDomainIr, _i: usize| Vec3::Z".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Vec3, "g", "d", "i");
+                    format!("|g: &GeoData, d: AttrDomainIr, i: usize| {c}")
+                },
+            );
+            format!("Arc::new(set_mesh_normal_free((*reg_{m}).clone(), {dom}, {cn}))")
+        }
+        SetMeshNormalMode::TangentSpace => {
+            let cn = custom_normal.map_or_else(
+                || "|_g: &GeoData, _d: AttrDomainIr, _i: usize| Vec3::Z".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Vec3, "g", "d", "i");
+                    format!("|g: &GeoData, d: AttrDomainIr, i: usize| {c}")
+                },
+            );
+            format!("Arc::new(set_mesh_normal_tangent_space((*reg_{m}).clone(), {cn}))")
         }
     }
 }
