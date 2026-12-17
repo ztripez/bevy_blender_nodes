@@ -16,6 +16,7 @@ pub mod mesh_ops;
 mod options;
 pub(crate) mod scene_time;
 mod strings;
+mod textures;
 pub(crate) mod zones_vol;
 
 use crate::sockets;
@@ -29,7 +30,7 @@ use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, CompilerDiagnostic, CurveMapIr, DiagnosticSeverity, DriverExprIr,
     GeoTreeIr, GraphNodeIr, InputSourceIr, NodeSocketIr, ProjectIr, SocketValue, ValueType,
 };
-use openpbr_core::expr::{ColorBlendMode, GradientKind, MapRangeInterp, WaveKind, WaveProfile};
+use openpbr_core::expr::{ColorBlendMode, GradientKind, MapRangeInterp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -730,21 +731,6 @@ pub enum GeoInstr {
         /// Jitter randomness in `[0, 1]`.
         randomness: GeoReg,
     },
-    /// `ShaderNodeTexWave` 3D wave bands/rings.
-    WaveTexture3d {
-        /// Optional coordinate override.
-        vector: Option<GeoReg>,
-        /// Wave scale.
-        scale: GeoReg,
-        /// Perlin distortion amount.
-        distortion: GeoReg,
-        /// Distortion detail.
-        detail: GeoReg,
-        /// Bands vs rings spatial pattern.
-        kind: WaveKind,
-        /// Wave profile (`SIN`, `SAW`, `TRI`).
-        profile: WaveProfile,
-    },
     /// `ShaderNodeTexChecker` 3D alternating cells (`Fac`).
     CheckerTexture3d {
         /// Optional coordinate override.
@@ -759,10 +745,16 @@ pub enum GeoInstr {
         /// Gradient formula.
         kind: GradientKind,
     },
-    /// `ShaderNodeTexWhiteNoise` 3D hash noise (`Value`).
-    WhiteNoise3d {
-        /// Optional coordinate override.
+    /// Any other procedural texture mode, evaluated by the shared CPU kernel.
+    ProceduralTexture {
+        /// Node settings.
+        kernel: openpbr_core::textures::TextureKernel,
+        /// Requested socket.
+        output: openpbr_core::textures::TextureOutput,
+        /// Optional coordinate override (`None` = `Position`).
         vector: Option<GeoReg>,
+        /// One register per entry of the kernel's socket list.
+        inputs: Vec<GeoReg>,
     },
     /// Typed value `GeometryNodeSwitch` (non-`GEOMETRY` modes).
     SwitchValue {
@@ -2267,18 +2259,8 @@ impl GeoInstr {
                 }
                 v
             }
-            Self::WaveTexture3d {
-                vector,
-                scale,
-                distortion,
-                detail,
-                ..
-            } => {
-                let mut v = vec![*scale, *distortion, *detail];
-                if let Some(vr) = vector {
-                    v.push(*vr);
-                }
-                v
+            Self::ProceduralTexture { vector, inputs, .. } => {
+                inputs.iter().copied().chain(*vector).collect()
             }
             Self::CheckerTexture3d { vector, scale } => {
                 let mut v = vec![*scale];
@@ -2287,9 +2269,7 @@ impl GeoInstr {
                 }
                 v
             }
-            Self::GradientTexture3d { vector, .. } | Self::WhiteNoise3d { vector } => {
-                vector.iter().copied().collect()
-            }
+            Self::GradientTexture3d { vector, .. } => vector.iter().copied().collect(),
             Self::SwitchValue {
                 cond,
                 if_false,
@@ -5240,55 +5220,13 @@ fn lower_texture_or_switch_node(
                 seed,
             }))
         }
-        "ShaderNodeTexNoise" => {
-            let vector = eval_geo_socket_optional(node, "Vector", scope, ctx, depth + 1);
-            let scale = eval_geo_socket_in(node, "Scale", 2, scope, ctx, depth + 1);
-            let detail = eval_geo_socket_in(node, "Detail", 3, scope, ctx, depth + 1);
-            let roughness = eval_geo_socket_in(node, "Roughness", 4, scope, ctx, depth + 1);
-            let lacunarity = eval_geo_socket_in(node, "Lacunarity", 5, scope, ctx, depth + 1);
-            let color_output = out_name == "Color";
-            Some(ctx.prog.push(GeoInstr::NoiseTexture3d {
-                vector,
-                scale,
-                detail,
-                roughness,
-                lacunarity,
-                color_output,
-            }))
-        }
-        "ShaderNodeTexVoronoi" => {
-            let vector = eval_geo_socket_optional(node, "Vector", scope, ctx, depth + 1);
-            let scale = eval_geo_socket_in(node, "Scale", 2, scope, ctx, depth + 1);
-            let randomness = eval_geo_socket_in(node, "Randomness", 5, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::VoronoiTexture3d {
-                vector,
-                scale,
-                randomness,
-            }))
-        }
-        "ShaderNodeTexWave" => {
-            let vector = eval_geo_socket_optional(node, "Vector", scope, ctx, depth + 1);
-            let scale = eval_geo_socket_in(node, "Scale", 1, scope, ctx, depth + 1);
-            let distortion = eval_geo_socket_in(node, "Distortion", 2, scope, ctx, depth + 1);
-            let detail = eval_geo_socket_in(node, "Detail", 3, scope, ctx, depth + 1);
-            let kind = match node_prop_str(node, "wave_type", "BANDS") {
-                "RINGS" => WaveKind::Rings,
-                _ => WaveKind::Bands,
-            };
-            let profile = match node_prop_str(node, "wave_profile", "SIN") {
-                "SAW" => WaveProfile::Saw,
-                "TRI" => WaveProfile::Triangle,
-                _ => WaveProfile::Sine,
-            };
-            Some(ctx.prog.push(GeoInstr::WaveTexture3d {
-                vector,
-                scale,
-                distortion,
-                detail,
-                kind,
-                profile,
-            }))
-        }
+        "ShaderNodeTexNoise"
+        | "ShaderNodeTexVoronoi"
+        | "ShaderNodeTexWave"
+        | "ShaderNodeTexWhiteNoise"
+        | "ShaderNodeTexMagic"
+        | "ShaderNodeTexBrick"
+        | "ShaderNodeTexGabor" => textures::lower(node, out_name, scope, ctx, depth),
         "ShaderNodeTexChecker" => {
             let vector = eval_geo_socket_optional(node, "Vector", scope, ctx, depth + 1);
             let scale = eval_geo_socket_in(node, "Scale", 3, scope, ctx, depth + 1);
@@ -5328,10 +5266,6 @@ fn lower_gradient_or_switch_node(
                 _ => GradientKind::Linear,
             };
             Some(ctx.prog.push(GeoInstr::GradientTexture3d { vector, kind }))
-        }
-        "ShaderNodeTexWhiteNoise" => {
-            let vector = eval_geo_socket_optional(node, "Vector", scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::WhiteNoise3d { vector }))
         }
         "GeometryNodeSwitch" => {
             let input_type = node_prop_str(node, "input_type", "FLOAT");

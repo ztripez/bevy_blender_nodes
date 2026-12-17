@@ -565,6 +565,7 @@ use bevy_blender_nodes::{
     openpbr::{
         expr::{ColorRampStop, MapRangeInterp, RampInterp},
         math::{eval_color_ramp, eval_float_curve, eval_map_range, shader_fbm_3d, voronoi_f1_3d},
+        textures,
     },
 };
 use bevy_math::{Mat4, Quat, Vec3};

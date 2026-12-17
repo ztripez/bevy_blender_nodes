@@ -9,6 +9,7 @@ mod map_range;
 mod mix;
 pub mod shader_lower;
 mod sockets;
+mod textures;
 
 pub use analysis::{
     CompiledAssetBundle, CompiledMaterialEntry, GpuShaderLayout, InputClassification,

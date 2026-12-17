@@ -198,33 +198,6 @@ impl Options<'_> {
         }
     }
 
-    /// Procedural textures implement one mode each.
-    fn textures(&self, out: &str) -> Result<(), String> {
-        match self.node.bl_idname.as_str() {
-            "ShaderNodeTexNoise" => {
-                self.property("noise_dimensions", "3D", &["3D"])?;
-                self.property("noise_type", "FBM", &["FBM"])?;
-                if self
-                    .node
-                    .properties
-                    .get("normalize")
-                    .is_some_and(|v| !v.as_bool())
-                {
-                    return Err("unsupported `normalize` value `false`".into());
-                }
-                self.fixed("Distortion", &SocketValue::Float(0.0))
-            }
-            "ShaderNodeTexVoronoi" => {
-                self.property("voronoi_dimensions", "3D", &["3D"])?;
-                self.property("feature", "F1", &["F1"])?;
-                self.property("distance", "EUCLIDEAN", &["EUCLIDEAN"])?;
-                output(out, &["Distance"])?;
-                self.fixed("Detail", &SocketValue::Float(0.0))
-            }
-            _ => Ok(()),
-        }
-    }
-
     /// Nodes whose kernel covers a subset of their data types or modes.
     fn value_modes(&self, out: &str) -> Result<(), String> {
         match self.node.bl_idname.as_str() {
@@ -258,7 +231,7 @@ impl Options<'_> {
             }
             "GeometryNodeCurveSpiral" => self.literal("Reverse").map(drop),
             "GeometryNodeCurveToMesh" => self.literal("Fill Caps").map(drop),
-            _ => self.textures(out),
+            _ => Ok(()),
         }
     }
 

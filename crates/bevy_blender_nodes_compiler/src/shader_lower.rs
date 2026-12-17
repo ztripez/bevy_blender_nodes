@@ -1541,7 +1541,7 @@ fn lower_tex_image_node(
                 rotation,
                 scale,
                 ..
-            }) if rotation == [0.0; 3] => {
+            }) if rotation.iter().all(|angle| angle.abs() <= f32::EPSILON) => {
                 uv_scale = [scale[0], scale[1]];
                 uv_offset = [location[0], location[1]];
             }

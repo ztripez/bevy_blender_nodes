@@ -18,7 +18,7 @@ use bevy_blender_nodes_core::{
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc, ExecStage,
 };
-use openpbr_core::expr::{GradientKind, MapRangeInterp, WaveKind, WaveProfile};
+use openpbr_core::expr::{GradientKind, MapRangeInterp};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -96,6 +96,13 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
         },
         GeoInstr::NoiseTexture3d { color_output, .. } => {
             if *color_output {
+                RustValKind::Vec3
+            } else {
+                RustValKind::Float
+            }
+        }
+        GeoInstr::ProceduralTexture { output, .. } => {
+            if output.is_vector() {
                 RustValKind::Vec3
             } else {
                 RustValKind::Float
@@ -2997,42 +3004,51 @@ fn emit_field_tex_or_switch_body(
     }
 }
 
+fn emit_texture_kernel(
+    kinds: &[RustValKind],
+    kernel: openpbr_core::textures::TextureKernel,
+    output: openpbr_core::textures::TextureOutput,
+    vector: Option<GeoReg>,
+    inputs: &[GeoReg],
+) -> String {
+    let pos = vector.map_or_else(
+        || "g.points.domain_position(dom, i)".to_string(),
+        |vr| call_field_as(vr, kinds, RustValKind::Vec3, "g", "dom", "i"),
+    );
+    let values: Vec<String> = kernel
+        .sockets()
+        .iter()
+        .zip(inputs)
+        .map(|(&(_, socket), &reg)| match socket {
+            openpbr_core::textures::TextureSocket::Float(_) => format!(
+                "Vec3::splat({})",
+                call_field_as(reg, kinds, RustValKind::Float, "g", "dom", "i")
+            ),
+            openpbr_core::textures::TextureSocket::Vector(_) => {
+                call_field_as(reg, kinds, RustValKind::Vec3, "g", "dom", "i")
+            }
+        })
+        .collect();
+    let component = if output.is_vector() { "" } else { ".x" };
+    format!(
+        "{}.evaluate({pos}, &[{}], textures::TextureOutput::{output:?}){component}",
+        kernel.rust_literal(),
+        values.join(", ")
+    )
+}
+
 fn emit_field_wave_or_switch_body(
     kinds: &[RustValKind],
     out_kind: RustValKind,
     instr: &GeoInstr,
 ) -> String {
     match instr {
-        GeoInstr::WaveTexture3d {
+        GeoInstr::ProceduralTexture {
+            kernel,
+            output,
             vector,
-            scale,
-            distortion,
-            detail,
-            kind,
-            profile,
-        } => {
-            let pos = vector.map_or_else(
-                || "g.points.domain_position(dom, i)".to_string(),
-                |vr| call_field_as(vr, kinds, RustValKind::Vec3, "g", "dom", "i"),
-            );
-            let sc = call_field_as(*scale, kinds, RustValKind::Float, "g", "dom", "i");
-            let dist = call_field_as(*distortion, kinds, RustValKind::Float, "g", "dom", "i");
-            let det = call_field_as(*detail, kinds, RustValKind::Float, "g", "dom", "i");
-            let coord = match kind {
-                WaveKind::Bands => "(p.x + p.y + p.z) * 10.0 * sc",
-                WaveKind::Rings => "p.length() * 20.0 * sc",
-            };
-            let prof = match profile {
-                WaveProfile::Sine => "0.5 + 0.5 * (n - std::f32::consts::FRAC_PI_2).sin()",
-                WaveProfile::Saw => "(n / std::f32::consts::TAU).rem_euclid(1.0)",
-                WaveProfile::Triangle => {
-                    "(2.0 * (n / std::f32::consts::TAU).rem_euclid(1.0) - 1.0).abs()"
-                }
-            };
-            format!(
-                "{{ let p = {pos}; let sc = {sc}; let dist = {dist}; let mut n = {coord}; if dist.abs() > 1e-6 {{ n += dist * (2.0 * shader_fbm_3d(p, 1.0, {det}, 0.5, 2.0, 0) - 1.0); }} {prof} }}"
-            )
-        }
+            inputs,
+        } => emit_texture_kernel(kinds, *kernel, *output, *vector, inputs),
         GeoInstr::CheckerTexture3d { vector, scale } => {
             let pos = vector.map_or_else(
                 || "g.points.domain_position(dom, i)".to_string(),
@@ -3058,13 +3074,6 @@ fn emit_field_wave_or_switch_body(
                 GradientKind::Radial => "p.y.atan2(p.x) / std::f32::consts::TAU + 0.5",
             };
             format!("{{ let p = {pos}; {body} }}")
-        }
-        GeoInstr::WhiteNoise3d { vector } => {
-            let pos = vector.map_or_else(
-                || "g.points.domain_position(dom, i)".to_string(),
-                |vr| call_field_as(vr, kinds, RustValKind::Vec3, "g", "dom", "i"),
-            );
-            format!("white_noise_3d({pos}).0")
         }
         GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::rust_field_expr(kinds, out_kind, zv),
         GeoInstr::SwitchValue {

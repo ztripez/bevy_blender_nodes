@@ -13,7 +13,7 @@ use crate::{
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
 use openpbr_core::{
     Input,
-    expr::{MapRangeInterp, WaveKind, WaveProfile},
+    expr::MapRangeInterp,
     wesl::{emit_scalar_input_wesl, openpbr_wesl_library},
 };
 use std::fmt::Write;
@@ -40,7 +40,6 @@ pub const fn supports_vertex_instruction(instr: &GeoInstr) -> bool {
             | GeoInstr::MixVector { .. }
             | GeoInstr::MixVec3 { .. }
             | GeoInstr::NoiseTexture3d { .. }
-            | GeoInstr::WaveTexture3d { .. }
             | GeoInstr::Math {
                 op: M::Add
                     | M::Subtract
@@ -716,35 +715,6 @@ fn emit_hoisted_texture(out: &mut String, var: &str, instr: &GeoInstr) {
                     "    let {var}: vec3<f32> = vec3<f32>(openpbr_fbm_3d({pos}, {sc}, {det}, {rgh}, {lac}, 0));"
                 );
             }
-        }
-        GeoInstr::WaveTexture3d {
-            vector,
-            scale,
-            distortion,
-            detail,
-            kind,
-            profile,
-        } => {
-            let pos = vector.map_or_else(|| "rest_zup".to_string(), vref);
-            let sc = sref(*scale);
-            let dist = sref(*distortion);
-            let det = sref(*detail);
-            let coord = match kind {
-                WaveKind::Bands => format!("(({pos}.x + {pos}.y + {pos}.z) * 10.0 * ({sc}))"),
-                WaveKind::Rings => format!("(length({pos}) * 20.0 * ({sc}))"),
-            };
-            let _ = writeln!(
-                out,
-                "    let {var}_n = {coord} + ({dist}) * (2.0 * openpbr_fbm_3d({pos}, 1.0, {det}, 0.5, 2.0, 0) - 1.0);"
-            );
-            let wave_expr = match profile {
-                WaveProfile::Sine => format!("(0.5 + 0.5 * sin({var}_n - 1.5707963))"),
-                WaveProfile::Saw => format!("fract({var}_n / OPENPBR_TAU + 1000.0)"),
-                WaveProfile::Triangle => {
-                    format!("abs(2.0 * fract({var}_n / OPENPBR_TAU + 1000.0) - 1.0)")
-                }
-            };
-            let _ = writeln!(out, "    let {var}: vec3<f32> = vec3<f32>({wave_expr});");
         }
         _ => unreachable!("vertex instruction was checked before placement"),
     }

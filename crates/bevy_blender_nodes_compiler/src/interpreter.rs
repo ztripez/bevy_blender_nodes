@@ -26,19 +26,16 @@ use bevy_blender_nodes_core::{
     random_value_vec3, rotate_euler, rotate_rotation, rotation_to_axis_angle,
     rotation_to_quaternion_elem, scale_elements_faces, separate_matrix_element, separate_transform,
     set_material_index, set_shade_smooth, subdivide_mesh, transform_direction, transform_point,
-    transpose_matrix, vector_rotate, white_noise_3d,
+    transpose_matrix, vector_rotate,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
 use bevy_math::{Mat4, Quat, Vec3};
+use openpbr_core::textures::{TextureKernel, TextureOutput, TextureSocket};
 use openpbr_core::{
-    expr::{ColorRampStop, GradientKind, RampInterp, WaveKind, WaveProfile},
-    math::{eval_color_ramp, eval_float_curve, eval_map_range, shader_fbm_3d, voronoi_f1_3d},
+    expr::{ColorRampStop, GradientKind, RampInterp},
+    math::{eval_color_ramp, eval_float_curve, eval_map_range, voronoi_f1_3d},
 };
-use std::{
-    collections::BTreeMap,
-    f32::consts::{PI, TAU},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, f32::consts::TAU, sync::Arc};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FieldVal {
@@ -2964,41 +2961,47 @@ fn eval_field_texture_or_switch(
     }
 }
 
+fn eval_field_texture(
+    state: &InterpState<'_>,
+    kernel: TextureKernel,
+    output: TextureOutput,
+    vector: Option<GeoReg>,
+    inputs: &[GeoReg],
+    ectx: EvalContext<'_>,
+) -> FieldVal {
+    let pos = vector.map_or_else(
+        || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
+        |vr| eval_field(state, vr, ectx).as_vec3(),
+    );
+    let values: Vec<Vec3> = kernel
+        .sockets()
+        .iter()
+        .zip(inputs)
+        .map(|(&(_, socket), &reg)| match socket {
+            TextureSocket::Float(_) => Vec3::splat(eval_field(state, reg, ectx).as_f32()),
+            TextureSocket::Vector(_) => eval_field(state, reg, ectx).as_vec3(),
+        })
+        .collect();
+    let value = kernel.evaluate(pos, &values, output);
+    if output.is_vector() {
+        FieldVal::Vec3(value)
+    } else {
+        FieldVal::Float(value.x)
+    }
+}
+
 fn eval_field_wave_or_switch(
     state: &InterpState<'_>,
     instr: &GeoInstr,
     ectx: EvalContext<'_>,
 ) -> FieldVal {
     match instr {
-        GeoInstr::WaveTexture3d {
+        GeoInstr::ProceduralTexture {
+            kernel,
+            output,
             vector,
-            scale,
-            distortion,
-            detail,
-            kind,
-            profile,
-        } => {
-            let pos = vector.map_or_else(
-                || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
-                |vr| eval_field(state, vr, ectx).as_vec3(),
-            );
-            let sc = eval_field(state, *scale, ectx).as_f32();
-            let dist = eval_field(state, *distortion, ectx).as_f32();
-            let det = eval_field(state, *detail, ectx).as_f32();
-            let mut n = match kind {
-                WaveKind::Bands => (pos.x + pos.y + pos.z) * 10.0 * sc,
-                WaveKind::Rings => pos.length() * 20.0 * sc,
-            };
-            if dist.abs() > 1e-6 {
-                n += dist * (2.0 * shader_fbm_3d(pos, 1.0, det, 0.5, 2.0, 0) - 1.0);
-            }
-            let val = match profile {
-                WaveProfile::Sine => 0.5 + 0.5 * (n - PI * 0.5).sin(),
-                WaveProfile::Saw => (n / TAU).rem_euclid(1.0),
-                WaveProfile::Triangle => (2.0 * (n / TAU).rem_euclid(1.0) - 1.0).abs(),
-            };
-            FieldVal::Float(val)
-        }
+            inputs,
+        } => eval_field_texture(state, *kernel, *output, *vector, inputs, ectx),
         GeoInstr::CheckerTexture3d { vector, scale } => {
             let pos = vector.map_or_else(
                 || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
@@ -3027,13 +3030,6 @@ fn eval_field_wave_or_switch(
                 GradientKind::Radial => p.y.atan2(p.x) / TAU + 0.5,
             };
             FieldVal::Float(v)
-        }
-        GeoInstr::WhiteNoise3d { vector } => {
-            let p = vector.map_or_else(
-                || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
-                |vr| eval_field(state, vr, ectx).as_vec3(),
-            );
-            FieldVal::Float(white_noise_3d(p).0)
         }
         GeoInstr::SwitchValue {
             cond,

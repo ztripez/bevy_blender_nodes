@@ -41,6 +41,8 @@ mod domain_size;
 mod duplicate;
 #[path = "cases/fields_attrs.rs"]
 mod fields_attrs;
+#[path = "cases/geo_textures.rs"]
+mod geo_textures;
 #[path = "cases/geometry_sources.rs"]
 mod geometry_sources;
 #[path = "cases/guides.rs"]
