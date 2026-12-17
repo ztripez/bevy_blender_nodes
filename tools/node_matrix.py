@@ -90,7 +90,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeGetGeometryComponent": "`Volume` and `Grease Pencil` rejected; `Exists` is false for an empty component; `Type` must be literal.",
     "GeometryNodeSetGeometryName": "Geometry names are not stored; they do not affect evaluated geometry.",
     "GeometryNodeIsViewport": "Always false (final evaluation); Blender's viewport evaluation returns true.",
-    "GeometryNodeBake": "Never baked: passes inputs through. Linked non-geometry items are rejected.",
+    "GeometryNodeBake": "Baked data is ignored: inputs pass through. Unlinked geometry and linked non-geometry items are rejected.",
     **dict.fromkeys((
         "FunctionNodeInputSpecialCharacters", "FunctionNodeReverseString", "FunctionNodeReplaceString",
         "FunctionNodeSetStringCase", "FunctionNodeSliceString", "FunctionNodeTrimString",
