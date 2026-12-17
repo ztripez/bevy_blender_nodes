@@ -72,6 +72,15 @@ fn pattern_textures_use_blender_defaults() {
 }
 
 #[test]
+fn unlinked_white_noise_reads_its_socket_value() {
+    let mut source = texture("ShaderNodeTexWhiteNoise", &[], &["Value"]);
+    source.inputs = vec![vector("Vector", [0.1, 0.2, 0.3])];
+    let lowered = emission(vec![source], vec![], ("Node", "Value"));
+    let got = sample(&lowered, &SurfaceSampleCtx::standard_test());
+    close(got, Vec3::splat(0.374_318));
+}
+
+#[test]
 fn noise_voronoi_and_wave_lower_every_setting() {
     let cases = [
         (

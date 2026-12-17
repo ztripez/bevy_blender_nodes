@@ -59,8 +59,11 @@ pub(super) fn lower(
         | TextureKernel::WhiteNoise { dimensions } => dimensions,
         _ => 3,
     };
-    let vector = if dimensions == 1 {
-        inputs.ctx.graph.const_vec3([0.0; 3])
+    // Cycles links Generated coordinates to every unlinked texture `Vector` except White
+    // Noise, which reads the socket value.
+    let white_noise = matches!(kernel, TextureKernel::WhiteNoise { .. });
+    let vector = if dimensions == 1 || white_noise {
+        inputs.socket("Vector", TextureSocket::Vector([0.0; 3]))
     } else {
         inputs.coordinates()
     };
