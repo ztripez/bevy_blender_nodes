@@ -53,6 +53,10 @@ mod mesh_ops;
 mod occlusion;
 #[path = "cases/resample.rs"]
 mod resample;
+#[path = "cases/shader_bugs.rs"]
+mod shader_bugs;
+#[path = "cases/shader_support.rs"]
+mod shader_support;
 #[path = "cases/socket_identity.rs"]
 mod socket_identity;
 #[path = "cases/time_sort.rs"]

@@ -1,0 +1,258 @@
+//! Regressions for surface data that the lowering or the generated shader used to drop.
+
+use super::node;
+use super::shader_support::*;
+use bevy_blender_nodes_compiler::codegen::generate_plugin;
+use bevy_math::Vec3;
+use openpbr_core::{
+    SurfaceSampleCtx,
+    math::{eval_input_vec3, evaluate_openpbr, map_openpbr_to_bevy_pbr},
+};
+
+fn attribute_outputs() -> Vec<bevy_blender_nodes_ir::NodeSocketIr> {
+    vec![
+        out("Color", "NodeSocketColor"),
+        out("Vector", "NodeSocketVector"),
+        out("Fac", "NodeSocketFloat"),
+        out("Alpha", "NodeSocketFloat"),
+    ]
+}
+
+fn attribute_context() -> SurfaceSampleCtx {
+    let mut ctx = SurfaceSampleCtx::standard_test();
+    ctx.vec_attributes
+        .insert("paint".into(), Vec3::new(0.9, 0.3, 0.6));
+    ctx.attribute_alpha.insert("paint".into(), 0.25);
+    ctx
+}
+
+#[test]
+fn attribute_alpha_is_the_fourth_channel() {
+    let attribute = || {
+        node(
+            "Attr",
+            "ShaderNodeAttribute",
+            &[("attribute_name", text("paint"))],
+            vec![],
+            attribute_outputs(),
+        )
+    };
+    let vertex_color = node(
+        "Attr",
+        "ShaderNodeVertexColor",
+        &[("layer_name", text("paint"))],
+        vec![],
+        vec![
+            out("Color", "NodeSocketColor"),
+            out("Alpha", "NodeSocketFloat"),
+        ],
+    );
+    for source in [attribute(), vertex_color] {
+        let lowered = emission(vec![source], vec![], ("Attr", "Alpha"));
+        close(sample(&lowered, &attribute_context()), Vec3::splat(0.25));
+    }
+    // Blender averages the color channels for `Fac`.
+    let lowered = emission(vec![attribute()], vec![], ("Attr", "Fac"));
+    close(sample(&lowered, &attribute_context()), Vec3::splat(0.6));
+}
+
+#[test]
+fn attribute_alpha_reaches_the_shader_as_w() {
+    let attribute = node(
+        "Attr",
+        "ShaderNodeAttribute",
+        &[("attribute_name", text("paint"))],
+        vec![],
+        attribute_outputs(),
+    );
+    let emit = node(
+        "Emit",
+        "ShaderNodeEmission",
+        &[],
+        vec![color("Color", [0.0; 3]), float("Strength", 1.0)],
+        vec![shader_out()],
+    );
+    let surface = tree(
+        vec![attribute, emit],
+        vec![
+            super::link("Attr", "Alpha", "Emit", "Color", 0),
+            super::link("Emit", "BSDF", "Output", "Surface", 0),
+        ],
+    );
+    let (vertex, fragment) = shaders(surface.clone());
+    assert!(vertex.contains("custom_attr_0: vec4<f32>"), "{vertex}");
+    assert!(fragment.contains("bbn_attr_0.w"), "{fragment}");
+    let files = generate_plugin(&bundle(surface), "probe", None, None).unwrap();
+    assert!(
+        files.lib_rs.contains("format: AttributeFormatIr::Float32x4"),
+        "{}",
+        files.lib_rs
+    );
+}
+
+fn surface_node(bl_idname: &str, inputs: Vec<bevy_blender_nodes_ir::NodeSocketIr>) -> bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial {
+    lower(
+        vec![node("BSDF", bl_idname, &[], inputs, vec![shader_out()])],
+        vec![super::link("BSDF", "BSDF", "Output", "Surface", 0)],
+    )
+}
+
+#[test]
+fn subsurface_albedo_follows_the_authored_color() {
+    let red = [0.8, 0.1, 0.05];
+    for (bl_idname, inputs) in [
+        ("ShaderNodeSubsurfaceScattering", vec![color("Color", red)]),
+        ("ShaderNodeBsdfTranslucent", vec![color("Color", red)]),
+        (
+            "ShaderNodeBsdfPrincipled",
+            vec![
+                color("Base Color", red),
+                float("Subsurface Weight", 1.0),
+            ],
+        ),
+    ] {
+        let lowered = surface_node(bl_idname, inputs);
+        assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+        close(
+            eval_input_vec3(
+                &lowered.surface.subsurface_color,
+                &lowered.expressions,
+                &SurfaceSampleCtx::standard_test(),
+            ),
+            Vec3::from_array(red),
+        );
+    }
+}
+
+fn bevy_base_color(lowered: &bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial) -> Vec3 {
+    let ctx = SurfaceSampleCtx::standard_test();
+    let evaluated = evaluate_openpbr(&lowered.surface, &lowered.expressions, &ctx);
+    let [r, g, b, _] = map_openpbr_to_bevy_pbr(&evaluated, ctx.ndotv).base_color;
+    Vec3::new(r, g, b)
+}
+
+#[test]
+fn transmission_tint_reaches_bevy_base_color() {
+    let tint = [0.2, 0.7, 0.4];
+    for bl_idname in [
+        "ShaderNodeBsdfGlass",
+        "ShaderNodeBsdfRefraction",
+        "ShaderNodeBsdfTransparent",
+    ] {
+        let lowered = surface_node(bl_idname, vec![color("Color", tint)]);
+        assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+        close(bevy_base_color(&lowered), Vec3::from_array(tint));
+    }
+    let principled = surface_node(
+        "ShaderNodeBsdfPrincipled",
+        vec![
+            color("Base Color", tint),
+            float("Transmission Weight", 1.0),
+        ],
+    );
+    close(bevy_base_color(&principled), Vec3::from_array(tint));
+}
+
+#[test]
+fn glass_color_and_lobes_are_in_the_generated_crate() {
+    let glass = node(
+        "BSDF",
+        "ShaderNodeBsdfGlass",
+        &[],
+        vec![color("Color", [0.21, 0.71, 0.41])],
+        vec![shader_out()],
+    );
+    let surface = tree(
+        vec![glass],
+        vec![super::link("BSDF", "BSDF", "Output", "Surface", 0)],
+    );
+    let (_, fragment) = shaders(surface.clone());
+    assert!(
+        fragment.contains("opbr_base = mix(opbr_base, vec3<f32>(0.21, 0.71, 0.41)"),
+        "{fragment}"
+    );
+    // Bevy compiles a lobe only when the base `StandardMaterial` enables it.
+    let files = generate_plugin(&bundle(surface), "probe", None, None).unwrap();
+    assert!(
+        files
+            .static_asset_json
+            .contains("\"specular_transmission_factor\":1.0"),
+        "{}",
+        files.static_asset_json
+    );
+}
+
+#[test]
+fn principled_anisotropy_tangent_and_thin_wall_are_emitted() {
+    let principled = node(
+        "BSDF",
+        "ShaderNodeBsdfPrincipled",
+        &[],
+        vec![
+            float("Anisotropic", 0.7),
+            float("Transmission Weight", 1.0),
+            super::sock(
+                "Thin Wall",
+                "NodeSocketBool",
+                Some(bevy_blender_nodes_ir::SocketValue::Bool(true)),
+            ),
+        ],
+        vec![shader_out()],
+    );
+    let surface = tree(
+        vec![principled],
+        vec![super::link("BSDF", "BSDF", "Output", "Surface", 0)],
+    );
+    let (_, fragment) = shaders(surface.clone());
+    for needle in [
+        "pbr_input.anisotropy_strength",
+        "pbr_input.anisotropy_T",
+        "pbr_input.anisotropy_B",
+        "pbr_input.material.thickness = 0.0",
+    ] {
+        assert!(fragment.contains(needle), "missing {needle}: {fragment}");
+    }
+    let files = generate_plugin(&bundle(surface), "probe", None, None).unwrap();
+    assert!(
+        files
+            .static_asset_json
+            .contains("\"anisotropy_factor\":0.7"),
+        "{}",
+        files.static_asset_json
+    );
+}
+
+#[test]
+fn anisotropic_rotation_turns_the_tangent() {
+    let lowered = surface_node(
+        "ShaderNodeBsdfPrincipled",
+        vec![
+            float("Anisotropic", 0.5),
+            float("Anisotropic Rotation", 0.25),
+        ],
+    );
+    assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+    let mut ctx = SurfaceSampleCtx::standard_test();
+    ctx.world_normal = Vec3::Z;
+    ctx.world_tangent = [1.0, 0.0, 0.0, 1.0];
+    close(
+        eval_input_vec3(
+            &lowered.surface.geometry_tangent,
+            &lowered.expressions,
+            &ctx,
+        ),
+        Vec3::Y,
+    );
+}
+
+#[test]
+fn subsurface_scattering_distances_are_diagnosed() {
+    let lowered = surface_node(
+        "ShaderNodeSubsurfaceScattering",
+        vec![color("Color", [0.5; 3]), float("Scale", 0.1)],
+    );
+    let text = warnings(&lowered);
+    assert!(text.contains("Subsurface"), "{text}");
+    let plain = surface_node("ShaderNodeBsdfPrincipled", vec![float("Metallic", 0.0)]);
+    assert!(warnings(&plain).is_empty(), "{:?}", plain.diagnostics);
+}

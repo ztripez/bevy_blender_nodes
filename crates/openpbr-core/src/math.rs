@@ -701,15 +701,17 @@ fn read_attr_vec3(attr: &AttributeBinding, ctx: &SurfaceSampleCtx) -> Vec3 {
         .get(&attr.name)
         .copied()
         .unwrap_or(Vec3::ZERO);
-    if let Some(c) = attr.component {
-        let s = match c {
-            0 => v.x,
-            1 => v.y,
-            _ => v.z,
-        };
-        Vec3::splat(s)
-    } else {
-        v
+    match attr.component {
+        None => v,
+        Some(0) => Vec3::splat(v.x),
+        Some(1) => Vec3::splat(v.y),
+        Some(2) => Vec3::splat(v.z),
+        Some(_) => Vec3::splat(
+            ctx.attribute_alpha
+                .get(&attr.name)
+                .copied()
+                .unwrap_or(1.0),
+        ),
     }
 }
 

@@ -1273,6 +1273,30 @@ fn lower_shader_group_value(
     result
 }
 
+/// Outputs of the Attribute node: `Color`/`Vector` read RGB, `Fac` averages it and
+/// `Alpha` reads the fourth channel.
+fn lower_attribute_output(ctx: &mut LowerCtx<'_>, name: &str, socket: &str) -> ExprId {
+    match socket {
+        "Alpha" => ctx
+            .graph
+            .push(ExprNode::Attribute(AttributeBinding::channel(name, 3))),
+        "Fac" => {
+            let rgb = ctx
+                .graph
+                .push(ExprNode::Attribute(AttributeBinding::vec3(name)));
+            let third = ctx.graph.const_vec3([1.0 / 3.0; 3]);
+            ctx.graph.push(ExprNode::VecToScalar {
+                op: VecToScalarOp::Dot,
+                lhs: rgb,
+                rhs: third,
+            })
+        }
+        _ => ctx
+            .graph
+            .push(ExprNode::Attribute(AttributeBinding::vec3(name))),
+    }
+}
+
 fn lower_shader_geometry_or_attr_node(
     node: &GraphNodeIr,
     out_sock_ident: &str,
@@ -1307,12 +1331,7 @@ fn lower_shader_geometry_or_attr_node(
                 .get("attribute_name")
                 .and_then(SocketValue::as_str)
                 .unwrap_or("Col");
-            let binding = match sock_key {
-                "Fac" => AttributeBinding::channel(attr_name, 0),
-                "Alpha" => AttributeBinding::channel(attr_name, 3),
-                _ => AttributeBinding::vec3(attr_name),
-            };
-            Some(ctx.graph.push(ExprNode::Attribute(binding)))
+            Some(lower_attribute_output(ctx, attr_name, sock_key))
         }
         "ShaderNodeVertexColor" => {
             let layer = node

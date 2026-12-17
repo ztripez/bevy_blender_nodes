@@ -135,6 +135,8 @@ pub struct GpuShaderLayout {
     pub morph_targets: Vec<String>,
     /// Ordered unique custom vertex attribute names forwarded from mesh to shader.
     pub custom_attributes: Vec<String>,
+    /// Attributes whose alpha channel is read; these are bound as `vec4<f32>`.
+    pub alpha_attributes: BTreeSet<String>,
     /// Ordered unique auxiliary 2D texture slot keys bound at `@binding(101 + 2*i)` / `@binding(102 + 2*i)`.
     pub extra_texture_keys: Vec<String>,
     /// Whether any material reads [`GeometryInput::BakedAmbientOcclusion`] (`_bbn_baked_ao`).
@@ -1068,6 +1070,36 @@ fn collect_surface_attributes(
     }
 }
 
+fn collect_alpha_attributes(materials: &[CompiledMaterialEntry]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for material in materials {
+        let nodes = material.expressions.nodes.iter().filter_map(|node| match node {
+            ExprNode::Attribute(binding) => Some(binding),
+            _ => None,
+        });
+        let scalars = scalar_ports(&material.surface)
+            .into_iter()
+            .filter_map(|port| match port {
+                Input::Attribute(binding) => Some(binding),
+                _ => None,
+            });
+        let vectors = vec3_ports(&material.surface)
+            .into_iter()
+            .filter_map(|port| match port {
+                Input::Attribute(binding) => Some(binding),
+                _ => None,
+            });
+        out.extend(
+            nodes
+                .chain(scalars)
+                .chain(vectors)
+                .filter(|binding| binding.component == Some(3))
+                .map(|binding| binding.name.clone()),
+        );
+    }
+    out
+}
+
 fn collect_object_and_morph_drivers(project: &ProjectIr) -> (BTreeSet<String>, Vec<String>) {
     let mut params = BTreeSet::new();
     let mut morph_names = BTreeSet::new();
@@ -1128,6 +1160,7 @@ fn build_gpu_shader_layout(
         uniform_params,
         morph_targets,
         custom_attributes: shader_attributes.into_iter().collect(),
+        alpha_attributes: collect_alpha_attributes(materials),
         extra_texture_keys: extra_tex_set.into_iter().collect(),
         needs_baked_ao_attribute: needs_baked_ao,
     }

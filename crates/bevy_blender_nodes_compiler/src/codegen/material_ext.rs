@@ -30,30 +30,36 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
     }
 
     fn resolve_attribute(&self, attr: &AttributeBinding) -> String {
-        let base = if let Some(slot) = self
+        let slot = self
             .layout
             .custom_attributes
             .iter()
-            .position(|a| a == &attr.name)
-        {
-            if self.is_vertex_stage {
-                format!("v.custom_attr_{slot}")
-            } else {
-                format!("bbn_attr_{slot}.xyz")
+            .position(|a| a == &attr.name);
+        let has_alpha = self.layout.alpha_attributes.contains(&attr.name);
+        let (rgb, alpha) = match slot {
+            None => ("vec3<f32>(0.0)".to_string(), None),
+            Some(slot) if self.is_vertex_stage => {
+                let input = format!("v.custom_attr_{slot}");
+                if has_alpha {
+                    (format!("{input}.xyz"), Some(format!("{input}.w")))
+                } else {
+                    (input, None)
+                }
             }
-        } else {
-            "vec3<f32>(0.0)".to_string()
+            Some(slot) => (
+                format!("bbn_attr_{slot}.xyz"),
+                has_alpha.then(|| format!("bbn_attr_{slot}.w")),
+            ),
         };
-
-        if let Some(comp) = attr.component {
-            let ch = match comp {
-                0 => "x",
-                1 => "y",
-                _ => "z",
-            };
-            format!("vec3<f32>({base}.{ch})")
-        } else {
-            base
+        match attr.component {
+            None => rgb,
+            Some(0) => format!("vec3<f32>({rgb}.x)"),
+            Some(1) => format!("vec3<f32>({rgb}.y)"),
+            Some(2) => format!("vec3<f32>({rgb}.z)"),
+            Some(_) => format!(
+                "vec3<f32>({})",
+                alpha.unwrap_or_else(|| "1.0".to_string())
+            ),
         }
     }
 
@@ -435,12 +441,17 @@ fn emit_extra_vertex_attr_specs(
     for (i, aname) in layout.custom_attributes.iter().enumerate() {
         let attr_id = 0x6e0b_0000_0000_0000_u64 | (u64::from(asset_hash) << 16) | u64::from(loc);
         let label = format!("{pascal}_Attr_{i}");
+        let format = if layout.alpha_attributes.contains(aname) {
+            "AttributeFormatIr::Float32x4"
+        } else {
+            "AttributeFormatIr::Float32x3"
+        };
         let _ = writeln!(
             attr_specs,
             "    ExtraVertexAttrSpec {{
-        attribute: ExtraVertexAttrSpec::make_attribute({label:?}, {attr_id:#x}, AttributeFormatIr::Float32x3),
+        attribute: ExtraVertexAttrSpec::make_attribute({label:?}, {attr_id:#x}, {format}),
         shader_location: {loc},
-        format: AttributeFormatIr::Float32x3,
+        format: {format},
         source: VertexAttrSource::CustomAttribute({aname:?}),
         convert_zup_vector: false,
     }},"

@@ -283,8 +283,16 @@ fn insert_raw_packed_floats(
     let get_vec4 = |i: usize| -> [f32; 4] {
         let base = i * stride;
         let x = data[base];
-        let y = if stride >= 2 { data[base + 1] } else { 0.0 };
-        let z = if stride >= 3 { data[base + 2] } else { 0.0 };
+        // Blender reads a float attribute as a gray color, so splat scalars.
+        let y = match stride {
+            1 => x,
+            _ => data[base + 1],
+        };
+        let z = match stride {
+            1 => x,
+            2 => 0.0,
+            _ => data[base + 2],
+        };
         let w = if stride >= 4 { data[base + 3] } else { 1.0 };
         if spec.convert_zup_vector && stride >= 3 {
             let r = blender_dir_to_bevy(Vec3::new(x, y, z));

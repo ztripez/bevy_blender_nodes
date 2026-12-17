@@ -502,6 +502,8 @@ pub struct SurfaceSampleCtx {
     pub params: BTreeMap<String, f32>,
     /// Mesh or instance vector attributes keyed by attribute name.
     pub vec_attributes: BTreeMap<String, Vec3>,
+    /// Alpha channel of color attributes keyed by attribute name. Absent names read `1.0`.
+    pub attribute_alpha: BTreeMap<String, f32>,
     /// Sampled raw RGB texture values keyed by texture `slot_name` (in `[0, 1]` before encoding decode).
     pub textures_rgb: BTreeMap<String, Vec3>,
     /// Sampled raw alpha channel values keyed by texture `slot_name`.
@@ -531,6 +533,7 @@ impl SurfaceSampleCtx {
             object_random: 0.0,
             params: BTreeMap::new(),
             vec_attributes: BTreeMap::new(),
+            attribute_alpha: BTreeMap::new(),
             textures_rgb: BTreeMap::new(),
             textures_alpha: BTreeMap::new(),
         }

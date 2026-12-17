@@ -193,10 +193,15 @@ fn emit_vertex_io_fragments(bundle: &CompiledAssetBundle) -> (String, String, St
         );
         loc += 1;
     }
-    for i in 0..layout.custom_attributes.len() {
+    for (i, attr) in layout.custom_attributes.iter().enumerate() {
+        let ty = if layout.alpha_attributes.contains(attr) {
+            "vec4<f32>"
+        } else {
+            "vec3<f32>"
+        };
         let _ = writeln!(
             extra_in_fields,
-            "    @location({loc}) custom_attr_{i}: vec3<f32>,"
+            "    @location({loc}) custom_attr_{i}: {ty},"
         );
         loc += 1;
     }
@@ -229,10 +234,12 @@ fn emit_vertex_io_fragments(bundle: &CompiledAssetBundle) -> (String, String, St
         out.bbn_attr_{i} = vec4<f32>(v.custom_attr_{i}.x * visible, 0.0, 0.0, 0.0);"
             );
         } else {
-            let _ = writeln!(
-                forward_assigns,
-                "        out.bbn_attr_{i} = vec4<f32>(v.custom_attr_{i}, 0.0);"
-            );
+            let value = if layout.alpha_attributes.contains(attr) {
+                format!("v.custom_attr_{i}")
+            } else {
+                format!("vec4<f32>(v.custom_attr_{i}, 0.0)")
+            };
+            let _ = writeln!(forward_assigns, "        out.bbn_attr_{i} = {value};");
         }
     }
 
