@@ -82,10 +82,10 @@
         "NodeGroupOutput",
         "NodeSeparateBundle"
       ],
-      "detail": "[Error] Geometry Nodes::Get Geometry Bundle (GeometryNodeGetGeometryBundle): unsupported Geometry Node `GeometryNodeGetGeometryBundle` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Bake (GeometryNodeBake): unsupported Geometry Node `GeometryNodeBake` in the supported profile"
     },
     "geo:attributes/blur_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeBlurAttribute",
         "GeometryNodeCurvePrimitiveCircle",
@@ -100,7 +100,7 @@
         "NodeGroupOutput",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Geometry Nodes::Blur Attribute (GeometryNodeBlurAttribute): unsupported Geometry Node `GeometryNodeBlurAttribute` in the supported profile"
+      "detail": "Some values of the face attributes are different"
     },
     "geo:attributes/bundle_closure_anonymous_attribute_reference": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -120,7 +120,7 @@
       "detail": "Bundle: unsupported interface socket type NodeSocketBundle"
     },
     "geo:attributes/capture_attribute_selection": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -130,7 +130,7 @@
         "NodeGroupOutput",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Geometry Nodes::Capture Attribute (GeometryNodeCaptureAttribute): unsupported output `Selection`"
+      "detail": "Same"
     },
     "geo:attributes/modifier_write_to_position": {
       "status": "XFAIL_COMPARE",
@@ -142,7 +142,7 @@
       "detail": "Some values of the point attributes are different"
     },
     "geo:attributes/remove_named_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeBooleanMath",
         "GeometryNodeInputNamedAttribute",
@@ -151,10 +151,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "Same"
     },
     "geo:attributes/rename_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeGeometryToInstance",
         "GeometryNodeInputIndex",
@@ -167,7 +167,7 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Rename Attribute (GeometryNodeRenameAttribute): unsupported Geometry Node `GeometryNodeRenameAttribute` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:attributes/single_value_with_selection": {
       "status": "PASS",
@@ -183,7 +183,7 @@
       "detail": "Same"
     },
     "geo:attributes/transfer_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeIntegerMath",
         "FunctionNodeRandomValue",
@@ -197,7 +197,7 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "[Error] Geometry Nodes::Transfer Attributes (GeometryNodeTransferAttributes): unsupported Geometry Node `GeometryNodeTransferAttributes` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:attributes/write_to_vertex_group_simple": {
       "status": "XFAIL_COMPARE",
@@ -208,7 +208,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:closure/bad_closure_signature": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCube",
         "NodeClosureInput",
@@ -217,10 +217,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Evaluate Closure (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "Same"
     },
     "geo:closure/capture_anonymous_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -232,10 +232,10 @@
         "NodeGroupOutput",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Geometry Nodes::Evaluate Closure (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:closure/capture_group_inputs_directly": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputVector",
         "GeometryNodeCaptureAttribute",
@@ -250,10 +250,10 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] NodeGroup::Evaluate Closure (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "Same"
     },
     "geo:closure/closure_capture_geometry": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCylinder",
         "GeometryNodeRaycast",
@@ -263,10 +263,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Evaluate Closure.001 (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "Same"
     },
     "geo:closure/closure_to_list_anonymous_attributes": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -283,10 +283,10 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Get List Item.002 (GeometryNodeListGetItem): unsupported Geometry Node `GeometryNodeListGetItem` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:closure/field_pass_through": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -299,10 +299,10 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Evaluate Closure (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "Same"
     },
     "geo:closure/output_anonymous_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeExtrudeMesh",
         "GeometryNodeRepeatInput",
@@ -314,10 +314,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Evaluate Closure (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:closure/pass_through": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeMeshCube",
@@ -327,7 +327,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Evaluate Closure (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "Same"
     },
     "geo:closure/passed_in_anonymous_attribute": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -345,10 +345,10 @@
         "NodeEvaluateClosure",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] 00::Evaluate Closure.004 (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "[Error] Shader Nodetree::Material Output (ShaderNodeOutputMaterial): missing connected surface at Surface"
     },
     "geo:closure/recursive_closure": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeMeshCylinder",
@@ -359,7 +359,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Evaluate Closure.001 (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:closure/simple_closure": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -371,7 +371,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Evaluate Closure (NodeEvaluateClosure): unsupported Geometry Node `NodeEvaluateClosure` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Rotation (NodeTreeInterface): unsupported exposed parameter type Rotation"
     },
     "geo:curve_primitives/bezier_segment": {
       "status": "PASS",
@@ -384,7 +384,7 @@
       "detail": "Same"
     },
     "geo:curve_primitives/curve_circle": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveToMesh",
@@ -393,10 +393,10 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curve_primitives/curve_line": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurvePrimitiveLine",
@@ -406,10 +406,10 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curve_primitives/quadratic_bezier": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveQuadraticBezier",
@@ -419,10 +419,10 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curve_primitives/quadrilateral": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurvePrimitiveQuadrilateral",
@@ -432,10 +432,10 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curve_primitives/spiral": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveSpiral",
@@ -445,10 +445,10 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curve_primitives/star": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveStar",
@@ -458,7 +458,7 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/curly_curves": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -483,10 +483,10 @@
         "ShaderNodeMath",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Flower Shop::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "[Error] Shader Nodetree::Blackbody (ShaderNodeBlackbody): unsupported Shader Node `ShaderNodeBlackbody` in the supported profile"
     },
     "geo:curves/curve_length": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurveLength",
         "GeometryNodeCurvePrimitiveLine",
@@ -499,10 +499,10 @@
         "GeometryNodeTransform",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/curve_resample": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveStar",
@@ -513,10 +513,10 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Subdivide Curve (GeometryNodeSubdivideCurve): unsupported Geometry Node `GeometryNodeSubdivideCurve` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/curve_subdivide": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveStar",
@@ -526,10 +526,10 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Subdivide Curve (GeometryNodeSubdivideCurve): unsupported Geometry Node `GeometryNodeSubdivideCurve` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/curve_to_mesh": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurveSpiral",
         "GeometryNodeCurveStar",
@@ -540,7 +540,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/curve_to_mesh_simple_caps": {
       "status": "XFAIL_COMPARE",
@@ -568,10 +568,10 @@
         "NodeReroute",
         "ShaderNodeTexWhiteNoise"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:curves/curve_to_points_spiral": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveSpiral",
         "GeometryNodeCurveToPoints",
@@ -579,7 +579,7 @@
         "GeometryNodeTransform",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same"
     },
     "geo:curves/curve_topology": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -600,7 +600,7 @@
       "detail": "[Error] Geometry Nodes::Points of Curve.001 (GeometryNodePointsOfCurve): unsupported Geometry Node `GeometryNodePointsOfCurve` in the supported profile"
     },
     "geo:curves/curve_trim": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveToMesh",
@@ -612,7 +612,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Mesh to Curve.001 (GeometryNodeMeshToCurve): unsupported Geometry Node `GeometryNodeMeshToCurve` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/deform_curves_on_surface": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -641,17 +641,17 @@
       "detail": "test_object: additional enabled modifiers are outside the export profile"
     },
     "geo:curves/fill_non_cyclic": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeFillCurve",
         "GeometryNodeObjectInfo",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Fill Curve (GeometryNodeFillCurve): unsupported Geometry Node `GeometryNodeFillCurve` in the supported profile"
+      "detail": "The geometries are the same up to a change of indices"
     },
     "geo:curves/fillet_bezier_and_cyclic": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeFilletCurve",
@@ -660,10 +660,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Fillet Curve (GeometryNodeFilletCurve): unsupported Geometry Node `GeometryNodeFilletCurve` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:curves/fillet_three_point": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveSplineType",
         "GeometryNodeCurveToMesh",
@@ -673,7 +673,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Fillet Curve (GeometryNodeFilletCurve): unsupported Geometry Node `GeometryNodeFilletCurve` in the supported profile"
+      "detail": "Same"
     },
     "geo:curves/handle_type_selection": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -687,7 +687,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Set Spline Type (GeometryNodeCurveSplineType): unsupported Geometry Node `GeometryNodeCurveSplineType` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Handle Type Selection.004 (GeometryNodeCurveHandleTypeSelection): unsupported Geometry Node `GeometryNodeCurveHandleTypeSelection` in the supported profile"
     },
     "geo:curves/interpolate_curves/group_mismatch": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -773,32 +773,32 @@
       "detail": "Curves: unsupported Object Info target type CURVES"
     },
     "geo:curves/knot_structure": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeObjectInfo",
         "NodeGroupOutput"
       ],
-      "detail": "NurbsCurve2D: unsupported spline type NURBS"
+      "detail": "Same"
     },
     "geo:curves/many_nurbs_curves": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeObjectInfo",
         "NodeGroupOutput"
       ],
-      "detail": "NurbsCurve: unsupported spline type NURBS"
+      "detail": "Same"
     },
     "geo:curves/mesh_to_curve": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeMeshToCurve",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Mesh to Curve (GeometryNodeMeshToCurve): unsupported Geometry Node `GeometryNodeMeshToCurve` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/normals_free_normal_input": {
       "status": "XFAIL_COMPARE",
@@ -811,16 +811,16 @@
       "detail": "The number of points is different"
     },
     "geo:curves/normals_free_nurbs": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeObjectInfo",
         "NodeGroupOutput"
       ],
-      "detail": "CurveZ: unsupported spline type NURBS"
+      "detail": "The number of points is different"
     },
     "geo:curves/nurbs_to_bezier": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeCurveSplineType",
@@ -829,7 +829,7 @@
         "GeometryNodeObjectInfo",
         "NodeGroupOutput"
       ],
-      "detail": "nurbs: unsupported spline type NURBS"
+      "detail": "[Error] To Bezier Test::Curve Handle Positions (GeometryNodeInputCurveHandlePositions): unsupported Geometry Node `GeometryNodeInputCurveHandlePositions` in the supported profile"
     },
     "geo:curves/primitive_arc": {
       "status": "PASS",
@@ -844,7 +844,7 @@
       "detail": "Same"
     },
     "geo:curves/primitive_circle": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveToMesh",
@@ -853,10 +853,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:curves/primitive_quadrilateral": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurvePrimitiveQuadrilateral",
         "GeometryNodeCurveToMesh",
@@ -864,7 +864,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:curves/resolution_add": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -894,7 +894,7 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Set Spline Type (GeometryNodeCurveSplineType): unsupported Geometry Node `GeometryNodeCurveSplineType` in the supported profile"
+      "detail": "thread 'main' (1464336) panicked at crates/bevy_blender_nodes_compiler/src/interpreter.rs:633:49:"
     },
     "geo:curves/reverse_bezier_curves": {
       "status": "XFAIL_COMPARE",
@@ -978,7 +978,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Set Spline Type (GeometryNodeCurveSplineType): unsupported Geometry Node `GeometryNodeCurveSplineType` in the supported profile"
+      "detail": "thread 'main' (1464340) panicked at crates/bevy_blender_nodes_compiler/src/interpreter.rs:633:49:"
     },
     "geo:curves/string_to_curves_overflow": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1013,7 +1013,7 @@
       "detail": "[Error] Geometry Nodes::Rotate Instances (GeometryNodeRotateInstances): linked `Pivot Point` input is unsupported"
     },
     "geo:curves/tangent_normal": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "FunctionNodeAlignEulerToVector",
         "GeometryNodeInputIndex",
@@ -1028,10 +1028,10 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "Curves: unsupported spline type NURBS"
+      "detail": "[Error] Geometry Nodes.001::Curve Tangent (GeometryNodeInputTangent): unsupported Geometry Node `GeometryNodeInputTangent` in the supported profile"
     },
     "geo:curves/tangents_robust": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveToMesh",
@@ -1040,10 +1040,10 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/trim_single_point_last": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveSpiral",
         "GeometryNodeCurveToPoints",
@@ -1052,7 +1052,7 @@
         "GeometryNodeTrimCurve",
         "NodeGroupOutput"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Same"
     },
     "geo:empty_object/empty_object_cube": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -1078,7 +1078,7 @@
       "detail": "[Error] Scatter on Surface::<output> (NodeGroupOutput): node group has no output node"
     },
     "geo:foreach_geometry_element_zone/attribute_processing": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeForeachGeometryElementInput",
         "GeometryNodeForeachGeometryElementOutput",
@@ -1089,10 +1089,10 @@
         "ShaderNodeValue",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "Same"
     },
     "geo:foreach_geometry_element_zone/attribute_propagation": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeForeachGeometryElementInput",
@@ -1107,7 +1107,7 @@
         "NodeGroupOutput",
         "ShaderNodeCombineXYZ"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:foreach_geometry_element_zone/element_geometries": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -1142,7 +1142,7 @@
       "detail": "Stroke: unsupported Object Info target type GREASEPENCIL"
     },
     "geo:foreach_geometry_element_zone/empty_zones": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeForeachGeometryElementInput",
         "GeometryNodeForeachGeometryElementOutput",
@@ -1152,10 +1152,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:foreach_geometry_element_zone/iteration_domains": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurvePrimitiveLine",
         "GeometryNodeForeachGeometryElementInput",
@@ -1170,10 +1170,10 @@
         "GeometryNodeTransform",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "Same"
     },
     "geo:foreach_geometry_element_zone/mixed_outputs": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeForeachGeometryElementInput",
         "GeometryNodeForeachGeometryElementOutput",
@@ -1187,10 +1187,10 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "Same"
     },
     "geo:foreach_geometry_element_zone/multiple_components": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCurveSpiral",
@@ -1212,10 +1212,10 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:foreach_geometry_element_zone/propagate_in_zone": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -1229,10 +1229,10 @@
         "NodeGroupOutput",
         "ShaderNodeCombineXYZ"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:foreach_geometry_element_zone/selection": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeRandomValue",
@@ -1245,10 +1245,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:foreach_geometry_element_zone/simple_plexus": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeRandomValue",
@@ -1266,10 +1266,10 @@
         "NodeGroupOutput",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:foreach_geometry_element_zone/stars": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurveStar",
         "GeometryNodeCurveToMesh",
@@ -1283,7 +1283,7 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::For Each Geometry Element Output (GeometryNodeForeachGeometryElementOutput): unsupported Geometry Node `GeometryNodeForeachGeometryElementOutput` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:geometry/array_rotation": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1332,14 +1332,14 @@
       "detail": "[Error] Geometry Nodes::Bake (GeometryNodeBake): unsupported Geometry Node `GeometryNodeBake` in the supported profile"
     },
     "geo:geometry/bounding_box_suzanne": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeBoundBox",
         "GeometryNodeRealizeInstances",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:geometry/convex_hull": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1405,10 +1405,10 @@
         "ShaderNodeTexWhiteNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Grid.002 (GeometryNodeMeshGrid): unsupported output `UV Map`"
+      "detail": "thread 'main' (1464362) panicked at crates/bevy_blender_nodes_compiler/src/interpreter.rs:633:49:"
     },
     "geo:geometry/delete_geometry_propogate_corner_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -1419,10 +1419,10 @@
         "ShaderNodeTexNoise",
         "ShaderNodeValToRGB"
       ],
-      "detail": "[Error] Geometry Nodes::Delete Geometry (GeometryNodeDeleteGeometry): unsupported Delete Geometry domain `POINT` and mode `ONLY_FACE`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:geometry/domain_size": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeAttributeDomainSize",
         "GeometryNodeCurvePrimitiveQuadrilateral",
@@ -1438,10 +1438,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cube (GeometryNodeMeshCube): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:geometry/duplicate_elements_curve_points": {
-      "status": "XFAIL_COMPARE",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "GeometryNodeCurveToPoints",
         "GeometryNodeDuplicateElements",
@@ -1454,7 +1454,7 @@
         "ShaderNodeMath",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "thread 'main' (1464377) panicked at crates/bevy_blender_nodes_compiler/src/interpreter.rs:633:49:"
     },
     "geo:geometry/duplicate_elements_curve_splines": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1472,7 +1472,7 @@
         "ShaderNodeMath",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "[Error] Geometry Nodes.001::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "thread 'main' (1464378) panicked at crates/bevy_blender_nodes_compiler/src/interpreter.rs:633:49:"
     },
     "geo:geometry/duplicate_elements_instances": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1490,7 +1490,7 @@
       "detail": "[Error] Geometry Nodes::Object Info (GeometryNodeObjectInfo): `As Instance` value Bool(true) is unsupported (expected Bool(false))"
     },
     "geo:geometry/duplicate_elements_mesh_edges": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurvePrimitiveQuadrilateral",
         "GeometryNodeCurveToMesh",
@@ -1502,7 +1502,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Mesh to Curve (GeometryNodeMeshToCurve): unsupported Geometry Node `GeometryNodeMeshToCurve` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:geometry/duplicate_elements_mesh_faces": {
       "status": "XFAIL_COMPARE",
@@ -1527,7 +1527,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:geometry/duplicate_elements_pointcloud_points": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeDistributePointsOnFaces",
         "GeometryNodeDuplicateElements",
@@ -1544,7 +1544,7 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes.001::Grid (GeometryNodeMeshGrid): unsupported output `UV Map`"
+      "detail": "The number of points is different"
     },
     "geo:geometry/join_geometry_suzanne_cube": {
       "status": "PASS",
@@ -1567,7 +1567,7 @@
       "detail": "Individual.1 poly - 1 to 0: mesh prototypes with modifiers are unsupported"
     },
     "geo:geometry/merge_by_distance_distribute_points": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeDistributePointsOnFaces",
@@ -1578,7 +1578,7 @@
         "NodeGroupOutput",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "[Error] Geometry Nodes.001::Merge by Distance (GeometryNodeMergeByDistance): linked `Selection` input is unsupported"
+      "detail": "The number of points is different"
     },
     "geo:geometry/merge_geometry": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1601,7 +1601,7 @@
         "NodeGroupOutput",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Geometry Nodes::Merge by Distance.001 (GeometryNodeMergeByDistance): `Mode` value Str(\"Connected\") is unsupported (expected Str(\"All\"))"
+      "detail": "[Error] Merge by Distance::Cluster by Distance (GeometryNodeClusterByDistance): unsupported Geometry Node `GeometryNodeClusterByDistance` in the supported profile"
     },
     "geo:geometry/merge_geometry_simple": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1612,7 +1612,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Merge Points (GeometryNodeMergePoints): unsupported Geometry Node `GeometryNodeMergePoints` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Cluster by Distance (GeometryNodeClusterByDistance): unsupported Geometry Node `GeometryNodeClusterByDistance` in the supported profile"
     },
     "geo:geometry/principal_component_analysis": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1629,7 +1629,7 @@
         "NodeReroute",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Transform Geometry (GeometryNodeTransform): `Mode` value Str(\"Matrix\") is unsupported (expected Str(\"Components\"))"
+      "detail": "[Error] Geometry Principal Components::<output> (NodeGroupOutput): node group has no output node"
     },
     "geo:geometry/raycast": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1643,7 +1643,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Grid (GeometryNodeMeshGrid): unsupported output `UV Map`"
+      "detail": "[Error] Geometry Nodes::Raycast (GeometryNodeRaycast): unsupported Geometry Node `GeometryNodeRaycast` in the supported profile"
     },
     "geo:geometry/realize_instances_materials": {
       "status": "XFAIL_COMPARE",
@@ -1657,7 +1657,7 @@
       "detail": "Some attributes with the same name have different types"
     },
     "geo:geometry/realize_instances_two_curves": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurvePrimitiveBezierSegment",
         "GeometryNodeCurvePrimitiveQuadrilateral",
@@ -1666,7 +1666,7 @@
         "GeometryNodeRealizeInstances",
         "NodeGroupOutput"
       ],
-      "detail": "The geometries are the same up to a change of indices"
+      "detail": "Same"
     },
     "geo:geometry/set_grid_transform": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1691,7 +1691,7 @@
       "detail": "[Error] Geometry Nodes::Grid to Mesh (GeometryNodeGridToMesh): unsupported Geometry Node `GeometryNodeGridToMesh` in the supported profile"
     },
     "geo:geometry/set_id": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeInputNamedAttribute",
@@ -1699,7 +1699,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Set ID.001 (GeometryNodeSetID): unsupported Geometry Node `GeometryNodeSetID` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:geometry/sort_elements": {
       "status": "PASS",
@@ -1777,25 +1777,25 @@
       "detail": "Suzanne: unsupported Object Info target type GREASEPENCIL"
     },
     "geo:import/import_csv_dash_separated": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeImportCSV",
         "GeometryNodePointsToVertices",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Import CSV (GeometryNodeImportCSV): unsupported Geometry Node `GeometryNodeImportCSV` in the supported profile"
+      "detail": "Same"
     },
     "geo:import/import_csv_int_and_float": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeImportCSV",
         "GeometryNodePointsToVertices",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Import CSV.001 (GeometryNodeImportCSV): unsupported Geometry Node `GeometryNodeImportCSV` in the supported profile"
+      "detail": "Same"
     },
     "geo:import/import_csv_random_floats": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeImportCSV",
         "GeometryNodeInputNamedAttribute",
@@ -1804,47 +1804,47 @@
         "NodeGroupOutput",
         "ShaderNodeCombineXYZ"
       ],
-      "detail": "[Error] Geometry Nodes::Import CSV.001 (GeometryNodeImportCSV): unsupported Geometry Node `GeometryNodeImportCSV` in the supported profile"
+      "detail": "Same"
     },
     "geo:import/import_csv_simple": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeImportCSV",
         "GeometryNodePointsToVertices",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Import CSV (GeometryNodeImportCSV): unsupported Geometry Node `GeometryNodeImportCSV` in the supported profile"
+      "detail": "Same"
     },
     "geo:import/import_obj": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeInputString",
         "GeometryNodeImportOBJ",
         "GeometryNodeRealizeInstances",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Import OBJ (GeometryNodeImportOBJ): unsupported Geometry Node `GeometryNodeImportOBJ` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:import/import_ply": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputString",
         "GeometryNodeImportPLY",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Import PLY (GeometryNodeImportPLY): unsupported Geometry Node `GeometryNodeImportPLY` in the supported profile"
+      "detail": "Same"
     },
     "geo:import/import_stl": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputString",
         "GeometryNodeImportSTL",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Import STL (GeometryNodeImportSTL): unsupported Geometry Node `GeometryNodeImportSTL` in the supported profile"
+      "detail": "Same"
     },
     "geo:instance/instance_on_points": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeGeometryToInstance",
         "GeometryNodeInstanceOnPoints",
@@ -1856,7 +1856,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cube (GeometryNodeMeshCube): unsupported output `UV Map`"
+      "detail": "The number of points is different"
     },
     "geo:instance/instance_on_points_in_instances": {
       "status": "XFAIL_COMPARE",
@@ -1872,7 +1872,7 @@
       "detail": "The number of points is different"
     },
     "geo:instance/instance_to_points": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeInstanceOnPoints",
@@ -1883,7 +1883,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cube (GeometryNodeMeshCube): unsupported output `UV Map`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:instance/instance_transforms": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1917,7 +1917,7 @@
       "detail": "Extra Pieces.Plane.004: mesh prototypes with modifiers are unsupported"
     },
     "geo:instance/realize_instances_selection": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeGeometryToInstance",
@@ -1933,7 +1933,7 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "[Error] Add Exist Attributes::Named Attribute (GeometryNodeInputNamedAttribute): unsupported output `Exists`"
+      "detail": "Same"
     },
     "geo:instance/realize_instances_single": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -1958,7 +1958,7 @@
       "detail": "Suzanne: unsupported Object Info target type GREASEPENCIL"
     },
     "geo:list/basic_eval": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeFieldToList",
@@ -1969,7 +1969,7 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes.001::Get List Item.001 (GeometryNodeListGetItem): unsupported Geometry Node `GeometryNodeListGetItem` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:list/closure_to_list": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1987,7 +1987,7 @@
         "NodeClosureOutput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Get List Item (GeometryNodeListGetItem): unsupported Geometry Node `GeometryNodeListGetItem` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Mesh to SDF Grid (GeometryNodeMeshToSDFGrid): unsupported Geometry Node `GeometryNodeMeshToSDFGrid` in the supported profile"
     },
     "geo:list/filter": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -2010,10 +2010,10 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "[Error] Geometry Nodes::List Length (GeometryNodeListLength): unsupported Geometry Node `GeometryNodeListLength` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Get Attribute Names (GeometryNodeGetAttributeNames): unsupported operation \"Get Attribute Names produces a list; connect it to Transfer Attributes\""
     },
     "geo:list/get_item_dynamic": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeInputInt",
         "FunctionNodeIntegerMath",
@@ -2024,10 +2024,10 @@
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Get List Item (GeometryNodeListGetItem): unsupported Geometry Node `GeometryNodeListGetItem` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:list/sort_reverse_list": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeIntegerMath",
@@ -2049,7 +2049,7 @@
         "NodeReroute",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "[Error] Geometry Nodes::Get List Item.002 (GeometryNodeListGetItem): unsupported Geometry Node `GeometryNodeListGetItem` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:list/string_list": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -2072,7 +2072,7 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::List Length (GeometryNodeListLength): unsupported Geometry Node `GeometryNodeListLength` in the supported profile"
+      "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
     },
     "geo:list/to_single_value": {
       "status": "XFAIL_COMPARE",
@@ -3016,13 +3016,13 @@
       "detail": "Geometry Nodes.Triangulate: muted nodes require bypass wiring"
     },
     "geo:mesh/dual_mesh_flipped_normals": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeDualMesh",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Dual Mesh (GeometryNodeDualMesh): unsupported Geometry Node `GeometryNodeDualMesh` in the supported profile"
+      "detail": "Same"
     },
     "geo:mesh/dual_mesh_non_manifold_edge": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -3031,16 +3031,16 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Dual Mesh (GeometryNodeDualMesh): unsupported Geometry Node `GeometryNodeDualMesh` in the supported profile"
+      "detail": "[Error] Shader Nodetree::Material Output (ShaderNodeOutputMaterial): missing connected surface at Surface"
     },
     "geo:mesh/dual_mesh_non_manifold_vert": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeDualMesh",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Dual Mesh (GeometryNodeDualMesh): unsupported Geometry Node `GeometryNodeDualMesh` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/dual_mesh_propagate_attributes": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -3051,16 +3051,16 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Dual Mesh (GeometryNodeDualMesh): unsupported Geometry Node `GeometryNodeDualMesh` in the supported profile"
+      "detail": "[Error] Shader Nodetree::Material Output (ShaderNodeOutputMaterial): missing connected surface at Surface"
     },
     "geo:mesh/dual_mesh_suzanne": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeDualMesh",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Dual Mesh (GeometryNodeDualMesh): unsupported Geometry Node `GeometryNodeDualMesh` in the supported profile"
+      "detail": "Some attributes with the same name have different types"
     },
     "geo:mesh/edge_angle": {
       "status": "XFAIL_COMPARE",
@@ -3093,7 +3093,7 @@
       "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/edge_split": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeInputMeshEdgeAngle",
@@ -3102,7 +3102,7 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "The geometries are the same up to a change of indices"
     },
     "geo:mesh/edge_vertices": {
       "status": "XFAIL_COMPARE",
@@ -3230,7 +3230,7 @@
       "detail": "Simple Extrude.Selection: modifier attribute inputs are unsupported"
     },
     "geo:mesh/extrude/edge_face_propagation": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeBooleanMath",
         "FunctionNodeCompare",
@@ -3243,10 +3243,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.016::Extrude Mesh (GeometryNodeExtrudeMesh): unsupported `mode` value `EDGES`"
+      "detail": "Same"
     },
     "geo:mesh/extrude/edge_from_loose_edges_1": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -3260,7 +3260,7 @@
         "ShaderNodeMath",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "[Error] Geometry Nodes.007::Extrude Mesh (GeometryNodeExtrudeMesh): unsupported `mode` value `EDGES`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/edge_from_loose_edges_2": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -3298,7 +3298,7 @@
       "detail": "The number of points is different"
     },
     "geo:mesh/extrude/face_individual_selection_propagation_1": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3308,10 +3308,10 @@
         "NodeGroupOutput",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "[Error] Shader Nodetree::Attribute (ShaderNodeAttribute): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/face_individual_selection_propagation_2": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3320,10 +3320,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Shader Nodetree::Attribute (ShaderNodeAttribute): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/face_individual_selection_propagation_3": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3332,10 +3332,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Shader Nodetree::Attribute (ShaderNodeAttribute): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/face_not_even_set_material": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeExtrudeMesh",
@@ -3343,10 +3343,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Extrude Mesh.001 (GeometryNodeExtrudeMesh): `Individual` value Bool(false) is unsupported (expected Bool(true))"
+      "detail": "The number of points is different"
     },
     "geo:mesh/extrude/face_selection_propagation_1": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3356,10 +3356,10 @@
         "NodeGroupOutput",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "[Error] Geometry Nodes.012::Extrude Mesh (GeometryNodeExtrudeMesh): `Individual` value Bool(false) is unsupported (expected Bool(true))"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/face_selection_propagation_2": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3368,10 +3368,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.014::Extrude Mesh (GeometryNodeExtrudeMesh): `Individual` value Bool(false) is unsupported (expected Bool(true))"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/face_selection_propagation_3": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3380,10 +3380,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.013::Extrude Mesh (GeometryNodeExtrudeMesh): `Individual` value Bool(false) is unsupported (expected Bool(true))"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/faces_corner_interpolation": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3391,10 +3391,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.002::Extrude Mesh (GeometryNodeExtrudeMesh): `Individual` value Bool(false) is unsupported (expected Bool(true))"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/flip_faces": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeInputVector",
@@ -3409,7 +3409,7 @@
         "NodeReroute",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Extrude Mesh (GeometryNodeExtrudeMesh): `Individual` value Bool(false) is unsupported (expected Bool(true))"
+      "detail": "The geometries are the same up to a change of indices"
     },
     "geo:mesh/extrude/individual_shade_smooth_propagate": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -3429,10 +3429,10 @@
         "ShaderNodeMath",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes.008::Grid (GeometryNodeMeshGrid): unsupported output `UV Map`"
+      "detail": "[Error] Shader Nodetree::Principled BSDF (ShaderNodeBsdfPrincipled): unsupported driven or linked Principled BSDF input Specular Tint"
     },
     "geo:mesh/extrude/indivudual_corner_color_propagate": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3446,26 +3446,26 @@
         "ShaderNodeMath",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "The number of points is different"
     },
     "geo:mesh/extrude/loose_edge_vert_extrude": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeExtrudeMesh",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.002::Extrude Mesh (GeometryNodeExtrudeMesh): unsupported `mode` value `VERTICES`"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/extrude/plane_face_region": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeExtrudeMesh",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Extrude Mesh (GeometryNodeExtrudeMesh): `Individual` value Bool(false) is unsupported (expected Bool(true))"
+      "detail": "Same"
     },
     "geo:mesh/extrude/random_grid_and_distribute": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -3534,7 +3534,7 @@
       "detail": "Extrude Grid Random.Density Factor: modifier attribute inputs are unsupported"
     },
     "geo:mesh/extrude/sphere_set_material": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeExtrudeMesh",
@@ -3545,7 +3545,7 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Extrude Sphere and Set Material::UV Sphere (GeometryNodeMeshUVSphere): unsupported output `UV Map`"
+      "detail": "The number of points is different"
     },
     "geo:mesh/extrude/vertex_extrude_and_propagate": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -3578,7 +3578,7 @@
       "detail": "Same"
     },
     "geo:mesh/face_group_boundaries": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeEdgesToFaceGroups",
         "GeometryNodeJoinGeometry",
@@ -3593,7 +3593,7 @@
         "ShaderNodeTexVoronoi",
         "ShaderNodeTexWhiteNoise"
       ],
-      "detail": "[Error] Geometry Nodes.001::Separate Geometry (GeometryNodeSeparateGeometry): unsupported `domain` value `EDGE`"
+      "detail": "The number of points is different"
     },
     "geo:mesh/face_is_planar": {
       "status": "XFAIL_COMPARE",
@@ -3626,7 +3626,7 @@
         "GeometryNodeStringToCurves",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Dual Mesh (GeometryNodeDualMesh): unsupported Geometry Node `GeometryNodeDualMesh` in the supported profile"
+      "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
     },
     "geo:mesh/flip_faces": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -3641,7 +3641,7 @@
       "detail": "[Error] Shader Nodetree::Principled BSDF (ShaderNodeBsdfPrincipled): unsupported driven or linked Principled BSDF input Specular Tint"
     },
     "geo:mesh/material_selection": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeDeleteGeometry",
         "GeometryNodeDistributePointsOnFaces",
@@ -3656,7 +3656,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Ico Sphere (GeometryNodeMeshIcoSphere): unsupported output `UV Map`"
+      "detail": "The number of points is different"
     },
     "geo:mesh/mesh_island_random_color": {
       "status": "XFAIL_COMPARE",
@@ -3669,7 +3669,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/mesh_topology": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCornersOfFace",
         "GeometryNodeCornersOfVertex",
@@ -3682,7 +3682,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Corners of Face (GeometryNodeCornersOfFace): unsupported Geometry Node `GeometryNodeCornersOfFace` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/offset_corner_in_face_invalid_inputs": {
       "status": "XFAIL_COMPARE",
@@ -3780,58 +3780,58 @@
         "NodeGroupOutput",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Geometry Nodes::Mesh to Curve (GeometryNodeMeshToCurve): unsupported Geometry Node `GeometryNodeMeshToCurve` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Shortest Edge Paths (GeometryNodeInputShortestEdgePaths): unsupported Geometry Node `GeometryNodeInputShortestEdgePaths` in the supported profile"
     },
     "geo:mesh/split_edges/cube": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeSplitEdges",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "The geometries are the same up to a change of indices"
     },
     "geo:mesh/split_edges/deduplication": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeInputNamedAttribute",
         "GeometryNodeSplitEdges",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:mesh/split_edges/edge_fan": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeSplitEdges",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "The geometries are the same up to a change of indices"
     },
     "geo:mesh/split_edges/loose_edges": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeInputNamedAttribute",
         "GeometryNodeSplitEdges",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:mesh/split_edges/ngons": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeInputNamedAttribute",
         "GeometryNodeSplitEdges",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "Some values of the edge attributes are different"
     },
     "geo:mesh/split_edges/partial_selection": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeInputIndex",
@@ -3842,29 +3842,29 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:mesh/split_edges/triangles": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeInputNamedAttribute",
         "GeometryNodeSplitEdges",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/split_edges/ugly_cube": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeSplitEdges",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "The edge topology is different"
     },
     "geo:mesh/split_edges/vertex_groups": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeInputSceneTime",
@@ -3872,7 +3872,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:mesh/store-vertex-group-armature": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -3884,23 +3884,23 @@
       "detail": "test_object: additional enabled modifiers are outside the export profile"
     },
     "geo:mesh/subdivision/color_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] tree_leaves::Subdivision Surface (GeometryNodeSubdivisionSurface): unsupported Geometry Node `GeometryNodeSubdivisionSurface` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/subdivision/crease_duplicated": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Subdivision Surface (GeometryNodeSubdivisionSurface): unsupported Geometry Node `GeometryNodeSubdivisionSurface` in the supported profile"
+      "detail": "Some values of the edge attributes are different"
     },
     "geo:mesh/subdivision/custom_normals": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -3915,13 +3915,13 @@
       "detail": "test_object: expected one Geometry Nodes modifier, found 2"
     },
     "geo:mesh/subdivision/loose_verts_edges": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Subdivision Surface (GeometryNodeSubdivisionSurface): unsupported Geometry Node `GeometryNodeSubdivisionSurface` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/subdivision/subdivide": {
       "status": "XFAIL_COMPARE",
@@ -3931,38 +3931,38 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of edges is different"
+      "detail": "Some values of the edge attributes are different"
     },
     "geo:mesh/subdivision/subdivision_surface": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Subdivision Surface.001 (GeometryNodeSubdivisionSurface): unsupported Geometry Node `GeometryNodeSubdivisionSurface` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/subdivision/vertex_groups": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Subdivision Surface (GeometryNodeSubdivisionSurface): unsupported Geometry Node `GeometryNodeSubdivisionSurface` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/triangulate": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeRealizeInstances",
         "GeometryNodeTriangulate",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Triangulate (GeometryNodeTriangulate): unsupported operation \"Triangulate requires an input known to contain only triangles and quads\""
+      "detail": "Same"
     },
     "geo:mesh/triangulate/mixed": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeDuplicateElements",
@@ -3979,19 +3979,19 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Repeat Output (GeometryNodeRepeatOutput): Repeat Zone requires exactly one geometry item"
+      "detail": "The number of points is different"
     },
     "geo:mesh/triangulate/more_deduplication": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeTriangulate",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Triangulate (GeometryNodeTriangulate): unsupported operation \"Triangulate requires an input known to contain only triangles and quads\""
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/triangulate/ngons": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeSetPosition",
@@ -3999,10 +3999,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Triangulate.001 (GeometryNodeTriangulate): unsupported operation \"Triangulate requires an input known to contain only triangles and quads\""
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/triangulate/quads_modes": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeInputNamedAttribute",
@@ -4013,7 +4013,7 @@
         "NodeGroupOutput",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Set ID (GeometryNodeSetID): unsupported Geometry Node `GeometryNodeSetID` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/triangulate/quads_selection": {
       "status": "XFAIL_COMPARE",
@@ -4052,13 +4052,13 @@
       "detail": "Geometry Nodes.Triangulate: muted nodes require bypass wiring"
     },
     "geo:mesh/triangulate_deduplication": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeTriangulate",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Triangulate (GeometryNodeTriangulate): unsupported operation \"Triangulate requires an input known to contain only triangles and quads\""
+      "detail": "The edge topology is different"
     },
     "geo:mesh/uv_tangent": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -4093,76 +4093,76 @@
       "detail": "Some values of the point attributes are different"
     },
     "geo:mesh_primitives/cone": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCone",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cone (GeometryNodeMeshCone): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:mesh_primitives/cube": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCube",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cube (GeometryNodeMeshCube): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:mesh_primitives/cuboid": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCube",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cube (GeometryNodeMeshCube): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:mesh_primitives/cuboid_long_z": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCube",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cube (GeometryNodeMeshCube): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:mesh_primitives/cuboid_plane": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCube",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cube (GeometryNodeMeshCube): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:mesh_primitives/cylinder": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCylinder",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cylinder (GeometryNodeMeshCylinder): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:mesh_primitives/grid": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshGrid",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Grid (GeometryNodeMeshGrid): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:mesh_primitives/icosphere": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshIcoSphere",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Ico Sphere (GeometryNodeMeshIcoSphere): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:mesh_primitives/mesh_circle_empty": {
       "status": "PASS",
@@ -4173,12 +4173,12 @@
       "detail": "Same"
     },
     "geo:mesh_primitives/mesh_circle_fill": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCircle",
         "NodeGroupOutput"
       ],
-      "detail": "The geometries are the same up to a change of indices"
+      "detail": "Same"
     },
     "geo:mesh_primitives/mesh_line": {
       "status": "PASS",
@@ -4189,13 +4189,13 @@
       "detail": "Same"
     },
     "geo:mesh_primitives/uv_sphere": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshUVSphere",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::UV Sphere (GeometryNodeMeshUVSphere): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:physics_solver/female_hair_styles_simulation": {
       "status": "SKIP_NON_MODIFIER",
@@ -4249,7 +4249,7 @@
       "detail": "Some attributes with the same name have different types"
     },
     "geo:points/points_to_curves": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeInputPosition",
@@ -4261,10 +4261,10 @@
         "ShaderNodeMath",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "[Error] Geometry Nodes::Points to Curves (GeometryNodePointsToCurves): unsupported Geometry Node `GeometryNodePointsToCurves` in the supported profile"
+      "detail": "Same"
     },
     "geo:repeat_zone/anonymous_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -4276,10 +4276,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] NodeGroup::Dual Mesh (GeometryNodeDualMesh): unsupported Geometry Node `GeometryNodeDualMesh` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:repeat_zone/anonymous_attribute_border_link": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -4289,10 +4289,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:repeat_zone/anonymous_attribute_border_link_output": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeInputIndex",
@@ -4307,10 +4307,10 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Repeat Output (GeometryNodeRepeatOutput): Repeat Zone requires exactly one geometry item"
+      "detail": "Same"
     },
     "geo:repeat_zone/anonymous_attribute_empty_repeat": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -4320,10 +4320,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:repeat_zone/anonymous_attribute_inside_created": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeRepeatInput",
@@ -4332,10 +4332,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Repeat Output (GeometryNodeRepeatOutput): Repeat Zone requires exactly one geometry item"
+      "detail": "Same"
     },
     "geo:repeat_zone/crash_T114442": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInputIndex",
         "GeometryNodeMeshCylinder",
@@ -4345,10 +4345,10 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Repeat Output.001 (GeometryNodeRepeatOutput): Repeat Zone requires exactly one geometry item"
+      "detail": "Same"
     },
     "geo:repeat_zone/dangling_reroute_input": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeMeshCylinder",
@@ -4358,10 +4358,10 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "The geometries are the same up to a change of indices"
+      "detail": "Same"
     },
     "geo:repeat_zone/fibonacci_sequence": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputString",
         "FunctionNodeValueToString",
@@ -4374,7 +4374,7 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Repeat Output (GeometryNodeRepeatOutput): Repeat Zone requires exactly one geometry item"
+      "detail": "Same"
     },
     "geo:simulation/anonymous_attribute_through_border": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -4392,7 +4392,7 @@
       "detail": "Geometry Nodes.Density: modifier attribute inputs are unsupported"
     },
     "geo:simulation/index_of_nearest": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeFieldAtIndex",
@@ -4410,10 +4410,10 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Simulation Output (GeometryNodeSimulationOutput): unsupported Geometry Node `GeometryNodeSimulationOutput` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:simulation/rotating_cube": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeSimulationInput",
         "GeometryNodeSimulationOutput",
@@ -4421,10 +4421,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Simulation Output (GeometryNodeSimulationOutput): unsupported Geometry Node `GeometryNodeSimulationOutput` in the supported profile"
+      "detail": "Same"
     },
     "geo:simulation/simple_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeRandomValue",
@@ -4439,10 +4439,10 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Simulation Output (GeometryNodeSimulationOutput): unsupported Geometry Node `GeometryNodeSimulationOutput` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:simulation/simple_particles": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeInputSceneTime",
         "GeometryNodeJoinGeometry",
@@ -4455,10 +4455,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Simulation Output (GeometryNodeSimulationOutput): unsupported Geometry Node `GeometryNodeSimulationOutput` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:simulation/two_simulations": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeSetPosition",
@@ -4467,10 +4467,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Simulation Output (GeometryNodeSimulationOutput): unsupported Geometry Node `GeometryNodeSimulationOutput` in the supported profile"
+      "detail": "Same"
     },
     "geo:simulation/value_only": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeSimulationInput",
         "GeometryNodeSimulationOutput",
@@ -4481,7 +4481,7 @@
         "ShaderNodeMath",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Geometry Nodes::Simulation Output (GeometryNodeSimulationOutput): unsupported Geometry Node `GeometryNodeSimulationOutput` in the supported profile"
+      "detail": "Same"
     },
     "geo:texture/image_texture": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -4494,7 +4494,7 @@
         "NodeGroupOutput",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Grid (GeometryNodeMeshGrid): unsupported output `UV Map`"
+      "detail": "[Error] Geometry Nodes::Image Texture (GeometryNodeImageTexture): unsupported Geometry Node `GeometryNodeImageTexture` in the supported profile"
     },
     "geo:texture/texture_gradient": {
       "status": "PASS",
@@ -4550,7 +4550,7 @@
       "detail": "Same"
     },
     "geo:utilities/accumulate_field_column_grid": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeAccumulateField",
@@ -4569,10 +4569,10 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Grid (GeometryNodeMeshGrid): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:utilities/bundle_items": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeStoreNamedAttribute",
         "NodeGetBundleItem",
@@ -4581,10 +4581,10 @@
         "NodeSeparateBundle",
         "NodeStoreBundleItem"
       ],
-      "detail": "[Error] Geometry Nodes::Get Bundle Item.001 (NodeGetBundleItem): unsupported Geometry Node `NodeGetBundleItem` in the supported profile"
+      "detail": "Same"
     },
     "geo:utilities/field_on_domain_demo": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCombineColor",
         "FunctionNodeSeparateColor",
@@ -4601,7 +4601,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Split Edges (GeometryNodeSplitEdges): unsupported Geometry Node `GeometryNodeSplitEdges` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:utilities/find_in_string": {
       "status": "PASS",
@@ -4630,7 +4630,7 @@
       "detail": "The number of points is different"
     },
     "geo:utilities/invalid_trees": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeGroup",
         "GeometryNodeJoinGeometry",
@@ -4647,10 +4647,10 @@
         "NodeReroute",
         "ShaderNodeClamp"
       ],
-      "detail": "[Error] Zone Cycle::Simulation Output (GeometryNodeSimulationOutput): unsupported Geometry Node `GeometryNodeSimulationOutput` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:utilities/join_bundle": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeGeometryToInstance",
         "GeometryNodeInstanceOnPoints",
@@ -4665,7 +4665,7 @@
         "NodeJoinBundle",
         "NodeSeparateBundle"
       ],
-      "detail": "[Error] Geometry Nodes::Separate Bundle (NodeSeparateBundle): unsupported Geometry Node `NodeSeparateBundle` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:utilities/math_add": {
       "status": "XFAIL_COMPARE",
@@ -4678,7 +4678,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:utilities/math_matrix_svd": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeBitMath",
         "FunctionNodeCombineMatrix",
@@ -4699,7 +4699,7 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] SVD Test::Combine Matrix (FunctionNodeCombineMatrix): unsupported Geometry Node `FunctionNodeCombineMatrix` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:utilities/menu_switch": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -4719,7 +4719,7 @@
       "detail": "Geometry Nodes: exposed input names must be distinct"
     },
     "geo:utilities/menu_switch_no_unnecessary_evaluation": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputInt",
         "FunctionNodeInputString",
@@ -4736,7 +4736,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Get Bundle Item (NodeGetBundleItem): unsupported Geometry Node `NodeGetBundleItem` in the supported profile"
+      "detail": "Same"
     },
     "geo:utilities/menu_switch_selection": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -4759,7 +4759,7 @@
       "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
     },
     "geo:utilities/menu_switch_variations": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeBooleanMath",
         "FunctionNodeIntegerMath",
@@ -4770,7 +4770,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:utilities/muted_groups_different_input_subtype": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -4785,7 +4785,7 @@
       "detail": "Geometry Nodes.Group: muted nodes require bypass wiring"
     },
     "geo:utilities/nan_value": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputString",
         "GeometryNodeMeshIcoSphere",
@@ -4794,7 +4794,7 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:utilities/reverse_string": {
       "status": "PASS",
@@ -4821,7 +4821,7 @@
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Get List Item (GeometryNodeListGetItem): unsupported Geometry Node `GeometryNodeListGetItem` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Compare (FunctionNodeCompare): unsupported operation \"Compare requires constant strings\""
     },
     "geo:utilities/string_case": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -4836,7 +4836,7 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "[Error] Geometry Nodes::Repeat Output (GeometryNodeRepeatOutput): Repeat Zone requires exactly one geometry item"
+      "detail": "[Error] Geometry Nodes::Compare (FunctionNodeCompare): unsupported operation \"Compare requires constant strings\""
     },
     "geo:utilities/string_to_from_value": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -4890,7 +4890,7 @@
       "detail": "[Error] Geometry Nodes::String to Value (FunctionNodeStringToValue): unsupported Geometry Node `FunctionNodeStringToValue` in the supported profile"
     },
     "geo:utilities/switch": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshCylinder",
         "GeometryNodeStoreNamedAttribute",
@@ -4898,7 +4898,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Cylinder (GeometryNodeMeshCylinder): unsupported output `UV Map`"
+      "detail": "Same"
     },
     "geo:utilities/trim_string": {
       "status": "PASS",
@@ -4935,7 +4935,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:vector/radial_tiling": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeInputPosition",
         "GeometryNodeStoreNamedAttribute",
@@ -4945,10 +4945,10 @@
         "ShaderNodeRadialTiling",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Radial Tiling (ShaderNodeRadialTiling): unsupported Geometry Node `ShaderNodeRadialTiling` in the supported profile"
+      "detail": "Some values of the edge attributes are different"
     },
     "geo:vector/vector_map_range": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeInstanceOnPoints",
@@ -4967,10 +4967,10 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Geometry Nodes::Grid (GeometryNodeMeshGrid): unsupported output `UV Map`"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:vector/vector_map_range_plane": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeInputPosition",
         "GeometryNodeSubdivideMesh",
@@ -4979,7 +4979,7 @@
         "ShaderNodeMapRange",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Vector Math (ShaderNodeVectorMath): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:volume/clip_grid": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5148,7 +5148,7 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Grid to Mesh (GeometryNodeGridToMesh): unsupported Geometry Node `GeometryNodeGridToMesh` in the supported profile"
+      "detail": "[Error] Geometry Nodes::SDF Grid Median (GeometryNodeSDFGridMedian): unsupported Geometry Node `GeometryNodeSDFGridMedian` in the supported profile"
     },
     "geo:volume/volume_to_mesh": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5169,12 +5169,12 @@
       "detail": "[Error] Geometry Nodes::Volume to Mesh.001 (GeometryNodeVolumeToMesh): unsupported Geometry Node `GeometryNodeVolumeToMesh` in the supported profile"
     },
     "shader:attributes/attribute_default_color": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeOutputMaterial",
         "ShaderNodeVertexColor"
       ],
-      "detail": "[Error] Shader Nodetree::Color Attribute (ShaderNodeVertexColor): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=0.00e+00)"
     },
     "shader:attributes/attribute_uniform": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5184,7 +5184,7 @@
         "ShaderNodeMix",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Attribute (ShaderNodeAttribute): unsupported Attribute lookup source OBJECT; use a Geometry attribute"
     },
     "shader:attributes/attribute_view_layer": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5195,7 +5195,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Attribute (ShaderNodeAttribute): unsupported Attribute lookup source VIEW_LAYER; use a Geometry attribute"
     },
     "shader:attributes/attribute_volume_element_mesh": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5204,7 +5204,7 @@
         "ShaderNodeEmission",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Material Output (ShaderNodeOutputMaterial): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Material Output (ShaderNodeOutputMaterial): missing connected surface at Surface"
     },
     "shader:attributes/attributes_long_property_path": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5212,10 +5212,10 @@
         "ShaderNodeAttribute",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Attribute (ShaderNodeAttribute): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Attribute (ShaderNodeAttribute): unsupported Attribute lookup source VIEW_LAYER; use a Geometry attribute"
     },
     "shader:displacement/both_displacement": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeDisplacement",
@@ -5225,10 +5225,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:displacement/both_displacement_corner_normals": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeDisplacement",
@@ -5237,37 +5237,37 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:displacement/both_displacement_image": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeDisplacement",
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexImage"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:displacement/bump_glass": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfGlass",
         "ShaderNodeBump",
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Glass BSDF (ShaderNodeBsdfGlass): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:displacement/bump_glossy": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfAnisotropic",
         "ShaderNodeBump",
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Glossy BSDF (ShaderNodeBsdfAnisotropic): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:displacement/bump_normal_texture": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5282,7 +5282,7 @@
         "ShaderNodeTexVoronoi",
         "ShaderNodeTexWave"
       ],
-      "detail": "[Error] Shader Nodetree::Glossy BSDF (ShaderNodeBsdfAnisotropic): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:displacement/bump_with_displacement": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5296,10 +5296,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Brick Texture (ShaderNodeTexBrick): unsupported Shader Node `ShaderNodeTexBrick` in the supported profile"
     },
     "shader:displacement/compare_bump": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeDisplacement",
@@ -5308,7 +5308,7 @@
         "ShaderNodeTexGradient",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:displacement/dicing_camera": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5320,7 +5320,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeWireframe"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Wireframe (ShaderNodeWireframe): unsupported Shader Node `ShaderNodeWireframe` in the supported profile"
     },
     "shader:displacement/displacement_corner_normals": {
       "status": "PASS",
@@ -5362,7 +5362,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeWireframe"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Wireframe (ShaderNodeWireframe): unsupported Shader Node `ShaderNodeWireframe` in the supported profile"
     },
     "shader:displacement/offscreen_dicing": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5374,7 +5374,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeWireframe"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Wireframe (ShaderNodeWireframe): unsupported Shader Node `ShaderNodeWireframe` in the supported profile"
     },
     "shader:displacement/panorama_dicing": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5386,10 +5386,10 @@
         "ShaderNodeTexNoise",
         "ShaderNodeWireframe"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Wireframe (ShaderNodeWireframe): unsupported Shader Node `ShaderNodeWireframe` in the supported profile"
     },
     "shader:displacement/true_displacement": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeDisplacement",
@@ -5399,10 +5399,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:displacement/true_displacement_image": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeDisplacement",
@@ -5411,10 +5411,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexImage"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:displacement/true_displacement_scaled": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeDisplacement",
@@ -5424,10 +5424,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:displacement/true_displacement_scaled_shared": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeDisplacement",
@@ -5437,7 +5437,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:displacement/vector_displacement_object": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5449,7 +5449,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeVectorDisplacement"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Vector Displacement (ShaderNodeVectorDisplacement): expected `ShaderNodeDisplacement` feeding Material Output.Displacement, found `ShaderNodeVectorDisplacement`"
     },
     "shader:displacement/vector_displacement_tangent": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5461,7 +5461,7 @@
         "ShaderNodeTexMagic",
         "ShaderNodeVectorDisplacement"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Vector Displacement (ShaderNodeVectorDisplacement): expected `ShaderNodeDisplacement` feeding Material Output.Displacement, found `ShaderNodeVectorDisplacement`"
     },
     "shader:principled_bsdf/principled_bsdf_coat": {
       "status": "PASS",
@@ -5471,7 +5471,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Same (max_diff=1.19e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_coat_zero_weight": {
       "status": "PASS",
@@ -5479,7 +5479,7 @@
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "Same (max_diff=1.19e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_default": {
       "status": "PASS",
@@ -5487,7 +5487,7 @@
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "Same (max_diff=1.19e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_emission": {
       "status": "PASS",
@@ -5497,7 +5497,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Same (max_diff=2.38e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_emission_alpha": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5515,7 +5515,7 @@
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "Same (max_diff=1.19e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_sheen": {
       "status": "PASS",
@@ -5523,7 +5523,7 @@
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "Same (max_diff=2.28e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_specular": {
       "status": "PASS",
@@ -5531,7 +5531,7 @@
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "Same (max_diff=5.38e-09)"
+      "detail": "Same (max_diff=2.38e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_subsurface": {
       "status": "PASS",
@@ -5539,10 +5539,10 @@
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "Same (max_diff=2.28e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_thin_glass": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeMath",
@@ -5553,7 +5553,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeValue"
       ],
-      "detail": "Shader channel mismatch (max_diff=0.65519 at Material.003[0].base_color.R (got=0.21404, cycles=0.86923))"
+      "detail": "Same (max_diff=2.91e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_thin_subsurface": {
       "status": "PASS",
@@ -5569,7 +5569,7 @@
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "Same (max_diff=1.43e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_thinfilm_reflection": {
       "status": "PASS",
@@ -5577,7 +5577,7 @@
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "Same (max_diff=1.19e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:principled_bsdf/principled_bsdf_thinfilm_transmission": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5595,7 +5595,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeValue"
       ],
-      "detail": "Same (max_diff=1.40e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:shader/ambient_occlusion": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5606,7 +5606,7 @@
         "ShaderNodeTexChecker",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Ambient Occlusion (ShaderNodeAmbientOcclusion): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Ambient Occlusion (ShaderNodeAmbientOcclusion): AO requires an exported object-local bake for this material on every target mesh"
     },
     "shader:shader/ambient_occlusion_only_local": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5617,7 +5617,7 @@
         "ShaderNodeTexChecker",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Ambient Occlusion (ShaderNodeAmbientOcclusion): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Ambient Occlusion (ShaderNodeAmbientOcclusion): AO requires an exported object-local bake for this material on every target mesh"
     },
     "shader:shader/bevel": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5649,7 +5649,7 @@
         "ShaderNodeTexChecker",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Blackbody (ShaderNodeBlackbody): unsupported Shader Node `ShaderNodeBlackbody` in the supported profile"
     },
     "shader:shader/camera_data_distance": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5667,7 +5667,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Camera Data Distance::Camera Data (ShaderNodeCameraData): unsupported Shader Node `ShaderNodeCameraData` in the supported profile"
     },
     "shader:shader/camera_data_vector": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5679,10 +5679,10 @@
         "ShaderNodeGroup",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Camera Data::Camera Data (ShaderNodeCameraData): unsupported Shader Node `ShaderNodeCameraData` in the supported profile"
     },
     "shader:shader/constant_fold": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupInput",
         "NodeGroupOutput",
@@ -5705,7 +5705,7 @@
         "ShaderNodeValToRGB",
         "ShaderNodeVectorCurve"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=9.54e-07)"
     },
     "shader:shader/custom_normal_map": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5715,7 +5715,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:shader/diffuse_normal_map": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5726,10 +5726,10 @@
         "ShaderNodeTexImage",
         "ShaderNodeUVMap"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Normal Map (ShaderNodeNormalMap): Normal Map supports tangent space on the active UV map"
     },
     "shader:shader/emission": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeEmission",
@@ -5737,19 +5737,19 @@
         "ShaderNodeTexChecker",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:shader/float_math": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeMath",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "Shader channel mismatch (max_diff=1.00000 at Material.010[0].base_color.R (got=1.00000, cycles=0.00000))"
+      "detail": "Same (max_diff=1.00e-07)"
     },
     "shader:shader/fresnel_layer_weight": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupInput",
         "NodeGroupOutput",
@@ -5763,10 +5763,10 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.21e-08)"
     },
     "shader:shader/glossy_normal_map": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfAnisotropic",
         "ShaderNodeBsdfDiffuse",
@@ -5776,7 +5776,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexImage"
       ],
-      "detail": "[Error] Shader Nodetree::Glossy BSDF (ShaderNodeBsdfAnisotropic): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:shader/holdout": {
       "status": "PASS",
@@ -5787,7 +5787,7 @@
       "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:shader/hsv": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeBrightContrast",
@@ -5803,43 +5803,43 @@
         "ShaderNodeTexNoise",
         "ShaderNodeTexWave"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=2.88619 at Values higher than 1.0[0].emission_color.B (got=5.83345, cycles=2.94726))"
     },
     "shader:shader/input_boolean": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputBool",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Boolean (FunctionNodeInputBool): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=0.00e+00)"
     },
     "shader:shader/input_integer": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputInt",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Integer (FunctionNodeInputInt): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=0.00e+00)"
     },
     "shader:shader/input_vector": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputVector",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Vector (FunctionNodeInputVector): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=0.00e+00)"
     },
     "shader:shader/input_vector_bsdf": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputVector",
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:shader/invert": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeCombineColor",
@@ -5856,18 +5856,18 @@
         "ShaderNodeTexWave",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.16216 at Invert Colours brighter than 1.0[0].emission_color.G (got=0.09385, cycles=0.25601))"
     },
     "shader:shader/material_output_selection": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeEmission",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=0.00e+00)"
     },
     "shader:shader/menu": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputMenu",
         "GeometryNodeMenuSwitch",
@@ -5876,10 +5876,10 @@
         "ShaderNodeTexChecker",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Menu Switch (GeometryNodeMenuSwitch): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.98e-09)"
     },
     "shader:shader/menu_switch": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMenuSwitch",
         "ShaderNodeBsdfDiffuse",
@@ -5887,10 +5887,10 @@
         "ShaderNodeTexChecker",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Menu Switch (GeometryNodeMenuSwitch): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.98e-09)"
     },
     "shader:shader/mix_color": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeFrame",
         "NodeGroupOutput",
@@ -5911,10 +5911,10 @@
         "ShaderNodeValue",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Mix (ShaderNodeMix): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=5038.41299 at Divide[0].emission_color.G (got=2.06065, cycles=5040.47363))"
     },
     "shader:shader/node_group_color": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupInput",
         "NodeGroupOutput",
@@ -5924,10 +5924,10 @@
         "ShaderNodeTexChecker",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.85e-08)"
     },
     "shader:shader/node_group_float": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupInput",
         "NodeGroupOutput",
@@ -5939,7 +5939,7 @@
         "ShaderNodeTexChecker",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:shader/node_group_vector": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5953,7 +5953,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeVectorTransform"
       ],
-      "detail": "[Error] Shader Nodetree::Group.001 (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] NodeGroup::Vector Transform (ShaderNodeVectorTransform): unsupported Shader Node `ShaderNodeVectorTransform` in the supported profile"
     },
     "shader:shader/normal": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5964,7 +5964,7 @@
         "ShaderNodeNormal",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Normal (ShaderNodeNormal): unsupported Shader Node `ShaderNodeNormal` in the supported profile"
     },
     "shader:shader/normal_map_displaced": {
       "status": "PASS",
@@ -5979,7 +5979,7 @@
       "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:shader/normal_map_transform": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "ShaderNodeEmission",
         "ShaderNodeNormalMap",
@@ -5988,7 +5988,7 @@
         "ShaderNodeUVMap",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Vector Math (ShaderNodeVectorMath): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.42456 at Material[1].emission_color.G (got=0.00000, cycles=0.42456))"
     },
     "shader:shader/normal_mapping_light_leak": {
       "status": "PASS",
@@ -5999,7 +5999,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Same (max_diff=1.32e-09)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:shader/object_info": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6010,10 +6010,10 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Shader Nodetree::Object Info (ShaderNodeObjectInfo): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Object Info (ShaderNodeObjectInfo): unsupported Shader Node `ShaderNodeObjectInfo` in the supported profile"
     },
     "shader:shader/rgb_curves_input_0.5": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeEmission",
@@ -6023,10 +6023,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.98e-09)"
     },
     "shader:shader/rgb_curves_input_1.2": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeEmission",
@@ -6036,10 +6036,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.98e-09)"
     },
     "shader:shader/rgb_curves_input_2.0_extrapolate": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeEmission",
@@ -6049,10 +6049,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=3.82e-09)"
     },
     "shader:shader/rgb_curves_input_neg_0.5": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeEmission",
@@ -6062,10 +6062,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.98e-09)"
     },
     "shader:shader/rgb_curves_input_neg_1.2": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeEmission",
@@ -6075,10 +6075,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.98e-09)"
     },
     "shader:shader/rgb_curves_input_neg_2.0_extrapolate": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBsdfDiffuse",
         "ShaderNodeEmission",
@@ -6088,16 +6088,16 @@
         "ShaderNodeTexCoord",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=3.82e-09)"
     },
     "shader:shader/scene_time": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInputSceneTime",
         "ShaderNodeCombineXYZ",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Combine XYZ (ShaderNodeCombineXYZ): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=9.16e-11)"
     },
     "shader:shader/tex_voronoi": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6109,10 +6109,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:shader/texture_coordinate_camera": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeBsdfAnisotropic",
@@ -6122,13 +6122,12 @@
         "ShaderNodeMapRange",
         "ShaderNodeOutputMaterial",
         "ShaderNodeSeparateXYZ",
-        "ShaderNodeTexCoord",
-        "ShaderNodeTexNoise"
+        "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.19e-08)"
     },
     "shader:shader/texture_coordinate_generated": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeCombineXYZ",
@@ -6137,10 +6136,9 @@
         "ShaderNodeMapRange",
         "ShaderNodeOutputMaterial",
         "ShaderNodeSeparateXYZ",
-        "ShaderNodeTexCoord",
-        "ShaderNodeTexNoise"
+        "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.81e-08)"
     },
     "shader:shader/texture_coordinate_normal": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -6156,13 +6154,12 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeSeparateXYZ",
         "ShaderNodeTexCoord",
-        "ShaderNodeTexNoise",
         "ShaderNodeVectorMath"
       ],
       "detail": "Texture Coordinate.Frame: muted nodes require bypass wiring"
     },
     "shader:shader/texture_coordinate_object": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupInput",
         "NodeGroupOutput",
@@ -6172,13 +6169,12 @@
         "ShaderNodeMapRange",
         "ShaderNodeOutputMaterial",
         "ShaderNodeSeparateXYZ",
-        "ShaderNodeTexCoord",
-        "ShaderNodeTexNoise"
+        "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.03e-08)"
     },
     "shader:shader/texture_coordinate_object_with_reference": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeCombineXYZ",
@@ -6187,13 +6183,12 @@
         "ShaderNodeMapRange",
         "ShaderNodeOutputMaterial",
         "ShaderNodeSeparateXYZ",
-        "ShaderNodeTexCoord",
-        "ShaderNodeTexNoise"
+        "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.87017 at Object[2].emission_color.B (got=0.90909, cycles=0.03892))"
     },
     "shader:shader/texture_coordinate_reflection": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeBsdfAnisotropic",
@@ -6203,43 +6198,38 @@
         "ShaderNodeMapRange",
         "ShaderNodeOutputMaterial",
         "ShaderNodeSeparateXYZ",
-        "ShaderNodeTexCoord",
-        "ShaderNodeTexNoise"
+        "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Glossy BSDF (ShaderNodeBsdfAnisotropic): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:shader/texture_coordinate_uv": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeFrame",
         "NodeGroupOutput",
         "ShaderNodeCombineXYZ",
         "ShaderNodeEmission",
         "ShaderNodeGroup",
-        "ShaderNodeMapRange",
         "ShaderNodeMath",
         "ShaderNodeMix",
         "ShaderNodeOutputMaterial",
         "ShaderNodeSeparateXYZ",
         "ShaderNodeTexCoord",
-        "ShaderNodeTexNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.81e-08)"
     },
     "shader:shader/texture_coordinate_window": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeBsdfAnisotropic",
         "ShaderNodeEmission",
         "ShaderNodeGroup",
-        "ShaderNodeMapRange",
         "ShaderNodeOutputMaterial",
-        "ShaderNodeTexCoord",
-        "ShaderNodeTexNoise"
+        "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Glossy BSDF (ShaderNodeBsdfAnisotropic): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:shader/vector_math": {
       "status": "PASS",
@@ -6248,7 +6238,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Same (max_diff=3.82e-08)"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:shader/wavelength": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6260,7 +6250,7 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeWavelength"
       ],
-      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Wavelength (ShaderNodeWavelength): unsupported Shader Node `ShaderNodeWavelength` in the supported profile"
     },
     "shader:texture/brick": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6271,17 +6261,17 @@
         "ShaderNodeTexBrick",
         "ShaderNodeTexCoord"
       ],
-      "detail": "[Error] Shader Nodetree::Brick Texture (ShaderNodeTexBrick): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Brick Texture (ShaderNodeTexBrick): unsupported Shader Node `ShaderNodeTexBrick` in the supported profile"
     },
     "shader:texture/checker": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexChecker"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.85e-08)"
     },
     "shader:texture/environment_equiangular": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6289,7 +6279,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexEnvironment"
       ],
-      "detail": "[Error] Shader Nodetree::Environment Texture (ShaderNodeTexEnvironment): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Environment Texture (ShaderNodeTexEnvironment): unsupported Shader Node `ShaderNodeTexEnvironment` in the supported profile"
     },
     "shader:texture/environment_mirror_ball": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6297,7 +6287,7 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexEnvironment"
       ],
-      "detail": "[Error] Shader Nodetree::Environment Texture (ShaderNodeTexEnvironment): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Environment Texture (ShaderNodeTexEnvironment): unsupported Shader Node `ShaderNodeTexEnvironment` in the supported profile"
     },
     "shader:texture/garbor": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6308,27 +6298,26 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexGabor"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] 2D - High Frequncy  - High Anisotropy::Gabor Texture (ShaderNodeTexGabor): unsupported Shader Node `ShaderNodeTexGabor` in the supported profile"
     },
     "shader:texture/gradient": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
-        "ShaderNodeMapping",
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexCoord",
         "ShaderNodeTexGradient"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Same (max_diff=2.89e-08)"
     },
     "shader:texture/image": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexImage"
       ],
-      "detail": "[Error] Shader Nodetree::Image Texture (ShaderNodeTexImage): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.23398 at Tube[3].emission_color.G (got=0.21404, cycles=0.44802))"
     },
     "shader:texture/magic": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6338,10 +6327,10 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexMagic"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Default::Magic Texture (ShaderNodeTexMagic): unsupported Shader Node `ShaderNodeTexMagic` in the supported profile"
     },
     "shader:texture/musgrave_fbm_36": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "ShaderNodeMath",
         "ShaderNodeOutputMaterial",
@@ -6349,10 +6338,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Musgrave Texture (ShaderNodeTexNoise): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=8.64705 at Low Lacunarity[2].emission_color.R (got=0.40639, cycles=9.05344))"
     },
     "shader:texture/musgrave_hetero_terrain_36": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "ShaderNodeMath",
         "ShaderNodeOutputMaterial",
@@ -6360,20 +6349,20 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Musgrave Texture (ShaderNodeTexNoise): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=2.86378 at Low Lacunarity[1].emission_color.R (got=0.56135, cycles=3.42513))"
     },
     "shader:texture/musgrave_hybrid_multifractal_36": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "ShaderNodeOutputMaterial",
         "ShaderNodeSeparateXYZ",
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Musgrave Texture (ShaderNodeTexNoise): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=1.46131 at Negative Offset[1].emission_color.R (got=0.58420, cycles=-0.87711))"
     },
     "shader:texture/musgrave_multifractal_36": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "ShaderNodeMath",
         "ShaderNodeNewGeometry",
@@ -6382,20 +6371,20 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Musgrave Texture (ShaderNodeTexNoise): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=8.79857 at Low Lacunarity[2].emission_color.R (got=0.40639, cycles=9.20496))"
     },
     "shader:texture/musgrave_ridged_multifractal_36": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "ShaderNodeOutputMaterial",
         "ShaderNodeSeparateXYZ",
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Musgrave Texture (ShaderNodeTexNoise): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.58631 at Musgrave Ridged Multifractal - 1D[3].emission_color.R (got=0.58865, cycles=0.00234))"
     },
     "shader:texture/noise": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6404,10 +6393,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.32618 at Noise - 1D Color[3].emission_color.G (got=0.35938, cycles=0.68555))"
     },
     "shader:texture/noise_lacunarity": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupInput",
         "NodeGroupOutput",
@@ -6417,7 +6406,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=1.67547 at Noise - 1D Color[2].emission_color.B (got=0.68264, cycles=-0.99283))"
     },
     "shader:texture/sky_hosek_wilkie": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6426,39 +6415,27 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexSky"
       ],
-      "detail": "[Error] Shader Nodetree::Sky Texture (ShaderNodeTexSky): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Sky Texture (ShaderNodeTexSky): unsupported Shader Node `ShaderNodeTexSky` in the supported profile"
     },
     "shader:texture/sky_multiple_decreased_disc_increased_air_aerosols": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
-      "nodes": [
-        "ShaderNodeBsdfDiffuse",
-        "ShaderNodeOutputMaterial"
-      ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "status": "SKIP_NON_MATERIAL",
+      "nodes": [],
+      "detail": "world-only shader scene (no non-trivial surface material)"
     },
     "shader:texture/sky_multiple_default": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
-      "nodes": [
-        "ShaderNodeBsdfDiffuse",
-        "ShaderNodeOutputMaterial"
-      ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "status": "SKIP_NON_MATERIAL",
+      "nodes": [],
+      "detail": "world-only shader scene (no non-trivial surface material)"
     },
     "shader:texture/sky_multiple_increased_disc_ozone": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
-      "nodes": [
-        "ShaderNodeBsdfDiffuse",
-        "ShaderNodeOutputMaterial"
-      ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "status": "SKIP_NON_MATERIAL",
+      "nodes": [],
+      "detail": "world-only shader scene (no non-trivial surface material)"
     },
     "shader:texture/sky_multiple_no_disc_high_altitude": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
-      "nodes": [
-        "ShaderNodeBsdfDiffuse",
-        "ShaderNodeOutputMaterial"
-      ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "status": "SKIP_NON_MATERIAL",
+      "nodes": [],
+      "detail": "world-only shader scene (no non-trivial surface material)"
     },
     "shader:texture/sky_preetham": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6467,39 +6444,27 @@
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexSky"
       ],
-      "detail": "[Error] Shader Nodetree::Sky Texture (ShaderNodeTexSky): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Sky Texture (ShaderNodeTexSky): unsupported Shader Node `ShaderNodeTexSky` in the supported profile"
     },
     "shader:texture/sky_single_decreased_disc_increased_air_aerosols": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
-      "nodes": [
-        "ShaderNodeBsdfDiffuse",
-        "ShaderNodeOutputMaterial"
-      ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "status": "SKIP_NON_MATERIAL",
+      "nodes": [],
+      "detail": "world-only shader scene (no non-trivial surface material)"
     },
     "shader:texture/sky_single_default": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
-      "nodes": [
-        "ShaderNodeBsdfDiffuse",
-        "ShaderNodeOutputMaterial"
-      ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "status": "SKIP_NON_MATERIAL",
+      "nodes": [],
+      "detail": "world-only shader scene (no non-trivial surface material)"
     },
     "shader:texture/sky_single_increased_disc_ozone": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
-      "nodes": [
-        "ShaderNodeBsdfDiffuse",
-        "ShaderNodeOutputMaterial"
-      ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "status": "SKIP_NON_MATERIAL",
+      "nodes": [],
+      "detail": "world-only shader scene (no non-trivial surface material)"
     },
     "shader:texture/sky_single_no_disc_high_altitude": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
-      "nodes": [
-        "ShaderNodeBsdfDiffuse",
-        "ShaderNodeOutputMaterial"
-      ],
-      "detail": "[Error] Shader Nodetree::Diffuse BSDF (ShaderNodeBsdfDiffuse): active Material Output.Surface requires a connected Principled BSDF"
+      "status": "SKIP_NON_MATERIAL",
+      "nodes": [],
+      "detail": "world-only shader scene (no non-trivial surface material)"
     },
     "shader:texture/voronoi_distace_to_edge": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6509,7 +6474,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:texture/voronoi_distace_to_edge_fractal": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6519,7 +6484,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:texture/voronoi_f1": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6532,7 +6497,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Clamped Output Test::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:texture/voronoi_f1_fractal": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6544,7 +6509,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Chebychev::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:texture/voronoi_f2": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6556,7 +6521,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Chebychev::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:texture/voronoi_f2_fractal": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6568,7 +6533,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Chebychev::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:texture/voronoi_n_sphere_radius": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6578,7 +6543,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Shader Nodetree::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:texture/voronoi_smooth_f1": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6590,7 +6555,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Chebychev::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:texture/voronoi_smooth_f1_fractal": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6602,10 +6567,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] Chebychev::Voronoi Texture (ShaderNodeTexVoronoi): Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input"
     },
     "shader:texture/wave_bands_saw": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6615,10 +6580,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexWave"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.94388 at Distortion Detail Color[3].emission_color.R (got=0.02144, cycles=0.96532))"
     },
     "shader:texture/wave_bands_sine": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6628,10 +6593,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexWave"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.95015 at Distortion Color[1].emission_color.R (got=0.04617, cycles=0.99632))"
     },
     "shader:texture/wave_bands_triangle": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6641,10 +6606,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexWave"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.88776 at Distortion Detail Color[3].emission_color.R (got=0.95712, cycles=0.06936))"
     },
     "shader:texture/wave_rings_saw": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6654,10 +6619,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexWave"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.85750 at Y test Color[3].emission_color.R (got=0.96875, cycles=0.11124))"
     },
     "shader:texture/wave_rings_sine": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6667,10 +6632,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexWave"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.84900 at Distortion Color[2].emission_color.R (got=0.14622, cycles=0.99521))"
     },
     "shader:texture/wave_rings_triangle": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6680,7 +6645,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexWave"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "Shader channel mismatch (max_diff=0.88776 at Z test Color[3].emission_color.R (got=0.93749, cycles=0.04974))"
     },
     "shader:texture/white_noise_1spp": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6694,7 +6659,7 @@
         "ShaderNodeTexWhiteNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] No Mapping::White Noise Texture (ShaderNodeTexWhiteNoise): unsupported Shader Node `ShaderNodeTexWhiteNoise` in the supported profile"
     },
     "shader:texture/white_noise_256spp": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6708,7 +6673,7 @@
         "ShaderNodeTexWhiteNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Group (ShaderNodeGroup): active Material Output.Surface requires a connected Principled BSDF"
+      "detail": "[Error] No Mapping::White Noise Texture (ShaderNodeTexWhiteNoise): unsupported Shader Node `ShaderNodeTexWhiteNoise` in the supported profile"
     }
   }
 }
