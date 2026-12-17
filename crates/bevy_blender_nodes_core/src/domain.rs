@@ -14,14 +14,21 @@ mod adaptation;
 mod components;
 mod curve_fields;
 mod duplicate;
+pub mod fields_ops;
 mod mesh_fields;
 pub use mesh_fields::MeshField;
 mod point_fields;
 mod realize;
 mod sort;
+pub mod spatial;
 mod splines;
 
 pub use components::GeometryComponent;
+pub use fields_ops::{
+    AccumulateMode, AttributeFilterSpec, FieldStatOp, FieldValueType, MergeDistanceMode,
+    RenameAttrMode, TransferDomainIds, TransferPatternMode,
+};
+pub use spatial::{ProximityOutput, ProximityTarget, RaycastOutput};
 
 /// Dynamic value read from or written to a named geometry attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -886,6 +893,7 @@ impl GeoData {
         let matches = |key: &str| {
             !key.starts_with("_cap_")
                 && !key.starts_with(".a_")
+                && !key.starts_with('\0')
                 && pattern.map_or_else(
                     || key == name,
                     |(prefix, suffix)| key.starts_with(prefix) && key.ends_with(suffix),
@@ -932,44 +940,15 @@ impl GeoData {
     /// Deletes elements on `domain` where `delete_mask(self, i)` is `true` (`GeometryNodeDeleteGeometry`).
     #[must_use]
     pub fn delete_geometry<FMask>(
-        mut self,
+        self,
         domain: AttrDomainIr,
-        _mode: DeleteMode,
+        mode: DeleteMode,
         delete_mask: FMask,
     ) -> Self
     where
         FMask: Fn(&Self, usize) -> bool,
     {
-        match domain {
-            AttrDomainIr::Instance => {
-                let keep: Vec<bool> = (0..self.instances.len())
-                    .map(|i| !delete_mask(&self, i))
-                    .collect();
-                self.instances = self
-                    .instances
-                    .into_iter()
-                    .zip(keep)
-                    .filter_map(|(inst, k)| k.then_some(inst))
-                    .collect();
-                self
-            }
-            AttrDomainIr::Face => self.map_inline_geometry(|mut g| {
-                let keep = (0..g.points.face_count())
-                    .map(|i| !delete_mask(&g, i))
-                    .collect::<Vec<_>>();
-                retain_faces(&mut g.points, &keep);
-                g
-            }),
-            _ => self.map_inline_geometry(|root| {
-                root.map_point_components(|mut g| {
-                    let keep = (0..g.points.len())
-                        .map(|i| !delete_mask(&g, i))
-                        .collect::<Vec<_>>();
-                    retain_points(&mut g.points, &keep);
-                    g
-                })
-            }),
-        }
+        self.filter_geometry(domain, mode, delete_mask)
     }
 
     /// Splits geometry into `(selected, inverted)` streams (`GeometryNodeSeparateGeometry`).

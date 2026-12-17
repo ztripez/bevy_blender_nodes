@@ -6,11 +6,12 @@ use crate::{
     geo_lower::{
         ArcDefinition, ArcMeasurement, AttrStorageType, CurveResampleMode, DomainSizeComponent,
         GeoInstr, GeoReg, GeoSsaProgram, RandomDataType, SampleCurveOutput, SplineParamKind,
-        StatisticKind, SwitchValueType,
+        StatisticKind, SwitchValueType, TransferPatternsSource,
     },
 };
 use bevy_blender_nodes_core::{
-    AlignAxis, AlignPivot, CircleFillType, DeleteMode, VectorRotateMode,
+    AccumulateMode, AlignAxis, AlignPivot, CircleFillType, DeleteMode, FieldStatOp, FieldValueType,
+    RenameAttrMode, TransferPatternMode, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc, ExecStage,
@@ -30,6 +31,7 @@ pub(crate) enum RustValKind {
     Vec3,
     Quat,
     Dyn,
+    Mat4,
 }
 
 impl RustValKind {
@@ -42,6 +44,7 @@ impl RustValKind {
             Self::Vec3 => "Vec3",
             Self::Quat => "Quat",
             Self::Dyn => "DynamicVal",
+            Self::Mat4 => "Mat4",
         }
     }
 
@@ -54,6 +57,7 @@ impl RustValKind {
             Self::Vec3 => "Vec3::ZERO",
             Self::Quat => "Quat::IDENTITY",
             Self::Dyn => "DynamicVal::Empty",
+            Self::Mat4 => "Mat4::IDENTITY",
         }
     }
 }
@@ -93,6 +97,7 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                     kind: SplineParamKind::Index,
                 } => RustValKind::Int,
                 GeoInstr::ConstBool(_)
+                | GeoInstr::FieldAttributeExists { .. }
                 | GeoInstr::CurveEndpointSelection { .. }
                 | GeoInstr::OffsetPointInCurve { validity: true, .. }
                 | GeoInstr::BooleanMath { .. }
@@ -132,14 +137,19 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                 | GeoInstr::AxisAngleToRotation { .. }
                 | GeoInstr::InstanceRotation
                 | GeoInstr::InvertRotation { .. } => RustValKind::Quat,
-                GeoInstr::MeshInput { ty, .. } | GeoInstr::FieldNamedAttribute { ty, .. } => {
-                    match ty {
-                        AttrStorageType::Float => RustValKind::Float,
-                        AttrStorageType::Int => RustValKind::Int,
-                        AttrStorageType::Bool => RustValKind::Bool,
-                        AttrStorageType::Vec3 => RustValKind::Vec3,
-                    }
-                }
+                GeoInstr::MeshInput { ty, .. }
+                | GeoInstr::FieldNamedAttribute { ty, .. }
+                | GeoInstr::BlurAttribute { ty, .. } => match ty {
+                    AttrStorageType::Float => RustValKind::Float,
+                    AttrStorageType::Int => RustValKind::Int,
+                    AttrStorageType::Bool => RustValKind::Bool,
+                    AttrStorageType::Vec3 => RustValKind::Vec3,
+                },
+                GeoInstr::ConstMat4(_) => RustValKind::Mat4,
+                GeoInstr::AccumulateField { ty, .. }
+                | GeoInstr::FieldAtIndex { ty, .. }
+                | GeoInstr::FieldOnDomain { ty, .. }
+                | GeoInstr::FieldStat { ty, .. } => rust_kind_for_field_ty(*ty),
                 GeoInstr::RandomValue { data_type, .. } => match data_type {
                     RandomDataType::Float => RustValKind::Float,
                     RandomDataType::Int => RustValKind::Int,
@@ -189,6 +199,7 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Vec3 => format!("DynamicVal::Vec3({expr})"),
             RustValKind::Quat => format!("DynamicVal::Rotation({expr})"),
             RustValKind::Geo => format!("DynamicVal::Geometry({expr})"),
+            RustValKind::Mat4 => format!("DynamicVal::Matrix({expr})"),
             RustValKind::Dyn => expr.to_string(),
         },
         RustValKind::Float => match actual {
@@ -196,6 +207,7 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Int => format!("(({expr}) as f32)"),
             RustValKind::Bool => format!("(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})"),
             RustValKind::Vec3 | RustValKind::Quat => format!("({expr}).x"),
+            RustValKind::Mat4 => "0.0_f32".to_string(),
             _ => expr.to_string(),
         },
         RustValKind::Int => match actual {
@@ -203,6 +215,7 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Float => format!("(({expr}) as i32)"),
             RustValKind::Bool => format!("i32::from({expr})"),
             RustValKind::Vec3 | RustValKind::Quat => format!("(({expr}).x as i32)"),
+            RustValKind::Mat4 => "0_i32".to_string(),
             _ => expr.to_string(),
         },
         RustValKind::Bool => match actual {
@@ -211,6 +224,7 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Int => format!("(({expr}) != 0)"),
             RustValKind::Vec3 => format!("(({expr}).length_squared() > 0.0_f32)"),
             RustValKind::Quat => "true".to_string(),
+            RustValKind::Mat4 => "false".to_string(),
             _ => expr.to_string(),
         },
         RustValKind::Vec3 => match actual {
@@ -221,6 +235,7 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
                 format!("Vec3::splat(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})")
             }
             RustValKind::Quat => format!("quat_to_euler_xyz({expr})"),
+            RustValKind::Mat4 => "Vec3::ZERO".to_string(),
             _ => expr.to_string(),
         },
         RustValKind::Quat => match actual {
@@ -231,6 +246,11 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
         RustValKind::Geo => match actual {
             RustValKind::Dyn => format!("({expr}).as_geo()"),
             _ => expr.to_string(),
+        },
+        RustValKind::Mat4 => match actual {
+            RustValKind::Mat4 => expr.to_string(),
+            RustValKind::Dyn => format!("({expr}).as_mat4()"),
+            _ => "Mat4::IDENTITY".to_string(),
         },
     }
 }
@@ -565,8 +585,164 @@ fn emit_attribute_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String
             "Arc::new((*reg_{}).clone().remove_attribute_pattern({name:?}, {wildcard}))",
             geo.0
         )),
+        GeoInstr::RenameAttribute {
+            geo,
+            mode,
+            old_name,
+            new_name,
+            overwrite,
+        } => {
+            let mode_tok = match mode {
+                RenameAttrMode::Single => "RenameAttrMode::Single",
+                RenameAttrMode::Prefix => "RenameAttrMode::Prefix",
+            };
+            let ow = call_scalar_as(*overwrite, kinds, RustValKind::Bool);
+            Some(format!(
+                "Arc::new((*reg_{}).clone().rename_attribute({mode_tok}, {old_name:?}, {new_name:?}, {ow}))",
+                geo.0
+            ))
+        }
+        GeoInstr::TransferAttributes {
+            target,
+            source,
+            mode,
+            patterns,
+            exclude_names,
+            target_ids,
+            source_ids,
+        } => Some(emit_transfer_attributes_expr(
+            kinds,
+            *target,
+            *source,
+            *mode,
+            patterns,
+            *exclude_names,
+            target_ids,
+            source_ids,
+        )),
+        GeoInstr::SetId { geo, selection, id } => {
+            let g = geo.0;
+            let sel = selection.map_or_else(
+                || "true".to_string(),
+                |sr| call_field_as(sr, kinds, RustValKind::Bool, "cur", "dom", "i"),
+            );
+            let id_expr = id.map_or_else(
+                || "(i as i32)".to_string(),
+                |ir| call_field_as(ir, kinds, RustValKind::Int, "cur", "dom", "i"),
+            );
+            Some(format!(
+                "Arc::new((*reg_{g}).clone().set_id(|cur, dom, i| {sel}, |cur, dom, i| {id_expr}))"
+            ))
+        }
+        GeoInstr::ReplaceMaterial {
+            geo,
+            old_index,
+            new_index,
+        } => Some(format!(
+            "Arc::new((*reg_{}).clone().replace_material({old_index:?}, {new_index}_u16))",
+            geo.0
+        )),
         _ => None,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_transfer_attributes_expr(
+    kinds: &[RustValKind],
+    target: GeoReg,
+    source: GeoReg,
+    mode: TransferPatternMode,
+    patterns: &TransferPatternsSource,
+    exclude_names: GeoReg,
+    target_ids: &[Option<GeoReg>; 6],
+    source_ids: &[Option<GeoReg>; 6],
+) -> String {
+    let domains = [
+        AttrDomainIr::Point,
+        AttrDomainIr::Edge,
+        AttrDomainIr::Face,
+        AttrDomainIr::Corner,
+        AttrDomainIr::Curve,
+        AttrDomainIr::Instance,
+    ];
+    let mode_tok = match mode {
+        TransferPatternMode::Exact => "TransferPatternMode::Exact",
+        TransferPatternMode::Wildcard => "TransferPatternMode::Wildcard",
+    };
+    let excl = call_scalar_as(exclude_names, kinds, RustValKind::Bool);
+    let mut body = String::from("{ ");
+    match patterns {
+        TransferPatternsSource::Static(list) => {
+            let elems: Vec<String> = list.iter().map(|s| format!("{s:?}.to_owned()")).collect();
+            let _ = write!(body, "let pats: Vec<String> = vec![{}]; ", elems.join(", "));
+        }
+        TransferPatternsSource::FromGeoNames { geo, filter } => {
+            let f_dt = match &filter.data_type {
+                Some(s) => format!("Some({s:?}.to_owned())"),
+                None => "None".to_owned(),
+            };
+            let f_dom = match filter.domain {
+                Some(d) => format!("Some({})", domain_tokens(d)),
+                None => "None".to_owned(),
+            };
+            let _ = write!(
+                body,
+                "let filter = AttributeFilterSpec {{ filter_data_type: {}, data_type: {f_dt}, filter_domain: {}, domain: {f_dom} }}; let pats = reg_{}.attribute_names(&filter); ",
+                filter.filter_data_type, filter.filter_domain, geo.0
+            );
+        }
+    }
+    let mut pairs = Vec::with_capacity(6);
+    for (idx, dom) in domains.iter().enumerate() {
+        let dom_t = domain_tokens(*dom);
+        let t_slice = if let Some(tid) = target_ids[idx] {
+            let call = call_field_as(
+                tid,
+                kinds,
+                RustValKind::Int,
+                &format!("&reg_{}", target.0),
+                dom_t,
+                "k",
+            );
+            let _ = write!(
+                body,
+                "let tid_{idx}: Vec<i32> = (0..reg_{}.domain_len({dom_t})).map(|k| {call}).collect(); ",
+                target.0
+            );
+            format!("Some(tid_{idx}.as_slice())")
+        } else {
+            "None".to_owned()
+        };
+        let s_slice = if let Some(sid) = source_ids[idx] {
+            let call = call_field_as(
+                sid,
+                kinds,
+                RustValKind::Int,
+                &format!("&reg_{}", source.0),
+                dom_t,
+                "k",
+            );
+            let _ = write!(
+                body,
+                "let sid_{idx}: Vec<i32> = (0..reg_{}.domain_len({dom_t})).map(|k| {call}).collect(); ",
+                source.0
+            );
+            format!("Some(sid_{idx}.as_slice())")
+        } else {
+            "None".to_owned()
+        };
+        pairs.push(format!(
+            "TransferDomainIds {{ target_ids: {t_slice}, source_ids: {s_slice} }}"
+        ));
+    }
+    let _ = write!(
+        body,
+        "Arc::new((*reg_{}).clone().transfer_attributes(&reg_{}, {mode_tok}, &pats, {excl}, &[{}])) }}",
+        target.0,
+        source.0,
+        pairs.join(", ")
+    );
+    body
 }
 
 fn emit_geo_mesh_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
@@ -890,11 +1066,53 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
                 mesh.0
             ))
         }
-        GeoInstr::MergeByDistance { mesh, distance } => Some(format!(
-            "Arc::new(merge_by_distance((*reg_{}).clone(), {}))",
-            mesh.0,
-            call_scalar_as(*distance, kinds, RustValKind::Float),
-        )),
+        GeoInstr::MergePoints {
+            geo,
+            selection,
+            merge_id,
+        } => {
+            let Some(id_reg) = *merge_id else {
+                return Some(format!("Arc::clone(&reg_{})", geo.0));
+            };
+            let sel = selection.map_or_else(
+                || "true".to_string(),
+                |sr| call_field_as(sr, kinds, RustValKind::Bool, "cur", "AttrDomainIr::Point", "i"),
+            );
+            let id_expr = call_field_as(
+                id_reg,
+                kinds,
+                RustValKind::Int,
+                "cur",
+                "AttrDomainIr::Point",
+                "i",
+            );
+            Some(format!(
+                "Arc::new((*reg_{}).clone().merge_points(|cur, i| {sel}, |cur, i| {id_expr}))",
+                geo.0,
+            ))
+        }
+        GeoInstr::MergeByDistance {
+            mesh,
+            selection,
+            mode,
+            distance,
+        } => {
+            let sel = selection.map_or_else(
+                || "true".to_string(),
+                |sr| call_field_as(sr, kinds, RustValKind::Bool, "cur", "AttrDomainIr::Point", "i"),
+            );
+            let mode_tok = match mode {
+                bevy_blender_nodes_core::MergeDistanceMode::All => "MergeDistanceMode::All",
+                bevy_blender_nodes_core::MergeDistanceMode::Connected => {
+                    "MergeDistanceMode::Connected"
+                }
+            };
+            Some(format!(
+                "Arc::new((*reg_{}).clone().merge_by_distance_with_mode({mode_tok}, {}, |cur, i| {sel}))",
+                mesh.0,
+                call_scalar_as(*distance, kinds, RustValKind::Float),
+            ))
+        }
         GeoInstr::SetShadeSmooth {
             mesh,
             selection,
@@ -1556,6 +1774,7 @@ fn emit_field_leaf_body(
         GeoInstr::ConstInt(v) => Some(format!("{v}_i32")),
         GeoInstr::ConstBool(b) => Some(format!("{b}")),
         GeoInstr::ConstVec3([x, y, z]) => Some(format!("Vec3::new({x:?}, {y:?}, {z:?})")),
+        GeoInstr::ConstMat4(m) => Some(format!("Mat4::from_cols_array(&{m:?})")),
         GeoInstr::InstanceRotation => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Quat::IDENTITY, |inst| inst.rotation_scale_zup(&ctx.collections).0) } else { Quat::IDENTITY }".into()),
         GeoInstr::InstanceScale => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Vec3::ZERO, |inst| inst.rotation_scale_zup(&ctx.collections).1) } else { Vec3::ZERO }".into()),
         GeoInstr::FieldPosition => Some(
@@ -1611,10 +1830,56 @@ fn emit_field_leaf_body(
                 AttrStorageType::Vec3 => "as_vec3()",
             };
             Some(format!(
-                "g.attr_on_domain({dom_e}, {name:?}, i).{conv}"
+                "g.attr_on_domain_full({dom_e}, {name:?}, i).{conv}"
             ))
         }
+        GeoInstr::FieldAttributeExists { name } => {
+            Some(format!("g.has_attribute(dom, {name:?})"))
+        }
+        GeoInstr::BlurAttribute {
+            value,
+            iterations,
+            weight,
+            ty,
+        } => Some(emit_blur_attribute_body(
+            kinds,
+            *value,
+            *iterations,
+            *weight,
+            *ty,
+        )),
         _ => emit_field_spatial_query_body(kinds, instr),
+    }
+}
+
+fn emit_blur_attribute_body(
+    kinds: &[RustValKind],
+    value: GeoReg,
+    iterations: GeoReg,
+    weight: GeoReg,
+    ty: AttrStorageType,
+) -> String {
+    let iters = call_field_as(iterations, kinds, RustValKind::Int, "g", "dom", "i");
+    let wt = call_field_as(weight, kinds, RustValKind::Float, "g", "dom", "k");
+    match ty {
+        AttrStorageType::Float => {
+            let val = call_field_as(value, kinds, RustValKind::Float, "g", "dom", "k");
+            format!("g.blur_attribute_f32(dom, i, {iters}, |k| {wt}, |k| {val})")
+        }
+        AttrStorageType::Int => {
+            let val = call_field_as(value, kinds, RustValKind::Int, "g", "dom", "k");
+            format!("g.blur_attribute_i32(dom, i, {iters}, |k| {wt}, |k| {val})")
+        }
+        AttrStorageType::Bool => {
+            let val = call_field_as(value, kinds, RustValKind::Bool, "g", "dom", "k");
+            format!(
+                "(g.blur_attribute_f32(dom, i, {iters}, |k| {wt}, |k| if {val} {{ 1.0_f32 }} else {{ 0.0_f32 }}) >= 0.5_f32)"
+            )
+        }
+        AttrStorageType::Vec3 => {
+            let val = call_field_as(value, kinds, RustValKind::Vec3, "g", "dom", "k");
+            format!("g.blur_attribute_vec3(dom, i, {iters}, |k| {wt}, |k| {val})")
+        }
     }
 }
 
@@ -1680,14 +1945,16 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
         }
         GeoInstr::SampleNearest {
             target_geo,
+            domain,
             sample_position,
         } => {
+            let dom = domain_tokens(*domain);
             let q = sample_position.map_or_else(
-                || "g.points.domain_position(dom, i)".to_string(),
+                || "g.domain_position(dom, i)".to_string(),
                 |sp| call_field_as(sp, kinds, RustValKind::Vec3, "g", "dom", "i"),
             );
             Some(format!(
-                "(reg_{}.sample_nearest_point({q}) as i32)",
+                "reg_{}.sample_nearest_on_domain({dom}, {q})",
                 target_geo.0
             ))
         }
@@ -1714,6 +1981,108 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
                 DomainSizeComponent::InstanceCount => format!("reg_{g}.instances.len() as i32"),
             };
             Some(expr)
+        }
+        GeoInstr::AccumulateField { .. }
+        | GeoInstr::FieldAtIndex { .. }
+        | GeoInstr::FieldOnDomain { .. }
+        | GeoInstr::FieldStat { .. } => emit_field_stats_or_domain_body(kinds, instr),
+        _ => None,
+    }
+}
+
+fn rust_kind_for_field_ty(ty: FieldValueType) -> RustValKind {
+    match ty {
+        FieldValueType::Float => RustValKind::Float,
+        FieldValueType::Int => RustValKind::Int,
+        FieldValueType::Bool => RustValKind::Bool,
+        FieldValueType::Vec3 | FieldValueType::Color => RustValKind::Vec3,
+        FieldValueType::Mat4 => RustValKind::Mat4,
+    }
+}
+
+fn emit_field_stats_or_domain_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
+        GeoInstr::AccumulateField {
+            value,
+            group_id,
+            domain,
+            mode,
+            ty,
+        } => {
+            let dom = domain_tokens(*domain);
+            let mode_tok = match mode {
+                AccumulateMode::Leading => "AccumulateMode::Leading",
+                AccumulateMode::Trailing => "AccumulateMode::Trailing",
+                AccumulateMode::Total => "AccumulateMode::Total",
+            };
+            let target_k = rust_kind_for_field_ty(*ty);
+            let grp = call_field_as(*group_id, kinds, RustValKind::Int, "g", dom, "k");
+            let val = call_field_as(*value, kinds, target_k, "g", dom, "k");
+            let method = match target_k {
+                RustValKind::Int => "accumulate_field_i32",
+                RustValKind::Vec3 => "accumulate_field_vec3",
+                RustValKind::Mat4 => "accumulate_field_mat4",
+                _ => "accumulate_field_f32",
+            };
+            Some(format!(
+                "g.{method}({dom}, dom, i, {mode_tok}, |k| {grp}, |k| {val})"
+            ))
+        }
+        GeoInstr::FieldAtIndex {
+            value,
+            index,
+            domain,
+            ty,
+        } => {
+            let dom = domain_tokens(*domain);
+            let target_k = rust_kind_for_field_ty(*ty);
+            let idx = call_field_as(*index, kinds, RustValKind::Int, "g", "dom", "i");
+            let val = call_field_as(*value, kinds, target_k, "g", dom, "ti");
+            let def = target_k.default_expr_str();
+            Some(format!(
+                "g.field_at_index_target({dom}, {idx}).map_or({def}, |ti| {val})"
+            ))
+        }
+        GeoInstr::FieldOnDomain { value, domain, ty } => {
+            let dom = domain_tokens(*domain);
+            let target_k = rust_kind_for_field_ty(*ty);
+            let val = call_field_as(*value, kinds, target_k, "g", dom, "k");
+            let method = match target_k {
+                RustValKind::Int => "field_on_domain_i32",
+                RustValKind::Bool => "field_on_domain_bool",
+                RustValKind::Vec3 => "field_on_domain_vec3",
+                RustValKind::Mat4 => "field_on_domain_mat4",
+                _ => "field_on_domain_f32",
+            };
+            Some(format!("g.{method}({dom}, dom, i, |k| {val})"))
+        }
+        GeoInstr::FieldStat {
+            value,
+            group_id,
+            domain,
+            op,
+            ty,
+        } => {
+            let dom = domain_tokens(*domain);
+            let op_tok = match op {
+                FieldStatOp::Mean => "FieldStatOp::Mean",
+                FieldStatOp::Median => "FieldStatOp::Median",
+                FieldStatOp::Min => "FieldStatOp::Min",
+                FieldStatOp::Max => "FieldStatOp::Max",
+                FieldStatOp::StdDev => "FieldStatOp::StdDev",
+                FieldStatOp::Variance => "FieldStatOp::Variance",
+            };
+            let target_k = rust_kind_for_field_ty(*ty);
+            let grp = call_field_as(*group_id, kinds, RustValKind::Int, "g", dom, "k");
+            let val = call_field_as(*value, kinds, target_k, "g", dom, "k");
+            let method = match target_k {
+                RustValKind::Int => "field_stat_i32",
+                RustValKind::Vec3 => "field_stat_vec3",
+                _ => "field_stat_f32",
+            };
+            Some(format!(
+                "g.{method}({dom}, dom, i, {op_tok}, |k| {grp}, |k| {val})"
+            ))
         }
         _ => None,
     }

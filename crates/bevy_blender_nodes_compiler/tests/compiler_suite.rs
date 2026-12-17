@@ -39,6 +39,8 @@ mod curve_edits;
 mod domain_size;
 #[path = "cases/duplicate.rs"]
 mod duplicate;
+#[path = "cases/fields_attrs.rs"]
+mod fields_attrs;
 #[path = "cases/guides.rs"]
 mod guides;
 #[path = "cases/geometry_sources.rs"]

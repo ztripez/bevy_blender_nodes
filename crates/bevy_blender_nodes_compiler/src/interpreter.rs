@@ -7,14 +7,15 @@ use crate::{
     geo_lower::{
         ArcDefinition, ArcMeasurement, AttrStorageType, CurveResampleMode, DomainSizeComponent,
         GeoInstr, GeoReg, GeoSsaProgram, RandomDataType, SampleCurveOutput, SplineParamKind,
-        StatisticKind,
+        StatisticKind, TransferPatternsSource,
     },
 };
 use bevy_blender_nodes_core::{
-    AttrColumn, EvaluatedCurve, GeoData, PointTable, align_rotation_to_vector, axes_to_rotation,
+    AccumulateMode, AttrColumn, EvaluatedCurve, FieldStatOp, FieldValueType, GeoData, PointTable,
+    TransferDomainIds, TransferPatternMode, align_rotation_to_vector, axes_to_rotation,
     curve_to_mesh, curve_to_points, distribute_points_on_faces, euler_xyz_to_quat,
     eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
-    eval_integer_math, flip_faces, merge_by_distance, mesh_circle, mesh_cone, mesh_cube,
+    eval_integer_math, flip_faces, mesh_circle, mesh_cone, mesh_cube,
     mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
     perlin_fbm_color_3d, polygon_normal, primitives::extrude_faces_with_offset, quat_to_euler_xyz,
     random_value_bool, random_value_float, random_value_int, random_value_vec3, rotate_rotation,
@@ -22,7 +23,7 @@ use bevy_blender_nodes_core::{
     white_noise_3d,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3};
 use openpbr_core::{
     expr::{ColorRampStop, GradientKind, RampInterp, WaveKind, WaveProfile},
     math::{eval_color_ramp, eval_float_curve, eval_map_range, shader_fbm_3d, voronoi_f1_3d},
@@ -40,6 +41,7 @@ pub(crate) enum FieldVal {
     Bool(bool),
     Vec3(Vec3),
     Quat(Quat),
+    Mat4(Mat4),
 }
 
 impl FieldVal {
@@ -56,6 +58,7 @@ impl FieldVal {
             }
             Self::Vec3(v) => v.x,
             Self::Quat(q) => q.x,
+            Self::Mat4(_) => 0.0,
         }
     }
 
@@ -66,6 +69,7 @@ impl FieldVal {
             Self::Bool(b) => i32::from(b),
             Self::Vec3(v) => v.x as i32,
             Self::Quat(q) => q.x as i32,
+            Self::Mat4(_) => 0,
         }
     }
 
@@ -76,6 +80,7 @@ impl FieldVal {
             Self::Bool(b) => b,
             Self::Vec3(v) => v.length_squared() > 0.0,
             Self::Quat(_) => true,
+            Self::Mat4(_) => false,
         }
     }
 
@@ -86,6 +91,7 @@ impl FieldVal {
             Self::Bool(b) => Vec3::splat(if b { 1.0 } else { 0.0 }),
             Self::Vec3(v) => v,
             Self::Quat(q) => quat_to_euler_xyz(q),
+            Self::Mat4(_) => Vec3::ZERO,
         }
     }
 
@@ -94,6 +100,13 @@ impl FieldVal {
             Self::Quat(q) => q,
             Self::Vec3(e) => euler_xyz_to_quat(e),
             _ => Quat::IDENTITY,
+        }
+    }
+
+    fn as_mat4(self) -> Mat4 {
+        match self {
+            Self::Mat4(m) => m,
+            _ => Mat4::IDENTITY,
         }
     }
 }
@@ -439,8 +452,118 @@ fn eval_geo_attribute_or_edit(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
             let base = (*eval_geo_reg(state, *geo)).clone();
             Some(base.remove_attribute_pattern(name, *wildcard))
         }
+        GeoInstr::RenameAttribute {
+            geo,
+            mode,
+            old_name,
+            new_name,
+            overwrite,
+        } => {
+            let ow = eval_scalar(state, *overwrite).as_bool();
+            let base = (*eval_geo_reg(state, *geo)).clone();
+            Some(base.rename_attribute(*mode, old_name, new_name, ow))
+        }
+        GeoInstr::TransferAttributes {
+            target,
+            source,
+            mode,
+            patterns,
+            exclude_names,
+            target_ids,
+            source_ids,
+        } => Some(eval_geo_transfer_attributes(
+            state,
+            *target,
+            *source,
+            *mode,
+            patterns,
+            *exclude_names,
+            target_ids,
+            source_ids,
+        )),
+        GeoInstr::SetId { geo, selection, id } => {
+            for r in [*selection, *id].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
+            let base = (*eval_geo_reg(state, *geo)).clone();
+            Some(base.set_id(
+                |g, dom, i| {
+                    selection
+                        .is_none_or(|sr| eval_field(state, sr, EvalContext::on(g, dom, i)).as_bool())
+                },
+                |g, dom, i| {
+                    id.map_or(i as i32, |ir| {
+                        eval_field(state, ir, EvalContext::on(g, dom, i)).as_i32()
+                    })
+                },
+            ))
+        }
+        GeoInstr::ReplaceMaterial {
+            geo,
+            old_index,
+            new_index,
+        } => {
+            let base = (*eval_geo_reg(state, *geo)).clone();
+            Some(base.replace_material(*old_index, *new_index))
+        }
         _ => eval_geo_position_or_filter(state, instr),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_geo_transfer_attributes(
+    state: &mut InterpState<'_>,
+    target: GeoReg,
+    source: GeoReg,
+    mode: TransferPatternMode,
+    patterns: &TransferPatternsSource,
+    exclude_names: GeoReg,
+    target_ids: &[Option<GeoReg>; 6],
+    source_ids: &[Option<GeoReg>; 6],
+) -> GeoData {
+    let pats = match patterns {
+        TransferPatternsSource::Static(p) => p.clone(),
+        TransferPatternsSource::FromGeoNames { geo, filter } => {
+            eval_geo_reg(state, *geo).attribute_names(filter)
+        }
+    };
+    let excl = eval_scalar(state, exclude_names).as_bool();
+    let tgt = (*eval_geo_reg(state, target)).clone();
+    let src = eval_geo_reg(state, source);
+    let domains = [
+        AttrDomainIr::Point,
+        AttrDomainIr::Edge,
+        AttrDomainIr::Face,
+        AttrDomainIr::Corner,
+        AttrDomainIr::Curve,
+        AttrDomainIr::Instance,
+    ];
+    let tgt_cols = eval_transfer_id_cols(state, &tgt, domains, target_ids);
+    let src_cols = eval_transfer_id_cols(state, &src, domains, source_ids);
+    let domain_ids: [TransferDomainIds<'_>; 6] = std::array::from_fn(|idx| TransferDomainIds {
+        target_ids: tgt_cols[idx].as_deref(),
+        source_ids: src_cols[idx].as_deref(),
+    });
+    tgt.transfer_attributes(&src, mode, &pats, excl, &domain_ids)
+}
+
+fn eval_transfer_id_cols(
+    state: &mut InterpState<'_>,
+    geo: &GeoData,
+    domains: [AttrDomainIr; 6],
+    regs: &[Option<GeoReg>; 6],
+) -> [Option<Vec<i32>>; 6] {
+    std::array::from_fn(|idx| {
+        let reg = regs[idx]?;
+        prewarm_geo_deps(state, reg);
+        let dom = domains[idx];
+        let len = geo.domain_len(dom);
+        Some(
+            (0..len)
+                .map(|i| eval_field(state, reg, EvalContext::on(geo, dom, i)).as_i32())
+                .collect(),
+        )
+    })
 }
 
 fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
@@ -777,10 +900,45 @@ fn eval_geo_mesh_face_attr_ops(state: &mut InterpState<'_>, instr: &GeoInstr) ->
                 .collect();
             Some(flip_faces(base, |f| mask.get(f).copied().unwrap_or(false)))
         }
-        GeoInstr::MergeByDistance { mesh, distance } => {
+        GeoInstr::MergePoints {
+            geo,
+            selection,
+            merge_id,
+        } => {
+            let Some(id_reg) = *merge_id else {
+                return Some((*eval_geo_reg(state, *geo)).clone());
+            };
+            for r in [*selection, Some(id_reg)].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
+            let base = (*eval_geo_reg(state, *geo)).clone();
+            Some(base.merge_points(
+                |g, i| {
+                    selection.is_none_or(|sr| {
+                        eval_field(state, sr, EvalContext::on(g, AttrDomainIr::Point, i)).as_bool()
+                    })
+                },
+                |g, i| {
+                    eval_field(state, id_reg, EvalContext::on(g, AttrDomainIr::Point, i)).as_i32()
+                },
+            ))
+        }
+        GeoInstr::MergeByDistance {
+            mesh,
+            selection,
+            mode,
+            distance,
+        } => {
+            for r in [*selection, Some(*distance)].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
             let dist = eval_scalar(state, *distance).as_f32();
             let base = (*eval_geo_reg(state, *mesh)).clone();
-            Some(merge_by_distance(base, dist))
+            Some(base.merge_by_distance_with_mode(*mode, dist, |g, i| {
+                selection.is_none_or(|sr| {
+                    eval_field(state, sr, EvalContext::on(g, AttrDomainIr::Point, i)).as_bool()
+                })
+            }))
         }
         GeoInstr::SetShadeSmooth {
             mesh,
@@ -1447,6 +1605,7 @@ fn eval_field_leaf_or_query(
         GeoInstr::ConstInt(i) => Some(FieldVal::Int(*i)),
         GeoInstr::ConstBool(b) => Some(FieldVal::Bool(*b)),
         GeoInstr::ConstVec3(v) => Some(FieldVal::Vec3(Vec3::from_array(*v))),
+        GeoInstr::ConstMat4(m) => Some(FieldVal::Mat4(Mat4::from_cols_array(m))),
         GeoInstr::RepeatLoopIteration { slot } => Some(FieldVal::Int(
             state.repeat_iter.get(slot).copied().unwrap_or(0),
         )),
@@ -1574,7 +1733,7 @@ fn eval_field_attr_or_spatial_queries(
     match instr {
         GeoInstr::FieldNamedAttribute { name, domain, ty } => {
             let dom = domain.unwrap_or(ectx.domain);
-            let av = ectx.geo.attr_on_domain(dom, name, ectx.idx);
+            let av = ectx.geo.attr_on_domain_full(dom, name, ectx.idx);
             Some(match ty {
                 AttrStorageType::Float => FieldVal::Float(av.as_f32()),
                 AttrStorageType::Int => FieldVal::Int(av.as_i32()),
@@ -1582,7 +1741,204 @@ fn eval_field_attr_or_spatial_queries(
                 AttrStorageType::Vec3 => FieldVal::Vec3(av.as_vec3()),
             })
         }
+        GeoInstr::FieldAttributeExists { name } => {
+            Some(FieldVal::Bool(ectx.geo.has_attribute(ectx.domain, name)))
+        }
+        GeoInstr::BlurAttribute {
+            value,
+            iterations,
+            weight,
+            ty,
+        } => {
+            let iters = eval_field(state, *iterations, ectx).as_i32();
+            Some(eval_blur_attribute(
+                state, ectx, *value, *weight, iters, *ty,
+            ))
+        }
+        GeoInstr::AccumulateField { .. }
+        | GeoInstr::FieldAtIndex { .. }
+        | GeoInstr::FieldOnDomain { .. }
+        | GeoInstr::FieldStat { .. } => eval_field_stats_and_domain_ops(state, instr, ectx),
         _ => eval_field_spatial_queries(state, instr, ectx),
+    }
+}
+
+fn eval_field_stats_and_domain_ops(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> Option<FieldVal> {
+    let g = ectx.geo;
+    let caller_dom = ectx.domain;
+    match instr {
+        GeoInstr::AccumulateField {
+            value,
+            group_id,
+            domain,
+            mode,
+            ty,
+        } => Some(eval_accumulate_field(
+            state, ectx, *value, *group_id, *domain, *mode, *ty,
+        )),
+        GeoInstr::FieldAtIndex {
+            value,
+            index,
+            domain,
+            ty,
+        } => {
+            let raw_i = eval_field(state, *index, ectx).as_i32();
+            Some(match g.field_at_index_target(*domain, raw_i) {
+                Some(idx) => eval_field(state, *value, EvalContext::on(g, *domain, idx)),
+                None => match ty {
+                    FieldValueType::Float => FieldVal::Float(0.0),
+                    FieldValueType::Int => FieldVal::Int(0),
+                    FieldValueType::Bool => FieldVal::Bool(false),
+                    FieldValueType::Vec3 | FieldValueType::Color => FieldVal::Vec3(Vec3::ZERO),
+                    FieldValueType::Mat4 => FieldVal::Mat4(Mat4::IDENTITY),
+                },
+            })
+        }
+        GeoInstr::FieldOnDomain { value, domain, ty } => Some(match ty {
+            FieldValueType::Int => FieldVal::Int(g.field_on_domain_i32(
+                *domain,
+                caller_dom,
+                ectx.idx,
+                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_i32(),
+            )),
+            FieldValueType::Bool => FieldVal::Bool(g.field_on_domain_bool(
+                *domain,
+                caller_dom,
+                ectx.idx,
+                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_bool(),
+            )),
+            FieldValueType::Vec3 | FieldValueType::Color => FieldVal::Vec3(
+                g.field_on_domain_vec3(*domain, caller_dom, ectx.idx, |k| {
+                    eval_field(state, *value, EvalContext::on(g, *domain, k)).as_vec3()
+                }),
+            ),
+            FieldValueType::Mat4 => FieldVal::Mat4(g.field_on_domain_mat4(
+                *domain,
+                caller_dom,
+                ectx.idx,
+                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_mat4(),
+            )),
+            FieldValueType::Float => FieldVal::Float(g.field_on_domain_f32(
+                *domain,
+                caller_dom,
+                ectx.idx,
+                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_f32(),
+            )),
+        }),
+        GeoInstr::FieldStat {
+            value,
+            group_id,
+            domain,
+            op,
+            ty,
+        } => Some(eval_field_stat_op(
+            state, ectx, *value, *group_id, *domain, *op, *ty,
+        )),
+        _ => None,
+    }
+}
+
+fn eval_accumulate_field(
+    state: &InterpState<'_>,
+    ectx: EvalContext<'_>,
+    value: GeoReg,
+    group_id: GeoReg,
+    domain: AttrDomainIr,
+    mode: AccumulateMode,
+    ty: FieldValueType,
+) -> FieldVal {
+    let g = ectx.geo;
+    let caller_dom = ectx.domain;
+    let grp = |k: usize| eval_field(state, group_id, EvalContext::on(g, domain, k)).as_i32();
+    match ty {
+        FieldValueType::Int => {
+            FieldVal::Int(g.accumulate_field_i32(domain, caller_dom, ectx.idx, mode, grp, |k| {
+                eval_field(state, value, EvalContext::on(g, domain, k)).as_i32()
+            }))
+        }
+        FieldValueType::Vec3 | FieldValueType::Color => FieldVal::Vec3(g.accumulate_field_vec3(
+            domain,
+            caller_dom,
+            ectx.idx,
+            mode,
+            grp,
+            |k| eval_field(state, value, EvalContext::on(g, domain, k)).as_vec3(),
+        )),
+        FieldValueType::Mat4 => {
+            FieldVal::Mat4(g.accumulate_field_mat4(domain, caller_dom, ectx.idx, mode, grp, |k| {
+                eval_field(state, value, EvalContext::on(g, domain, k)).as_mat4()
+            }))
+        }
+        _ => FieldVal::Float(g.accumulate_field_f32(domain, caller_dom, ectx.idx, mode, grp, |k| {
+            eval_field(state, value, EvalContext::on(g, domain, k)).as_f32()
+        })),
+    }
+}
+
+fn eval_field_stat_op(
+    state: &InterpState<'_>,
+    ectx: EvalContext<'_>,
+    value: GeoReg,
+    group_id: GeoReg,
+    domain: AttrDomainIr,
+    op: FieldStatOp,
+    ty: FieldValueType,
+) -> FieldVal {
+    let g = ectx.geo;
+    let caller_dom = ectx.domain;
+    let grp = |k: usize| eval_field(state, group_id, EvalContext::on(g, domain, k)).as_i32();
+    match ty {
+        FieldValueType::Int => {
+            FieldVal::Int(g.field_stat_i32(domain, caller_dom, ectx.idx, op, grp, |k| {
+                eval_field(state, value, EvalContext::on(g, domain, k)).as_i32()
+            }))
+        }
+        FieldValueType::Vec3 | FieldValueType::Color => {
+            FieldVal::Vec3(g.field_stat_vec3(domain, caller_dom, ectx.idx, op, grp, |k| {
+                eval_field(state, value, EvalContext::on(g, domain, k)).as_vec3()
+            }))
+        }
+        _ => FieldVal::Float(g.field_stat_f32(domain, caller_dom, ectx.idx, op, grp, |k| {
+            eval_field(state, value, EvalContext::on(g, domain, k)).as_f32()
+        })),
+    }
+}
+
+fn eval_blur_attribute(
+    state: &InterpState<'_>,
+    ectx: EvalContext<'_>,
+    value: GeoReg,
+    weight: GeoReg,
+    iters: i32,
+    ty: AttrStorageType,
+) -> FieldVal {
+    let g = ectx.geo;
+    let dom = ectx.domain;
+    let wt = |k: usize| eval_field(state, weight, EvalContext::on(g, dom, k)).as_f32();
+    match ty {
+        AttrStorageType::Float => FieldVal::Float(g.blur_attribute_f32(dom, ectx.idx, iters, wt, |k| {
+            eval_field(state, value, EvalContext::on(g, dom, k)).as_f32()
+        })),
+        AttrStorageType::Int => FieldVal::Int(g.blur_attribute_i32(dom, ectx.idx, iters, wt, |k| {
+            eval_field(state, value, EvalContext::on(g, dom, k)).as_i32()
+        })),
+        AttrStorageType::Bool => {
+            let blurred = g.blur_attribute_f32(dom, ectx.idx, iters, wt, |k| {
+                if eval_field(state, value, EvalContext::on(g, dom, k)).as_bool() {
+                    1.0
+                } else {
+                    0.0
+                }
+            });
+            FieldVal::Bool(blurred >= 0.5)
+        }
+        AttrStorageType::Vec3 => FieldVal::Vec3(g.blur_attribute_vec3(dom, ectx.idx, iters, wt, |k| {
+            eval_field(state, value, EvalContext::on(g, dom, k)).as_vec3()
+        })),
     }
 }
 
@@ -1660,16 +2016,17 @@ fn eval_field_spatial_queries(
         }
         GeoInstr::SampleNearest {
             target_geo,
+            domain,
             sample_position,
         } => {
             let Some(tgeo) = state.geo_cache.get(target_geo) else {
                 return Some(FieldVal::Int(0));
             };
             let qpos = sample_position.map_or_else(
-                || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
+                || ectx.geo.domain_position(ectx.domain, ectx.idx),
                 |sp| eval_field(state, sp, ectx).as_vec3(),
             );
-            Some(FieldVal::Int(tgeo.sample_nearest_point(qpos)))
+            Some(FieldVal::Int(tgeo.sample_nearest_on_domain(*domain, qpos)))
         }
         _ => eval_field_domain_stats_queries(state, instr),
     }

@@ -7,6 +7,7 @@ mod collections;
 mod compare;
 mod curve_fields;
 mod duplicate;
+mod fields_attrs;
 mod mesh_fields;
 mod options;
 pub(crate) mod scene_time;
@@ -15,8 +16,9 @@ pub(crate) mod zones_vol;
 
 use crate::sockets;
 use bevy_blender_nodes_core::{
-    AlignAxis, AlignPivot, BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CircleFillType,
-    CompareOp, DeleteMode, GeometryComponent, IntegerMathOp, VectorRotateMode,
+    AccumulateMode, AlignAxis, AlignPivot, AttributeFilterSpec, BlenderMathOp, BlenderVecMathOp,
+    BooleanMathOp, CircleFillType, CompareOp, DeleteMode, FieldStatOp, FieldValueType,
+    GeometryComponent, IntegerMathOp, RenameAttrMode, TransferPatternMode, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, CompilerDiagnostic, CurveMapIr, DiagnosticSeverity, DriverExprIr,
@@ -54,6 +56,20 @@ pub enum AttrStorageType {
     Bool,
     /// 3D vector `Vec3`.
     Vec3,
+}
+
+/// Attribute pattern source for `GeometryNodeTransferAttributes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TransferPatternsSource {
+    /// Constant or statically lowered pattern strings.
+    Static(Vec<String>),
+    /// Patterns filtered dynamically from an upstream geometry (`GeometryNodeGetAttributeNames`).
+    FromGeoNames {
+        /// Geometry register whose attribute names are collected.
+        geo: GeoReg,
+        /// Domain and data-type filter criteria.
+        filter: AttributeFilterSpec,
+    },
 }
 
 /// Value type carried by `GeometryNodeSwitch` / `GeometryNodeIndexSwitch` / `GeometryNodeMenuSwitch`.
@@ -233,6 +249,8 @@ pub enum GeoInstr {
     ConstBool(bool),
     /// Compile-time `Vec3` literal.
     ConstVec3([f32; 3]),
+    /// Compile-time `Mat4` column-major literal.
+    ConstMat4([f32; 16]),
     /// Datablock bound at export time. An unset socket has no datablock.
     ConstCollection(Option<String>),
     /// Exported object binding, or an unset Object socket.
@@ -749,12 +767,124 @@ pub enum GeoInstr {
         #[serde(default)]
         clamp: bool,
     },
+    /// `GeometryNodeInputNamedAttribute.Exists` boolean field.
+    FieldAttributeExists {
+        /// Requested attribute name.
+        name: String,
+    },
     /// `GeometryNodeSampleNearest` returning nearest element index on `target_geo`.
     SampleNearest {
         /// Target geometry.
         target_geo: GeoReg,
+        /// Element domain searched on `target_geo`.
+        domain: AttrDomainIr,
         /// Query position (`None` = current `Position`).
         sample_position: Option<GeoReg>,
+    },
+    /// `GeometryNodeBlurAttribute` spatial smoothing field.
+    BlurAttribute {
+        /// Input field evaluated across elements before blurring.
+        value: GeoReg,
+        /// Iteration count (`<= 0` is a pass-through).
+        iterations: GeoReg,
+        /// Blend weight in `[0, 1]`.
+        weight: GeoReg,
+        /// Blender attribute storage type (`Float`, `Int`, `Bool`, `Vec3`).
+        ty: AttrStorageType,
+    },
+    /// `GeometryNodeAccumulateField`.
+    AccumulateField {
+        /// Input value field evaluated on `domain`.
+        value: GeoReg,
+        /// Group ID field evaluated on `domain`.
+        group_id: GeoReg,
+        /// Accumulation evaluation domain.
+        domain: AttrDomainIr,
+        /// Leading, Trailing, or Total output mode.
+        mode: AccumulateMode,
+        /// Field value type.
+        ty: FieldValueType,
+    },
+    /// `GeometryNodeFieldAtIndex`.
+    FieldAtIndex {
+        /// Input value field evaluated on `domain` at `index`.
+        value: GeoReg,
+        /// Element index evaluated in the caller domain.
+        index: GeoReg,
+        /// Target domain to index into.
+        domain: AttrDomainIr,
+        /// Field value type.
+        ty: FieldValueType,
+    },
+    /// `GeometryNodeFieldOnDomain`.
+    FieldOnDomain {
+        /// Source value field evaluated on `domain` and adapted to caller domain.
+        value: GeoReg,
+        /// Evaluation domain before adaptation.
+        domain: AttrDomainIr,
+        /// Field value type.
+        ty: FieldValueType,
+    },
+    /// `GeometryNodeFieldAverage` / `FieldMinAndMax` / `FieldVariance`.
+    FieldStat {
+        /// Input value field evaluated on `domain`.
+        value: GeoReg,
+        /// Group ID field evaluated on `domain`.
+        group_id: GeoReg,
+        /// Source domain for reduction.
+        domain: AttrDomainIr,
+        /// Reduction operator (`Mean`, `Median`, `Min`, `Max`, `StdDev`, `Variance`).
+        op: FieldStatOp,
+        /// Field value type.
+        ty: FieldValueType,
+    },
+    /// `GeometryNodeRenameAttribute`.
+    RenameAttribute {
+        /// Input geometry.
+        geo: GeoReg,
+        /// Single name vs prefix rename mode.
+        mode: RenameAttrMode,
+        /// Existing attribute name or prefix.
+        old_name: String,
+        /// Replacement attribute name or prefix.
+        new_name: String,
+        /// Whether to overwrite existing destination attributes (`bool`).
+        overwrite: GeoReg,
+    },
+    /// `GeometryNodeTransferAttributes`.
+    TransferAttributes {
+        /// Target geometry receiving attributes.
+        target: GeoReg,
+        /// Source geometry supplying attributes.
+        source: GeoReg,
+        /// Exact or wildcard pattern match mode.
+        mode: TransferPatternMode,
+        /// Static patterns or filtered attribute names from `GetAttributeNames`.
+        patterns: TransferPatternsSource,
+        /// Invert matching (`Exclude Names` boolean).
+        exclude_names: GeoReg,
+        /// Optional target element ID fields indexed by `[Point, Edge, Face, Corner, Curve, Instance]`.
+        target_ids: [Option<GeoReg>; 6],
+        /// Optional source element ID fields indexed by `[Point, Edge, Face, Corner, Curve, Instance]`.
+        source_ids: [Option<GeoReg>; 6],
+    },
+    /// `GeometryNodeSetID`.
+    SetId {
+        /// Input geometry.
+        geo: GeoReg,
+        /// Optional element selection mask.
+        selection: Option<GeoReg>,
+        /// Custom ID expression (`None` = current element index).
+        id: Option<GeoReg>,
+    },
+    /// `GeometryNodeReplaceMaterial`.
+    ReplaceMaterial {
+        /// Input geometry.
+        geo: GeoReg,
+        /// Material slot index to replace (`None` = unmatched / no-op).
+        old_index: Option<u16>,
+        /// Replacement material slot index.
+        new_index: u16,
     },
     /// `GeometryNodeAttributeDomainSize` scalar count.
     DomainSize {
@@ -1358,10 +1488,23 @@ pub enum GeoInstr {
         /// Optional face selection mask.
         selection: Option<GeoReg>,
     },
+    /// `GeometryNodeMergePoints`.
+    MergePoints {
+        /// Input mesh or point cloud.
+        geo: GeoReg,
+        /// Optional point selection mask.
+        selection: Option<GeoReg>,
+        /// Optional integer merge group ID (`None` = unlinked Index default no-op).
+        merge_id: Option<GeoReg>,
+    },
     /// `GeometryNodeMergeByDistance`.
     MergeByDistance {
-        /// Input mesh.
+        /// Input mesh or point cloud.
         mesh: GeoReg,
+        /// Optional point selection mask.
+        selection: Option<GeoReg>,
+        /// Distance clustering mode (`All` or `Connected`).
+        mode: bevy_blender_nodes_core::MergeDistanceMode,
         /// Weld threshold in meters.
         distance: GeoReg,
     },
@@ -1480,6 +1623,10 @@ impl GeoInstr {
                 | Self::IndexSwitchGeometry { .. }
                 | Self::StoreNamedAttribute { .. }
                 | Self::RemoveNamedAttribute { .. }
+                | Self::RenameAttribute { .. }
+                | Self::TransferAttributes { .. }
+                | Self::SetId { .. }
+                | Self::ReplaceMaterial { .. }
                 | Self::SetPosition { .. }
                 | Self::TransformGeometry { .. }
                 | Self::EditableGeometry { .. }
@@ -1533,6 +1680,7 @@ impl GeoInstr {
                 | Self::TriangulateMesh { .. }
                 | Self::FlipFaces { .. }
                 | Self::MergeByDistance { .. }
+                | Self::MergePoints { .. }
                 | Self::SetShadeSmooth { .. }
                 | Self::SetMaterialIndex { .. }
                 | Self::RepeatLoopGeo { .. }
@@ -1555,6 +1703,9 @@ impl GeoInstr {
                 | Self::DuplicateElements { .. }
                 | Self::StoreNamedAttribute { .. }
                 | Self::RemoveNamedAttribute { .. }
+                | Self::RenameAttribute { .. }
+                | Self::TransferAttributes { .. }
+                | Self::SetId { .. }
                 | Self::SeparateComponents { .. }
                 | Self::PointsToVertices { .. }
                 | Self::InstancesToPoints { .. }
@@ -1594,6 +1745,7 @@ impl GeoInstr {
                 | Self::TriangulateMesh { .. }
                 | Self::FlipFaces { .. }
                 | Self::MergeByDistance { .. }
+                | Self::MergePoints { .. }
                 | Self::RepeatZone { .. }
         )
     }
@@ -1612,6 +1764,7 @@ impl GeoInstr {
             | Self::ConstCollection(_)
             | Self::ConstObject(_)
             | Self::ConstVec3(_)
+            | Self::ConstMat4(_)
             | Self::ObjectInfoGeometry { .. }
             | Self::CollectionInfo { .. }
             | Self::InstanceRotation
@@ -1625,6 +1778,7 @@ impl GeoInstr {
             | Self::SplineLength
             | Self::SplinePointCount
             | Self::FieldNamedAttribute { .. }
+            | Self::FieldAttributeExists { .. }
             | Self::RepeatLoopGeo { .. }
             | Self::RepeatLoopIteration { .. } => Vec::new(),
             Self::FloatToInt(input, _) => vec![*input],
@@ -1809,6 +1963,7 @@ impl GeoInstr {
             Self::SampleNearest {
                 target_geo,
                 sample_position,
+                ..
             } => {
                 let mut v = vec![*target_geo];
                 if let Some(sp) = sample_position {
@@ -1816,7 +1971,46 @@ impl GeoInstr {
                 }
                 v
             }
-            Self::DomainSize { geo, .. } | Self::RemoveNamedAttribute { geo, .. } => vec![*geo],
+            Self::BlurAttribute {
+                value,
+                iterations,
+                weight,
+                ..
+            } => vec![*value, *iterations, *weight],
+            Self::AccumulateField {
+                value, group_id, ..
+            }
+            | Self::FieldStat {
+                value, group_id, ..
+            } => vec![*value, *group_id],
+            Self::FieldAtIndex { value, index, .. } => vec![*value, *index],
+            Self::FieldOnDomain { value, .. } => vec![*value],
+            Self::RenameAttribute { geo, overwrite, .. } => vec![*geo, *overwrite],
+            Self::TransferAttributes {
+                target,
+                source,
+                patterns,
+                exclude_names,
+                target_ids,
+                source_ids,
+                ..
+            } => {
+                let mut v = vec![*target, *source, *exclude_names];
+                if let TransferPatternsSource::FromGeoNames { geo, .. } = patterns {
+                    v.push(*geo);
+                }
+                v.extend(target_ids.iter().flatten().copied());
+                v.extend(source_ids.iter().flatten().copied());
+                v
+            }
+            Self::SetId { geo, selection, id } => {
+                let mut v = vec![*geo];
+                v.extend([*selection, *id].into_iter().flatten());
+                v
+            }
+            Self::DomainSize { geo, .. }
+            | Self::RemoveNamedAttribute { geo, .. }
+            | Self::ReplaceMaterial { geo, .. } => vec![*geo],
             Self::BoundingBoxMesh { geo, use_radius }
             | Self::BoundingBoxBound {
                 geo, use_radius, ..
@@ -2215,7 +2409,28 @@ impl GeoInstr {
                 }
                 v
             }
-            Self::MergeByDistance { mesh, distance } => vec![*mesh, *distance],
+            Self::MergePoints {
+                geo,
+                selection,
+                merge_id,
+            } => {
+                let mut v = vec![*geo];
+                v.extend(selection.iter().copied());
+                v.extend(merge_id.iter().copied());
+                v
+            }
+            Self::MergeByDistance {
+                mesh,
+                selection,
+                distance,
+                ..
+            } => {
+                let mut v = vec![*mesh, *distance];
+                if let Some(s) = selection {
+                    v.push(*s);
+                }
+                v
+            }
             Self::RepeatZone {
                 iterations,
                 init_geo,
@@ -2532,6 +2747,11 @@ pub(super) fn eval_geo_socket(
     if sock.bl_idname == "NodeSocketObject" {
         return ctx.prog.push(GeoInstr::ConstObject(None));
     }
+    if sock.bl_idname == "NodeSocketMatrix" {
+        return ctx.prog.push(GeoInstr::ConstMat4([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ]));
+    }
     ctx.prog.push(GeoInstr::ConstFloat(0.0))
 }
 
@@ -2608,7 +2828,7 @@ pub(super) fn parse_attr_storage_type(s: &str) -> AttrStorageType {
     match s {
         "INT" => AttrStorageType::Int,
         "BOOLEAN" => AttrStorageType::Bool,
-        "FLOAT_VECTOR" | "FLOAT_COLOR" | "BYTE_COLOR" => AttrStorageType::Vec3,
+        "FLOAT_VECTOR" | "FLOAT_COLOR" | "BYTE_COLOR" | "FLOAT2" => AttrStorageType::Vec3,
         _ => AttrStorageType::Float,
     }
 }
@@ -2903,6 +3123,11 @@ fn lower_attribute_or_query_node(
     if let Some(reg) = mesh_fields::lower(node, out_name, scope, ctx, depth) {
         return Some(reg);
     }
+    if let fields_attrs::LowerOutcome::Handled(res) =
+        fields_attrs::lower(node, out_name, scope, ctx, depth)
+    {
+        return res;
+    }
     match node.bl_idname.as_str() {
         "GeometryNodeInputSceneTime" => Some(scene_time::lower(node, out_name, scope, ctx)),
         "GeometryNodeInputInstanceRotation" => Some(ctx.prog.push(GeoInstr::InstanceRotation)),
@@ -2927,18 +3152,6 @@ fn lower_attribute_or_query_node(
                 _ => SplineParamKind::Factor,
             };
             Some(ctx.prog.push(GeoInstr::SplineParameter { kind }))
-        }
-        "GeometryNodeInputNamedAttribute" => {
-            let attr_name = match strings::input(scope.tree, node, "Name") {
-                Ok(name) => name,
-                Err(message) => return unsupported_operation(&message, node, scope, ctx),
-            };
-            let ty = parse_attr_storage_type(node_prop_str(node, "data_type", "FLOAT"));
-            Some(ctx.prog.push(GeoInstr::FieldNamedAttribute {
-                name: attr_name,
-                domain: None,
-                ty,
-            }))
         }
         "GeometryNodeStoreNamedAttribute" => {
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
@@ -2971,55 +3184,6 @@ fn lower_capture_or_spatial_query_node(
     depth: usize,
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
-        "GeometryNodeCaptureAttribute" => {
-            let cap_name = |reg: u32| format!("_cap_{reg}_{}", node.name);
-            let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
-            let dt_str = node.dynamic_items.first().map_or_else(
-                || node_prop_str(node, "data_type", "FLOAT"),
-                |d| d.data_type.as_str(),
-            );
-            let ty = parse_attr_storage_type(dt_str);
-            let geo_reg = if let Some(&existing) = scope.node_primary_geo.get(&node.name) {
-                existing
-            } else {
-                let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-                let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-                let mut values = node.inputs.iter().filter(|s| {
-                    !matches!(
-                        s.identifier.as_str(),
-                        "Geometry" | "Selection" | "__extend__"
-                    )
-                });
-                let (Some(value), None) = (values.next(), values.next()) else {
-                    return unsupported_operation(
-                        "Capture Attribute requires exactly one captured value",
-                        node,
-                        scope,
-                        ctx,
-                    );
-                };
-                let val = eval_geo_socket(node, value, scope, ctx, depth + 1);
-                let r = ctx.prog.push(GeoInstr::StoreNamedAttribute {
-                    geo,
-                    domain,
-                    selection,
-                    name: cap_name(ctx.prog.instructions.len() as u32),
-                    value: val,
-                    ty,
-                });
-                scope.node_primary_geo.insert(node.name.clone(), r);
-                r
-            };
-            if out_name == "Geometry" {
-                Some(geo_reg)
-            } else {
-                Some(ctx.prog.push(GeoInstr::FieldNamedAttribute {
-                    name: cap_name(geo_reg.0),
-                    domain: Some(domain),
-                    ty,
-                }))
-            }
-        }
         "GeometryNodeRemoveAttribute" | "GeometryNodeRemoveNamedAttribute" => {
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
             let geo = collections::editable_input(geo, AttrDomainIr::Point, node, scope, ctx);
@@ -3066,15 +3230,6 @@ fn lower_spatial_or_stat_query_node(
                         .is_some_and(SocketValue::as_bool),
                 }),
             )
-        }
-        "GeometryNodeSampleNearest" => {
-            let target_geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-            let sample_position =
-                eval_geo_socket_optional(node, "Sample Position", scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::SampleNearest {
-                target_geo,
-                sample_position,
-            }))
         }
         // Retain the earlier spelling for existing hand-authored graphs.
         "GeometryNodeAttributeDomainSize" | "GeometryNodeDomainSize" => {
@@ -3336,11 +3491,6 @@ fn lower_mesh_edit_node(
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             Some(ctx.prog.push(GeoInstr::FlipFaces { mesh, selection }))
         }
-        "GeometryNodeMergeByDistance" => {
-            let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-            let distance = eval_geo_socket_in(node, "Distance", 2, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::MergeByDistance { mesh, distance }))
-        }
         "GeometryNodeSetShadeSmooth" => {
             let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
@@ -3424,6 +3574,9 @@ fn only_triangle_quad_faces(ctx: &GeoLowerCtx<'_>, output: GeoReg) -> bool {
             | GeoInstr::TransformGeometry { geo, .. }
             | GeoInstr::SortElements { geo, .. }
             | GeoInstr::RemoveNamedAttribute { geo, .. }
+            | GeoInstr::RenameAttribute { geo, .. }
+            | GeoInstr::SetId { geo, .. }
+            | GeoInstr::ReplaceMaterial { geo, .. }
             | GeoInstr::StoreNamedAttribute { geo, .. }
             | GeoInstr::SetMaterialIndex { mesh: geo, .. }
             | GeoInstr::ScaleElementsFaces { mesh: geo, .. }

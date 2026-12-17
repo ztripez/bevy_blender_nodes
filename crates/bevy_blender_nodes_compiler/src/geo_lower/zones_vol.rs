@@ -1527,6 +1527,7 @@ fn dyn_to_field(v: &DynamicVal) -> FieldVal {
         DynamicVal::Vec3(vec) => FieldVal::Vec3(*vec),
         DynamicVal::Color(c) => FieldVal::Vec3(bevy_math::Vec3::new(c[0], c[1], c[2])),
         DynamicVal::Rotation(q) => FieldVal::Quat(*q),
+        DynamicVal::Matrix(m) => FieldVal::Mat4(*m),
         DynamicVal::List(_) | DynamicVal::FieldAttrRef { .. } => FieldVal::Float(v.as_f32()),
         _ => FieldVal::Float(0.0),
     }
@@ -1539,6 +1540,7 @@ fn field_to_dyn(v: FieldVal) -> DynamicVal {
         FieldVal::Bool(b) => DynamicVal::Bool(b),
         FieldVal::Vec3(v) => DynamicVal::Vec3(v),
         FieldVal::Quat(q) => DynamicVal::Rotation(q),
+        FieldVal::Mat4(m) => DynamicVal::Matrix(m),
     }
 }
 

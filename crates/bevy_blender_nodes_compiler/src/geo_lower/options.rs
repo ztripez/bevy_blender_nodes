@@ -9,17 +9,12 @@ struct Options<'a> {
 
 impl Options<'_> {
     fn delete_geometry(&self) -> Result<(), String> {
-        let domain = node_prop_str(self.node, "domain", "POINT");
-        let mode = node_prop_str(self.node, "mode", "ALL");
-        if matches!(
-            (domain, mode),
-            ("POINT" | "INSTANCE", "ALL") | ("FACE", "ONLY_FACE")
-        ) {
-            return Ok(());
-        }
-        Err(format!(
-            "unsupported Delete Geometry domain `{domain}` and mode `{mode}`"
-        ))
+        self.property(
+            "domain",
+            "POINT",
+            &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
+        )?;
+        self.property("mode", "ALL", &["ALL", "EDGE_FACE", "ONLY_FACE"])
     }
 
     fn instances(&self) -> Result<(), String> {
@@ -125,8 +120,15 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
         "GeometryNodeSplineLength" => output(out, &["Length", "Point Count"])?,
         "GeometryNodeRepeatOutput" => {}
         "GeometryNodeCaptureAttribute" => {
-            if !out.starts_with("Attribute_") {
-                output(out, &["Geometry", "Attribute"])?;
+            let valid = node
+                .outputs
+                .iter()
+                .any(|s| s.identifier == out && s.identifier != "__extend__");
+            if !valid
+                && !matches!(out, "Geometry" | "Selection" | "Attribute")
+                && !out.starts_with("Attribute_")
+            {
+                output(out, &["Geometry", "Selection", "Attribute"])?;
             }
         }
         "GeometryNodeExtrudeMesh" => {
@@ -164,7 +166,11 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
         }
         "GeometryNodeDeleteGeometry" => opts.delete_geometry()?,
         "GeometryNodeSeparateGeometry" => {
-            opts.property("domain", "POINT", &["POINT", "INSTANCE"])?;
+            opts.property(
+                "domain",
+                "POINT",
+                &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
+            )?;
         }
         "GeometryNodeTransform" => {
             opts.fixed("Mode", &SocketValue::Str("Components".into()))?;
@@ -180,7 +186,10 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             )?;
         }
         "GeometryNodeInputNamedAttribute" => {
-            output(out, &["Attribute"])?;
+            output(out, &["Attribute", "Exists"])?;
+        }
+        "GeometryNodeTransferAttributes" => {
+            output(out, &["Target"])?;
         }
         "GeometryNodeSetShadeSmooth" => opts.property("domain", "FACE", &["FACE"])?,
         "GeometryNodeScaleElements" => {
@@ -190,9 +199,12 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             opts.fixed("Center", &origin)?;
         }
         "GeometryNodeMergeByDistance" => {
-            opts.property("mode", "ALL", &["ALL"])?;
-            opts.fixed("Mode", &SocketValue::Str("All".into()))?;
-            opts.fixed("Selection", &yes)?;
+            opts.property("mode", "ALL", &["ALL", "CONNECTED"])?;
+            if let Some(m) = opts.literal("Mode")?.and_then(SocketValue::as_str)
+                && !matches!(m, "All" | "Connected" | "ALL" | "CONNECTED")
+            {
+                return Err(format!("unsupported Merge by Distance `Mode` `{m}`"));
+            }
         }
         "GeometryNodeMeshCylinder" | "GeometryNodeMeshCone" => {
             output(out, &["Mesh"])?;
