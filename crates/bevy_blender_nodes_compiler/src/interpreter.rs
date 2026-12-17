@@ -34,7 +34,7 @@ use std::{
 };
 
 #[derive(Debug, Clone, Copy)]
-enum FieldVal {
+pub(crate) enum FieldVal {
     Float(f32),
     Int(i32),
     Bool(bool),
@@ -43,7 +43,7 @@ enum FieldVal {
 }
 
 impl FieldVal {
-    fn as_f32(self) -> f32 {
+    pub(crate) fn as_f32(self) -> f32 {
         match self {
             Self::Float(v) => v,
             Self::Int(i) => i as f32,
@@ -59,7 +59,7 @@ impl FieldVal {
         }
     }
 
-    fn as_i32(self) -> i32 {
+    pub(crate) fn as_i32(self) -> i32 {
         match self {
             Self::Float(v) => v as i32,
             Self::Int(i) => i,
@@ -69,7 +69,7 @@ impl FieldVal {
         }
     }
 
-    fn as_bool(self) -> bool {
+    pub(crate) fn as_bool(self) -> bool {
         match self {
             Self::Float(v) => v > 0.0,
             Self::Int(i) => i != 0,
@@ -79,7 +79,7 @@ impl FieldVal {
         }
     }
 
-    fn as_vec3(self) -> Vec3 {
+    pub(crate) fn as_vec3(self) -> Vec3 {
         match self {
             Self::Float(v) => Vec3::splat(v),
             Self::Int(i) => Vec3::splat(i as f32),
@@ -89,7 +89,7 @@ impl FieldVal {
         }
     }
 
-    fn as_quat(self) -> Quat {
+    pub(crate) fn as_quat(self) -> Quat {
         match self {
             Self::Quat(q) => q,
             Self::Vec3(e) => euler_xyz_to_quat(e),
@@ -99,10 +99,10 @@ impl FieldVal {
 }
 
 #[derive(Clone, Copy)]
-struct EvalContext<'a> {
-    geo: &'a GeoData,
-    domain: AttrDomainIr,
-    idx: usize,
+pub(crate) struct EvalContext<'a> {
+    pub(crate) geo: &'a GeoData,
+    pub(crate) domain: AttrDomainIr,
+    pub(crate) idx: usize,
 }
 
 impl<'a> EvalContext<'a> {
@@ -114,12 +114,12 @@ impl<'a> EvalContext<'a> {
         }
     }
 
-    const fn on(geo: &'a GeoData, domain: AttrDomainIr, idx: usize) -> Self {
+    pub(crate) const fn on(geo: &'a GeoData, domain: AttrDomainIr, idx: usize) -> Self {
         Self { geo, domain, idx }
     }
 }
 
-struct InterpState<'a> {
+pub(crate) struct InterpState<'a> {
     project: &'a ProjectIr,
     prog: &'a GeoSsaProgram,
     params: &'a BTreeMap<String, f32>,
@@ -167,6 +167,7 @@ pub fn eval_creation_boundary(
     bundle: &CompiledAssetBundle,
     params: &BTreeMap<String, f32>,
 ) -> BTreeMap<GeoReg, Arc<GeoData>> {
+    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
     let mut state = InterpState::new(&bundle.project, &bundle.geo_ssa, params);
     let mut out = BTreeMap::new();
     for &b_reg in &bundle.boundary_geo_regs {
@@ -183,6 +184,7 @@ pub fn eval_dynamic_from_boundary(
     boundary: &BTreeMap<GeoReg, Arc<GeoData>>,
     params: &BTreeMap<String, f32>,
 ) -> GeoData {
+    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
     let mut state = InterpState::new(&bundle.project, &bundle.geo_ssa, params);
     for (&k, v) in boundary {
         state.geo_cache.insert(k, Arc::clone(v));
@@ -193,6 +195,7 @@ pub fn eval_dynamic_from_boundary(
 /// Evaluates the complete Geometry Nodes graph (`geo_ssa.final_output`, including any tail
 /// `SetPosition`) directly on the CPU for parity testing.
 pub fn eval_full_geometry(bundle: &CompiledAssetBundle, params: &BTreeMap<String, f32>) -> GeoData {
+    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
     let mut state = InterpState::new(&bundle.project, &bundle.geo_ssa, params);
     (*eval_geo_reg(&mut state, bundle.geo_ssa.final_output)).clone()
 }
@@ -202,6 +205,7 @@ pub fn eval_geometry_with_inputs(
     bundle: &CompiledAssetBundle,
     inputs: &BTreeMap<String, bevy_blender_nodes_ir::SocketValue>,
 ) -> GeoData {
+    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
     let params = inputs
         .iter()
         .map(|(k, v)| (k.clone(), v.as_f32()))
@@ -217,7 +221,7 @@ pub fn eval_geometry_with_inputs(
     (*eval_geo_reg(&mut state, bundle.geo_ssa.final_output)).clone()
 }
 
-fn eval_geo_reg(state: &mut InterpState<'_>, reg: GeoReg) -> Arc<GeoData> {
+pub(crate) fn eval_geo_reg(state: &mut InterpState<'_>, reg: GeoReg) -> Arc<GeoData> {
     if let Some(cached) = state.geo_cache.get(&reg) {
         return Arc::clone(cached);
     }
@@ -240,7 +244,7 @@ fn eval_geo_reg(state: &mut InterpState<'_>, reg: GeoReg) -> Arc<GeoData> {
     arc
 }
 
-fn eval_scalar(state: &mut InterpState<'_>, reg: GeoReg) -> FieldVal {
+pub(crate) fn eval_scalar(state: &mut InterpState<'_>, reg: GeoReg) -> FieldVal {
     prewarm_geo_deps(state, reg);
     let empty = state.empty_geo.clone();
     eval_field(state, reg, EvalContext::empty(&empty))
@@ -340,6 +344,7 @@ fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
             let iters = eval_scalar(state, *iterations).as_i32().clamp(0, 1024);
             let mut cur = eval_geo_reg(state, *init_geo);
             for step in 0..iters {
+                bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
                 state.repeat_geo.insert(*slot, Arc::clone(&cur));
                 state.repeat_iter.insert(*slot, step);
                 for idx in body_start.0..=body_out_geo.0 {
@@ -752,6 +757,7 @@ fn eval_geo_mesh_ops_only(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
                 .collect();
             Some(base.triangulate_quads(*method, |f| mask[f]))
         }
+        GeoInstr::MeshOp(op) => Some(crate::geo_lower::mesh_ops::eval_mesh_op(state, op)),
         _ => eval_geo_mesh_face_attr_ops(state, instr),
     }
 }
@@ -1499,6 +1505,7 @@ fn eval_field_leaf_or_query(
                 AttrStorageType::Vec3 => FieldVal::Vec3(av.as_vec3()),
             })
         }
+        GeoInstr::MeshTopo(op) => Some(crate::geo_lower::mesh_ops::eval_mesh_topo(state, op, ectx)),
         GeoInstr::FieldId => Some(FieldVal::Int(ectx.geo.element_id(ectx.domain, ectx.idx))),
         GeoInstr::FieldRadius => Some(FieldVal::Float(
             ectx.geo.domain_radius(ectx.domain, ectx.idx),

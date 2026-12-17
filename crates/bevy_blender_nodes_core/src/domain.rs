@@ -16,6 +16,8 @@ mod curve_fields;
 mod duplicate;
 mod mesh_fields;
 pub use mesh_fields::MeshField;
+pub mod mesh_ops;
+pub mod mesh_topology;
 mod point_fields;
 mod realize;
 mod sort;
@@ -348,7 +350,7 @@ impl PointTable {
             AttrDomainIr::Corner if idx < self.face_corners.len() => {
                 points.get(self.face_corners[idx] as usize)
             }
-            _ => AttrValue::Float(0.0),
+            _ => mesh_topology::adapt_attr_on_domain(self, target_domain, name, idx),
         }
     }
 
@@ -880,7 +882,8 @@ impl GeoData {
     pub fn remove_attribute_pattern(mut self, name: &str, wildcard: bool) -> Self {
         let pattern = if wildcard { name.split_once('*') } else { None };
         let matches = |key: &str| {
-            !key.starts_with("_cap_")
+            !key.starts_with('\0')
+                && !key.starts_with("_cap_")
                 && !key.starts_with(".a_")
                 && pattern.map_or_else(
                     || key == name,

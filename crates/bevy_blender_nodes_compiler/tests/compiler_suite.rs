@@ -43,6 +43,8 @@ mod duplicate;
 mod guides;
 #[path = "cases/geometry_sources.rs"]
 mod geometry_sources;
+#[path = "cases/mesh_ops.rs"]
+mod mesh_ops;
 #[path = "cases/occlusion.rs"]
 mod occlusion;
 #[path = "cases/resample.rs"]
@@ -1281,10 +1283,7 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
             vec![sock(out, "NodeSocketGeometry", None)],
         )
     };
-    let mut cases = vec![
-        (op("GeometryNodeObjectInfo", "Location"), None, "Location"),
-        (op("GeometryNodeMeshGrid", "UV Map"), None, "UV Map"),
-    ];
+    let mut cases = vec![(op("GeometryNodeObjectInfo", "Location"), None, "Location")];
     for (id, out, prop, value) in [
         (
             "GeometryNodeObjectInfo",

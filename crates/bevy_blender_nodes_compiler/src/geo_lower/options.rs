@@ -204,14 +204,13 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             opts.fixed("Selection", &yes)?;
         }
         "GeometryNodeMeshCylinder" | "GeometryNodeMeshCone" => {
-            output(out, &["Mesh"])?;
-            opts.property("fill_type", "NGON", &["NGON"])?;
-            opts.fixed("Fill Segments", &SocketValue::Int(1))?;
+            output(out, &["Mesh", "Top", "Side", "Bottom", "UV Map"])?;
+            opts.property("fill_type", "NGON", &["NONE", "NGON", "TRIANGLE_FAN"])?;
         }
         "GeometryNodeMeshCube"
         | "GeometryNodeMeshGrid"
         | "GeometryNodeMeshUVSphere"
-        | "GeometryNodeMeshIcoSphere" => output(out, &["Mesh"])?,
+        | "GeometryNodeMeshIcoSphere" => output(out, &["Mesh", "UV Map"])?,
         "GeometryNodeDistributePointsOnFaces" => {
             opts.property("distribute_method", "RANDOM", &["RANDOM", "POISSON"])?;
             if node_prop_str(node, "distribute_method", "RANDOM") == "POISSON" {
