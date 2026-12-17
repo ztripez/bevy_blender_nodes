@@ -18,8 +18,10 @@ pub use blender_hash::{
 pub use curve_mesh::{curve_to_mesh, curve_to_points, distribute_points_on_faces, mesh_to_points};
 pub use curves::{CurveSample, EvaluatedCurve, EvaluatedSpline};
 pub use domain::{
-    AttrColumn, AttrValue, AttributeStats, CollectionEdits, DeleteMode, GeoData, GeometryComponent,
-    InstanceSource, PlacedInstance, PointTable,
+    AccumulateMode, AttrColumn, AttrValue, AttributeFilterSpec, AttributeStats, CollectionEdits,
+    DeleteMode, FieldStatOp, FieldValueType, GeoData, GeometryComponent, InstanceSource,
+    MergeDistanceMode, PlacedInstance, PointTable, ProximityOutput, ProximityTarget,
+    RaycastOutput, RenameAttrMode, TransferDomainIds, TransferPatternMode,
 };
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,

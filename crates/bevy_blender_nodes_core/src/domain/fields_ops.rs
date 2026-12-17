@@ -1,0 +1,1538 @@
+//! Attribute operations, domain adaptation, blurring, renaming, transfer, and field reductions.
+
+use super::{AttrColumn, AttrDomainIr, AttrValue, EvaluatedCurve, GeoData, PointTable};
+use bevy_math::Vec3;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+/// Value type descriptor for spatial and field operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FieldValueType {
+    /// Scalar `f32`.
+    Float,
+    /// Signed 32-bit integer `i32`.
+    Int,
+    /// Boolean flag `bool`.
+    Bool,
+    /// 3D vector `Vec3`.
+    Vec3,
+    /// Linear RGBA color `[f32; 4]`.
+    Color,
+    /// 4x4 transformation matrix `Mat4`.
+    Mat4,
+}
+
+/// Output mode for `GeometryNodeAccumulateField`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AccumulateMode {
+    /// Inclusive prefix accumulation (`Leading`).
+    Leading,
+    /// Exclusive prefix accumulation (`Trailing`).
+    Trailing,
+    /// Per-group grand total (`Total`).
+    Total,
+}
+
+/// Reduction operator for `GeometryNodeFieldAverage`, `FieldMinAndMax`, and `FieldVariance`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FieldStatOp {
+    /// Arithmetic mean.
+    Mean,
+    /// Statistical median.
+    Median,
+    /// Component-wise minimum.
+    Min,
+    /// Component-wise maximum.
+    Max,
+    /// Population standard deviation.
+    StdDev,
+    /// Population variance.
+    Variance,
+}
+
+/// Merge mode for `GeometryNodeMergeByDistance`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MergeDistanceMode {
+    /// Merge any nearby selected vertices or cloud points (`ALL`).
+    #[default]
+    All,
+    /// Merge only mesh vertices connected by edges (`CONNECTED`).
+    Connected,
+}
+
+/// Pattern mode for `GeometryNodeRenameAttribute`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum RenameAttrMode {
+    /// Rename one exact attribute (`SINGLE`).
+    #[default]
+    Single,
+    /// Rename all attributes sharing a prefix (`PREFIX`).
+    Prefix,
+}
+
+/// Pattern mode for `GeometryNodeTransferAttributes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TransferPatternMode {
+    /// Exact name match (`EXACT`).
+    Exact,
+    /// Wildcard glob match (`WILDCARD`).
+    #[default]
+    Wildcard,
+}
+
+/// Per-domain index/ID column pair used by `GeometryNodeTransferAttributes`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TransferDomainIds<'a> {
+    /// Target element IDs for this domain (`None` = element index `0..n`).
+    pub target_ids: Option<&'a [i32]>,
+    /// Source element IDs for this domain (`None` = element index `0..n`).
+    pub source_ids: Option<&'a [i32]>,
+}
+
+/// Specification for filtering attribute names (`GeometryNodeGetAttributeNames`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AttributeFilterSpec {
+    /// Enable filtering by attribute storage type.
+    pub filter_data_type: bool,
+    /// Blender `AttrType` string (e.g. `"FLOAT"`, `"INT"`, `"BOOLEAN"`, `"FLOAT_VECTOR"`).
+    pub data_type: Option<String>,
+    /// Enable filtering by attribute domain.
+    pub filter_domain: bool,
+    /// Required domain when `filter_domain` is `true`.
+    pub domain: Option<AttrDomainIr>,
+}
+
+fn canonical_edge(a: u32, b: u32) -> [u32; 2] {
+    [a.min(b), a.max(b)]
+}
+
+fn corner_face(pt: &PointTable, corner: usize) -> Option<usize> {
+    if corner >= pt.face_corners.len() || pt.face_offsets.len() < 2 {
+        return None;
+    }
+    let face = pt
+        .face_offsets
+        .partition_point(|&off| (off as usize) <= corner)
+        .checked_sub(1)?;
+    (face < pt.face_count()).then_some(face)
+}
+
+fn build_edge_lookup(pt: &PointTable) -> BTreeMap<[u32; 2], usize> {
+    pt.edges
+        .iter()
+        .enumerate()
+        .map(|(i, &[a, b])| (canonical_edge(a, b), i))
+        .collect()
+}
+
+fn face_edge_indices(
+    pt: &PointTable,
+    edge_map: &BTreeMap<[u32; 2], usize>,
+    face: usize,
+) -> Vec<usize> {
+    if face >= pt.face_count() {
+        return Vec::new();
+    }
+    let s = pt.face_offsets[face] as usize;
+    let e = pt.face_offsets[face + 1] as usize;
+    let corners = &pt.face_corners[s..e];
+    let n = corners.len();
+    let mut out = Vec::with_capacity(n);
+    for k in 0..n {
+        let a = corners[k];
+        let b = corners[(k + 1) % n];
+        if let Some(&edge_idx) = edge_map.get(&canonical_edge(a, b)) {
+            out.push(edge_idx);
+        }
+    }
+    out
+}
+
+fn corner_edge_indices(
+    pt: &PointTable,
+    edge_map: &BTreeMap<[u32; 2], usize>,
+    corner: usize,
+) -> Vec<usize> {
+    let Some(face) = corner_face(pt, corner) else {
+        return Vec::new();
+    };
+    let s = pt.face_offsets[face] as usize;
+    let e = pt.face_offsets[face + 1] as usize;
+    let len = e.saturating_sub(s);
+    if len < 2 {
+        return Vec::new();
+    }
+    let local = corner - s;
+    let prev = s + (local + len - 1) % len;
+    let next = s + (local + 1) % len;
+    let v_prev = pt.face_corners[prev];
+    let v_cur = pt.face_corners[corner];
+    let v_next = pt.face_corners[next];
+    let mut out = Vec::with_capacity(2);
+    if let Some(&e0) = edge_map.get(&canonical_edge(v_cur, v_next)) {
+        out.push(e0);
+    }
+    if let Some(&e1) = edge_map.get(&canonical_edge(v_prev, v_cur)) {
+        out.push(e1);
+    }
+    out
+}
+
+fn edge_corner_indices(pt: &PointTable, edge_idx: usize) -> Vec<usize> {
+    let Some(&[ea, eb]) = pt.edges.get(edge_idx) else {
+        return Vec::new();
+    };
+    let key = canonical_edge(ea, eb);
+    let mut out = Vec::new();
+    for f in 0..pt.face_count() {
+        let s = pt.face_offsets[f] as usize;
+        let e = pt.face_offsets[f + 1] as usize;
+        let len = e.saturating_sub(s);
+        for local in 0..len {
+            let c0 = s + local;
+            let c1 = s + (local + 1) % len;
+            if canonical_edge(pt.face_corners[c0], pt.face_corners[c1]) == key {
+                out.push(c0);
+                out.push(c1);
+            }
+        }
+    }
+    out
+}
+
+fn edge_face_indices(pt: &PointTable, edge_idx: usize) -> Vec<usize> {
+    let Some(&[ea, eb]) = pt.edges.get(edge_idx) else {
+        return Vec::new();
+    };
+    let key = canonical_edge(ea, eb);
+    let mut out = Vec::new();
+    for f in 0..pt.face_count() {
+        let s = pt.face_offsets[f] as usize;
+        let e = pt.face_offsets[f + 1] as usize;
+        let len = e.saturating_sub(s);
+        for local in 0..len {
+            let c0 = pt.face_corners[s + local];
+            let c1 = pt.face_corners[s + (local + 1) % len];
+            if canonical_edge(c0, c1) == key {
+                out.push(f);
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn adapt_bool_mesh(
+    col: &AttrColumn,
+    src_domain: AttrDomainIr,
+    target_domain: AttrDomainIr,
+    indices: &[usize],
+) -> AttrValue {
+    if indices.is_empty() {
+        return AttrValue::Bool(false);
+    }
+    let use_all = matches!(
+        (src_domain, target_domain),
+        (
+            AttrDomainIr::Point | AttrDomainIr::Edge | AttrDomainIr::Corner,
+            AttrDomainIr::Face
+        ) | (
+            AttrDomainIr::Point | AttrDomainIr::Corner,
+            AttrDomainIr::Edge
+        ) | (AttrDomainIr::Edge, AttrDomainIr::Corner)
+            | (AttrDomainIr::Corner, AttrDomainIr::Point)
+    );
+    let mut flags = indices.iter().map(|&i| col.get(i).as_bool());
+    let res = if use_all {
+        flags.all(std::convert::identity)
+    } else {
+        flags.any(std::convert::identity)
+    };
+    AttrValue::Bool(res)
+}
+
+impl PointTable {
+    /// Reads attribute `name` evaluated on `target_domain` at `idx`, adapting across all
+    /// mesh domain pairs (`Point`, `Edge`, `Face`, `Corner`) following Blender's rules.
+    pub fn attr_on_domain_full(
+        &self,
+        target_domain: AttrDomainIr,
+        name: &str,
+        idx: usize,
+    ) -> AttrValue {
+        if let Some(col) = self.attributes.get(&(target_domain, name.to_owned())) {
+            return col.get(idx);
+        }
+        if let Some((&(src_domain, _), col)) = self.attributes.iter().find(|((_, k), _)| k == name)
+        {
+            return self.adapt_column_at(src_domain, target_domain, col, idx);
+        }
+        match name {
+            "position" => AttrValue::Vec3(self.domain_position(target_domain, idx)),
+            "material_index" if !self.is_point_cloud && self.face_count() > 0 => {
+                crate::domain::MeshField::MaterialIndex.read(self, target_domain, idx, |_| 0.0)
+            }
+            "sharp_face" if !self.is_point_cloud && self.face_count() > 0 => {
+                if target_domain == AttrDomainIr::Face {
+                    AttrValue::Bool(!self.face_smooth.get(idx).copied().unwrap_or(false))
+                } else {
+                    let col = AttrColumn::Bool(self.face_smooth.iter().map(|&s| !s).collect());
+                    self.adapt_column_at(AttrDomainIr::Face, target_domain, &col, idx)
+                }
+            }
+            "radius" if self.is_point_cloud && !self.radii.is_empty() => {
+                if target_domain == AttrDomainIr::Point {
+                    AttrValue::Float(self.radii.get(idx).copied().unwrap_or(0.01))
+                } else {
+                    AttrValue::Float(0.0)
+                }
+            }
+            _ => AttrValue::Float(0.0),
+        }
+    }
+
+    /// Adapts a single element from `col` (stored on `src_domain`) to `target_domain` at `idx`.
+    pub fn adapt_column_at(
+        &self,
+        src_domain: AttrDomainIr,
+        target_domain: AttrDomainIr,
+        col: &AttrColumn,
+        idx: usize,
+    ) -> AttrValue {
+        if src_domain == target_domain {
+            return col.get(idx);
+        }
+        if idx >= self.domain_len(target_domain) {
+            return col.zeros_like(1).get(0);
+        }
+        if self.is_point_cloud {
+            return col.zeros_like(1).get(0);
+        }
+
+        let incident: Vec<usize> = match (src_domain, target_domain) {
+            (AttrDomainIr::Point, AttrDomainIr::Edge) => {
+                let [a, b] = self.edges[idx];
+                vec![a as usize, b as usize]
+            }
+            (AttrDomainIr::Point, AttrDomainIr::Face) => {
+                let s = self.face_offsets[idx] as usize;
+                let e = self.face_offsets[idx + 1] as usize;
+                self.face_corners[s..e].iter().map(|&v| v as usize).collect()
+            }
+            (AttrDomainIr::Point, AttrDomainIr::Corner) => {
+                vec![self.face_corners[idx] as usize]
+            }
+            (AttrDomainIr::Edge, AttrDomainIr::Point) => self
+                .edges
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| e.contains(&(idx as u32)).then_some(i))
+                .collect(),
+            (AttrDomainIr::Edge, AttrDomainIr::Face) => {
+                let map = build_edge_lookup(self);
+                face_edge_indices(self, &map, idx)
+            }
+            (AttrDomainIr::Edge, AttrDomainIr::Corner) => {
+                let map = build_edge_lookup(self);
+                corner_edge_indices(self, &map, idx)
+            }
+            (AttrDomainIr::Face, AttrDomainIr::Point) => (0..self.face_count())
+                .filter(|&f| {
+                    let s = self.face_offsets[f] as usize;
+                    let e = self.face_offsets[f + 1] as usize;
+                    self.face_corners[s..e].contains(&(idx as u32))
+                })
+                .collect(),
+            (AttrDomainIr::Face, AttrDomainIr::Edge) => edge_face_indices(self, idx),
+            (AttrDomainIr::Face, AttrDomainIr::Corner) => {
+                corner_face(self, idx).into_iter().collect()
+            }
+            (AttrDomainIr::Corner, AttrDomainIr::Point) => self
+                .face_corners
+                .iter()
+                .enumerate()
+                .filter_map(|(c, &v)| (v as usize == idx).then_some(c))
+                .collect(),
+            (AttrDomainIr::Corner, AttrDomainIr::Edge) => edge_corner_indices(self, idx),
+            (AttrDomainIr::Corner, AttrDomainIr::Face) => {
+                let s = self.face_offsets[idx] as usize;
+                let e = self.face_offsets[idx + 1] as usize;
+                (s..e).collect()
+            }
+            _ => Vec::new(),
+        };
+
+        if matches!(col, AttrColumn::Bool(_)) {
+            return adapt_bool_mesh(col, src_domain, target_domain, &incident);
+        }
+        if incident.is_empty() {
+            return col.zeros_like(1).get(0);
+        }
+        col.adapted_value(target_domain, incident.into_iter())
+    }
+}
+
+impl GeoData {
+    /// Reads attribute `name` evaluated on `domain` at `idx`, performing full Blender-compatible
+    /// cross-domain interpolation across all mesh, curve, point-cloud, and instance domains.
+    pub fn attr_on_domain_full(&self, domain: AttrDomainIr, name: &str, idx: usize) -> AttrValue {
+        if domain == AttrDomainIr::Instance {
+            if name == "position" {
+                return AttrValue::Vec3(
+                    self.instances
+                        .get(idx)
+                        .map_or(Vec3::ZERO, |item| item.position_zup),
+                );
+            }
+            return self
+                .instances
+                .get(idx)
+                .and_then(|item| item.attributes.get(name).copied())
+                .unwrap_or(AttrValue::Float(0.0));
+        }
+        if domain == AttrDomainIr::Curve
+            || (domain == AttrDomainIr::Point && self.points.is_empty() && self.curves.is_some())
+        {
+            if name == "position" && domain == AttrDomainIr::Point {
+                return AttrValue::Vec3(self.domain_position(domain, idx));
+            }
+            return self.attr_on_domain(domain, name, idx);
+        }
+        if !self.points.is_empty() {
+            return self.points.attr_on_domain_full(domain, name, idx);
+        }
+        if let Some(cloud) = &self.point_cloud {
+            return cloud.attr_on_domain_full(domain, name, idx);
+        }
+        AttrValue::Float(0.0)
+    }
+
+    /// Adapts a single element from `col` (on `src_domain`) to `dst_domain` at `dst_idx`.
+    pub fn adapt_attr_column_at(
+        &self,
+        src_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        col: &AttrColumn,
+        dst_idx: usize,
+    ) -> AttrValue {
+        if src_domain == dst_domain {
+            return col.get(dst_idx);
+        }
+        if dst_domain == AttrDomainIr::Instance || src_domain == AttrDomainIr::Instance {
+            return col.zeros_like(1).get(0);
+        }
+        if self.points.is_empty()
+            && let Some(curve) = &self.curves
+        {
+            match (src_domain, dst_domain) {
+                (AttrDomainIr::Curve, AttrDomainIr::Point) => {
+                    let mut offset = dst_idx;
+                    for (si, sp) in curve.splines.iter().enumerate() {
+                        if offset < sp.control_point_count {
+                            return col.get(si);
+                        }
+                        offset -= sp.control_point_count;
+                    }
+                    return col.zeros_like(1).get(0);
+                }
+                (AttrDomainIr::Point, AttrDomainIr::Curve) => {
+                    let Some(sp) = curve.splines.get(dst_idx) else {
+                        return col.zeros_like(1).get(0);
+                    };
+                    let start: usize = curve
+                        .splines
+                        .iter()
+                        .take(dst_idx)
+                        .map(|s| s.control_point_count)
+                        .sum();
+                    let range = start..(start + sp.control_point_count);
+                    if matches!(col, AttrColumn::Bool(_)) {
+                        return AttrValue::Bool(
+                            range.clone().all(|i| col.get(i).as_bool()) && !range.is_empty(),
+                        );
+                    }
+                    return col.adapted_value(dst_domain, range);
+                }
+                _ => return col.zeros_like(1).get(0),
+            }
+        }
+        self.points
+            .adapt_column_at(src_domain, dst_domain, col, dst_idx)
+    }
+
+    /// Returns `true` if named attribute `name` exists on the component evaluated for `domain`
+    /// (`GeometryNodeInputNamedAttribute.Exists`).
+    pub fn has_attribute(&self, domain: AttrDomainIr, name: &str) -> bool {
+        if name.is_empty()
+            || name.starts_with('.')
+            || name.starts_with('\0')
+            || name.starts_with("_cap_")
+        {
+            return false;
+        }
+        if domain == AttrDomainIr::Instance {
+            if self.instances.is_empty() {
+                return false;
+            }
+            return matches!(name, "position" | "instance_transform")
+                || self
+                    .instances
+                    .iter()
+                    .any(|inst| inst.attributes.contains_key(name));
+        }
+        if domain == AttrDomainIr::Curve
+            || (domain == AttrDomainIr::Point && self.points.is_empty() && self.curves.is_some())
+        {
+            let Some(curve) = &self.curves else {
+                return false;
+            };
+            if curve.splines.is_empty() {
+                return false;
+            }
+            return name == "position"
+                || name == "radius"
+                || curve.splines.iter().any(|sp| {
+                    sp.attributes.keys().any(|(_, k)| k == name)
+                        || (name == "cyclic" && sp.cyclic)
+                        || (name == "tilt" && sp.tilts.iter().any(|&t| t != 0.0))
+                });
+        }
+        if self.points.is_empty() {
+            return false;
+        }
+        if name == "position" {
+            return !self.points.is_empty();
+        }
+        if name == "material_index" && self.points.face_materials.iter().any(|&m| m != 0) {
+            return true;
+        }
+        if name == "radius" && self.points.is_point_cloud && !self.points.radii.is_empty() {
+            return true;
+        }
+        self.points.attributes.keys().any(|(_, k)| k == name)
+    }
+
+    /// Evaluates `GeometryNodeBlurAttribute` for a scalar `f32` field on `domain` at `idx`.
+    pub fn blur_attribute_f32(
+        &self,
+        domain: AttrDomainIr,
+        idx: usize,
+        iterations: i32,
+        weight_fn: impl Fn(usize) -> f32,
+        val_fn: impl Fn(usize) -> f32,
+    ) -> f32 {
+        let n = self.attribute_domain_len(domain);
+        if idx >= n {
+            return 0.0;
+        }
+        let mut src: Vec<f32> = (0..n).map(val_fn).collect();
+        if n <= 1 || iterations <= 0 {
+            return src[idx];
+        }
+        let Some(neighbors) = self.blur_neighbors(domain, n) else {
+            return src[idx];
+        };
+        let weights: Vec<f32> = (0..n).map(weight_fn).collect();
+        let mut dst = vec![0.0_f32; n];
+        for _ in 0..iterations {
+            for i in 0..n {
+                let w = weights[i];
+                let nbs = &neighbors[i];
+                let denom = 1.0 + w * (nbs.len() as f32);
+                if denom == 0.0 {
+                    dst[i] = 0.0;
+                } else {
+                    let sum: f32 = nbs.iter().map(|&nb| src[nb]).sum();
+                    dst[i] = (src[i] + w * sum) / denom;
+                }
+            }
+            std::mem::swap(&mut src, &mut dst);
+        }
+        src[idx]
+    }
+
+    /// Evaluates `GeometryNodeBlurAttribute` for an integer `i32` field on `domain` at `idx`.
+    pub fn blur_attribute_i32(
+        &self,
+        domain: AttrDomainIr,
+        idx: usize,
+        iterations: i32,
+        weight_fn: impl Fn(usize) -> f32,
+        val_fn: impl Fn(usize) -> i32,
+    ) -> i32 {
+        let n = self.attribute_domain_len(domain);
+        if idx >= n {
+            return 0;
+        }
+        let mut src: Vec<i32> = (0..n).map(val_fn).collect();
+        if n <= 1 || iterations <= 0 {
+            return src[idx];
+        }
+        let Some(neighbors) = self.blur_neighbors(domain, n) else {
+            return src[idx];
+        };
+        let weights: Vec<f32> = (0..n).map(weight_fn).collect();
+        let mut dst = vec![0_i32; n];
+        for _ in 0..iterations {
+            for i in 0..n {
+                let w = f64::from(weights[i]);
+                let nbs = &neighbors[i];
+                let denom = 1.0 + w * (nbs.len() as f64);
+                if denom == 0.0 {
+                    dst[i] = 0;
+                } else {
+                    let sum: f64 = nbs.iter().map(|&nb| f64::from(src[nb])).sum();
+                    dst[i] = ((f64::from(src[i]) + w * sum) / denom).round() as i32;
+                }
+            }
+            std::mem::swap(&mut src, &mut dst);
+        }
+        src[idx]
+    }
+
+    /// Evaluates `GeometryNodeBlurAttribute` for a `Vec3` / color field on `domain` at `idx`.
+    pub fn blur_attribute_vec3(
+        &self,
+        domain: AttrDomainIr,
+        idx: usize,
+        iterations: i32,
+        weight_fn: impl Fn(usize) -> f32,
+        val_fn: impl Fn(usize) -> Vec3,
+    ) -> Vec3 {
+        let n = self.attribute_domain_len(domain);
+        if idx >= n {
+            return Vec3::ZERO;
+        }
+        let mut src: Vec<Vec3> = (0..n).map(val_fn).collect();
+        if n <= 1 || iterations <= 0 {
+            return src[idx];
+        }
+        let Some(neighbors) = self.blur_neighbors(domain, n) else {
+            return src[idx];
+        };
+        let weights: Vec<f32> = (0..n).map(weight_fn).collect();
+        let mut dst = vec![Vec3::ZERO; n];
+        for _ in 0..iterations {
+            for i in 0..n {
+                let w = weights[i];
+                let nbs = &neighbors[i];
+                let denom = 1.0 + w * (nbs.len() as f32);
+                if denom == 0.0 {
+                    dst[i] = Vec3::ZERO;
+                } else {
+                    let sum: Vec3 = nbs.iter().map(|&nb| src[nb]).sum();
+                    dst[i] = (src[i] + sum * w) / denom;
+                }
+            }
+            std::mem::swap(&mut src, &mut dst);
+        }
+        src[idx]
+    }
+
+    fn blur_neighbors(&self, domain: AttrDomainIr, n: usize) -> Option<Vec<Vec<usize>>> {
+        if self.points.is_empty()
+            && let Some(curve) = &self.curves
+        {
+            if domain != AttrDomainIr::Point {
+                return None;
+            }
+            let mut neighbors = vec![Vec::new(); n];
+            let mut start = 0usize;
+            for sp in &curve.splines {
+                let count = sp.control_point_count;
+                if count > 1 {
+                    for local in 0..count {
+                        let g = start + local;
+                        if local > 0 {
+                            neighbors[g].push(g - 1);
+                        } else if sp.cyclic {
+                            neighbors[g].push(start + count - 1);
+                        }
+                        if local + 1 < count {
+                            neighbors[g].push(g + 1);
+                        } else if sp.cyclic {
+                            neighbors[g].push(start);
+                        }
+                    }
+                }
+                start += count;
+            }
+            return Some(neighbors);
+        }
+
+        if self.points.is_point_cloud {
+            return None;
+        }
+        let pt = &self.points;
+        match domain {
+            AttrDomainIr::Point => {
+                let mut neighbors = vec![Vec::new(); n];
+                for &[a, b] in &pt.edges {
+                    let (ua, ub) = (a as usize, b as usize);
+                    if ua < n && ub < n && ua != ub {
+                        neighbors[ua].push(ub);
+                        neighbors[ub].push(ua);
+                    }
+                }
+                Some(neighbors)
+            }
+            AttrDomainIr::Edge => {
+                let mut vert_edges = vec![Vec::new(); pt.positions.len()];
+                for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+                    if let Some(list) = vert_edges.get_mut(a as usize) {
+                        list.push(ei);
+                    }
+                    if let Some(list) = vert_edges.get_mut(b as usize) {
+                        list.push(ei);
+                    }
+                }
+                let mut neighbors = vec![Vec::new(); n];
+                for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+                    for v in [a as usize, b as usize] {
+                        if let Some(list) = vert_edges.get(v) {
+                            for &other in list {
+                                if other != ei {
+                                    neighbors[ei].push(other);
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(neighbors)
+            }
+            AttrDomainIr::Face => {
+                let edge_map = build_edge_lookup(pt);
+                let mut edge_faces = vec![Vec::new(); pt.edges.len()];
+                for f in 0..n {
+                    for ei in face_edge_indices(pt, &edge_map, f) {
+                        edge_faces[ei].push(f);
+                    }
+                }
+                let mut neighbors = vec![Vec::new(); n];
+                for (f, nbrs) in neighbors.iter_mut().enumerate() {
+                    for ei in face_edge_indices(pt, &edge_map, f) {
+                        for &other in &edge_faces[ei] {
+                            if other != f {
+                                nbrs.push(other);
+                            }
+                        }
+                    }
+                }
+                Some(neighbors)
+            }
+            _ => None,
+        }
+    }
+
+    /// Renames one or prefix-matched attributes (`GeometryNodeRenameAttribute`).
+    #[must_use]
+    pub fn rename_attribute(
+        self,
+        mode: RenameAttrMode,
+        old_name: &str,
+        new_name: &str,
+        overwrite: bool,
+    ) -> Self {
+        if old_name.is_empty() || old_name == new_name {
+            return self;
+        }
+        let mut out = self.map_inline_geometry(|mut g| {
+            g.rename_real_components(mode, old_name, new_name, overwrite);
+            g
+        });
+        rename_instance_attributes(&mut out.instances, mode, old_name, new_name, overwrite);
+        out
+    }
+
+    fn rename_real_components(
+        &mut self,
+        mode: RenameAttrMode,
+        old_name: &str,
+        new_name: &str,
+        overwrite: bool,
+    ) {
+        for table in self.point_tables_mut() {
+            rename_point_table_attrs(table, mode, old_name, new_name, overwrite);
+        }
+        if let Some(curve) = &mut self.curves {
+            for sp in &mut Arc::make_mut(curve).splines {
+                rename_map_attrs(&mut sp.attributes, mode, old_name, new_name, overwrite, false);
+            }
+        }
+    }
+
+    /// Collects sorted attribute names present on this geometry (`GeometryNodeGetAttributeNames`).
+    pub fn attribute_names(&self, filter: &AttributeFilterSpec) -> Vec<String> {
+        let mut names = BTreeSet::new();
+        for table in self.point_tables() {
+            let mut has_pos = false;
+            if !table.is_empty() {
+                has_pos = true;
+            }
+            if has_pos && matches_filter(AttrDomainIr::Point, "FLOAT_VECTOR", filter) {
+                names.insert("position".to_owned());
+            }
+            if table.face_materials.iter().any(|&m| m != 0)
+                && matches_filter(AttrDomainIr::Face, "INT", filter)
+            {
+                names.insert("material_index".to_owned());
+            }
+            if table.is_point_cloud
+                && !table.radii.is_empty()
+                && matches_filter(AttrDomainIr::Point, "FLOAT", filter)
+            {
+                names.insert("radius".to_owned());
+            }
+            for ((dom, name), col) in &table.attributes {
+                if !is_public_attr_name(name) {
+                    continue;
+                }
+                if matches_filter(*dom, col_blender_type(col), filter) {
+                    names.insert(name.clone());
+                }
+            }
+        }
+        if let Some(curve) = &self.curves
+            && !curve.splines.is_empty()
+        {
+            if matches_filter(AttrDomainIr::Point, "FLOAT_VECTOR", filter) {
+                names.insert("position".to_owned());
+            }
+            if matches_filter(AttrDomainIr::Point, "FLOAT", filter) {
+                names.insert("radius".to_owned());
+            }
+            for sp in &curve.splines {
+                if sp.cyclic && matches_filter(AttrDomainIr::Curve, "BOOLEAN", filter) {
+                    names.insert("cyclic".to_owned());
+                }
+                for ((dom, name), col) in &sp.attributes {
+                    if !is_public_attr_name(name) {
+                        continue;
+                    }
+                    if matches_filter(*dom, col_blender_type(col), filter) {
+                        names.insert(name.clone());
+                    }
+                }
+            }
+        }
+        for inst in &self.instances {
+            if matches_filter(AttrDomainIr::Instance, "FLOAT_VECTOR", filter) {
+                names.insert("position".to_owned());
+            }
+            for (name, &val) in &inst.attributes {
+                if !is_public_attr_name(name) {
+                    continue;
+                }
+                if matches_filter(AttrDomainIr::Instance, val_blender_type(val), filter) {
+                    names.insert(name.clone());
+                }
+            }
+        }
+        names.into_iter().collect()
+    }
+
+    /// Transfers matching attributes from `source` to `self` (`GeometryNodeTransferAttributes`).
+    #[must_use]
+    pub fn transfer_attributes(
+        mut self,
+        source: &Self,
+        mode: TransferPatternMode,
+        patterns: &[String],
+        exclude_names: bool,
+        domain_ids: &[TransferDomainIds<'_>; 6],
+    ) -> Self {
+        if patterns.is_empty() && !exclude_names {
+            return self;
+        }
+        let ids_for = |dom: AttrDomainIr| -> TransferDomainIds<'_> {
+            let idx = match dom {
+                AttrDomainIr::Point => 0,
+                AttrDomainIr::Edge => 1,
+                AttrDomainIr::Face => 2,
+                AttrDomainIr::Corner => 3,
+                AttrDomainIr::Curve => 4,
+                AttrDomainIr::Instance => 5,
+            };
+            domain_ids[idx]
+        };
+
+        // Mesh component
+        if !self.points.is_point_cloud
+            && !self.points.is_empty()
+            && !source.points.is_point_cloud
+            && !source.points.is_empty()
+        {
+            transfer_point_table(&mut self.points, &source.points, mode, patterns, exclude_names, &ids_for);
+        }
+
+        // Point-cloud component
+        let dst_cloud = if self.points.is_point_cloud {
+            Some(&mut self.points)
+        } else {
+            self.point_cloud.as_deref_mut()
+        };
+        let src_cloud = source.cloud_points();
+        if let (Some(dc), Some(sc)) = (dst_cloud, src_cloud)
+            && !dc.is_empty()
+            && !sc.is_empty()
+        {
+            transfer_point_table(dc, sc, mode, patterns, exclude_names, &ids_for);
+        }
+
+        // Curve component
+        if let (Some(dst_curve), Some(src_curve)) = (&mut self.curves, &source.curves) {
+            transfer_curves(
+                Arc::make_mut(dst_curve),
+                src_curve,
+                mode,
+                patterns,
+                exclude_names,
+                &ids_for,
+            );
+        }
+
+        // Instance component
+        if !self.instances.is_empty() && !source.instances.is_empty() {
+            transfer_instances(
+                &mut self.instances,
+                &source.instances,
+                mode,
+                patterns,
+                exclude_names,
+                ids_for(AttrDomainIr::Instance),
+            );
+        }
+
+        self
+    }
+
+    /// Sets the `id` integer attribute on selected elements across top-level components
+    /// (`GeometryNodeSetID`).
+    #[must_use]
+    pub fn set_id<FSel, FId>(mut self, select: FSel, id_fn: FId) -> Self
+    where
+        FSel: Fn(&Self, AttrDomainIr, usize) -> bool,
+        FId: Fn(&Self, AttrDomainIr, usize) -> i32,
+    {
+        if !self.instances.is_empty() {
+            let new_ids: Vec<i32> = (0..self.instances.len())
+                .map(|i| {
+                    if select(&self, AttrDomainIr::Instance, i) {
+                        id_fn(&self, AttrDomainIr::Instance, i)
+                    } else {
+                        self.instances[i]
+                            .attributes
+                            .get("id")
+                            .map_or(0, |v| v.as_i32())
+                    }
+                })
+                .collect();
+            for (inst, id_val) in self.instances.iter_mut().zip(new_ids) {
+                inst.attributes.insert("id".to_owned(), AttrValue::Int(id_val));
+            }
+        }
+        if !self.points.is_empty() {
+            let snap = Self {
+                points: self.points.clone(),
+                ..Self::default()
+            };
+            let ids = eval_point_id_col(&snap, &select, &id_fn);
+            self.points.attributes.retain(|(_, k), _| k != "id");
+            self.points
+                .attributes
+                .insert((AttrDomainIr::Point, "id".to_owned()), AttrColumn::Int(ids));
+        }
+        if let Some(cloud) = &mut self.point_cloud
+            && !cloud.is_empty()
+        {
+            let snap = Self {
+                points: (**cloud).clone(),
+                ..Self::default()
+            };
+            let ids = eval_point_id_col(&snap, &select, &id_fn);
+            cloud.attributes.retain(|(_, k), _| k != "id");
+            cloud
+                .attributes
+                .insert((AttrDomainIr::Point, "id".to_owned()), AttrColumn::Int(ids));
+        }
+        if let Some(curve) = &self.curves
+            && !curve.splines.is_empty()
+        {
+            let snap = Self::from_curves(Arc::clone(curve));
+            let n = curve.control_point_count();
+            let ids: Vec<i32> = (0..n)
+                .map(|i| {
+                    if select(&snap, AttrDomainIr::Point, i) {
+                        id_fn(&snap, AttrDomainIr::Point, i)
+                    } else {
+                        snap.attr_on_domain(AttrDomainIr::Point, "id", i).as_i32()
+                    }
+                })
+                .collect();
+            self.store_spline_attribute(AttrDomainIr::Point, "id", &AttrColumn::Int(ids));
+        }
+        self
+    }
+
+    /// Replaces material slot `old_index` with `new_index` across inline meshes
+    /// (`GeometryNodeReplaceMaterial`).
+    #[must_use]
+    pub fn replace_material(self, old_index: Option<u16>, new_index: u16) -> Self {
+        let Some(old) = old_index else {
+            return self;
+        };
+        self.map_inline_geometry(|mut g| {
+            for m in &mut g.points.face_materials {
+                if *m == old {
+                    *m = new_index;
+                }
+            }
+            g
+        })
+    }
+}
+
+fn eval_point_id_col<FSel, FId>(snap: &GeoData, select: &FSel, id_fn: &FId) -> Vec<i32>
+where
+    FSel: Fn(&GeoData, AttrDomainIr, usize) -> bool,
+    FId: Fn(&GeoData, AttrDomainIr, usize) -> i32,
+{
+    let n = snap.points.len();
+    (0..n)
+        .map(|i| {
+            if select(snap, AttrDomainIr::Point, i) {
+                id_fn(snap, AttrDomainIr::Point, i)
+            } else {
+                snap.points
+                    .attributes
+                    .get(&(AttrDomainIr::Point, "id".to_owned()))
+                    .map_or(0, |c| c.get(i).as_i32())
+            }
+        })
+        .collect()
+}
+
+fn is_public_attr_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.starts_with('\0') && !name.starts_with("_cap_")
+}
+
+fn col_blender_type(col: &AttrColumn) -> &'static str {
+    match col {
+        AttrColumn::Float(_) => "FLOAT",
+        AttrColumn::Int(_) => "INT",
+        AttrColumn::Bool(_) => "BOOLEAN",
+        AttrColumn::Vec3(_) => "FLOAT_VECTOR",
+        AttrColumn::Color(_) => "FLOAT_COLOR",
+    }
+}
+
+fn val_blender_type(val: AttrValue) -> &'static str {
+    match val {
+        AttrValue::Float(_) => "FLOAT",
+        AttrValue::Int(_) => "INT",
+        AttrValue::Bool(_) => "BOOLEAN",
+        AttrValue::Vec3(_) => "FLOAT_VECTOR",
+        AttrValue::Color(_) => "FLOAT_COLOR",
+    }
+}
+
+fn matches_filter(dom: AttrDomainIr, ty: &str, filter: &AttributeFilterSpec) -> bool {
+    if filter.filter_domain
+        && let Some(expected_dom) = filter.domain
+        && expected_dom != dom
+    {
+        return false;
+    }
+    if filter.filter_data_type
+        && let Some(expected_ty) = &filter.data_type
+    {
+        let normalized = match expected_ty.as_str() {
+            "BYTE_COLOR" => "FLOAT_COLOR",
+            "FLOAT2" => "FLOAT_VECTOR",
+            other => other,
+        };
+        let actual = match ty {
+            "BYTE_COLOR" => "FLOAT_COLOR",
+            "FLOAT2" => "FLOAT_VECTOR",
+            other => other,
+        };
+        if normalized != actual {
+            return false;
+        }
+    }
+    true
+}
+
+fn mesh_builtin_spec(name: &str) -> Option<(AttrDomainIr, &'static str, bool)> {
+    match name {
+        "position" => Some((AttrDomainIr::Point, "FLOAT_VECTOR", false)),
+        "material_index" => Some((AttrDomainIr::Face, "INT", true)),
+        "sharp_face" => Some((AttrDomainIr::Face, "BOOLEAN", true)),
+        "sharp_edge" => Some((AttrDomainIr::Edge, "BOOLEAN", true)),
+        ".edge_verts" => Some((AttrDomainIr::Edge, "INT2", false)),
+        ".corner_vert" | ".corner_edge" => Some((AttrDomainIr::Corner, "INT", false)),
+        _ => None,
+    }
+}
+
+fn rename_point_table_attrs(
+    pt: &mut PointTable,
+    mode: RenameAttrMode,
+    old_name: &str,
+    new_name: &str,
+    overwrite: bool,
+) {
+    rename_map_attrs(
+        &mut pt.attributes,
+        mode,
+        old_name,
+        new_name,
+        overwrite,
+        !pt.is_point_cloud,
+    );
+    // Sync mesh polygon smooth/material fields when sharp_face or material_index was renamed/removed.
+    if !pt.is_point_cloud {
+        if let Some(AttrColumn::Bool(sharp)) = pt
+            .attributes
+            .get(&(AttrDomainIr::Face, "sharp_face".to_owned()))
+        {
+            pt.face_smooth = sharp.iter().map(|&s| !s).collect();
+        }
+        if let Some(AttrColumn::Int(mats)) = pt
+            .attributes
+            .get(&(AttrDomainIr::Face, "material_index".to_owned()))
+        {
+            pt.face_materials = mats.iter().map(|&m| m.clamp(0, i32::from(u16::MAX)) as u16).collect();
+        }
+    }
+}
+
+fn rename_map_attrs(
+    attrs: &mut BTreeMap<(AttrDomainIr, String), AttrColumn>,
+    mode: RenameAttrMode,
+    old_name: &str,
+    new_name: &str,
+    overwrite: bool,
+    check_mesh_builtins: bool,
+) {
+    let mut plan: Vec<((AttrDomainIr, String), String)> = Vec::new();
+    for ((dom, name), col) in attrs.iter() {
+        if !is_public_attr_name(name) {
+            continue;
+        }
+        let target = match mode {
+            RenameAttrMode::Single if name == old_name => new_name.to_owned(),
+            RenameAttrMode::Prefix if name.starts_with(old_name) => {
+                format!("{new_name}{}", &name[old_name.len()..])
+            }
+            _ => continue,
+        };
+        if target.is_empty() || !is_public_attr_name(&target) {
+            continue;
+        }
+        if check_mesh_builtins {
+            if let Some((_, _, deletable)) = mesh_builtin_spec(name)
+                && !deletable
+            {
+                continue;
+            }
+            if let Some((b_dom, b_ty, _)) = mesh_builtin_spec(&target)
+                && (b_dom != *dom || b_ty != col_blender_type(col))
+            {
+                continue;
+            }
+        } else if name == "position" || target == "position" {
+            continue;
+        }
+        let target_exists = attrs.keys().any(|(_, k)| k == &target);
+        if target_exists && !overwrite {
+            continue;
+        }
+        plan.push(((*dom, name.clone()), target));
+    }
+
+    if plan.is_empty() {
+        return;
+    }
+
+    // Remove destination keys when overwrite is true, then re-insert renamed entries.
+    let mut extracted = Vec::with_capacity(plan.len());
+    for (old_key, target) in plan {
+        if let Some(col) = attrs.remove(&old_key) {
+            extracted.push((old_key.0, target, col));
+        }
+    }
+    for (dom, target, col) in extracted {
+        if overwrite {
+            attrs.retain(|(_, k), _| k != &target);
+        }
+        attrs.insert((dom, target), col);
+    }
+}
+
+fn rename_instance_attributes(
+    instances: &mut [super::PlacedInstance],
+    mode: RenameAttrMode,
+    old_name: &str,
+    new_name: &str,
+    overwrite: bool,
+) {
+    if instances.is_empty() {
+        return;
+    }
+    for inst in instances {
+        let mut plan: Vec<(String, String)> = Vec::new();
+        for name in inst.attributes.keys() {
+            if !is_public_attr_name(name) || name == "position" || name == "instance_transform" {
+                continue;
+            }
+            let target = match mode {
+                RenameAttrMode::Single if name == old_name => new_name.to_owned(),
+                RenameAttrMode::Prefix if name.starts_with(old_name) => {
+                    format!("{new_name}{}", &name[old_name.len()..])
+                }
+                _ => continue,
+            };
+            if target.is_empty()
+                || !is_public_attr_name(&target)
+                || target == "position"
+                || target == "instance_transform"
+            {
+                continue;
+            }
+            if inst.attributes.contains_key(&target) && !overwrite {
+                continue;
+            }
+            plan.push((name.clone(), target));
+        }
+        let mut extracted = Vec::with_capacity(plan.len());
+        for (old_key, target) in plan {
+            if let Some(val) = inst.attributes.remove(&old_key) {
+                extracted.push((target, val));
+            }
+        }
+        for (target, val) in extracted {
+            inst.attributes.insert(target, val);
+        }
+    }
+}
+
+pub(crate) fn pattern_matches(mode: TransferPatternMode, pattern: &str, name: &str) -> bool {
+    match mode {
+        TransferPatternMode::Exact => pattern == name,
+        TransferPatternMode::Wildcard => wildcard_match(pattern, name),
+    }
+}
+
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_pi, mut star_ti) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn should_transfer_name(
+    mode: TransferPatternMode,
+    patterns: &[String],
+    exclude_names: bool,
+    name: &str,
+) -> bool {
+    if !is_public_attr_name(name)
+        || matches!(name, ".corner_vert" | ".corner_edge" | ".edge_verts")
+    {
+        return false;
+    }
+    let matched = patterns.iter().any(|p| pattern_matches(mode, p, name));
+    if exclude_names { !matched } else { matched }
+}
+
+fn build_id_mapping(
+    dst_len: usize,
+    src_len: usize,
+    ids: TransferDomainIds<'_>,
+) -> Vec<Option<usize>> {
+    if matches!((ids.target_ids, ids.source_ids), (None, None)) {
+        (0..dst_len)
+            .map(|i| (i < src_len).then_some(i))
+            .collect()
+    } else {
+        let mut src_by_id = BTreeMap::new();
+        for s in 0..src_len {
+            let id = ids
+                .source_ids
+                .and_then(|slice| slice.get(s).copied())
+                .unwrap_or(s as i32);
+            src_by_id.entry(id).or_insert(s);
+        }
+        (0..dst_len)
+            .map(|d| {
+                let id = ids
+                    .target_ids
+                    .and_then(|slice| slice.get(d).copied())
+                    .unwrap_or(d as i32);
+                src_by_id.get(&id).copied()
+            })
+            .collect()
+    }
+}
+
+fn transfer_column_rows(
+    src_col: &AttrColumn,
+    mapping: &[Option<usize>],
+    existing_adapted: Option<&[AttrValue]>,
+) -> AttrColumn {
+    let default_val = |i: usize| {
+        existing_adapted
+            .and_then(|vals| vals.get(i).copied())
+            .unwrap_or_else(|| src_col.zeros_like(1).get(0))
+    };
+    match src_col {
+        AttrColumn::Float(v) => AttrColumn::Float(
+            mapping
+                .iter()
+                .enumerate()
+                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_f32()))
+                .collect(),
+        ),
+        AttrColumn::Int(v) => AttrColumn::Int(
+            mapping
+                .iter()
+                .enumerate()
+                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_i32()))
+                .collect(),
+        ),
+        AttrColumn::Bool(v) => AttrColumn::Bool(
+            mapping
+                .iter()
+                .enumerate()
+                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_bool()))
+                .collect(),
+        ),
+        AttrColumn::Vec3(v) => AttrColumn::Vec3(
+            mapping
+                .iter()
+                .enumerate()
+                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_vec3()))
+                .collect(),
+        ),
+        AttrColumn::Color(v) => AttrColumn::Color(
+            mapping
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| match default_val(i) {
+                        AttrValue::Color(c) => c,
+                        other => {
+                            let vec = other.as_vec3();
+                            [vec.x, vec.y, vec.z, 1.0]
+                        }
+                    })
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn transfer_point_table<'a>(
+    dst: &mut PointTable,
+    src: &PointTable,
+    mode: TransferPatternMode,
+    patterns: &[String],
+    exclude_names: bool,
+    ids_for: &impl Fn(AttrDomainIr) -> TransferDomainIds<'a>,
+) {
+    let mut items: Vec<(AttrDomainIr, String, AttrColumn)> = Vec::new();
+    for ((dom, name), col) in &src.attributes {
+        if dst.is_point_cloud && *dom != AttrDomainIr::Point {
+            continue;
+        }
+        if should_transfer_name(mode, patterns, exclude_names, name) {
+            items.push((*dom, name.clone(), col.clone()));
+        }
+    }
+    if should_transfer_name(mode, patterns, exclude_names, "position") {
+        items.push((
+            AttrDomainIr::Point,
+            "position".to_owned(),
+            AttrColumn::Vec3(src.positions.clone()),
+        ));
+    }
+
+    let mut mappings: BTreeMap<AttrDomainIr, Vec<Option<usize>>> = BTreeMap::new();
+    for (dom, name, src_col) in items {
+        let dst_len = dst.domain_len(dom);
+        let src_len = src.domain_len(dom);
+        if dst_len == 0 {
+            continue;
+        }
+        let mapping = mappings
+            .entry(dom)
+            .or_insert_with(|| build_id_mapping(dst_len, src_len, ids_for(dom)));
+        if name == "position" {
+            for (d, m) in mapping.iter().enumerate() {
+                if let Some(s) = m
+                    && let Some(&pos) = src.positions.get(*s)
+                {
+                    dst.positions[d] = pos;
+                }
+            }
+            continue;
+        }
+        let has_existing = dst.attributes.keys().any(|(_, k)| k == &name);
+        let existing_adapted = has_existing.then(|| {
+            (0..dst_len)
+                .map(|i| dst.attr_on_domain_full(dom, &name, i))
+                .collect::<Vec<_>>()
+        });
+        let new_col = transfer_column_rows(&src_col, mapping, existing_adapted.as_deref());
+        dst.attributes.retain(|(_, k), _| k != &name);
+        dst.attributes.insert((dom, name), new_col);
+    }
+}
+
+fn transfer_curves<'a>(
+    dst: &mut EvaluatedCurve,
+    src: &EvaluatedCurve,
+    mode: TransferPatternMode,
+    patterns: &[String],
+    exclude_names: bool,
+    ids_for: &impl Fn(AttrDomainIr) -> TransferDomainIds<'a>,
+) {
+    let dst_geo = GeoData::from_curves(Arc::new(dst.clone()));
+    let src_geo = GeoData::from_curves(Arc::new(src.clone()));
+    let dst_points = dst_geo.attribute_domain_len(AttrDomainIr::Point);
+    let src_points = src_geo.attribute_domain_len(AttrDomainIr::Point);
+    let dst_curves = dst_geo.attribute_domain_len(AttrDomainIr::Curve);
+    let src_curves = src_geo.attribute_domain_len(AttrDomainIr::Curve);
+
+    let mut seen: BTreeMap<String, AttrDomainIr> = BTreeMap::new();
+    for sp in &src.splines {
+        for (dom, name) in sp.attributes.keys() {
+            if should_transfer_name(mode, patterns, exclude_names, name) {
+                seen.entry(name.clone()).or_insert(*dom);
+            }
+        }
+    }
+    if seen.is_empty() {
+        return;
+    }
+    let pt_map = build_id_mapping(dst_points, src_points, ids_for(AttrDomainIr::Point));
+    let crv_map = build_id_mapping(dst_curves, src_curves, ids_for(AttrDomainIr::Curve));
+    let mut out_geo = dst_geo;
+    for (name, dom) in seen {
+        let (dst_len, src_len, mapping) = match dom {
+            AttrDomainIr::Curve => (dst_curves, src_curves, &crv_map),
+            _ => (dst_points, src_points, &pt_map),
+        };
+        if dst_len == 0 || src_len == 0 {
+            continue;
+        }
+        let template = src
+            .splines
+            .iter()
+            .find_map(|sp| sp.attributes.get(&(dom, name.clone())))
+            .cloned();
+        let Some(template_col) = template else {
+            continue;
+        };
+        let mut src_values = Vec::with_capacity(src_len);
+        for i in 0..src_len {
+            src_values.push(src_geo.attr_on_domain(dom, &name, i));
+        }
+        let full_src = column_from_values(&template_col, &src_values);
+        let existing_adapted: Vec<AttrValue> = (0..dst_len)
+            .map(|i| out_geo.attr_on_domain(dom, &name, i))
+            .collect();
+        let new_col = transfer_column_rows(&full_src, mapping, Some(&existing_adapted));
+        out_geo.store_spline_attribute(dom, &name, &new_col);
+    }
+    if let Some(updated) = out_geo.curves {
+        *dst = (*updated).clone();
+    }
+}
+
+fn column_from_values(template: &AttrColumn, vals: &[AttrValue]) -> AttrColumn {
+    match template {
+        AttrColumn::Float(_) => AttrColumn::Float(vals.iter().map(|v| v.as_f32()).collect()),
+        AttrColumn::Int(_) => AttrColumn::Int(vals.iter().map(|v| v.as_i32()).collect()),
+        AttrColumn::Bool(_) => AttrColumn::Bool(vals.iter().map(|v| v.as_bool()).collect()),
+        AttrColumn::Vec3(_) => AttrColumn::Vec3(vals.iter().map(|v| v.as_vec3()).collect()),
+        AttrColumn::Color(_) => AttrColumn::Color(
+            vals.iter()
+                .map(|v| match *v {
+                    AttrValue::Color(c) => c,
+                    other => {
+                        let vec = other.as_vec3();
+                        [vec.x, vec.y, vec.z, 1.0]
+                    }
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn transfer_instances(
+    dst: &mut [super::PlacedInstance],
+    src: &[super::PlacedInstance],
+    mode: TransferPatternMode,
+    patterns: &[String],
+    exclude_names: bool,
+    ids: TransferDomainIds<'_>,
+) {
+    let mapping = build_id_mapping(dst.len(), src.len(), ids);
+    let mut names = BTreeSet::new();
+    for inst in src {
+        for name in inst.attributes.keys() {
+            if should_transfer_name(mode, patterns, exclude_names, name) {
+                names.insert(name.clone());
+            }
+        }
+    }
+    for name in names {
+        let fallback = src
+            .iter()
+            .find_map(|inst| inst.attributes.get(&name).copied())
+            .map_or(AttrValue::Float(0.0), zero_like_val);
+        for (d, m) in mapping.iter().enumerate() {
+            if let Some(s) = m {
+                let val = src[*s].attributes.get(&name).copied().unwrap_or(fallback);
+                dst[d].attributes.insert(name.clone(), val);
+            } else {
+                dst[d].attributes.entry(name.clone()).or_insert(fallback);
+            }
+        }
+    }
+}
+
+fn zero_like_val(v: AttrValue) -> AttrValue {
+    match v {
+        AttrValue::Float(_) => AttrValue::Float(0.0),
+        AttrValue::Int(_) => AttrValue::Int(0),
+        AttrValue::Bool(_) => AttrValue::Bool(false),
+        AttrValue::Vec3(_) => AttrValue::Vec3(Vec3::ZERO),
+        AttrValue::Color(_) => AttrValue::Color([0.0; 4]),
+    }
+}

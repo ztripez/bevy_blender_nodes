@@ -134,8 +134,15 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             }
         }
         "GeometryNodeCaptureAttribute" => {
-            if !out.starts_with("Attribute_") {
-                output(out, &["Geometry", "Attribute"])?;
+            let valid = node
+                .outputs
+                .iter()
+                .any(|s| s.identifier == out && s.identifier != "__extend__");
+            if !valid
+                && !matches!(out, "Geometry" | "Selection" | "Attribute")
+                && !out.starts_with("Attribute_")
+            {
+                output(out, &["Geometry", "Selection", "Attribute"])?;
             }
         }
         "GeometryNodeExtrudeMesh" => {
@@ -189,7 +196,10 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             )?;
         }
         "GeometryNodeInputNamedAttribute" => {
-            output(out, &["Attribute"])?;
+            output(out, &["Attribute", "Exists"])?;
+        }
+        "GeometryNodeTransferAttributes" => {
+            output(out, &["Target"])?;
         }
         "GeometryNodeSetShadeSmooth" => opts.property("domain", "FACE", &["FACE"])?,
         "GeometryNodeScaleElements" => {

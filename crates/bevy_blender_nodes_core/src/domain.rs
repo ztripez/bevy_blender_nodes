@@ -14,14 +14,21 @@ mod adaptation;
 mod components;
 mod curve_fields;
 mod duplicate;
+pub mod fields_ops;
 mod mesh_fields;
 pub use mesh_fields::MeshField;
 mod point_fields;
 mod realize;
 mod sort;
+pub mod spatial;
 mod splines;
 
 pub use components::GeometryComponent;
+pub use fields_ops::{
+    AccumulateMode, AttributeFilterSpec, FieldStatOp, FieldValueType, MergeDistanceMode,
+    RenameAttrMode, TransferDomainIds, TransferPatternMode,
+};
+pub use spatial::{ProximityOutput, ProximityTarget, RaycastOutput};
 
 /// Dynamic value read from or written to a named geometry attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -882,6 +889,7 @@ impl GeoData {
         let matches = |key: &str| {
             !key.starts_with("_cap_")
                 && !key.starts_with(".a_")
+                && !key.starts_with('\0')
                 && pattern.map_or_else(
                     || key == name,
                     |(prefix, suffix)| key.starts_with(prefix) && key.ends_with(suffix),
