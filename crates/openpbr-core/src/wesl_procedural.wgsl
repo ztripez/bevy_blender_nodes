@@ -148,7 +148,7 @@ fn openpbr_hash_f2(x: f32, y: f32) -> f32 {
     return f32(openpbr_hash_u2(bitcast<u32>(x), bitcast<u32>(y))) * (1.0 / 4294967295.0);
 }
 
-fn openpbr_pcg2d(v_in: vec2<i32>) -> vec2<i32> {
+fn openpbr_hash_pcg2d(v_in: vec2<i32>) -> vec2<i32> {
     var v = v_in * 1664525 + 1013904223;
     v.x = v.x + v.y * 1664525;
     v.y = v.y + v.x * 1664525;
@@ -158,7 +158,7 @@ fn openpbr_pcg2d(v_in: vec2<i32>) -> vec2<i32> {
     return v & vec2<i32>(0x7fffffff);
 }
 
-fn openpbr_pcg3d(v_in: vec3<i32>) -> vec3<i32> {
+fn openpbr_hash_pcg3d(v_in: vec3<i32>) -> vec3<i32> {
     var v = v_in * 1664525 + 1013904223;
     v.x = v.x + v.y * v.z;
     v.y = v.y + v.z * v.x;
@@ -170,7 +170,7 @@ fn openpbr_pcg3d(v_in: vec3<i32>) -> vec3<i32> {
     return v & vec3<i32>(0x7fffffff);
 }
 
-fn openpbr_pcg4d(v_in: vec4<i32>) -> vec4<i32> {
+fn openpbr_hash_pcg4d(v_in: vec4<i32>) -> vec4<i32> {
     var v = v_in * 1664525 + 1013904223;
     v.x = v.x + v.y * v.w;
     v.y = v.y + v.z * v.x;
@@ -561,19 +561,19 @@ fn openpbr_voronoi_cell(dims: u32, cf: vec4<f32>, ci: vec4<i32>, off: vec4<i32>)
         return OpenPbrVoronoiCell(j, col);
     }
     if dims == 2u {
-        let h = openpbr_pcg2d(ci.xy + off.xy);
-        let hc = openpbr_pcg3d(vec3<i32>(ci.x + off.x, ci.y + off.y, 0));
+        let h = openpbr_hash_pcg2d(ci.xy + off.xy);
+        let hc = openpbr_hash_pcg3d(vec3<i32>(ci.x + off.x, ci.y + off.y, 0));
         return OpenPbrVoronoiCell(
             vec4<f32>(f32(h.x) * inv, f32(h.y) * inv, 0.0, 0.0),
             vec3<f32>(f32(hc.x) * inv, f32(hc.y) * inv, f32(hc.z) * inv)
         );
     }
     if dims == 3u {
-        let h = openpbr_pcg3d(ci.xyz + off.xyz);
+        let h = openpbr_hash_pcg3d(ci.xyz + off.xyz);
         let v = vec3<f32>(f32(h.x) * inv, f32(h.y) * inv, f32(h.z) * inv);
         return OpenPbrVoronoiCell(vec4<f32>(v, 0.0), v);
     }
-    let h = openpbr_pcg4d(ci + off);
+    let h = openpbr_hash_pcg4d(ci + off);
     let v = vec4<f32>(f32(h.x) * inv, f32(h.y) * inv, f32(h.z) * inv, f32(h.w) * inv);
     return OpenPbrVoronoiCell(v, v.xyz);
 }

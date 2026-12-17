@@ -18,5 +18,8 @@ roxmltree.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
 [lints]
 workspace = true

@@ -2686,6 +2686,7 @@ name = "openpbr-core"
 version = "0.1.1"
 dependencies = [
  "bevy_math",
+ "naga",
  "roxmltree",
  "serde",
  "thiserror 2.0.21",

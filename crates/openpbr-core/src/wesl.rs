@@ -16,6 +16,7 @@ use std::{collections::BTreeSet, fmt::Write};
 const OPENPBR_WESL_LIBRARY: &str = concat!(
     include_str!("wesl_library_head.wgsl"),
     include_str!("wesl_procedural.wgsl"),
+    include_str!("wesl_patterns.wgsl"),
     "\n",
     include_str!("wesl_library_bump.wgsl"),
 );
@@ -999,8 +1000,93 @@ fn emit_blender_wave_voronoi_wgsl(
                 *output as u32
             );
         }
-        other => emit_checker_tex_wgsl(out, var, other, var_prefix, resolver),
+        other => emit_pattern_tex_wgsl(out, var, other, var_prefix, resolver),
     }
+}
+
+fn emit_pattern_tex_wgsl(
+    out: &mut String,
+    var: &str,
+    node: &ExprNode,
+    var_prefix: &str,
+    resolver: &dyn WeslBindingResolver,
+) {
+    let vref = |id: ExprId| format!("{var_prefix}{}", id.0);
+    let sref = |id: ExprId| format!("{var_prefix}{}.x", id.0);
+
+    let call = match *node {
+        ExprNode::WhiteNoise {
+            vector,
+            w,
+            dimensions,
+            output_color,
+        } => format!(
+            "openpbr_white_noise(vec4<f32>({}, {}), {dimensions}u, {output_color})",
+            vref(vector),
+            sref(w)
+        ),
+        ExprNode::Magic {
+            vector,
+            scale,
+            distortion,
+            depth,
+            output_color,
+        } => format!(
+            "openpbr_magic({}, {}, {}, {depth}u, {output_color})",
+            vref(vector),
+            sref(scale),
+            sref(distortion)
+        ),
+        ExprNode::Gabor {
+            vector,
+            scale,
+            frequency,
+            anisotropy,
+            orientation,
+            three_d,
+            output,
+        } => format!(
+            "openpbr_gabor({}, {}, {}, {}, {}, {three_d}, {}u)",
+            vref(vector),
+            sref(scale),
+            sref(frequency),
+            sref(anisotropy),
+            vref(orientation),
+            output as u32
+        ),
+        ExprNode::Brick {
+            vector,
+            color1,
+            color2,
+            mortar,
+            scale,
+            mortar_size,
+            mortar_smooth,
+            bias,
+            brick_width,
+            row_height,
+            layout,
+            output_fac,
+        } => format!(
+            "openpbr_brick({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {:?}, {}i, {:?}, {}i, {output_fac})",
+            vref(vector),
+            vref(color1),
+            vref(color2),
+            vref(mortar),
+            sref(scale),
+            sref(mortar_size),
+            sref(mortar_smooth),
+            sref(bias),
+            sref(brick_width),
+            sref(row_height),
+            layout.offset,
+            layout.offset_frequency,
+            layout.squash,
+            layout.squash_frequency
+        ),
+        _ => return emit_checker_tex_wgsl(out, var, node, var_prefix, resolver),
+    };
+    let _ = writeln!(out, "    let {var}: vec3<f32> = {call};");
 }
 
 fn emit_checker_tex_wgsl(

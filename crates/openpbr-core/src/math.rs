@@ -2,6 +2,7 @@
 //! deterministic CPU evaluator, and compile-time UV texture & normal-map bakers.
 
 use crate::expr::{CoordinateSpace, TransformKind};
+use crate::patterns;
 use crate::{
     AttributeBinding, BakedRgba8Image, BevyPbrMappedSample, EvaluatedOpenPbr, Input,
     OpenPbrSurface, SurfaceSampleCtx, TextureBinding, TextureEncoding, TextureSwizzle,
@@ -1496,7 +1497,103 @@ fn eval_blender_voronoi_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
         ExprNode::TexProjection { coord, kind } => {
             crate::procedural::eval_tex_projection(eval_expr_vec3(*coord, graph, ctx), *kind)
         }
-        _ => Vec3::ZERO,
+        other => eval_pattern_vec3(other, graph, ctx),
+    }
+}
+
+fn eval_pattern_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> Vec3 {
+    let vec = |id: ExprId| eval_expr_vec3(id, graph, ctx);
+    let scalar = |id: ExprId| eval_expr_vec3(id, graph, ctx).x;
+    match *node {
+        ExprNode::WhiteNoise {
+            vector,
+            w,
+            dimensions,
+            output_color,
+        } => {
+            let out = patterns::white_noise(vec(vector).extend(scalar(w)), dimensions);
+            if output_color {
+                out.color
+            } else {
+                Vec3::splat(out.value)
+            }
+        }
+        ExprNode::Magic {
+            vector,
+            scale,
+            distortion,
+            depth,
+            output_color,
+        } => {
+            let color = patterns::magic(vec(vector), scalar(scale), scalar(distortion), depth);
+            if output_color {
+                color
+            } else {
+                Vec3::splat((color.x + color.y + color.z) / 3.0)
+            }
+        }
+        ExprNode::Gabor {
+            vector,
+            scale,
+            frequency,
+            anisotropy,
+            orientation,
+            three_d,
+            output,
+        } => {
+            let params = patterns::GaborParams {
+                scale: scalar(scale),
+                frequency: scalar(frequency),
+                anisotropy: scalar(anisotropy),
+                orientation: vec(orientation),
+            };
+            let sample = if three_d {
+                patterns::gabor_3d(vec(vector), &params)
+            } else {
+                patterns::gabor_2d(vec(vector), &params)
+            };
+            Vec3::splat(sample.output(output))
+        }
+        _ => eval_brick_vec3(node, graph, ctx),
+    }
+}
+
+fn eval_brick_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> Vec3 {
+    let vec = |id: ExprId| eval_expr_vec3(id, graph, ctx);
+    let scalar = |id: ExprId| eval_expr_vec3(id, graph, ctx).x;
+    let ExprNode::Brick {
+        vector,
+        color1,
+        color2,
+        mortar,
+        scale,
+        mortar_size,
+        mortar_smooth,
+        bias,
+        brick_width,
+        row_height,
+        layout,
+        output_fac,
+    } = *node
+    else {
+        return Vec3::ZERO;
+    };
+    let params = patterns::BrickParams {
+        color1: vec(color1),
+        color2: vec(color2),
+        mortar: vec(mortar),
+        scale: scalar(scale),
+        mortar_size: scalar(mortar_size),
+        mortar_smooth: scalar(mortar_smooth),
+        bias: scalar(bias),
+        brick_width: scalar(brick_width),
+        row_height: scalar(row_height),
+    };
+    let out = patterns::brick(vec(vector), &params, layout);
+    if output_fac {
+        Vec3::splat(out.fac)
+    } else {
+        out.color
     }
 }
 

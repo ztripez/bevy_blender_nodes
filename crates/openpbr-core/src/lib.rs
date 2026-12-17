@@ -7,6 +7,7 @@ pub mod expr;
 pub mod layers;
 pub mod materialx;
 pub mod math;
+pub mod patterns;
 pub(crate) mod procedural;
 pub mod wesl;
 

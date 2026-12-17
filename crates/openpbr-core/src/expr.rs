@@ -1,6 +1,7 @@
 //! Typed SSA procedural surface expression graph shared by Blender Shader Nodes,
 //! MaterialX `nodegraph`s, and `Substansiate` layer compositors.
 
+use crate::patterns::{BrickLayout, GaborOutput};
 use crate::{AttributeBinding, TextureBinding};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -1019,6 +1020,74 @@ pub enum ExprNode {
         /// Projection mapping kind.
         kind: TexProjectionKind,
     },
+    /// Cycles-exact `ShaderNodeTexWhiteNoise`.
+    WhiteNoise {
+        /// Input vector (`2D` to `4D`).
+        vector: ExprId,
+        /// Input `W` coordinate (`1D` and `4D`).
+        w: ExprId,
+        /// Dimensions (`1`, `2`, `3`, or `4`).
+        dimensions: u8,
+        /// Output `Color` instead of `Value`.
+        output_color: bool,
+    },
+    /// Cycles-exact `ShaderNodeTexMagic`.
+    Magic {
+        /// Input coordinate vector.
+        vector: ExprId,
+        /// Coordinate multiplier.
+        scale: ExprId,
+        /// Distortion amount.
+        distortion: ExprId,
+        /// Turbulence depth.
+        depth: u8,
+        /// Output `Color` instead of `Fac`.
+        output_color: bool,
+    },
+    /// Cycles-exact `ShaderNodeTexBrick`.
+    Brick {
+        /// Input coordinate vector.
+        vector: ExprId,
+        /// First brick color.
+        color1: ExprId,
+        /// Second brick color.
+        color2: ExprId,
+        /// Mortar color.
+        mortar: ExprId,
+        /// Coordinate multiplier.
+        scale: ExprId,
+        /// Mortar half width.
+        mortar_size: ExprId,
+        /// Mortar transition width.
+        mortar_smooth: ExprId,
+        /// Per-brick color bias.
+        bias: ExprId,
+        /// Brick width.
+        brick_width: ExprId,
+        /// Row height.
+        row_height: ExprId,
+        /// Row offset and squash settings.
+        layout: BrickLayout,
+        /// Output `Fac` instead of `Color`.
+        output_fac: bool,
+    },
+    /// Cycles-exact `ShaderNodeTexGabor`.
+    Gabor {
+        /// Input coordinate vector.
+        vector: ExprId,
+        /// Coordinate multiplier.
+        scale: ExprId,
+        /// Kernel frequency.
+        frequency: ExprId,
+        /// Anisotropy `[0, 1]`.
+        anisotropy: ExprId,
+        /// 3D direction, or the 2D angle in `x`.
+        orientation: ExprId,
+        /// `3D` variant instead of `2D`.
+        three_d: bool,
+        /// Selected output socket.
+        output: GaborOutput,
+    },
 }
 
 /// Dependency footprint of an [`ExprGraph`] subgraph, used by compilers to classify
@@ -1506,6 +1575,51 @@ impl ExprNode {
                 *exponent,
                 *randomness,
             ],
+            other => other.pattern_child_ids(),
+        }
+    }
+
+    fn pattern_child_ids(&self) -> Vec<ExprId> {
+        match self {
+            Self::WhiteNoise { vector, w, .. } => vec![*vector, *w],
+            Self::Magic {
+                vector,
+                scale,
+                distortion,
+                ..
+            } => vec![*vector, *scale, *distortion],
+            Self::Brick {
+                vector,
+                color1,
+                color2,
+                mortar,
+                scale,
+                mortar_size,
+                mortar_smooth,
+                bias,
+                brick_width,
+                row_height,
+                ..
+            } => vec![
+                *vector,
+                *color1,
+                *color2,
+                *mortar,
+                *scale,
+                *mortar_size,
+                *mortar_smooth,
+                *bias,
+                *brick_width,
+                *row_height,
+            ],
+            Self::Gabor {
+                vector,
+                scale,
+                frequency,
+                anisotropy,
+                orientation,
+                ..
+            } => vec![*vector, *scale, *frequency, *anisotropy, *orientation],
             _ => Vec::new(),
         }
     }
