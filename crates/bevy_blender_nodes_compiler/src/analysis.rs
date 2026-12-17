@@ -524,12 +524,17 @@ fn compute_ssa_stage_cut(
         }
     }
 
+    let zone_owned = crate::geo_lower::zones_vol::collect_owned_body_regs(
+        prog,
+        (0..prog.instructions.len() as u32).map(GeoReg),
+    );
     let mut boundary_set = BTreeSet::new();
     for &dr in &dynamic_regs {
         if let Some(instr) = prog.instructions.get(dr.0 as usize) {
             for dep in instr.operand_regs() {
                 if let Some(dep_instr) = prog.instructions.get(dep.0 as usize)
                     && dep_instr.produces_geometry()
+                    && !zone_owned.contains(&dep)
                     && is_creation_inv(dep)
                 {
                     boundary_set.insert(dep);

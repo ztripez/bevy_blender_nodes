@@ -11,6 +11,7 @@ mod mesh_fields;
 mod options;
 pub(crate) mod scene_time;
 mod strings;
+pub(crate) mod zones_vol;
 
 use crate::sockets;
 use bevy_blender_nodes_core::{
@@ -1405,6 +1406,8 @@ pub enum GeoInstr {
         /// Final body geometry register feeding `GeometryNodeRepeatOutput`.
         body_out_geo: GeoReg,
     },
+    /// Zone, list, bundle, importer, sparse volume, Grease Pencil, and dynamic string ops.
+    ZonesVol(Box<zones_vol::ZonesVolInstr>),
 }
 
 /// Complete lowered Geometry Nodes SSA program for a [`ProjectIr`].
@@ -1465,6 +1468,9 @@ impl GeoSsaProgram {
 impl GeoInstr {
     /// Returns `true` when this instruction produces a `GeoData` stream rather than a scalar/vector field.
     pub const fn produces_geometry(&self) -> bool {
+        if let Self::ZonesVol(zv) = self {
+            return zv.produces_geometry();
+        }
         matches!(
             self,
             Self::InputGeometry
@@ -1537,6 +1543,9 @@ impl GeoInstr {
     /// Returns `true` when this instruction builds topology, stochastic samples, spline frames, or
     /// structural attributes, anchoring any upstream `InputParam`s into `ExecStage::CpuCreation`.
     pub const fn is_creation_anchor(&self) -> bool {
+        if let Self::ZonesVol(zv) = self {
+            return zv.is_creation_anchor();
+        }
         matches!(
             self,
             Self::RandomValue { .. }
@@ -2213,6 +2222,7 @@ impl GeoInstr {
                 body_out_geo,
                 ..
             } => vec![*iterations, *init_geo, *body_out_geo],
+            Self::ZonesVol(zv) => zv.operand_regs(),
             _ => Vec::new(),
         }
     }
@@ -2308,6 +2318,7 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
         next_repeat_slot: 0,
         active_groups: BTreeSet::new(),
         collection_reads: Vec::new(),
+        zones_vol: zones_vol::LowerExt::default(),
     };
 
     let final_reg = lower_tree_output(root_tree, &root_bindings, None, &mut lctx, 0);
@@ -2316,21 +2327,22 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
     (prog, diagnostics)
 }
 
-struct GeoLowerCtx<'a> {
-    project: &'a ProjectIr,
-    prog: &'a mut GeoSsaProgram,
-    diagnostics: &'a mut Vec<CompilerDiagnostic>,
+pub(super) struct GeoLowerCtx<'a> {
+    pub(super) project: &'a ProjectIr,
+    pub(super) prog: &'a mut GeoSsaProgram,
+    pub(super) diagnostics: &'a mut Vec<CompilerDiagnostic>,
     next_repeat_slot: u32,
     active_groups: BTreeSet<String>,
     collection_reads: Vec<collections::SourceRead>,
+    pub(super) zones_vol: zones_vol::LowerExt,
 }
 
-struct TreeScope<'a> {
-    tree: &'a GeoTreeIr,
-    inputs: BTreeMap<String, GeoReg>,
-    memo: BTreeMap<(String, String), GeoReg>,
-    node_primary_geo: BTreeMap<String, GeoReg>,
-    resolving: BTreeSet<(String, String)>,
+pub(super) struct TreeScope<'a> {
+    pub(super) tree: &'a GeoTreeIr,
+    pub(super) inputs: BTreeMap<String, GeoReg>,
+    pub(super) memo: BTreeMap<(String, String), GeoReg>,
+    pub(super) node_primary_geo: BTreeMap<String, GeoReg>,
+    pub(super) resolving: BTreeSet<(String, String)>,
 }
 
 fn lower_tree_output(
@@ -2404,17 +2416,17 @@ fn lower_tree_output(
     reg
 }
 
-fn find_geo_node<'a>(tree: &'a GeoTreeIr, name: &str) -> Option<&'a GraphNodeIr> {
+pub(super) fn find_geo_node<'a>(tree: &'a GeoTreeIr, name: &str) -> Option<&'a GraphNodeIr> {
     tree.nodes.iter().find(|n| n.name == name)
 }
 
-fn has_incoming_link(tree: &GeoTreeIr, node_name: &str, sock_ident: &str) -> bool {
+pub(super) fn has_incoming_link(tree: &GeoTreeIr, node_name: &str, sock_ident: &str) -> bool {
     tree.links
         .iter()
         .any(|l| l.to_node == node_name && l.to_socket == sock_ident)
 }
 
-fn eval_geo_socket_in(
+pub(super) fn eval_geo_socket_in(
     node: &GraphNodeIr,
     sock_name: &str,
     fallback_idx: usize,
@@ -2429,7 +2441,7 @@ fn eval_geo_socket_in(
     }
 }
 
-fn eval_geo_socket_optional(
+pub(super) fn eval_geo_socket_optional(
     node: &GraphNodeIr,
     sock_name: &str,
     scope: &mut TreeScope<'_>,
@@ -2492,7 +2504,7 @@ fn eval_geo_socket_int_if_nonzero(
     }
 }
 
-fn eval_geo_socket(
+pub(super) fn eval_geo_socket(
     node: &GraphNodeIr,
     sock: &NodeSocketIr,
     scope: &mut TreeScope<'_>,
@@ -2551,6 +2563,14 @@ fn literal_to_reg(val: &SocketValue, bl_idname: &str, prog: &mut GeoSsaProgram) 
         || bl_idname.contains("Color")
     {
         prog.push(GeoInstr::ConstVec3(val.as_vec3()))
+    } else if bl_idname == "NodeSocketString" {
+        let s = match val {
+            SocketValue::Str(s) => s.clone(),
+            _ => String::new(),
+        };
+        prog.push(GeoInstr::ZonesVol(Box::new(
+            zones_vol::ZonesVolInstr::ConstString(s),
+        )))
     } else if bl_idname.contains("Int") {
         prog.push(GeoInstr::ConstInt(val.as_i32()))
     } else if bl_idname.contains("Bool") {
@@ -2566,14 +2586,14 @@ fn literal_to_reg(val: &SocketValue, bl_idname: &str, prog: &mut GeoSsaProgram) 
     }
 }
 
-fn node_prop_str<'a>(node: &'a GraphNodeIr, key: &str, default: &'a str) -> &'a str {
+pub(super) fn node_prop_str<'a>(node: &'a GraphNodeIr, key: &str, default: &'a str) -> &'a str {
     node.properties
         .get(key)
         .and_then(SocketValue::as_str)
         .unwrap_or(default)
 }
 
-fn parse_domain(s: &str) -> AttrDomainIr {
+pub(super) fn parse_domain(s: &str) -> AttrDomainIr {
     match s {
         "EDGE" | "EDGES" => AttrDomainIr::Edge,
         "FACE" | "FACES" => AttrDomainIr::Face,
@@ -2584,7 +2604,7 @@ fn parse_domain(s: &str) -> AttrDomainIr {
     }
 }
 
-fn parse_attr_storage_type(s: &str) -> AttrStorageType {
+pub(super) fn parse_attr_storage_type(s: &str) -> AttrStorageType {
     match s {
         "INT" => AttrStorageType::Int,
         "BOOLEAN" => AttrStorageType::Bool,
@@ -2605,7 +2625,7 @@ fn parse_switch_value_type(s: &str) -> SwitchValueType {
     }
 }
 
-fn eval_geo_node_out(
+pub(super) fn eval_geo_node_out(
     node_name: &str,
     out_ident: &str,
     scope: &mut TreeScope<'_>,
@@ -2657,9 +2677,8 @@ fn eval_geo_node_out(
         | "GeometryNodeInputSceneTime" => out_ident,
         _ => output.name.as_str(),
     };
-    let result = options::validate(node, scope.tree, out_name)
-        .and_then(|()| strings::query(scope.tree, node, out_ident));
-    let reg = if let Err(message) = result {
+    let validation = options::validate(node, scope.tree, out_name);
+    let reg = if let Err(message) = validation {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
             tree: scope.tree.name.clone(),
@@ -2668,8 +2687,19 @@ fn eval_geo_node_out(
             message,
         });
         ctx.prog.push(GeoInstr::ConstFloat(0.0))
-    } else if let Ok(Some(value)) = result {
+    } else if let Some(r) = zones_vol::intercept_node(node, out_ident, out_name, scope, ctx, depth) {
+        r
+    } else if let Ok(Some(value)) = strings::query(scope.tree, node, out_ident) {
         ctx.prog.push(value)
+    } else if let Err(message) = strings::query(scope.tree, node, out_ident) {
+        ctx.diagnostics.push(CompilerDiagnostic {
+            severity: DiagnosticSeverity::Error,
+            tree: scope.tree.name.clone(),
+            node: node.name.clone(),
+            bl_idname: node.bl_idname.clone(),
+            message,
+        });
+        ctx.prog.push(GeoInstr::ConstFloat(0.0))
     } else if let Some(r) = lower_group_or_io_node(node, out_ident, scope, ctx, depth) {
         r
     } else if let Some(r) = curve_fields::lower(node, out_name, scope, ctx, depth) {
@@ -4223,7 +4253,7 @@ fn lower_math_or_rotation_node(
     }
 }
 
-fn unsupported_operation<T>(
+pub(super) fn unsupported_operation<T>(
     op: &str,
     node: &GraphNodeIr,
     scope: &TreeScope<'_>,

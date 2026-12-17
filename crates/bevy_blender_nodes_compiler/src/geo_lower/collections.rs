@@ -242,6 +242,9 @@ fn may_reference_collection(prog: &GeoSsaProgram, geo: GeoReg) -> bool {
         }
         match &prog.instructions[reg.0 as usize] {
             GeoInstr::CollectionInfo { .. } | GeoInstr::RepeatLoopGeo { .. } => return true,
+            GeoInstr::ZonesVol(zv) if super::zones_vol::may_reference_collection(zv, prog) => {
+                return true;
+            }
             GeoInstr::EditableGeometry { .. }
             | GeoInstr::PointsToVertices { .. }
             | GeoInstr::RealizeInstances {
@@ -359,6 +362,18 @@ fn check_sources(project: &ProjectIr, prog: &GeoSsaProgram, root: GeoReg) -> Res
                     pending.extend([(*init_geo, usize::MAX), (*body_out_geo, usize::MAX)]);
                 }
             }
+            GeoInstr::ZonesVol(zv) => match zv.as_ref() {
+                super::zones_vol::ZonesVolInstr::ZoneInputGeo { .. } => {}
+                super::zones_vol::ZonesVolInstr::ZoneExtractGeo { zone_run, .. } => {
+                    pending.push((*zone_run, usize::MAX));
+                }
+                _ => pending.extend(
+                    zv.operand_regs()
+                        .into_iter()
+                        .filter(|&r| instr(r).produces_geometry())
+                        .map(|r| (r, levels)),
+                ),
+            },
             other => pending.extend(
                 other
                     .operand_regs()

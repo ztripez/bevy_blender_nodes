@@ -123,16 +123,7 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
         "GeometryNodeCurveOfPoint" => output(out, &["Curve Index", "Index in Curve"])?,
         "GeometryNodeOffsetPointInCurve" => output(out, &["Point Index", "Is Valid Offset"])?,
         "GeometryNodeSplineLength" => output(out, &["Length", "Point Count"])?,
-        "GeometryNodeRepeatOutput" => {
-            let mut items = node.inputs.iter().filter(|s| s.identifier != "__extend__");
-            if items
-                .next()
-                .is_none_or(|s| s.bl_idname != "NodeSocketGeometry")
-                || items.next().is_some()
-            {
-                return Err("Repeat Zone requires exactly one geometry item".into());
-            }
-        }
+        "GeometryNodeRepeatOutput" => {}
         "GeometryNodeCaptureAttribute" => {
             if !out.starts_with("Attribute_") {
                 output(out, &["Geometry", "Attribute"])?;

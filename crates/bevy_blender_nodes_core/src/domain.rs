@@ -546,6 +546,10 @@ pub struct GeoData {
     pub curves: Option<Arc<EvaluatedCurve>>,
     /// Placed instances component.
     pub instances: Vec<PlacedInstance>,
+    /// Named sparse voxel volume grids (`GeometryNodeStoreNamedGrid` / `MeshToVolume`).
+    pub named_grids: BTreeMap<String, Arc<crate::volume::VolumeGrid>>,
+    /// Optional geometry bundle payload (`GeometryNodeSetGeometryBundle`).
+    pub bundle: Option<Arc<crate::volume::GeoBundle>>,
 }
 
 impl GeoData {

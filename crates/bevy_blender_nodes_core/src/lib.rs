@@ -8,6 +8,7 @@ pub mod math_ops;
 pub mod primitives;
 pub mod rotations;
 pub mod triangulate;
+pub mod volume;
 pub use triangulate::QuadSplit;
 
 pub use blender_hash::{

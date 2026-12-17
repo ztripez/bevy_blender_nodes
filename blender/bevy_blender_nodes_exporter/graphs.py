@@ -1,5 +1,6 @@
 """Serialize Blender Geometry and Shader Node trees, interfaces, socket links and drivers."""
 
+import os
 import re
 import bpy
 from .drivers import all_drivers, bindings
@@ -129,6 +130,16 @@ def node_record(node):
         scene = bpy.context.scene
         props["scene_frame"] = scene.frame_current_final
         props["scene_fps"] = scene.render.fps / scene.render.fps_base
+    elif node.bl_idname in ("GeometryNodeSimulationInput", "GeometryNodeSimulationOutput"):
+        scene = bpy.context.scene
+        props["scene_frame"] = scene.frame_current_final
+        props["scene_frame_start"] = scene.frame_start
+        props["scene_fps"] = scene.render.fps / scene.render.fps_base
+    elif node.bl_idname.startswith("GeometryNodeImport") and bpy.data.filepath:
+        props["bbn_blend_dir"] = os.path.dirname(bpy.data.filepath)
+        for sock in node.inputs:
+            if sock.identifier == "Path" and isinstance(getattr(sock, "default_value", None), str):
+                props["bbn_resolved_path"] = bpy.path.abspath(sock.default_value)
     if getattr(node, "image", None):
         props["image_name"] = node.image.name
         props["colorspace"] = node.image.colorspace_settings.name

@@ -538,6 +538,7 @@ use bevy_blender_nodes::{
         perlin_fbm_3d, perlin_fbm_color_3d, polygon_normal, quat_to_euler_xyz, random_value_bool,
         random_value_float, random_value_int, random_value_vec3, rotate_rotation,
         scale_elements_faces, set_material_index, set_shade_smooth, subdivide_mesh, vector_rotate,
+        volume::{self, DynType, DynamicVal, GeoBundle, GeoList, GridClass, GridValueType, VolumeGrid},
         white_noise_3d,
     },
     ir::{AttrDomainIr, AttributeFormatIr},
@@ -546,7 +547,7 @@ use bevy_blender_nodes::{
         math::{eval_color_ramp, eval_float_curve, eval_map_range, shader_fbm_3d, voronoi_f1_3d},
     },
 };
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3};
 use std::{
     collections::BTreeMap,
     sync::{Arc, OnceLock},
