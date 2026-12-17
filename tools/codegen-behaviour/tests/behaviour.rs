@@ -188,3 +188,9 @@ fn set_position_offsets_curves_without_a_position_input() {
     let start = geo.domain_position(Domain::Point, 0);
     assert!(start.abs_diff_eq(Vec3::Y, 1e-6), "{start}");
 }
+
+#[test]
+fn splitting_curve_points_keeps_them_in_their_groups() {
+    let geo = both("split_curve_points");
+    assert_eq!(geo.instances.len(), 2);
+}

@@ -104,7 +104,7 @@ impl GeoData {
         let mut groups = BTreeMap::<i32, Vec<Self>>::new();
         for &which in components {
             let part = self.component(which);
-            let ids: Vec<Option<i32>> = (0..part.domain_len(domain))
+            let ids: Vec<Option<i32>> = (0..part.attribute_domain_len(domain))
                 .map(|i| selection(&part, i).then(|| group_id(&part, i)))
                 .collect();
             for id in ids.iter().flatten().copied().collect::<BTreeSet<_>>() {
