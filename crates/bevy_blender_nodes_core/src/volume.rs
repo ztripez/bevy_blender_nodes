@@ -51,111 +51,7 @@ pub enum DynType {
     List(Box<DynType>),
 }
 
-/// Element storage type for a [`VolumeGrid`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GridValueType {
-    /// Scalar `f32` voxel values.
-    Float,
-    /// Signed `i32` voxel values.
-    Int,
-    /// Boolean voxel mask values.
-    Bool,
-    /// 3D `Vec3` voxel values.
-    Vec3,
-}
-
-/// Semantic class of a [`VolumeGrid`] matching `OpenVDB` / Blender grid conventions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum GridClass {
-    /// Unclassified generic grid.
-    #[default]
-    Unknown,
-    /// Fog / density scalar field.
-    FogVolume,
-    /// Signed distance field (negative inside, positive outside).
-    LevelSet,
-}
-
-/// Sparse voxel storage backing a [`VolumeGrid`].
-#[derive(Debug, Clone)]
-pub enum GridStorage {
-    /// Scalar float voxels keyed by `(ix, iy, iz)`.
-    Float(BTreeMap<[i32; 3], f32>, f32),
-    /// Integer voxels keyed by `(ix, iy, iz)`.
-    Int(BTreeMap<[i32; 3], i32>, i32),
-    /// Boolean voxels keyed by `(ix, iy, iz)`.
-    Bool(BTreeMap<[i32; 3], bool>, bool),
-    /// Vector voxels keyed by `(ix, iy, iz)`.
-    Vec3(BTreeMap<[i32; 3], Vec3>, Vec3),
-}
-
-impl Default for GridStorage {
-    fn default() -> Self {
-        Self::Float(BTreeMap::new(), 0.0)
-    }
-}
-
-/// Sparse OpenVDB-style voxel grid with index-to-object affine transform and background value.
-#[derive(Debug, Clone)]
-pub struct VolumeGrid {
-    /// Semantic class (`FogVolume`, `LevelSet`, or `Unknown`).
-    pub class: GridClass,
-    /// Index-to-object affine transform matrix (rows/cols in Blender index units).
-    pub transform: Mat4,
-    /// Active voxels and background value.
-    pub data: GridStorage,
-}
-
-impl Default for VolumeGrid {
-    fn default() -> Self {
-        Self::new_float(Mat4::IDENTITY, 0.0, GridClass::Unknown)
-    }
-}
-
-impl VolumeGrid {
-    /// Constructs an empty float grid with the given transform, background value, and class.
-    #[must_use]
-    pub fn new_float(transform: Mat4, background: f32, class: GridClass) -> Self {
-        Self {
-            class,
-            transform,
-            data: GridStorage::Float(BTreeMap::new(), background),
-        }
-    }
-
-    /// Returns the grid's voxel value type.
-    #[must_use]
-    pub const fn value_type(&self) -> GridValueType {
-        match self.data {
-            GridStorage::Float(..) => GridValueType::Float,
-            GridStorage::Int(..) => GridValueType::Int,
-            GridStorage::Bool(..) => GridValueType::Bool,
-            GridStorage::Vec3(..) => GridValueType::Vec3,
-        }
-    }
-
-    /// Returns the number of active voxels stored in this grid.
-    #[must_use]
-    pub fn active_voxel_count(&self) -> usize {
-        match &self.data {
-            GridStorage::Float(m, _) => m.len(),
-            GridStorage::Int(m, _) => m.len(),
-            GridStorage::Bool(m, _) => m.len(),
-            GridStorage::Vec3(m, _) => m.len(),
-        }
-    }
-
-    /// Returns the background value of this grid wrapped as [`DynamicVal`].
-    #[must_use]
-    pub fn background_dyn(&self) -> DynamicVal {
-        match &self.data {
-            GridStorage::Float(_, bg) => DynamicVal::Float(*bg),
-            GridStorage::Int(_, bg) => DynamicVal::Int(*bg),
-            GridStorage::Bool(_, bg) => DynamicVal::Bool(*bg),
-            GridStorage::Vec3(_, bg) => DynamicVal::Vec3(*bg),
-        }
-    }
-}
+pub use crate::grid::{GridClass, GridStorage, GridValueType, VolumeGrid};
 
 /// Homogeneous dynamic list value matching Blender's `List` socket data block.
 #[derive(Debug, Clone)]
@@ -584,26 +480,6 @@ impl DynamicVal {
                 .items
                 .first()
                 .map_or_else(|| Arc::new(VolumeGrid::default()), Self::as_grid),
-            Self::Float(f) => Arc::new(VolumeGrid::new_float(
-                Mat4::IDENTITY,
-                *f,
-                GridClass::Unknown,
-            )),
-            Self::Int(i) => Arc::new(VolumeGrid {
-                class: GridClass::Unknown,
-                transform: Mat4::IDENTITY,
-                data: GridStorage::Int(BTreeMap::new(), *i),
-            }),
-            Self::Bool(b) => Arc::new(VolumeGrid {
-                class: GridClass::Unknown,
-                transform: Mat4::IDENTITY,
-                data: GridStorage::Bool(BTreeMap::new(), *b),
-            }),
-            Self::Vec3(v) => Arc::new(VolumeGrid {
-                class: GridClass::Unknown,
-                transform: Mat4::IDENTITY,
-                data: GridStorage::Vec3(BTreeMap::new(), *v),
-            }),
             _ => Arc::new(VolumeGrid::default()),
         }
     }

@@ -971,6 +971,10 @@ impl GeoData {
                 }
             }
         }
+        for grid in self.named_grids.values_mut() {
+            let grid = Arc::make_mut(grid);
+            grid.transform = matrix.as_dmat4() * grid.transform;
+        }
         if let Some(curve) = &self.curves {
             let splines = curve
                 .splines

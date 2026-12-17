@@ -81,8 +81,7 @@ pub(crate) fn complete_edges(pt: &mut PointTable) {
     }
 }
 
-#[allow(dead_code)]
-fn finish_mesh_geo(mut pt: PointTable) -> GeoData {
+pub(crate) fn finish_mesh_geo(mut pt: PointTable) -> GeoData {
     complete_edges(&mut pt);
     let fc = pt.face_count();
     if pt.face_materials.len() != fc {

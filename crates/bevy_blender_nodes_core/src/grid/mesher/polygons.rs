@@ -20,8 +20,7 @@ impl Pool {
         let [a, b, c, d] = verts;
         let distinct = a != b && a != c && a != d && b != c && b != d && c != d;
         if !adaptive || distinct {
-            self.quads
-                .push(if reverse { [d, c, b, a] } else { verts });
+            self.quads.push(if reverse { [d, c, b, a] } else { verts });
             return;
         }
         // A collapsed edge leaves a triangle; anything more collapsed is dropped.

@@ -164,6 +164,39 @@ impl<T: Copy> Tree<T> {
         }
     }
 
+    /// Same structure and active states with converted values.
+    #[must_use]
+    pub fn map<U: Copy>(&self, f: impl Fn(T) -> U) -> Tree<U> {
+        Tree {
+            background: f(self.background),
+            leaves: self
+                .leaves
+                .iter()
+                .map(|(&key, leaf)| {
+                    let values = leaf.values.iter().map(|&v| f(v)).collect();
+                    let leaf = Leaf {
+                        origin: leaf.origin,
+                        values,
+                        active: leaf.active,
+                    };
+                    (key, leaf)
+                })
+                .collect(),
+            tiles: self
+                .tiles
+                .iter()
+                .map(|(&key, tile)| {
+                    let tile = Tile {
+                        origin: tile.origin,
+                        value: f(tile.value),
+                        active: tile.active,
+                    };
+                    (key, tile)
+                })
+                .collect(),
+        }
+    }
+
     /// Value outside all leaves and tiles.
     #[must_use]
     pub const fn background(&self) -> T {
