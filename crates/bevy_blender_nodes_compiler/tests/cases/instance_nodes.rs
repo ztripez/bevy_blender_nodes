@@ -2,7 +2,6 @@
 //! behaviour is compared with generated code in `tools/codegen-behaviour`.
 
 use super::{link, node, sock};
-use anyhow::Result;
 use bevy_blender_nodes_compiler::analyze_project;
 use bevy_blender_nodes_ir::{GeoTreeIr, GraphNodeIr, ProjectIr, SocketValue};
 
@@ -29,7 +28,7 @@ fn messages(tested: GraphNodeIr, output: &str) -> Vec<String> {
 }
 
 #[test]
-fn volume_components_are_rejected() -> Result<()> {
+fn volume_components_are_rejected() {
     let geometry = |name| sock(name, "NodeSocketGeometry", None);
     let get = node(
         "Get",
@@ -50,5 +49,4 @@ fn volume_components_are_rejected() -> Result<()> {
         reported.iter().any(|m| m.contains("VOLUME")),
         "{reported:?}"
     );
-    Ok(())
 }
