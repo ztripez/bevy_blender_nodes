@@ -899,7 +899,7 @@ pub enum GeoInstr {
         /// Target domain to index into.
         domain: AttrDomainIr,
         /// Field value type.
-        ty: FieldValueType,
+        ty: AttrStorageType,
     },
     /// `GeometryNodeFieldOnDomain`.
     FieldOnDomain {

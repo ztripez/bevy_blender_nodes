@@ -1,0 +1,36 @@
+[package]
+name = "codegen-behaviour"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Compiles generated plugins from fixture graphs and compares their output with the interpreter"
+
+[dependencies]
+bevy = { workspace = true, features = [
+    "std",
+    "bevy_asset",
+    "bevy_camera",
+    "bevy_color",
+    "bevy_image",
+    "bevy_material",
+    "bevy_mesh",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_shader",
+    "png",
+] }
+bevy_blender_nodes.workspace = true
+bevy_blender_nodes_compiler.workspace = true
+bevy_blender_nodes_core.workspace = true
+bevy_blender_nodes_ir.workspace = true
+bevy_math.workspace = true
+
+[build-dependencies]
+anyhow.workspace = true
+bevy_blender_nodes_compiler.workspace = true
+bevy_blender_nodes_ir.workspace = true
+
+[lints]
+workspace = true

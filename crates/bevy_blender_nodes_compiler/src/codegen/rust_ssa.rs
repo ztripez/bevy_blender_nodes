@@ -83,16 +83,9 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
         GeoInstr::MeshInput { ty, .. }
         | GeoInstr::FieldNamedAttribute { ty, .. }
         | GeoInstr::BlurAttribute { ty, .. }
-        | GeoInstr::SampleCurveValue { ty, .. } => match ty {
-            AttrStorageType::Float => RustValKind::Float,
-            AttrStorageType::Int => RustValKind::Int,
-            AttrStorageType::Bool => RustValKind::Bool,
-            AttrStorageType::Vec3 => RustValKind::Vec3,
-            AttrStorageType::Quat => RustValKind::Quat,
-            AttrStorageType::Mat4 => RustValKind::Mat4,
-        },
+        | GeoInstr::SampleCurveValue { ty, .. }
+        | GeoInstr::FieldAtIndex { ty, .. } => rust_kind_for_storage_ty(*ty),
         GeoInstr::AccumulateField { ty, .. }
-        | GeoInstr::FieldAtIndex { ty, .. }
         | GeoInstr::FieldOnDomain { ty, .. }
         | GeoInstr::FieldStat { ty, .. } => rust_kind_for_field_ty(*ty),
         GeoInstr::RandomValue { data_type, .. } => match data_type {
@@ -2434,6 +2427,17 @@ fn emit_field_geometry_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Op
     }
 }
 
+const fn rust_kind_for_storage_ty(ty: AttrStorageType) -> RustValKind {
+    match ty {
+        AttrStorageType::Float => RustValKind::Float,
+        AttrStorageType::Int => RustValKind::Int,
+        AttrStorageType::Bool => RustValKind::Bool,
+        AttrStorageType::Vec3 => RustValKind::Vec3,
+        AttrStorageType::Quat => RustValKind::Quat,
+        AttrStorageType::Mat4 => RustValKind::Mat4,
+    }
+}
+
 fn rust_kind_for_field_ty(ty: FieldValueType) -> RustValKind {
     match ty {
         FieldValueType::Float => RustValKind::Float,
@@ -2479,7 +2483,7 @@ fn emit_field_stats_or_domain_body(kinds: &[RustValKind], instr: &GeoInstr) -> O
             ty,
         } => {
             let dom = domain_tokens(*domain);
-            let target_k = rust_kind_for_field_ty(*ty);
+            let target_k = rust_kind_for_storage_ty(*ty);
             let idx = call_field_as(*index, kinds, RustValKind::Int, "g", "dom", "i");
             let val = call_field_as(*value, kinds, target_k, "g", dom, "ti");
             let def = target_k.default_expr_str();

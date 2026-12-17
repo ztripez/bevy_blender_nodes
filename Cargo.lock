@@ -1494,6 +1494,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "codegen-behaviour"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "bevy_blender_nodes",
+ "bevy_blender_nodes_compiler",
+ "bevy_blender_nodes_core",
+ "bevy_blender_nodes_ir",
+ "bevy_math",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

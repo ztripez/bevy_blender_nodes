@@ -2093,11 +2093,12 @@ fn eval_field_stats_and_domain_ops(
             Some(match g.field_at_index_target(*domain, raw_i) {
                 Some(idx) => eval_field(state, *value, EvalContext::on(g, *domain, idx)),
                 None => match ty {
-                    FieldValueType::Float => FieldVal::Float(0.0),
-                    FieldValueType::Int => FieldVal::Int(0),
-                    FieldValueType::Bool => FieldVal::Bool(false),
-                    FieldValueType::Vec3 | FieldValueType::Color => FieldVal::Vec3(Vec3::ZERO),
-                    FieldValueType::Mat4 => FieldVal::Mat4(Mat4::IDENTITY),
+                    AttrStorageType::Float => FieldVal::Float(0.0),
+                    AttrStorageType::Int => FieldVal::Int(0),
+                    AttrStorageType::Bool => FieldVal::Bool(false),
+                    AttrStorageType::Vec3 => FieldVal::Vec3(Vec3::ZERO),
+                    AttrStorageType::Quat => FieldVal::Quat(Quat::IDENTITY),
+                    AttrStorageType::Mat4 => FieldVal::Mat4(Mat4::IDENTITY),
                 },
             })
         }

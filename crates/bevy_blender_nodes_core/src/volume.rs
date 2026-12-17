@@ -2,7 +2,7 @@
 
 use crate::curves::{EvaluatedCurve, EvaluatedSpline};
 use crate::domain::{AttrColumn, AttrValue, GeoData, PointTable};
-use crate::primitives::{complete_edges, recompute_vertex_normals};
+use crate::primitives::recompute_vertex_normals;
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -696,6 +696,7 @@ pub fn attr_column_from_dyn(ty: &DynType, values: &[DynamicVal]) -> AttrColumn {
             AttrColumn::Vec3(values.iter().map(DynamicVal::as_vec3).collect())
         }
         DynType::Color => AttrColumn::Color(values.iter().map(DynamicVal::as_color).collect()),
+        DynType::Matrix => AttrColumn::Mat4(values.iter().map(DynamicVal::as_mat4).collect()),
         _ => AttrColumn::Float(values.iter().map(DynamicVal::as_f32).collect()),
     }
 }
@@ -1172,190 +1173,6 @@ fn extract_single_face(pt: &PointTable, idx: usize) -> GeoData {
         points: out,
         ..GeoData::default()
     }
-}
-
-/// Splits selected mesh edges (`GeometryNodeSplitEdges`) by disconnecting vertices across selected
-/// edges using per-vertex union-find over incident face corners.
-#[must_use]
-pub fn split_edges(mut geo: GeoData, select_edge: impl Fn(usize) -> bool) -> GeoData {
-    let ec = geo.points.edges.len();
-    let vc = geo.points.positions.len();
-    if geo.points.is_point_cloud || ec == 0 || vc == 0 {
-        return geo;
-    }
-    let edge_selected: Vec<bool> = (0..ec).map(select_edge).collect();
-    if !edge_selected.contains(&true) {
-        return geo;
-    }
-    let pt = &mut geo.points;
-    let mut edge_lookup = BTreeMap::new();
-    for (ei, &[u, v]) in pt.edges.iter().enumerate() {
-        edge_lookup.insert((u.min(v), u.max(v)), ei);
-    }
-    let (uf_parent, edge_corners) = build_split_edge_uf(pt, &edge_lookup, &edge_selected);
-    rebuild_split_edge_mesh(pt, &edge_lookup, &edge_corners, uf_parent);
-    geo
-}
-
-fn uf_find(p: &mut [usize], mut x: usize) -> usize {
-    while p[x] != x {
-        p[x] = p[p[x]];
-        x = p[x];
-    }
-    x
-}
-
-type EdgeCornerSides = BTreeMap<(u32, u32), Vec<(usize, usize)>>;
-
-fn build_split_edge_uf(
-    pt: &PointTable,
-    edge_lookup: &BTreeMap<(u32, u32), usize>,
-    edge_selected: &[bool],
-) -> (Vec<usize>, EdgeCornerSides) {
-    let fc = pt.face_count();
-    let cc = pt.face_corners.len();
-    let mut uf_parent: Vec<usize> = (0..cc).collect();
-    let mut edge_corners: BTreeMap<(u32, u32), Vec<(usize, usize)>> = BTreeMap::new();
-    for f in 0..fc {
-        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
-        let len = e - s;
-        for k in 0..len {
-            let c0 = s + k;
-            let c1 = s + ((k + 1) % len);
-            let v0 = pt.face_corners[c0];
-            let v1 = pt.face_corners[c1];
-            edge_corners
-                .entry((v0.min(v1), v0.max(v1)))
-                .or_default()
-                .push((c0, c1));
-        }
-    }
-    for (edge_key, sides) in &edge_corners {
-        let is_split = edge_lookup
-            .get(edge_key)
-            .is_some_and(|&ei| edge_selected[ei]);
-        if is_split || sides.len() < 2 {
-            continue;
-        }
-        let (a0, a1) = sides[0];
-        let va0 = pt.face_corners[a0];
-        for &(b0, b1) in &sides[1..] {
-            let pairs = if pt.face_corners[b0] == va0 {
-                [(a0, b0), (a1, b1)]
-            } else {
-                [(a0, b1), (a1, b0)]
-            };
-            for (x, y) in pairs {
-                let rx = uf_find(&mut uf_parent, x);
-                let ry = uf_find(&mut uf_parent, y);
-                if rx != ry {
-                    uf_parent[ry] = rx;
-                }
-            }
-        }
-    }
-    (uf_parent, edge_corners)
-}
-
-fn rebuild_split_edge_mesh(
-    pt: &mut PointTable,
-    edge_lookup: &BTreeMap<(u32, u32), usize>,
-    edge_corners: &BTreeMap<(u32, u32), Vec<(usize, usize)>>,
-    mut uf_parent: Vec<usize>,
-) {
-    let vc = pt.positions.len();
-    let fc = pt.face_count();
-    let cc = pt.face_corners.len();
-    let mut vert_to_corners: Vec<Vec<usize>> = vec![Vec::new(); vc];
-    for c in 0..cc {
-        if let Some(&v) = pt.face_corners.get(c)
-            && (v as usize) < vc
-        {
-            vert_to_corners[v as usize].push(c);
-        }
-    }
-    let mut vert_src = Vec::with_capacity(cc.max(vc));
-    let mut corner_new_vert = vec![0u32; cc];
-    let mut first_vert_map = vec![0u32; vc];
-    for v in 0..vc {
-        if vert_to_corners[v].is_empty() {
-            first_vert_map[v] = vert_src.len() as u32;
-            vert_src.push(v);
-            continue;
-        }
-        let mut comp_map = BTreeMap::new();
-        for &c in &vert_to_corners[v] {
-            let root = uf_find(&mut uf_parent, c);
-            let nv = *comp_map.entry(root).or_insert_with(|| {
-                let idx = vert_src.len() as u32;
-                vert_src.push(v);
-                idx
-            });
-            corner_new_vert[c] = nv;
-        }
-        first_vert_map[v] = *comp_map.values().next().unwrap_or(&0);
-    }
-
-    pt.positions = vert_src.iter().map(|&v| pt.positions[v]).collect();
-    if !pt.radii.is_empty() {
-        pt.radii = vert_src
-            .iter()
-            .map(|&v| pt.radii.get(v).copied().unwrap_or(1.0))
-            .collect();
-    }
-    pt.face_corners = corner_new_vert;
-
-    let mut new_edges = Vec::new();
-    let mut edge_src = Vec::new();
-    let mut seen_new_edges = BTreeMap::new();
-    for f in 0..fc {
-        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
-        let len = e - s;
-        for k in 0..len {
-            let u = pt.face_corners[s + k];
-            let v = pt.face_corners[s + ((k + 1) % len)];
-            let key = (u.min(v), u.max(v));
-            if seen_new_edges.contains_key(&key) {
-                continue;
-            }
-            seen_new_edges.insert(key, new_edges.len());
-            new_edges.push([u, v]);
-            let orig_u = vert_src[u as usize] as u32;
-            let orig_v = vert_src[v as usize] as u32;
-            edge_src.push(
-                edge_lookup
-                    .get(&(orig_u.min(orig_v), orig_u.max(orig_v)))
-                    .copied()
-                    .unwrap_or(0),
-            );
-        }
-    }
-    for (ei, &[u, v]) in pt.edges.iter().enumerate() {
-        if !edge_corners.contains_key(&(u.min(v), u.max(v))) {
-            let nu = first_vert_map[u as usize];
-            let nv = first_vert_map[v as usize];
-            if seen_new_edges
-                .insert((nu.min(nv), nu.max(nv)), new_edges.len())
-                .is_none()
-            {
-                new_edges.push([nu, nv]);
-                edge_src.push(ei);
-            }
-        }
-    }
-    pt.edges = new_edges;
-    complete_edges(pt);
-    while edge_src.len() < pt.edges.len() {
-        edge_src.push(0);
-    }
-    for ((dom, _), col) in &mut pt.attributes {
-        match dom {
-            AttrDomainIr::Point => *col = col.gather(&vert_src),
-            AttrDomainIr::Edge => *col = col.gather(&edge_src),
-            _ => {}
-        }
-    }
-    recompute_vertex_normals(pt);
 }
 
 /// Finds the nearest other element (`j != self_idx`) with matching `group_id`.

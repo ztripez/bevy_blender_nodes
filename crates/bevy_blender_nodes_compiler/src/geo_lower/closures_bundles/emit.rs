@@ -3,7 +3,7 @@
 use super::CbInstr;
 use crate::analysis::CompiledAssetBundle;
 use crate::codegen::rust_ssa::{self, RustValKind};
-use crate::geo_lower::zones_vol;
+use crate::geo_lower::zones_vol::{self, dyn_type_tokens};
 use crate::geo_lower::{GeoInstr, GeoReg};
 use bevy_blender_nodes_core::volume::DynType;
 use std::collections::BTreeSet;
@@ -32,22 +32,6 @@ pub(crate) fn infer_kind(cb: &CbInstr) -> RustValKind {
             _ => RustValKind::Dyn,
         },
         _ => RustValKind::Dyn,
-    }
-}
-
-fn dyn_type_tokens(ty: &DynType) -> &'static str {
-    match ty {
-        DynType::Int => "DynType::Int",
-        DynType::Bool => "DynType::Bool",
-        DynType::Vec3 => "DynType::Vec3",
-        DynType::Color => "DynType::Color",
-        DynType::Rotation => "DynType::Rotation",
-        DynType::String => "DynType::String",
-        DynType::Geometry => "DynType::Geometry",
-        DynType::Matrix => "DynType::Matrix",
-        DynType::Bundle => "DynType::Bundle",
-        DynType::Closure => "DynType::Closure",
-        _ => "DynType::Float",
     }
 }
 

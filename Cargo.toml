@@ -7,6 +7,7 @@ members = [
     "crates/bevy_blender_nodes_compiler",
     "crates/bevy_blender_nodes_cli",
     "tools/asset-bench",
+    "tools/codegen-behaviour",
 ]
 resolver = "3"
 

@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+mod foreach_emit;
+
 /// Descriptor of one paired state item crossing a zone boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZoneItemDesc {
@@ -178,22 +180,10 @@ pub enum ZonesVolInstr {
         body_start: GeoReg,
         body_max_reg: GeoReg,
     },
-    /// `GeometryNodeSplitEdges`.
-    SplitEdges {
-        mesh: GeoReg,
-        selection: Option<GeoReg>,
-    },
     /// `GeometryNodeIndexOfNearest` (`Index` output).
     IndexOfNearestIndex { position: GeoReg, group_id: GeoReg },
     /// `GeometryNodeIndexOfNearest` (`Has Neighbor` output).
     IndexOfNearestHasNeighbor { position: GeoReg, group_id: GeoReg },
-    /// `GeometryNodeFieldAtIndex`.
-    FieldAtIndex {
-        domain: AttrDomainIr,
-        dyn_type: DynType,
-        value: GeoReg,
-        index: GeoReg,
-    },
     /// Closure, list, bundle, and importer instructions (see [`super::closures_bundles`]).
     Cb(Box<super::closures_bundles::CbInstr>),
 }
@@ -208,7 +198,6 @@ impl ZonesVolInstr {
                 | Self::ZoneExtractGeo { .. }
                 | Self::StoreNamedAttributeDynName { .. }
                 | Self::ForeachInputElementGeo { .. }
-                | Self::SplitEdges { .. }
         ) || matches!(self, Self::Cb(c) if c.produces_geometry())
     }
 
@@ -220,7 +209,6 @@ impl ZonesVolInstr {
             Self::RepeatZoneRun { .. }
                 | Self::SimulationZoneRun { .. }
                 | Self::ForeachZoneRun { .. }
-                | Self::SplitEdges { .. }
                 | Self::IndexOfNearestIndex { .. }
                 | Self::IndexOfNearestHasNeighbor { .. }
         ) || matches!(self, Self::Cb(c) if c.is_creation_anchor())
@@ -304,16 +292,8 @@ impl ZonesVolInstr {
                 regs.extend_from_slice(branches);
                 regs
             }
-            Self::SplitEdges { mesh, selection } => {
-                let mut regs = vec![*mesh];
-                if let Some(s) = selection {
-                    regs.push(*s);
-                }
-                regs
-            }
             Self::IndexOfNearestIndex { position, group_id }
             | Self::IndexOfNearestHasNeighbor { position, group_id } => vec![*position, *group_id],
-            Self::FieldAtIndex { value, index, .. } => vec![*value, *index],
             Self::Cb(c) => c.operand_regs(),
         }
     }
@@ -588,17 +568,6 @@ fn intercept_query_or_dyn_name(
     depth: usize,
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
-        "GeometryNodeSplitEdges" => {
-            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
-            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-            Some(
-                ctx.prog
-                    .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::SplitEdges {
-                        mesh,
-                        selection,
-                    }))),
-            )
-        }
         "GeometryNodeIndexOfNearest" => {
             let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1)
                 .unwrap_or_else(|| ctx.prog.push(GeoInstr::FieldPosition));
@@ -610,30 +579,6 @@ fn intercept_query_or_dyn_name(
                 ZonesVolInstr::IndexOfNearestIndex { position, group_id }
             };
             Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(instr))))
-        }
-        "GeometryNodeFieldAtIndex" => {
-            let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
-            let val_sock = crate::sockets::input(node, "Value")
-                .or_else(|| node.inputs.first())
-                .cloned();
-            let dyn_type = val_sock
-                .as_ref()
-                .map_or(DynType::Float, |s| dyn_type_from_socket(&s.bl_idname));
-            let value = if let Some(s) = val_sock {
-                eval_geo_socket(node, &s, scope, ctx, depth + 1)
-            } else {
-                ctx.prog.push(GeoInstr::ConstFloat(0.0))
-            };
-            let index = eval_geo_socket_in(node, "Index", 1, scope, ctx, depth + 1);
-            Some(
-                ctx.prog
-                    .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::FieldAtIndex {
-                        domain,
-                        dyn_type,
-                        value,
-                        index,
-                    }))),
-            )
         }
         "GeometryNodeStoreNamedAttribute" => {
             if strings::input(scope.tree, node, "Name").is_ok() {
@@ -1702,22 +1647,6 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &ZonesVolInstr) -> Op
                 .get(slot)
                 .map_or_else(GeoData::default, |g| (**g).clone()),
         ),
-        ZonesVolInstr::SplitEdges { mesh, selection } => {
-            if let Some(s) = selection {
-                crate::interpreter::prewarm_geo_deps(state, *s);
-            }
-            let base = (*crate::interpreter::eval_geo_reg(state, *mesh)).clone();
-            Some(volume::split_edges(base.clone(), |ei| {
-                selection.is_none_or(|sr| {
-                    crate::interpreter::eval_field(
-                        state,
-                        sr,
-                        EvalContext::on(&base, AttrDomainIr::Edge, ei),
-                    )
-                    .as_bool()
-                })
-            }))
-        }
         ZonesVolInstr::ZoneExtractGeo { zone_run, item_idx } => {
             let empty = state.empty_geo.clone();
             let list = eval_dyn_mut(state, *zone_run, EvalContext::empty(&empty));
@@ -2004,26 +1933,6 @@ fn eval_indexed_field_val(
                 },
             );
             Some(FieldVal::Bool(has))
-        }
-        ZonesVolInstr::FieldAtIndex {
-            domain,
-            dyn_type,
-            value,
-            index,
-        } => {
-            let target = crate::interpreter::eval_field(state, *index, ectx).as_i32();
-            let dom_len = ectx.geo.attribute_domain_len(*domain);
-            if let Ok(ti) = usize::try_from(target)
-                && ti < dom_len
-            {
-                Some(crate::interpreter::eval_field(
-                    state,
-                    *value,
-                    EvalContext::on(ectx.geo, *domain, ti),
-                ))
-            } else {
-                Some(coerce_dyn_to_field(&DynamicVal::Empty, dyn_type))
-            }
         }
         _ => None,
     }
@@ -2673,11 +2582,15 @@ pub(crate) fn infer_rust_kind(zv: &ZonesVolInstr, kinds: &[RustValKind]) -> Rust
         | ZonesVolInstr::ZoneExtractGeo { .. }
         | ZonesVolInstr::StoreNamedAttributeDynName { .. } => RustValKind::Geo,
         ZonesVolInstr::Cb(cb) => super::closures_bundles::infer_kind(cb),
-        ZonesVolInstr::ZoneIteration { .. } => RustValKind::Int,
+        ZonesVolInstr::ZoneIteration { .. }
+        | ZonesVolInstr::ForeachInputIndex { .. }
+        | ZonesVolInstr::IndexOfNearestIndex { .. } => RustValKind::Int,
+        ZonesVolInstr::IndexOfNearestHasNeighbor { .. } => RustValKind::Bool,
         ZonesVolInstr::SimDeltaTime { .. } | ZonesVolInstr::SimSceneFrame { .. } => {
             RustValKind::Float
         }
         ZonesVolInstr::ZoneInputItem { dyn_type, .. }
+        | ZonesVolInstr::ForeachInputFieldItem { dyn_type, .. }
         | ZonesVolInstr::ZoneExtractItem { dyn_type, .. } => dyn_type_to_rust_kind(dyn_type),
         ZonesVolInstr::SwitchDyn {
             if_false, if_true, ..
@@ -2726,69 +2639,21 @@ pub(crate) fn emit_rust_geo_instr(
             value,
             ty,
         } => {
-            let dom = rust_ssa::domain_tokens(*domain);
-            let g = geo.0;
-            let attr_expr = rust_ssa::call_scalar_as(*name, kinds, RustValKind::Dyn);
-            let sel_check = selection.map_or_else(
-                || "true".to_string(),
-                |sr| rust_ssa::call_field_as(sr, kinds, RustValKind::Bool, "&base", dom, "k"),
-            );
-            let (col_ctor, val_call, fallback) = match ty {
-                AttrStorageType::Float => (
-                    "AttrColumn::Float",
-                    rust_ssa::call_field_as(*value, kinds, RustValKind::Float, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_f32()"),
-                ),
-                AttrStorageType::Int => (
-                    "AttrColumn::Int",
-                    rust_ssa::call_field_as(*value, kinds, RustValKind::Int, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_i32()"),
-                ),
-                AttrStorageType::Bool => (
-                    "AttrColumn::Bool",
-                    rust_ssa::call_field_as(*value, kinds, RustValKind::Bool, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_bool()"),
-                ),
-                AttrStorageType::Vec3 => (
-                    "AttrColumn::Vec3",
-                    rust_ssa::call_field_as(*value, kinds, RustValKind::Vec3, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_vec3()"),
-                ),
-                AttrStorageType::Quat => (
-                    "AttrColumn::Quat",
-                    rust_ssa::call_field_as(*value, kinds, RustValKind::Quat, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_quat()"),
-                ),
-                AttrStorageType::Mat4 => (
-                    "AttrColumn::Mat4",
-                    rust_ssa::call_field_as(*value, kinds, RustValKind::Mat4, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_mat4()"),
-                ),
+            let store = DynNameStore {
+                geo: *geo,
+                domain: *domain,
+                selection: *selection,
+                name: *name,
+                value: *value,
+                ty: *ty,
             };
-            let _ = writeln!(out, "        let reg_{id}: Arc<GeoData> = {{");
+            emit_rust_dyn_name_store(out, kinds, id, &store);
+        }
+        ZonesVolInstr::ForeachInputElementGeo { slot } => {
             let _ = writeln!(
                 out,
-                "            let dyn_attr_name = ({attr_expr}).as_string();"
+                "        let reg_{id}: Arc<GeoData> = Arc::clone(&zone_{slot}_elem);"
             );
-            let _ = writeln!(
-                out,
-                "            let out_geo = (*reg_{g}).clone().map_components_on({dom}, |base| {{"
-            );
-            let _ = writeln!(
-                out,
-                "                let len = base.attribute_domain_len({dom});"
-            );
-            let _ = writeln!(
-                out,
-                "                let vals = (0..len).map(|k| if {sel_check} {{ {val_call} }} else {{ {fallback} }}).collect();"
-            );
-            let _ = writeln!(
-                out,
-                "                base.store_attribute_on({dom}, dyn_attr_name.clone(), {col_ctor}(vals))"
-            );
-            let _ = writeln!(out, "            }});");
-            let _ = writeln!(out, "            Arc::new(out_geo)");
-            let _ = writeln!(out, "        }};");
         }
         ZonesVolInstr::Cb(cb) => super::closures_bundles::emit_rust_geo_instr(out, kinds, r, cb),
         _ => {
@@ -2800,6 +2665,87 @@ pub(crate) fn emit_rust_geo_instr(
             );
         }
     }
+}
+
+/// Operands of [`ZonesVolInstr::StoreNamedAttributeDynName`].
+struct DynNameStore {
+    geo: GeoReg,
+    domain: AttrDomainIr,
+    selection: Option<GeoReg>,
+    name: GeoReg,
+    value: GeoReg,
+    ty: AttrStorageType,
+}
+
+fn emit_rust_dyn_name_store(
+    out: &mut String,
+    kinds: &[RustValKind],
+    id: u32,
+    store: &DynNameStore,
+) {
+    let dom = rust_ssa::domain_tokens(store.domain);
+    let g = store.geo.0;
+    let attr_expr = rust_ssa::call_scalar_as(store.name, kinds, RustValKind::Dyn);
+    let sel_check = store.selection.map_or_else(
+        || "true".to_string(),
+        |sr| rust_ssa::call_field_as(sr, kinds, RustValKind::Bool, "&base", dom, "k"),
+    );
+    let (col_ctor, val_call, fallback) = match store.ty {
+        AttrStorageType::Float => (
+            "AttrColumn::Float",
+            rust_ssa::call_field_as(store.value, kinds, RustValKind::Float, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_f32()"),
+        ),
+        AttrStorageType::Int => (
+            "AttrColumn::Int",
+            rust_ssa::call_field_as(store.value, kinds, RustValKind::Int, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_i32()"),
+        ),
+        AttrStorageType::Bool => (
+            "AttrColumn::Bool",
+            rust_ssa::call_field_as(store.value, kinds, RustValKind::Bool, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_bool()"),
+        ),
+        AttrStorageType::Vec3 => (
+            "AttrColumn::Vec3",
+            rust_ssa::call_field_as(store.value, kinds, RustValKind::Vec3, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_vec3()"),
+        ),
+        AttrStorageType::Quat => (
+            "AttrColumn::Quat",
+            rust_ssa::call_field_as(store.value, kinds, RustValKind::Quat, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_quat()"),
+        ),
+        AttrStorageType::Mat4 => (
+            "AttrColumn::Mat4",
+            rust_ssa::call_field_as(store.value, kinds, RustValKind::Mat4, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_mat4()"),
+        ),
+    };
+    let _ = writeln!(out, "        let reg_{id}: Arc<GeoData> = {{");
+    let _ = writeln!(
+        out,
+        "            let dyn_attr_name = ({attr_expr}).as_string();"
+    );
+    let _ = writeln!(
+        out,
+        "            let out_geo = (*reg_{g}).clone().map_components_on({dom}, |base| {{"
+    );
+    let _ = writeln!(
+        out,
+        "                let len = base.attribute_domain_len({dom});"
+    );
+    let _ = writeln!(
+        out,
+        "                let vals = (0..len).map(|k| if {sel_check} {{ {val_call} }} else {{ {fallback} }}).collect();"
+    );
+    let _ = writeln!(
+        out,
+        "                base.store_attribute_on({dom}, dyn_attr_name.clone(), {col_ctor}(vals))"
+    );
+    let _ = writeln!(out, "            }});");
+    let _ = writeln!(out, "            Arc::new(out_geo)");
+    let _ = writeln!(out, "        }};");
 }
 
 /// Emits multi-line eager [`ZonesVolInstr`] statements (`RepeatZoneRun`, `SimulationZoneRun`, etc.)
@@ -2815,6 +2761,10 @@ pub(crate) fn emit_rust_field_instr(
 ) -> bool {
     let id = r.0;
     let ty = kind.rust_type_str();
+    if let Some(run) = foreach_emit::ForeachRun::from_instr(zv) {
+        foreach_emit::emit(out, bundle, kinds, id, &run, has_dynamic);
+        return true;
+    }
     match zv {
         ZonesVolInstr::RepeatZoneRun {
             slot,
@@ -3147,14 +3097,26 @@ fn emit_rust_capture_block(
     let _ = writeln!(out, "{indent}}}");
 }
 
-fn dyn_type_tokens(ty: &DynType) -> &'static str {
+/// Source tokens naming `ty` in generated code.
+pub(super) const fn dyn_type_tokens(ty: &DynType) -> &'static str {
     match ty {
+        // Grid and list element types are not item types of zones or bundle filters.
+        DynType::Float | DynType::Grid(_) | DynType::List(_) => "DynType::Float",
         DynType::Int => "DynType::Int",
         DynType::Bool => "DynType::Bool",
         DynType::Vec3 => "DynType::Vec3",
         DynType::Color => "DynType::Color",
         DynType::Rotation => "DynType::Rotation",
-        _ => "DynType::Float",
+        DynType::Matrix => "DynType::Matrix",
+        DynType::String => "DynType::String",
+        DynType::Geometry => "DynType::Geometry",
+        DynType::Object => "DynType::Object",
+        DynType::Collection => "DynType::Collection",
+        DynType::Material => "DynType::Material",
+        DynType::Image => "DynType::Image",
+        DynType::Closure => "DynType::Closure",
+        DynType::Bundle => "DynType::Bundle",
+        DynType::Menu => "DynType::Menu",
     }
 }
 
@@ -3171,9 +3133,24 @@ pub(crate) fn rust_field_expr(
         | ZonesVolInstr::StringJoin { .. }
         | ZonesVolInstr::FormatString { .. } => rust_string_expr(kinds, out_kind, zv),
         ZonesVolInstr::Cb(cb) => super::closures_bundles::rust_field_expr(kinds, out_kind, cb),
-        ZonesVolInstr::ZoneIteration { slot } => {
+        ZonesVolInstr::ZoneIteration { slot } | ZonesVolInstr::ForeachInputIndex { slot } => {
             rust_ssa::coerce_expr(&format!("zone_{slot}_iter"), RustValKind::Int, out_kind)
         }
+        ZonesVolInstr::ForeachInputFieldItem { slot, item_idx, .. } => rust_ssa::coerce_expr(
+            &format!("zone_{slot}_in_{item_idx}_item.clone()"),
+            RustValKind::Dyn,
+            out_kind,
+        ),
+        ZonesVolInstr::IndexOfNearestIndex { position, group_id } => rust_ssa::coerce_expr(
+            &format!("{}.0", nearest_expr(kinds, *position, *group_id)),
+            RustValKind::Int,
+            out_kind,
+        ),
+        ZonesVolInstr::IndexOfNearestHasNeighbor { position, group_id } => rust_ssa::coerce_expr(
+            &format!("{}.1", nearest_expr(kinds, *position, *group_id)),
+            RustValKind::Bool,
+            out_kind,
+        ),
         ZonesVolInstr::SimDeltaTime { slot } => {
             rust_ssa::coerce_expr(&format!("zone_{slot}_dt"), RustValKind::Float, out_kind)
         }
@@ -3239,6 +3216,12 @@ pub(crate) fn rust_field_expr(
         }
         _ => out_kind.default_expr_str().to_string(),
     }
+}
+
+fn nearest_expr(kinds: &[RustValKind], position: GeoReg, group_id: GeoReg) -> String {
+    let pos = rust_ssa::call_field_as(position, kinds, RustValKind::Vec3, "g", "dom", "j");
+    let group = rust_ssa::call_field_as(group_id, kinds, RustValKind::Int, "g", "dom", "j");
+    format!("volume::nearest_other_index(g.attribute_domain_len(dom), i, |j| {pos}, |j| {group})")
 }
 
 fn rust_string_expr(kinds: &[RustValKind], out_kind: RustValKind, zv: &ZonesVolInstr) -> String {

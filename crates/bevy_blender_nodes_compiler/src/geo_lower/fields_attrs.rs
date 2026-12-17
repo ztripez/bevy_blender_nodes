@@ -657,7 +657,7 @@ fn lower_field_at_index(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
-    let ty = parse_field_value_type(node_prop_str(node, "data_type", "FLOAT"));
+    let ty = parse_attr_storage_type(node_prop_str(node, "data_type", "FLOAT"));
     let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
     let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
     let index = eval_geo_socket_in(node, "Index", 1, scope, ctx, depth + 1);
