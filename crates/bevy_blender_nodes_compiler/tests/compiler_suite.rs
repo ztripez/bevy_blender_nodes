@@ -57,6 +57,8 @@ mod resample;
 mod socket_identity;
 #[path = "cases/time_sort.rs"]
 mod time_sort;
+#[path = "cases/unsupported_inputs.rs"]
+mod unsupported_inputs;
 
 fn assert_valid_shader_syntax(bundle: &bevy_blender_nodes_compiler::analysis::CompiledAssetBundle) {
     use bevy_blender_nodes_compiler::codegen::{

@@ -6,7 +6,7 @@ use super::{CbInstr, default_reg, is_item_socket, push_cb};
 use crate::geo_lower::zones_vol::{self, ZonesVolInstr};
 use crate::geo_lower::{
     GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, TreeScope, eval_geo_socket, eval_geo_socket_in,
-    eval_geo_socket_optional, has_incoming_link, node_prop_str,
+    eval_geo_socket_optional, has_incoming_link, node_error, node_prop_str,
 };
 use bevy_blender_nodes_core::volume::DynType;
 use bevy_blender_nodes_ir::SocketValue;
@@ -132,7 +132,12 @@ pub(super) fn intercept_bundle_node(
         "NodeGetNestedBundlePaths" => {
             let bundle = eval_geo_socket_in(node, "Bundle", 0, scope, ctx, depth + 1);
             let mode = match menu_key(node, "Mode").as_str() {
-                "bundletype" => PathMode::BundleType,
+                "bundletype" => {
+                    // Bundles carry no type name at run time, so this list would be empty.
+                    let message = "unsupported Nested Bundle Paths `Mode` `Bundle Type`";
+                    node_error(message.to_string(), node, scope, ctx);
+                    PathMode::BundleType
+                }
                 "datatype" => PathMode::DataType,
                 _ => PathMode::All,
             };
