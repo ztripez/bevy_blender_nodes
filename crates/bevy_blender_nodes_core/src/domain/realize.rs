@@ -111,6 +111,27 @@ impl GeoData {
                     .insert((AttrDomainIr::Point, name.clone()), col);
             }
         }
+        if let Some(curve) = &mut self.curves {
+            for spline in &mut Arc::make_mut(curve).splines {
+                for (name, value) in attrs {
+                    if spline.attributes.keys().any(|(_, k)| k == name) {
+                        continue;
+                    }
+                    let col = match *value {
+                        AttrValue::Float(v) => AttrColumn::Float(vec![v]),
+                        AttrValue::Int(v) => AttrColumn::Int(vec![v]),
+                        AttrValue::Bool(v) => AttrColumn::Bool(vec![v]),
+                        AttrValue::Vec3(v) => AttrColumn::Vec3(vec![v]),
+                        AttrValue::Color(v) => AttrColumn::Color(vec![v]),
+                        AttrValue::Quat(v) => AttrColumn::Quat(vec![v]),
+                        AttrValue::Mat4(v) => AttrColumn::Mat4(vec![v]),
+                    };
+                    spline
+                        .attributes
+                        .insert((AttrDomainIr::Curve, name.clone()), col);
+                }
+            }
+        }
     }
 }
 
@@ -317,6 +338,7 @@ impl<'a> Sources<'a> {
             if !contents.points.is_empty()
                 || contents.point_cloud.is_some()
                 || contents.curves.is_some()
+                || contents.grease_pencil.is_some()
             {
                 shapes.push(contents);
             }
@@ -330,11 +352,13 @@ impl<'a> Sources<'a> {
         if output.points.is_empty()
             && output.point_cloud.is_none()
             && output.curves.is_none()
+            && output.grease_pencil.is_none()
             && let [shape] = shapes.as_mut_slice()
         {
             output.points = std::mem::take(&mut shape.points);
             output.point_cloud = shape.point_cloud.take();
             output.curves = shape.curves.take();
+            output.grease_pencil = shape.grease_pencil.take();
             return output;
         }
         shapes.insert(0, output);

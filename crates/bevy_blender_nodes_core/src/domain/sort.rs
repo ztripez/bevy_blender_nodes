@@ -52,6 +52,12 @@ impl GeoData {
                     reorder_owned(&mut Arc::make_mut(curve).splines, &order);
                 }
             }
+            AttrDomainIr::Layer => {
+                if let Some(gp) = &self.grease_pencil {
+                    self.grease_pencil = Some(Arc::new(gp.gather_layers(&order)));
+                }
+                return self;
+            }
             AttrDomainIr::Corner => return self,
         }
         self.points.reorder_attributes(domain, &order);

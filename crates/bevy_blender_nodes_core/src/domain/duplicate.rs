@@ -66,6 +66,22 @@ impl GeoData {
         if domain == AttrDomainIr::Curve {
             return self.duplicate_splines(index_name, amount);
         }
+        if domain == AttrDomainIr::Layer {
+            let Some(gp) = self.grease_pencil.as_deref() else {
+                return Self::default();
+            };
+            let counts: Vec<usize> = (0..gp.layer_count())
+                .map(|i| amount(&self, i).unwrap_or_default().max(0) as usize)
+                .collect();
+            let (mut dup_gp, dup_indices) = gp.duplicate_layers(&counts);
+            if let Some(name) = index_name {
+                dup_gp.store_layer_attr(name.to_owned(), AttrColumn::Int(dup_indices));
+            }
+            return Self {
+                grease_pencil: (!dup_gp.is_empty()).then(|| std::sync::Arc::new(dup_gp)),
+                ..Self::default()
+            };
+        }
         let duplicate = |source: Self| {
             let selected = (0..source.points.domain_len(domain))
                 .filter_map(|i| amount(&source, i).map(|count| (i, count)));

@@ -795,6 +795,17 @@ pub fn foreach_map_components(
             geo.curves = mapped.curves;
             geo
         }
+        AttrDomainIr::Layer => {
+            let Some(gp) = geo.grease_pencil.take() else {
+                return geo;
+            };
+            let mapped = f(GeoData {
+                grease_pencil: Some(gp),
+                ..GeoData::default()
+            });
+            geo.grease_pencil = mapped.grease_pencil;
+            geo
+        }
         AttrDomainIr::Edge | AttrDomainIr::Face | AttrDomainIr::Corner => {
             if geo.points.is_point_cloud || geo.points.is_empty() {
                 return geo;
@@ -864,6 +875,19 @@ pub fn extract_single_element(geo: &GeoData, domain: AttrDomainIr, idx: usize) -
                     splines: vec![sp.clone()],
                 }))
             }),
+        AttrDomainIr::Layer => geo.grease_pencil.as_deref().map_or_else(
+            GeoData::default,
+            |gp| {
+                if idx >= gp.layer_count() {
+                    GeoData::default()
+                } else {
+                    GeoData {
+                        grease_pencil: Some(Arc::new(gp.gather_layers(&[idx]))),
+                        ..GeoData::default()
+                    }
+                }
+            },
+        ),
         AttrDomainIr::Edge => extract_single_edge(&geo.points, idx),
         AttrDomainIr::Face => extract_single_face(&geo.points, idx),
         AttrDomainIr::Corner => GeoData::default(),

@@ -4,6 +4,7 @@ pub mod blender_hash;
 pub mod curve_mesh;
 pub mod curves;
 pub mod domain;
+pub mod grease_pencil;
 pub mod grid;
 pub mod importers;
 pub mod math_ops;
@@ -30,6 +31,10 @@ pub use domain::{
     DeleteMode, FieldStatOp, FieldValueType, GeoData, GeometryComponent, InstanceSource,
     MergeDistanceMode, PlacedInstance, PointTable, ProximityOutput, ProximityTarget, RaycastOutput,
     RenameAttrMode, TransferDomainIds, TransferPatternMode,
+};
+pub use grease_pencil::{
+    GreasePencilColorMode, GreasePencilData, GreasePencilDepthOrder, GreasePencilLayer,
+    MergeLayersMode,
 };
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,
