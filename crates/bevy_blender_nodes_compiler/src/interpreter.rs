@@ -12,11 +12,11 @@ use crate::{
 };
 use bevy_blender_nodes_core::{
     AttrColumn, EvaluatedCurve, GeoData, PointTable, align_rotation_to_vector, axes_to_rotation,
-    curve_to_mesh, curve_to_points, distribute_points_on_faces, euler_xyz_to_quat,
+    curve_to_mesh, curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat,
     eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
     eval_integer_math, flip_faces, merge_by_distance, mesh_circle, mesh_cone, mesh_cube,
     mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
-    perlin_fbm_color_3d, polygon_normal, primitives::extrude_faces_with_offset, quat_to_euler_xyz,
+    perlin_fbm_color_3d, primitives::extrude_faces_with_offset, quat_to_euler_xyz,
     random_value_bool, random_value_float, random_value_int, random_value_vec3, rotate_rotation,
     scale_elements_faces, set_material_index, set_shade_smooth, subdivide_mesh, vector_rotate,
     white_noise_3d,
@@ -1174,6 +1174,18 @@ fn eval_curve_primitive(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option
             let b = eval_scalar(state, *end).as_vec3();
             Some(GeoData::from_curves(Arc::new(EvaluatedCurve::line(a, b))))
         }
+        GeoInstr::CurveLineDirection {
+            start,
+            direction,
+            length,
+        } => {
+            let a = eval_scalar(state, *start).as_vec3();
+            let dir = eval_scalar(state, *direction).as_vec3();
+            let len = eval_scalar(state, *length).as_f32();
+            Some(GeoData::from_curves(Arc::new(
+                curve_ops::curve_line_direction(a, dir, len),
+            )))
+        }
         GeoInstr::CurveCircle { resolution, radius } => {
             let res = eval_scalar(state, *resolution).as_i32().max(3) as u32;
             let r = eval_scalar(state, *radius).as_f32();
@@ -1181,11 +1193,33 @@ fn eval_curve_primitive(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option
                 res, r,
             ))))
         }
+        GeoInstr::CurveCirclePoints {
+            resolution,
+            p1,
+            p2,
+            p3,
+        } => {
+            let res = eval_scalar(state, *resolution).as_i32();
+            let a = eval_scalar(state, *p1).as_vec3();
+            let b = eval_scalar(state, *p2).as_vec3();
+            let c = eval_scalar(state, *p3).as_vec3();
+            let (_, curve) = curve_ops::circle_from_points(res, a, b, c);
+            Some(GeoData::from_curves(Arc::new(curve)))
+        }
         GeoInstr::CurveQuadrilateral { width, height } => {
             let w = eval_scalar(state, *width).as_f32();
             let h = eval_scalar(state, *height).as_f32();
             Some(GeoData::from_curves(Arc::new(
                 EvaluatedCurve::quadrilateral(w, h),
+            )))
+        }
+        GeoInstr::CurveQuadrilateralMode { mode, a, b, c, d } => {
+            let va = eval_scalar(state, *a).as_vec3();
+            let vb = eval_scalar(state, *b).as_vec3();
+            let vc = eval_scalar(state, *c).as_vec3();
+            let vd = eval_scalar(state, *d).as_vec3();
+            Some(GeoData::from_curves(Arc::new(
+                curve_ops::quadrilateral_mode(*mode, va, vb, vc, vd),
             )))
         }
         GeoInstr::CurveSpiral {
@@ -1359,18 +1393,193 @@ fn eval_geo_curve_edit_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opt
             count,
             length,
         } => {
-            let cnt = eval_scalar(state, *count).as_i32().max(2) as u32;
-            let len = eval_scalar(state, *length).as_f32().max(1e-4);
+            match mode {
+                CurveResampleMode::Count => prewarm_geo_deps(state, *count),
+                CurveResampleMode::Length => prewarm_geo_deps(state, *length),
+                CurveResampleMode::Evaluated => {}
+            }
             let base = eval_geo_reg(state, *curves);
-            let Some(c) = &base.curves else {
-                return Some(GeoData::default());
-            };
+            let n = base.curves.as_ref().map_or(0, |c| c.splines.len());
             let pts = match mode {
-                CurveResampleMode::Count => curve_to_points(c, Some(cnt), None),
-                CurveResampleMode::Length => curve_to_points(c, None, Some(len)),
-                CurveResampleMode::Evaluated => curve_to_points(c, None, None),
+                CurveResampleMode::Count => {
+                    let counts: Vec<i32> = (0..n)
+                        .map(|si| {
+                            eval_field(state, *count, EvalContext::on(&base, AttrDomainIr::Curve, si))
+                                .as_i32()
+                        })
+                        .collect();
+                    curve_ops::curve_to_points_with_fields(&base, Some(&|_, si| counts[si]), None)
+                }
+                CurveResampleMode::Length => {
+                    let lengths: Vec<f32> = (0..n)
+                        .map(|si| {
+                            eval_field(
+                                state,
+                                *length,
+                                EvalContext::on(&base, AttrDomainIr::Curve, si),
+                            )
+                            .as_f32()
+                        })
+                        .collect();
+                    curve_ops::curve_to_points_with_fields(&base, None, Some(&|_, si| lengths[si]))
+                }
+                CurveResampleMode::Evaluated => {
+                    curve_ops::curve_to_points_with_fields(&base, None, None)
+                }
             };
             Some(pts)
+        }
+        _ => eval_curve_ops_tier1(state, instr),
+    }
+}
+
+fn eval_curve_ops_tier1(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
+    match instr {
+        GeoInstr::SetSplineType {
+            curves,
+            selection,
+            spline_type,
+        } => {
+            if let Some(s) = selection {
+                prewarm_geo_deps(state, *s);
+            }
+            let base = (*eval_geo_reg(state, *curves)).clone();
+            let nc = base.curves.as_ref().map_or(0, |c| c.splines.len());
+            let mask: Vec<bool> = match selection {
+                Some(s) => (0..nc)
+                    .map(|si| {
+                        eval_field(state, *s, EvalContext::on(&base, AttrDomainIr::Curve, si))
+                            .as_bool()
+                    })
+                    .collect(),
+                None => vec![true; nc],
+            };
+            Some(curve_ops::set_spline_type_with_selection(
+                base,
+                *spline_type,
+                &|_, si| mask[si],
+            ))
+        }
+        GeoInstr::SubdivideCurve { curves, cuts } => {
+            prewarm_geo_deps(state, *cuts);
+            let base = (*eval_geo_reg(state, *curves)).clone();
+            let np = base
+                .curves
+                .as_ref()
+                .map_or(0, |c| c.splines.iter().map(|s| s.control_point_count).sum());
+            let cuts_v: Vec<i32> = (0..np)
+                .map(|pi| {
+                    eval_field(state, *cuts, EvalContext::on(&base, AttrDomainIr::Point, pi))
+                        .as_i32()
+                })
+                .collect();
+            Some(curve_ops::subdivide_curves_with_field(base, &|_, pi| {
+                cuts_v[pi]
+            }))
+        }
+        GeoInstr::FilletCurve {
+            curves,
+            mode,
+            radius,
+            limit_radius,
+            count,
+        } => {
+            prewarm_geo_deps(state, *radius);
+            prewarm_geo_deps(state, *count);
+            let lim = eval_scalar(state, *limit_radius).as_bool();
+            let base = (*eval_geo_reg(state, *curves)).clone();
+            let np = base
+                .curves
+                .as_ref()
+                .map_or(0, |c| c.splines.iter().map(|s| s.control_point_count).sum());
+            let radii: Vec<f32> = (0..np)
+                .map(|pi| {
+                    eval_field(
+                        state,
+                        *radius,
+                        EvalContext::on(&base, AttrDomainIr::Point, pi),
+                    )
+                    .as_f32()
+                })
+                .collect();
+            let counts: Vec<i32> = (0..np)
+                .map(|pi| {
+                    eval_field(
+                        state,
+                        *count,
+                        EvalContext::on(&base, AttrDomainIr::Point, pi),
+                    )
+                    .as_i32()
+                })
+                .collect();
+            Some(curve_ops::fillet_curves_with_fields(
+                base,
+                *mode,
+                lim,
+                &|_, pi| radii[pi],
+                Some(&|_, pi| counts[pi]),
+            ))
+        }
+        GeoInstr::FillCurve {
+            curves,
+            group_id,
+            mode,
+            fill_rule,
+        } => {
+            prewarm_geo_deps(state, *group_id);
+            let base = eval_geo_reg(state, *curves);
+            let nc = base.curves.as_ref().map_or(0, |c| c.splines.len());
+            let gids: Vec<i32> = (0..nc)
+                .map(|si| {
+                    eval_field(
+                        state,
+                        *group_id,
+                        EvalContext::on(&base, AttrDomainIr::Curve, si),
+                    )
+                    .as_i32()
+                })
+                .collect();
+            Some(curve_ops::fill_curves_with_fields(
+                &base,
+                *mode,
+                *fill_rule,
+                &|_, si| gids[si],
+            ))
+        }
+        GeoInstr::PointsToCurves {
+            points,
+            group_id,
+            weight,
+        } => {
+            prewarm_geo_deps(state, *group_id);
+            prewarm_geo_deps(state, *weight);
+            let base = eval_geo_reg(state, *points);
+            let np = base.points.len();
+            let gids: Vec<i32> = (0..np)
+                .map(|pi| {
+                    eval_field(
+                        state,
+                        *group_id,
+                        EvalContext::on(&base, AttrDomainIr::Point, pi),
+                    )
+                    .as_i32()
+                })
+                .collect();
+            let weights: Vec<f32> = (0..np)
+                .map(|pi| {
+                    eval_field(
+                        state,
+                        *weight,
+                        EvalContext::on(&base, AttrDomainIr::Point, pi),
+                    )
+                    .as_f32()
+                })
+                .collect();
+            Some(curve_ops::points_to_curves_with_fields(
+                &base,
+                &|_, pi| gids[pi],
+                &|_, pi| weights[pi],
+            ))
         }
         _ => None,
     }
@@ -1471,27 +1680,9 @@ fn eval_field_leaf_or_query(
             };
             Some(FieldVal::Vec3(pos))
         }
-        GeoInstr::FieldNormal => {
-            let n = if ectx.domain == AttrDomainIr::Face && ectx.idx < ectx.geo.points.face_count()
-            {
-                let (s, e) = (
-                    ectx.geo.points.face_offsets[ectx.idx] as usize,
-                    ectx.geo.points.face_offsets[ectx.idx + 1] as usize,
-                );
-                polygon_normal(
-                    &ectx.geo.points.positions,
-                    &ectx.geo.points.face_corners[s..e],
-                )
-            } else {
-                ectx.geo
-                    .points
-                    .normals
-                    .get(ectx.idx)
-                    .copied()
-                    .unwrap_or(Vec3::Z)
-            };
-            Some(FieldVal::Vec3(n))
-        }
+        GeoInstr::FieldNormal => Some(FieldVal::Vec3(
+            ectx.geo.domain_normal(ectx.domain, ectx.idx),
+        )),
         GeoInstr::FieldIndex => Some(FieldVal::Int(ectx.idx as i32)),
         GeoInstr::MeshInput {
             field,
@@ -1607,27 +1798,129 @@ fn eval_field_spatial_queries(
                 ArcMeasurement::Radius => FieldVal::Float(radius),
             })
         }
+        GeoInstr::CurveCircleCenter { p1, p2, p3 } => {
+            let a = eval_field(state, *p1, ectx).as_vec3();
+            let b = eval_field(state, *p2, ectx).as_vec3();
+            let c = eval_field(state, *p3, ectx).as_vec3();
+            let (center, _) = curve_ops::circle_from_points(3, a, b, c);
+            Some(FieldVal::Vec3(center))
+        }
         GeoInstr::SampleCurve {
             curves,
             param,
             use_length,
+            use_all_curves,
             curve_index,
             output,
         } => {
-            let Some(curve_geo) = state.geo_cache.get(curves) else {
-                return Some(FieldVal::Vec3(Vec3::ZERO));
+            let default = || match output {
+                SampleCurveOutput::Radius => FieldVal::Float(0.0),
+                _ => FieldVal::Vec3(Vec3::ZERO),
+            };
+            let Some(curve_geo) = state.geo_cache.get(curves).cloned() else {
+                return Some(default());
             };
             let Some(curve_obj) = &curve_geo.curves else {
-                return Some(FieldVal::Vec3(Vec3::ZERO));
+                return Some(default());
             };
             let p = eval_field(state, *param, ectx).as_f32();
             let cidx = eval_field(state, *curve_index, ectx).as_i32();
-            let sample = curve_obj.sample_spline_full(cidx, p, *use_length);
+            let sample =
+                curve_ops::sample_curve_full(curve_obj, cidx, p, *use_length, *use_all_curves);
             Some(match output {
                 SampleCurveOutput::Position => FieldVal::Vec3(sample.position),
                 SampleCurveOutput::Tangent => FieldVal::Vec3(sample.tangent),
                 SampleCurveOutput::Normal => FieldVal::Vec3(sample.normal),
                 SampleCurveOutput::Radius => FieldVal::Float(sample.radius),
+            })
+        }
+        GeoInstr::SampleCurveValue {
+            curves,
+            value_field,
+            param,
+            use_length,
+            use_all_curves,
+            curve_index,
+            ty,
+        } => {
+            let default = || match ty {
+                AttrStorageType::Float => FieldVal::Float(0.0),
+                AttrStorageType::Int => FieldVal::Int(0),
+                AttrStorageType::Bool => FieldVal::Bool(false),
+                AttrStorageType::Vec3 => FieldVal::Vec3(Vec3::ZERO),
+            };
+            let Some(curve_geo) = state.geo_cache.get(curves).cloned() else {
+                return Some(default());
+            };
+            let Some(curve_obj) = &curve_geo.curves else {
+                return Some(default());
+            };
+            let p = eval_field(state, *param, ectx).as_f32();
+            let cidx = eval_field(state, *curve_index, ectx).as_i32();
+            let Some((si, ctrl_start, i0, i1, frac)) = curve_ops::sample_curve_location(
+                curve_obj,
+                cidx,
+                p,
+                *use_length,
+                *use_all_curves,
+            ) else {
+                return Some(default());
+            };
+            let sp = &curve_obj.splines[si];
+            let n = sp.control_point_count;
+            Some(match ty {
+                AttrStorageType::Float => {
+                    let vals: Vec<f32> = (0..n)
+                        .map(|j| {
+                            eval_field(
+                                state,
+                                *value_field,
+                                EvalContext::on(&curve_geo, AttrDomainIr::Point, ctrl_start + j),
+                            )
+                            .as_f32()
+                        })
+                        .collect();
+                    FieldVal::Float(curve_ops::sample_curve_value_f32(sp, &vals, i0, i1, frac))
+                }
+                AttrStorageType::Int => {
+                    let vals: Vec<i32> = (0..n)
+                        .map(|j| {
+                            eval_field(
+                                state,
+                                *value_field,
+                                EvalContext::on(&curve_geo, AttrDomainIr::Point, ctrl_start + j),
+                            )
+                            .as_i32()
+                        })
+                        .collect();
+                    FieldVal::Int(curve_ops::sample_curve_value_i32(sp, &vals, i0, i1, frac))
+                }
+                AttrStorageType::Bool => {
+                    let vals: Vec<bool> = (0..n)
+                        .map(|j| {
+                            eval_field(
+                                state,
+                                *value_field,
+                                EvalContext::on(&curve_geo, AttrDomainIr::Point, ctrl_start + j),
+                            )
+                            .as_bool()
+                        })
+                        .collect();
+                    FieldVal::Bool(curve_ops::sample_curve_value_bool(sp, &vals, i0, i1, frac))
+                }
+                AttrStorageType::Vec3 => {
+                    let vals: Vec<Vec3> = (0..n)
+                        .map(|j| {
+                            eval_field(
+                                state,
+                                *value_field,
+                                EvalContext::on(&curve_geo, AttrDomainIr::Point, ctrl_start + j),
+                            )
+                            .as_vec3()
+                        })
+                        .collect();
+                    FieldVal::Vec3(curve_ops::sample_curve_value_vec3(sp, &vals, i0, i1, frac))
+                }
             })
         }
         GeoInstr::CurveLength { curves } => {

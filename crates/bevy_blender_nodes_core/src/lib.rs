@@ -17,6 +17,10 @@ pub use blender_hash::{
     random_value_vec3, white_noise_3d,
 };
 pub use curve_mesh::{curve_to_mesh, curve_to_points, distribute_points_on_faces, mesh_to_points};
+pub use curves::ops::{
+    CurveNormalMode, CurveType, FillMode, FillRule, FilletMode, HandleSide, HandleType,
+    NurbsKnotsMode, QuadMode,
+};
 pub use curves::{CurveSample, EvaluatedCurve, EvaluatedSpline};
 pub use domain::{
     AttrColumn, AttrValue, AttributeStats, CollectionEdits, DeleteMode, GeoData, GeometryComponent,

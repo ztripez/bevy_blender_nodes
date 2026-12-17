@@ -1,7 +1,8 @@
 //! Control-point edits retain handles, data columns and the original spline resolution.
 
 use super::{Domain, EvaluatedSpline, GeoData, Vec3};
-use bevy_blender_nodes_ir::{BezierPointIr, BezierSplineIr};
+use crate::curves::ops::{CurveType, HandleType, evaluate_spline};
+use bevy_blender_nodes_ir::BezierPointIr;
 
 impl GeoData {
     /// Evaluate a selected radius or tilt field at global control indices, then interpolate
@@ -26,8 +27,17 @@ impl GeoData {
                 }
                 start += 1;
             }
-            changed.then(|| sp.rebuild(points, sp.cyclic, sp.resolution()))
+            changed.then(|| sp.rebuild(&points, sp.cyclic, sp.resolution()))
         })
+    }
+}
+
+fn handle_type_str(t: HandleType) -> &'static str {
+    match t {
+        HandleType::Free => "FREE",
+        HandleType::Auto => "AUTO",
+        HandleType::Vector => "VECTOR",
+        HandleType::Align => "ALIGN",
     }
 }
 
@@ -36,43 +46,77 @@ impl EvaluatedSpline {
         (0..self.control_point_count)
             .map(|i| {
                 let j = self.control_sample(i);
-                let co = self.polyline[j];
+                let co = if self.curve_type == CurveType::Nurbs {
+                    self.control_positions.get(i).copied().unwrap_or(Vec3::ZERO)
+                } else {
+                    self.polyline[j]
+                };
                 let [left, right] = self.bezier_handles.as_ref().map_or([co; 2], |h| h[i]);
+                let [lt, rt] = self
+                    .bezier_handle_types
+                    .as_ref()
+                    .and_then(|ht| ht.get(i).copied())
+                    .unwrap_or([HandleType::Free, HandleType::Free]);
+                let radius = if self.curve_type == CurveType::Nurbs {
+                    self.control_radii.get(i).copied().unwrap_or(1.0)
+                } else {
+                    self.radii[j]
+                };
+                let tilt = if self.curve_type == CurveType::Nurbs {
+                    self.control_tilts.get(i).copied().unwrap_or(0.0)
+                } else {
+                    self.tilts[j]
+                };
                 BezierPointIr {
                     co: co.to_array(),
                     handle_left: left.to_array(),
                     handle_right: right.to_array(),
-                    radius: self.radii[j],
-                    tilt: self.tilts[j],
+                    handle_left_type: Some(handle_type_str(lt).to_owned()),
+                    handle_right_type: Some(handle_type_str(rt).to_owned()),
+                    radius,
+                    tilt,
                 }
             })
             .collect()
     }
 
     fn resolution(&self) -> u32 {
-        let segments = self
-            .control_point_count
-            .saturating_sub(usize::from(!self.cyclic))
-            .max(1);
-        ((self.polyline.len() - 1) / segments).max(1) as u32
+        self.resolution_u.max(1)
     }
 
-    fn rebuild(&self, points: Vec<BezierPointIr>, cyclic: bool, resolution_u: u32) -> Self {
-        let mut out = if self.bezier_handles.is_some() {
-            Self::from_bezier_ir(&BezierSplineIr {
-                points,
-                cyclic,
-                resolution_u,
-            })
-        } else {
-            Self::from_polyline(
-                points.iter().map(|p| Vec3::from_array(p.co)).collect(),
-                points.iter().map(|p| p.radius).collect(),
-                points.iter().map(|p| p.tilt).collect(),
-                cyclic,
-            )
-        };
-        out.attributes.clone_from(&self.attributes);
+    fn rebuild(&self, points: &[BezierPointIr], cyclic: bool, resolution_u: u32) -> Self {
+        let mut out = self.clone();
+        let n = points.len();
+        out.control_point_count = n;
+        out.cyclic = cyclic && n >= 2;
+        out.resolution_u = resolution_u.max(1);
+        out.control_positions = points.iter().map(|p| Vec3::from_array(p.co)).collect();
+        out.control_radii = points.iter().map(|p| p.radius).collect();
+        out.control_tilts = points.iter().map(|p| p.tilt).collect();
+        if out.curve_type == CurveType::Bezier || self.bezier_handles.is_some() {
+            out.bezier_handles = Some(
+                points
+                    .iter()
+                    .map(|p| [Vec3::from_array(p.handle_left), Vec3::from_array(p.handle_right)])
+                    .collect(),
+            );
+            out.bezier_handle_types = Some(
+                points
+                    .iter()
+                    .map(|p| {
+                        [
+                            p.handle_left_type
+                                .as_deref()
+                                .map_or(HandleType::Free, HandleType::from_blender_str),
+                            p.handle_right_type
+                                .as_deref()
+                                .map_or(HandleType::Free, HandleType::from_blender_str),
+                        ]
+                    })
+                    .collect(),
+            );
+        }
+        evaluate_spline(&mut out);
         out
     }
 
@@ -83,13 +127,23 @@ impl EvaluatedSpline {
         points.reverse();
         for p in &mut points {
             std::mem::swap(&mut p.handle_left, &mut p.handle_right);
+            std::mem::swap(&mut p.handle_left_type, &mut p.handle_right_type);
         }
-        let mut out = self.rebuild(points, self.cyclic, self.resolution());
+        let mut out = self.rebuild(&points, self.cyclic, self.resolution());
+        if let Some(w) = &mut out.nurbs_weights {
+            w.reverse();
+        }
+        if let Some(cn) = &mut out.custom_normals {
+            cn.reverse();
+        }
         let order = (0..self.control_point_count).rev().collect::<Vec<_>>();
         for ((domain, _), col) in &mut out.attributes {
             if *domain == Domain::Point {
                 *col = col.gather(&order);
             }
+        }
+        if out.curve_type == CurveType::Nurbs || out.normal_mode == crate::curves::ops::CurveNormalMode::Free {
+            evaluate_spline(&mut out);
         }
         out
     }
@@ -100,7 +154,7 @@ impl EvaluatedSpline {
         if cyclic == self.cyclic {
             return self.clone();
         }
-        let mut edited = self.rebuild(self.controls(), cyclic, self.resolution());
+        let mut edited = self.rebuild(&self.controls(), cyclic, self.resolution());
         edited
             .attributes
             .remove(&(Domain::Curve, "cyclic".to_owned()));
@@ -111,8 +165,32 @@ impl EvaluatedSpline {
     #[must_use]
     pub fn with_spline_resolution(&self, resolution: i32) -> Self {
         let res = resolution.max(1) as u32;
-        self.rebuild(self.controls(), self.cyclic, res)
+        self.rebuild(&self.controls(), self.cyclic, res)
             .with_resolution(res)
+    }
+
+    fn sample_to_control_param(&self, left: usize, t: f32) -> f32 {
+        if self.curve_type == CurveType::Poly {
+            return left as f32 + t;
+        }
+        if self.curve_type == CurveType::Nurbs || self.eval_offsets.len() < 2 {
+            let segments = self
+                .control_point_count
+                .saturating_sub(usize::from(!self.cyclic))
+                .max(1);
+            let eval_segs = self.polyline.len().saturating_sub(1).max(1);
+            return (left as f32 + t) * (segments as f32) / (eval_segs as f32);
+        }
+        let segs = self.eval_offsets.len() - 1;
+        let seg = self
+            .eval_offsets
+            .partition_point(|&off| off <= left)
+            .saturating_sub(1)
+            .min(segs - 1);
+        let s0 = self.eval_offsets[seg];
+        let s1 = self.eval_offsets[seg + 1];
+        let seg_len = s1.saturating_sub(s0).max(1) as f32;
+        seg as f32 + ((left.saturating_sub(s0) as f32) + t) / seg_len
     }
 
     /// Trim by normalized arc factor or absolute length, preserving interior controls.
@@ -127,7 +205,7 @@ impl EvaluatedSpline {
         let parameter = |v| {
             let length = if use_length { v } else { v * self.total_length };
             let (left, t) = self.sample_segment(length);
-            (left as f32 + t) / resolution as f32
+            self.sample_to_control_param(left, t)
         };
         let a = parameter(start);
         let mut b = parameter(end);
@@ -171,9 +249,11 @@ impl EvaluatedSpline {
                 let (end, d1) = segment(&controls[i], &controls[j], t + width, true);
                 points[k].handle_right = (start + width * d0).to_array();
                 points[k + 1].handle_left = (end - width * d1).to_array();
+                points[k].handle_right_type = Some("FREE".into());
+                points[k + 1].handle_left_type = Some("FREE".into());
             }
         }
-        let mut out = self.rebuild(points, false, resolution);
+        let mut out = self.rebuild(&points, false, resolution);
         for ((domain, _), col) in &mut out.attributes {
             if *domain == Domain::Point {
                 *col = col.interpolate_controls(keys.len(), |i| source(keys[i]));
