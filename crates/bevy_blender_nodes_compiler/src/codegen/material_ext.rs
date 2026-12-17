@@ -239,7 +239,7 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
 /// Bevy has no per-object random id, so hash the object's position.
 fn object_random_wgsl(model: &str) -> String {
     format!(
-        "vec3<f32>(openpbr_pcg3d(bitcast<i32>({model}[3].x), bitcast<i32>({model}[3].y), bitcast<i32>({model}[3].z)).x)"
+        "vec3<f32>(openpbr_pcg3d_unit(bitcast<i32>({model}[3].x), bitcast<i32>({model}[3].y), bitcast<i32>({model}[3].z)).x)"
     )
 }
 

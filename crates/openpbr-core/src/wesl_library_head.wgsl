@@ -92,7 +92,7 @@ fn openpbr_pcg3d_seed(cell: vec3<i32>) -> vec3<u32> {
     return openpbr_pcg3d_mix(bitcast<vec3<u32>>(cell) * 1664525u + vec3<u32>(1013904223u));
 }
 
-fn openpbr_pcg3d(ix: i32, iy: i32, iz: i32) -> vec3<f32> {
+fn openpbr_pcg3d_unit(ix: i32, iy: i32, iz: i32) -> vec3<f32> {
     let seed = openpbr_pcg3d_seed(vec3<i32>(ix, iy, iz));
     return vec3<f32>(openpbr_pcg3d_mix(seed ^ (seed >> vec3<u32>(16u)))) / 4294967295.0;
 }
@@ -132,14 +132,14 @@ fn openpbr_noise_octave_3d(p: vec3<f32>, seed_off: i32) -> f32 {
     let cx = i32(cell.x) + seed_off;
     let cy = i32(cell.y) + seed_off * 31;
     let cz = i32(cell.z) + seed_off * 73;
-    let g000 = dot(openpbr_pcg3d(cx, cy, cz) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(0.0, 0.0, 0.0));
-    let g100 = dot(openpbr_pcg3d(cx + 1, cy, cz) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(1.0, 0.0, 0.0));
-    let g010 = dot(openpbr_pcg3d(cx, cy + 1, cz) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(0.0, 1.0, 0.0));
-    let g110 = dot(openpbr_pcg3d(cx + 1, cy + 1, cz) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(1.0, 1.0, 0.0));
-    let g001 = dot(openpbr_pcg3d(cx, cy, cz + 1) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(0.0, 0.0, 1.0));
-    let g101 = dot(openpbr_pcg3d(cx + 1, cy, cz + 1) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(1.0, 0.0, 1.0));
-    let g011 = dot(openpbr_pcg3d(cx, cy + 1, cz + 1) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(0.0, 1.0, 1.0));
-    let g111 = dot(openpbr_pcg3d(cx + 1, cy + 1, cz + 1) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(1.0, 1.0, 1.0));
+    let g000 = dot(openpbr_pcg3d_unit(cx, cy, cz) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(0.0, 0.0, 0.0));
+    let g100 = dot(openpbr_pcg3d_unit(cx + 1, cy, cz) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(1.0, 0.0, 0.0));
+    let g010 = dot(openpbr_pcg3d_unit(cx, cy + 1, cz) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(0.0, 1.0, 0.0));
+    let g110 = dot(openpbr_pcg3d_unit(cx + 1, cy + 1, cz) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(1.0, 1.0, 0.0));
+    let g001 = dot(openpbr_pcg3d_unit(cx, cy, cz + 1) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(0.0, 0.0, 1.0));
+    let g101 = dot(openpbr_pcg3d_unit(cx + 1, cy, cz + 1) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(1.0, 0.0, 1.0));
+    let g011 = dot(openpbr_pcg3d_unit(cx, cy + 1, cz + 1) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(0.0, 1.0, 1.0));
+    let g111 = dot(openpbr_pcg3d_unit(cx + 1, cy + 1, cz + 1) * 2.0 - vec3<f32>(1.0), f - vec3<f32>(1.0, 1.0, 1.0));
     let x00 = mix(g000, g100, u.x);
     let x10 = mix(g010, g110, u.x);
     let x01 = mix(g001, g101, u.x);

@@ -292,3 +292,15 @@ fn mixed_closures_keep_values_outside_zero_to_one() {
         Vec3::new(2.0, 1.0, 0.0),
     );
 }
+
+/// A duplicate declaration makes Bevy reject every generated material shader.
+#[test]
+fn shader_library_declares_each_function_once() {
+    let mut seen = std::collections::BTreeSet::new();
+    let duplicates: Vec<&str> = openpbr_core::wesl::openpbr_wesl_library()
+        .lines()
+        .filter_map(|line| line.strip_prefix("fn ")?.split('(').next())
+        .filter(|name| !seen.insert(*name))
+        .collect();
+    assert!(duplicates.is_empty(), "{duplicates:?}");
+}
