@@ -35,6 +35,8 @@ mod components;
 mod curve_edits;
 #[path = "cases/curve_fields.rs"]
 mod curve_fields;
+#[path = "cases/curve_nodes.rs"]
+mod curve_nodes;
 #[path = "cases/domain_size.rs"]
 mod domain_size;
 #[path = "cases/duplicate.rs"]

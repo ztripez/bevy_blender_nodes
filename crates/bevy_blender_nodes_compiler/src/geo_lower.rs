@@ -7,6 +7,7 @@ pub(crate) mod closures_bundles;
 mod collections;
 mod compare;
 mod curve_fields;
+pub(crate) mod curve_nodes;
 mod curve_ops;
 mod duplicate;
 mod fields_attrs;
@@ -1893,6 +1894,8 @@ pub enum GeoInstr {
     },
     /// Mesh primitives, mesh editing operations, and mesh conversion nodes.
     MeshOp(mesh_ops::MeshOpInstr),
+    /// Curve setters and curve field inputs.
+    CurveNode(curve_nodes::CurveNodeInstr),
     /// Mesh topology queries and shortest-path field nodes.
     MeshTopo(mesh_ops::MeshTopoInstr),
 }
@@ -2039,6 +2042,7 @@ impl GeoInstr {
                 | Self::RepeatLoopGeo { .. }
                 | Self::RepeatZone { .. }
         ) || matches!(self, Self::MeshOp(op) if op.produces_geometry())
+            || matches!(self, Self::CurveNode(op) if op.produces_geometry())
     }
 
     /// Returns `true` when this instruction builds topology, stochastic samples, spline frames, or
@@ -2110,6 +2114,7 @@ impl GeoInstr {
                 | Self::MergePoints { .. }
                 | Self::RepeatZone { .. }
         ) || matches!(self, Self::MeshOp(op) if op.is_creation_anchor())
+            || matches!(self, Self::CurveNode(op) if op.produces_geometry())
     }
 
     /// Direct SSA operand registers read by this instruction.
@@ -2858,6 +2863,7 @@ impl GeoInstr {
             } => vec![*iterations, *init_geo, *body_out_geo],
             Self::ZonesVol(zv) => zv.operand_regs(),
             Self::MeshOp(op) => op.operand_regs(),
+            Self::CurveNode(op) => op.operand_regs(),
             Self::MeshTopo(op) => op.operand_regs(),
             _ => matrices_utils::operand_regs(self),
         }
@@ -3327,6 +3333,8 @@ pub(super) fn eval_geo_node_out(
         | "GeometryNodeAttributeDomainSize"
         | "GeometryNodeSplineLength"
         | "GeometryNodeCurveOfPoint"
+        | "GeometryNodeInputCurveHandlePositions"
+        | "GeometryNodePointsOfCurve"
         | "GeometryNodeOffsetPointInCurve"
         | "GeometryNodeSeparateComponents"
         | "GeometryNodeMenuSwitch"
@@ -3376,6 +3384,8 @@ fn lower_resolved_node(
     } else if let Some(r) = lower_group_or_io_node(node, out_ident, scope, ctx, depth) {
         r
     } else if let Some(r) = curve_fields::lower(node, out_name, scope, ctx, depth) {
+        r
+    } else if let Some(r) = curve_nodes::lower(node, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = mesh_ops::lower(node, out_ident, out_name, scope, ctx, depth) {
         r

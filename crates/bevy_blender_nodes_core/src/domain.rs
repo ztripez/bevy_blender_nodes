@@ -13,6 +13,8 @@ use std::{collections::BTreeMap, sync::Arc};
 mod adaptation;
 mod components;
 mod curve_fields;
+mod curve_nodes;
+pub use curve_nodes::HandleSides;
 mod duplicate;
 pub mod fields_ops;
 mod mesh_fields;
