@@ -220,6 +220,18 @@ pub enum VecToScalarOp {
     Length,
 }
 
+/// Color space mode for `ShaderNodeCombineColor` and `ShaderNodeSeparateColor`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorSpaceMode {
+    /// Linear RGB channels `(r, g, b)`.
+    #[default]
+    Rgb,
+    /// Cylindrical HSV channels `(h, s, v)`.
+    Hsv,
+    /// Cylindrical HSL channels `(h, s, l)`.
+    Hsl,
+}
+
 /// Color and scalar blend modes matching Blender `ShaderNodeMix` and `Substansiate`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColorBlendMode {
@@ -547,15 +559,42 @@ pub enum ExprNode {
         /// Gamma exponent.
         gamma: ExprId,
     },
-    /// Dielectric Schlick Fresnel factor from index of refraction (`ShaderNodeFresnel`).
+    /// Dielectric Fresnel reflectance factor from index of refraction (`ShaderNodeFresnel`).
     Fresnel {
         /// Dielectric IOR.
         ior: ExprId,
+    },
+    /// Dielectric Fresnel reflectance from `ShaderNodeLayerWeight.Fresnel`.
+    LayerWeightFresnel {
+        /// Weight blend parameter in `[0, 1)`.
+        blend: ExprId,
     },
     /// Grazing facing factor (`ShaderNodeLayerWeight` `Facing`).
     LayerWeightFacing {
         /// Blend exponent parameter `[0, 1)`.
         blend: ExprId,
+    },
+    /// Normalized local bounding-box surface coordinates (`ShaderNodeTexCoord.Generated`).
+    GeneratedPosition,
+    /// Combines three channels from RGB/HSV/HSL into linear RGB (`ShaderNodeCombineColor`).
+    CombineColor {
+        /// Input color space.
+        mode: ColorSpaceMode,
+        /// First channel (`R` or `Hue`).
+        a: ExprId,
+        /// Second channel (`G` or `Saturation`).
+        b: ExprId,
+        /// Third channel (`B`, `Value`, or `Lightness`).
+        c: ExprId,
+    },
+    /// Extracts a single channel in RGB/HSV/HSL from linear RGB (`ShaderNodeSeparateColor`).
+    SeparateColor {
+        /// Target color space.
+        mode: ColorSpaceMode,
+        /// Input linear RGB color.
+        color: ExprId,
+        /// Channel index (`0..=2`).
+        channel: u8,
     },
     /// Affine coordinate transform (`ShaderNodeMapping`).
     UvMapping {
@@ -956,9 +995,12 @@ impl ExprGraph {
                 deps.uses_spatial_or_view_geometry = true;
                 self.collect_deps(*ior, deps, visited);
             }
-            ExprNode::LayerWeightFacing { blend } => {
+            ExprNode::LayerWeightFresnel { blend } | ExprNode::LayerWeightFacing { blend } => {
                 deps.uses_spatial_or_view_geometry = true;
                 self.collect_deps(*blend, deps, visited);
+            }
+            ExprNode::GeneratedPosition => {
+                deps.uses_spatial_or_view_geometry = true;
             }
             ExprNode::BumpNormal { .. } | ExprNode::TangentNormalMap { .. } => {
                 deps.uses_fragment_normal = true;
@@ -991,15 +1033,18 @@ impl ExprNode {
             | Self::Param { .. }
             | Self::Attribute(_)
             | Self::Texture(_)
-            | Self::Geometry(_) => Vec::new(),
+            | Self::Geometry(_)
+            | Self::GeneratedPosition => Vec::new(),
             Self::ScalarUnary { input, .. }
             | Self::VecUnary { input, .. }
             | Self::SplatVec3(input)
             | Self::Fresnel { ior: input }
+            | Self::LayerWeightFresnel { blend: input }
             | Self::LayerWeightFacing { blend: input }
             | Self::UvMapping { vector: input, .. }
             | Self::ColorRamp { factor: input, .. }
             | Self::Gradient3d { vector: input, .. }
+            | Self::SeparateColor { color: input, .. }
             | Self::ExtractComponent { vec: input, .. } => vec![*input],
             Self::ScalarBinary { lhs, rhs, .. }
             | Self::VecBinary { lhs, rhs, .. }
@@ -1056,6 +1101,7 @@ impl ExprNode {
                 ..
             }
             | Self::CombineVec3 { x: a, y: b, z: c }
+            | Self::CombineColor { a, b, c, .. }
             | Self::AxisMix { a, b, factor: c }
             | Self::BrightContrast {
                 color: a,
@@ -1212,7 +1258,7 @@ pub fn eval_scalar_binary(op: ScalarBinaryOp, a: f32, b: f32) -> f32 {
         }
         ScalarBinaryOp::Snap => {
             if b.abs() < 1e-12 {
-                a
+                0.0
             } else {
                 (a / b).floor() * b
             }

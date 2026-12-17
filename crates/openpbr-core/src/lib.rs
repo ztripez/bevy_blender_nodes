@@ -479,6 +479,8 @@ pub struct SurfaceSampleCtx {
     pub uv: Vec2,
     /// Local/object-space surface coordinates (`TexCoord.Object`).
     pub object_position: Vec3,
+    /// Normalized local bounding-box surface coordinates (`TexCoord.Generated`).
+    pub generated_position: Option<Vec3>,
     /// World-space surface coordinates (`NewGeometry.Position`).
     pub world_position: Vec3,
     /// World-space geometric normal.
@@ -493,6 +495,8 @@ pub struct SurfaceSampleCtx {
     pub backfacing: bool,
     /// Static baked ambient occlusion `[0, 1]`.
     pub baked_ao: f32,
+    /// Per-object deterministic random scalar (`ShaderNodeObjectInfo.Random`).
+    pub object_random: f32,
     /// Dynamic runtime parameter values keyed by parameter name.
     pub params: BTreeMap<String, f32>,
     /// Mesh or instance vector attributes keyed by attribute name.
@@ -515,6 +519,7 @@ impl SurfaceSampleCtx {
         Self {
             uv: Vec2::new(0.5, 0.5),
             object_position: Vec3::ZERO,
+            generated_position: None,
             world_position: Vec3::ZERO,
             world_normal: Vec3::Z,
             world_tangent: [1.0, 0.0, 0.0, 1.0],
@@ -522,6 +527,7 @@ impl SurfaceSampleCtx {
             ndotv: 0.85,
             backfacing: false,
             baked_ao: 1.0,
+            object_random: 0.0,
             params: BTreeMap::new(),
             vec_attributes: BTreeMap::new(),
             textures_rgb: BTreeMap::new(),

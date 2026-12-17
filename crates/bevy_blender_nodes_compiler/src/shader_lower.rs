@@ -24,9 +24,9 @@ use openpbr_core::{
     TextureSwizzle, WrapMode,
     cycles::{cycles_principled_socket_to_openpbr, cycles_thin_film_nm_to_openpbr_um},
     expr::{
-        ColorBlendMode, ColorRampStop, ExprGraph, ExprId, ExprNode, GeometryInput, GradientKind,
-        RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp, VecBinaryOp, VecTernaryOp,
-        VecToScalarOp, VecUnaryOp, WaveKind, WaveProfile,
+        ColorBlendMode, ColorRampStop, ColorSpaceMode, ExprGraph, ExprId, ExprNode, GeometryInput,
+        GradientKind, RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp, VecBinaryOp,
+        VecTernaryOp, VecToScalarOp, VecUnaryOp, WaveKind, WaveProfile,
     },
     math::{bake_uv_expression_rgba8, bake_uv_height_to_normal_rgba8},
 };
@@ -43,6 +43,8 @@ pub struct CompiledBakedTexture {
     pub is_srgb: bool,
     /// Rasterized RGBA8 texels.
     pub image: BakedRgba8Image,
+    /// Source expression in [`LoweredBlenderMaterial::expressions`] replaced by this bake.
+    pub source_expr: ExprId,
 }
 
 /// Coordinates in which the scalar displacement height is applied.
@@ -203,8 +205,36 @@ fn find_node<'a>(tree: &'a RawShaderTreeIr, name: &str) -> Option<&'a GraphNodeI
 }
 
 fn active_output<'a>(tree: &'a RawShaderTreeIr, kind: &str) -> Option<&'a GraphNodeIr> {
-    // Blender allows independent active material outputs per render engine.
-    // Generic materials and schema fixtures often carry only the ALL target.
+    if kind == "ShaderNodeOutputMaterial" {
+        // Match Blender `ntreeShaderOutputNode(ntree, SHD_OUTPUT_CYCLES)`:
+        // prefer CYCLES (active, then inactive) over ALL (active, then inactive),
+        // falling back to an active EEVEE output only when no CYCLES/ALL exists.
+        for (target, require_active) in [
+            ("CYCLES", true),
+            ("CYCLES", false),
+            ("ALL", true),
+            ("ALL", false),
+            ("EEVEE", true),
+        ] {
+            let mut candidates = tree.nodes.iter().filter(|n| {
+                n.bl_idname == kind
+                    && (!require_active
+                        || n.properties
+                            .get("is_active_output")
+                            .is_none_or(SocketValue::as_bool))
+                    && n.properties
+                        .get("target")
+                        .and_then(SocketValue::as_str)
+                        .unwrap_or("ALL")
+                        == target
+            });
+            if let Some(node) = candidates.next() {
+                return candidates.next().is_none().then_some(node);
+            }
+        }
+        return None;
+    }
+    // Group outputs require a single active node per target engine.
     for target in ["CYCLES", "ALL", "EEVEE"] {
         let mut candidates = tree.nodes.iter().filter(|n| {
             n.bl_idname == kind
@@ -876,10 +906,12 @@ fn eval_node_output(
         lower_shader_io_or_texture_node(node, out_sock_ident, out_sock_name, env, ctx, depth)
     {
         id
-    } else if let Some(id) = lower_shader_math_or_color_node(node, out_sock_name, env, ctx, depth) {
+    } else if let Some(id) =
+        lower_shader_math_or_color_node(node, out_sock_ident, out_sock_name, env, ctx, depth)
+    {
         id
     } else if let Some(id) =
-        lower_shader_procedural_or_normal_node(node, out_sock_name, env, ctx, depth)
+        lower_shader_procedural_or_normal_node(node, out_sock_ident, out_sock_name, env, ctx, depth)
     {
         id
     } else {
@@ -1048,76 +1080,90 @@ fn lower_shader_io_or_texture_node(
                 .map_or([0.5, 0.5, 0.5], SocketValue::as_vec3);
             Some(ctx.graph.const_vec3(c))
         }
-        "ShaderNodeGroup" => {
-            let group_name = node
-                .properties
-                .get("node_tree")
-                .and_then(SocketValue::as_str)
-                .unwrap_or("");
-            let Some(sub_tree) = ctx.groups.get(group_name) else {
-                ctx.diagnostics.push(CompilerDiagnostic {
-                    severity: DiagnosticSeverity::Error,
-                    tree: env.tree.name.clone(),
-                    node: node.name.clone(),
-                    bl_idname: node.bl_idname.clone(),
-                    message: format!("missing ShaderNodeGroup `{group_name}`"),
-                });
-                return Some(ctx.graph.const_f32(0.0));
-            };
-            let mut sub_inputs = BTreeMap::new();
-            for sock in &node.inputs {
-                let val = eval_socket(node, sock, env, ctx, depth + 1);
-                sub_inputs.insert(sock.identifier.clone(), val);
-            }
-            let Some(group_out) = active_output(sub_tree, "NodeGroupOutput") else {
-                shader_error(
-                    ctx,
-                    env.tree,
-                    node,
-                    format!("shader group {group_name:?} requires one active Group Output"),
-                );
-                return Some(ctx.graph.const_f32(0.0));
-            };
-            let Some(target) = group_out
-                .inputs
-                .iter()
-                .find(|s| s.identifier == out_sock_ident)
-            else {
-                shader_error(
-                    ctx,
-                    sub_tree,
-                    group_out,
-                    format!("missing shader group output socket {out_sock_ident:?}"),
-                );
-                return Some(ctx.graph.const_f32(0.0));
-            };
-            let mut sub_env = ScopeEnv::new(sub_tree, sub_inputs, ctx);
-            if !ctx.active_groups.insert(group_name.to_owned()) {
-                ctx.diagnostics.push(CompilerDiagnostic {
-                    severity: DiagnosticSeverity::Error,
-                    tree: env.tree.name.clone(),
-                    node: node.name.clone(),
-                    bl_idname: node.bl_idname.clone(),
-                    message: format!("recursive shader group {group_name:?}"),
-                });
-                return Some(ctx.graph.const_f32(0.0));
-            }
-            let result = eval_socket(group_out, target, &mut sub_env, ctx, depth + 1);
-            ctx.active_groups.remove(group_name);
-            Some(result)
-        }
-        "ShaderNodeTexImage" => Some(lower_tex_image_node(node, out_sock_name, env, ctx, depth)),
-        _ => lower_shader_geometry_or_attr_node(node, out_sock_name, env, ctx, depth),
+        "ShaderNodeGroup" => Some(lower_shader_group_value(node, out_sock_ident, env, ctx, depth)),
+        "ShaderNodeTexImage" => Some(lower_tex_image_node(node, out_sock_ident, env, ctx, depth)),
+        _ => lower_shader_geometry_or_attr_node(node, out_sock_ident, out_sock_name, env, ctx, depth),
     }
+}
+
+fn lower_shader_group_value(
+    node: &GraphNodeIr,
+    out_sock_ident: &str,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    depth: usize,
+) -> ExprId {
+    let group_name = node
+        .properties
+        .get("node_tree")
+        .and_then(SocketValue::as_str)
+        .unwrap_or("");
+    let Some(sub_tree) = ctx.groups.get(group_name) else {
+        ctx.diagnostics.push(CompilerDiagnostic {
+            severity: DiagnosticSeverity::Error,
+            tree: env.tree.name.clone(),
+            node: node.name.clone(),
+            bl_idname: node.bl_idname.clone(),
+            message: format!("missing ShaderNodeGroup `{group_name}`"),
+        });
+        return ctx.graph.const_f32(0.0);
+    };
+    let mut sub_inputs = BTreeMap::new();
+    for sock in &node.inputs {
+        let val = eval_socket(node, sock, env, ctx, depth + 1);
+        sub_inputs.insert(sock.identifier.clone(), val);
+    }
+    let Some(group_out) = active_output(sub_tree, "NodeGroupOutput") else {
+        shader_error(
+            ctx,
+            env.tree,
+            node,
+            format!("shader group {group_name:?} requires one active Group Output"),
+        );
+        return ctx.graph.const_f32(0.0);
+    };
+    let Some(target) = group_out
+        .inputs
+        .iter()
+        .find(|s| s.identifier == out_sock_ident)
+    else {
+        shader_error(
+            ctx,
+            sub_tree,
+            group_out,
+            format!("missing shader group output socket {out_sock_ident:?}"),
+        );
+        return ctx.graph.const_f32(0.0);
+    };
+    let mut sub_env = ScopeEnv::new(sub_tree, sub_inputs, ctx);
+    if !ctx.active_groups.insert(group_name.to_owned()) {
+        ctx.diagnostics.push(CompilerDiagnostic {
+            severity: DiagnosticSeverity::Error,
+            tree: env.tree.name.clone(),
+            node: node.name.clone(),
+            bl_idname: node.bl_idname.clone(),
+            message: format!("recursive shader group {group_name:?}"),
+        });
+        return ctx.graph.const_f32(0.0);
+    }
+    let result = eval_socket(group_out, target, &mut sub_env, ctx, depth + 1);
+    ctx.active_groups.remove(group_name);
+    result
 }
 
 fn lower_shader_geometry_or_attr_node(
     node: &GraphNodeIr,
+    out_sock_ident: &str,
     out_sock_name: &str,
     env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
     depth: usize,
 ) -> Option<ExprId> {
+    let sock_key = if out_sock_ident.is_empty() {
+        out_sock_name
+    } else {
+        out_sock_ident
+    };
     match node.bl_idname.as_str() {
         "ShaderNodeAttribute" => {
             let mode = node
@@ -1139,7 +1185,7 @@ fn lower_shader_geometry_or_attr_node(
                 .get("attribute_name")
                 .and_then(SocketValue::as_str)
                 .unwrap_or("Col");
-            let binding = match out_sock_name {
+            let binding = match sock_key {
                 "Fac" => AttributeBinding::channel(attr_name, 0),
                 "Alpha" => AttributeBinding::channel(attr_name, 3),
                 _ => AttributeBinding::vec3(attr_name),
@@ -1153,7 +1199,7 @@ fn lower_shader_geometry_or_attr_node(
                 .and_then(SocketValue::as_str)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Col");
-            let binding = if out_sock_name == "Alpha" {
+            let binding = if sock_key == "Alpha" {
                 AttributeBinding {
                     name: layer.to_string(),
                     component: Some(3),
@@ -1165,12 +1211,22 @@ fn lower_shader_geometry_or_attr_node(
         }
         "ShaderNodeUVMap" => Some(ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0))),
         "ShaderNodeTexCoord" => {
-            let g = match out_sock_name {
-                "Normal" => GeometryInput::WorldNormal,
-                "UV" => GeometryInput::Uv0,
-                _ => GeometryInput::ObjectPosition,
-            };
-            Some(ctx.graph.push(ExprNode::Geometry(g)))
+            if node
+                .properties
+                .get("from_instancer")
+                .is_some_and(SocketValue::as_bool)
+                && matches!(sock_key, "UV" | "Generated")
+            {
+                return Some(ctx.graph.const_vec3([0.0; 3]));
+            }
+            Some(match sock_key {
+                "Generated" => ctx.graph.push(ExprNode::GeneratedPosition),
+                "Normal" => ctx.graph.push(ExprNode::Geometry(GeometryInput::WorldNormal)),
+                "UV" => ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0)),
+                _ => ctx
+                    .graph
+                    .push(ExprNode::Geometry(GeometryInput::ObjectPosition)),
+            })
         }
         "ShaderNodeMapping" => {
             let vec = eval_socket_in(node, "Vector", 0, env, ctx, depth + 1);
@@ -1185,30 +1241,33 @@ fn lower_shader_geometry_or_attr_node(
             }))
         }
         "ShaderNodeNewGeometry" => {
-            let g = match out_sock_name {
+            let g = match sock_key {
                 "Normal" | "True Normal" | "Tangent" => GeometryInput::WorldNormal,
                 "Backfacing" => GeometryInput::Backfacing,
                 _ => GeometryInput::WorldPosition,
             };
             Some(ctx.graph.push(ExprNode::Geometry(g)))
         }
+        _ => lower_shader_view_weight_node(node, sock_key, env, ctx, depth),
+    }
+}
+
+fn lower_shader_view_weight_node(
+    node: &GraphNodeIr,
+    sock_key: &str,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    depth: usize,
+) -> Option<ExprId> {
+    match node.bl_idname.as_str() {
         "ShaderNodeFresnel" => {
             let ior = eval_socket_in(node, "IOR", 0, env, ctx, depth + 1);
             Some(ctx.graph.push(ExprNode::Fresnel { ior }))
         }
         "ShaderNodeLayerWeight" => {
             let blend = eval_socket_in(node, "Blend", 0, env, ctx, depth + 1);
-            if out_sock_name == "Fresnel" {
-                let one = ctx.graph.const_f32(1.01);
-                let two = ctx.graph.const_f32(2.5);
-                let ior = ctx.graph.push(ExprNode::MixScalar {
-                    factor: blend,
-                    a: one,
-                    b: two,
-                    mode: ColorBlendMode::Mix,
-                    clamp_01: false,
-                });
-                Some(ctx.graph.push(ExprNode::Fresnel { ior }))
+            if sock_key == "Fresnel" {
+                Some(ctx.graph.push(ExprNode::LayerWeightFresnel { blend }))
             } else {
                 Some(ctx.graph.push(ExprNode::LayerWeightFacing { blend }))
             }
@@ -1327,6 +1386,7 @@ fn lower_tex_image_node(
 
 fn lower_shader_math_or_color_node(
     node: &GraphNodeIr,
+    out_sock_ident: &str,
     out_sock_name: &str,
     env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
@@ -1336,7 +1396,7 @@ fn lower_shader_math_or_color_node(
         "ShaderNodeMath" => Some(lower_shader_math_op(node, env, ctx, depth + 1)),
         "ShaderNodeVectorMath" => Some(lower_shader_vec_math_op(
             node,
-            out_sock_name,
+            out_sock_ident,
             env,
             ctx,
             depth + 1,
@@ -1406,12 +1466,21 @@ fn lower_shader_math_or_color_node(
                     }),
             )
         }
-        _ => lower_shader_color_grade_node(node, out_sock_name, env, ctx, depth),
+        _ => lower_shader_color_grade_node(node, out_sock_ident, out_sock_name, env, ctx, depth),
+    }
+}
+
+fn color_space_mode(node: &GraphNodeIr) -> ColorSpaceMode {
+    match node.properties.get("mode").and_then(SocketValue::as_str) {
+        Some("HSV") => ColorSpaceMode::Hsv,
+        Some("HSL") => ColorSpaceMode::Hsl,
+        _ => ColorSpaceMode::Rgb,
     }
 }
 
 fn lower_shader_color_grade_node(
     node: &GraphNodeIr,
+    out_sock_ident: &str,
     out_sock_name: &str,
     env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
@@ -1456,10 +1525,14 @@ fn lower_shader_color_grade_node(
                 lhs: one,
                 rhs: col,
             });
-            Some(
-                ctx.graph
-                    .mix_vec3(fac, col, inv, ColorBlendMode::Mix, false),
-            )
+            Some(ctx.graph.push(ExprNode::MixVec3 {
+                factor: fac,
+                unclamped_factor: true,
+                a: col,
+                b: inv,
+                mode: ColorBlendMode::Mix,
+                clamp_01: false,
+            }))
         }
         "ShaderNodeRGBToBW" => {
             let col = eval_socket_in(node, "Color", 0, env, ctx, depth + 1);
@@ -1471,13 +1544,27 @@ fn lower_shader_color_grade_node(
             }))
         }
         "ShaderNodeSeparateColor" | "ShaderNodeSeparateRGB" | "ShaderNodeSeparateXYZ" => Some(
-            lower_separate_node(node, out_sock_name, env, ctx, depth + 1),
+            lower_separate_node(node, out_sock_ident, out_sock_name, env, ctx, depth + 1),
         ),
         "ShaderNodeCombineColor" | "ShaderNodeCombineRGB" | "ShaderNodeCombineXYZ" => {
             let x = eval_idx(node, 0, env, ctx, depth + 1);
             let y = eval_idx(node, 1, env, ctx, depth + 1);
             let z = eval_idx(node, 2, env, ctx, depth + 1);
-            Some(ctx.graph.push(ExprNode::CombineVec3 { x, y, z }))
+            let mode = if node.bl_idname == "ShaderNodeCombineColor" {
+                color_space_mode(node)
+            } else {
+                ColorSpaceMode::Rgb
+            };
+            if mode == ColorSpaceMode::Rgb {
+                Some(ctx.graph.push(ExprNode::CombineVec3 { x, y, z }))
+            } else {
+                Some(ctx.graph.push(ExprNode::CombineColor {
+                    mode,
+                    a: x,
+                    b: y,
+                    c: z,
+                }))
+            }
         }
         _ => None,
     }
@@ -1503,17 +1590,35 @@ fn convert_color_ramp(ramp: &ColorRampIr) -> (Vec<ColorRampStop>, RampInterp) {
 
 fn lower_separate_node(
     node: &GraphNodeIr,
+    out_sock_ident: &str,
     out_sock_name: &str,
     env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
     depth: usize,
 ) -> ExprId {
     let src = eval_idx(node, 0, env, ctx, depth);
-    let comp = match out_sock_name {
-        "Red" | "R" | "X" => 0,
-        "Green" | "G" | "Y" => 1,
+    let key = if out_sock_ident.is_empty() {
+        out_sock_name
+    } else {
+        out_sock_ident
+    };
+    let comp = match key {
+        "Red" | "R" | "X" | "Hue" => 0,
+        "Green" | "G" | "Y" | "Saturation" => 1,
         _ => 2,
     };
+    let mode = if node.bl_idname == "ShaderNodeSeparateColor" {
+        color_space_mode(node)
+    } else {
+        ColorSpaceMode::Rgb
+    };
+    if mode != ColorSpaceMode::Rgb {
+        return ctx.graph.push(ExprNode::SeparateColor {
+            mode,
+            color: src,
+            channel: comp,
+        });
+    }
     if let Some(ExprNode::Texture(tex)) = ctx.graph.get(src).cloned() {
         let sw = match comp {
             0 => TextureSwizzle::R,
@@ -1538,11 +1643,17 @@ fn lower_separate_node(
 
 fn lower_shader_procedural_or_normal_node(
     node: &GraphNodeIr,
+    out_sock_ident: &str,
     out_sock_name: &str,
     env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
     depth: usize,
 ) -> Option<ExprId> {
+    let sock_key = if out_sock_ident.is_empty() {
+        out_sock_name
+    } else {
+        out_sock_ident
+    };
     match node.bl_idname.as_str() {
         "ShaderNodeTexNoise" => {
             let vector = eval_coord_or_default(node, "Vector", env, ctx, depth + 1);
@@ -1550,7 +1661,7 @@ fn lower_shader_procedural_or_normal_node(
             let detail = eval_socket_in(node, "Detail", 3, env, ctx, depth + 1);
             let roughness = eval_socket_in(node, "Roughness", 4, env, ctx, depth + 1);
             let lacunarity = eval_socket_in(node, "Lacunarity", 5, env, ctx, depth + 1);
-            let color_output = out_sock_name == "Color";
+            let color_output = sock_key == "Color" || out_sock_name == "Color";
             Some(ctx.graph.push(ExprNode::Noise3d {
                 vector,
                 scale,
@@ -1560,9 +1671,7 @@ fn lower_shader_procedural_or_normal_node(
                 color_output,
             }))
         }
-        "ShaderNodeTexVoronoi" => {
-            Some(lower_voronoi_distance(node, out_sock_name, env, ctx, depth))
-        }
+        "ShaderNodeTexVoronoi" => Some(lower_voronoi_distance(node, sock_key, env, ctx, depth)),
         "ShaderNodeTexWave" => {
             let vector = eval_coord_or_default(node, "Vector", env, ctx, depth + 1);
             let scale = eval_socket_in(node, "Scale", 1, env, ctx, depth + 1);
@@ -1596,7 +1705,7 @@ fn lower_shader_procedural_or_normal_node(
                 profile,
             }))
         }
-        _ => lower_shader_gradient_or_checker_node(node, out_sock_name, env, ctx, depth),
+        _ => lower_shader_gradient_or_checker_node(node, sock_key, env, ctx, depth),
     }
 }
 
@@ -1948,8 +2057,7 @@ fn eval_coord_or_default(
     {
         eval_socket(node, s, env, ctx, depth)
     } else {
-        ctx.graph
-            .push(ExprNode::Geometry(GeometryInput::ObjectPosition))
+        ctx.graph.push(ExprNode::GeneratedPosition)
     }
 }
 
@@ -2302,6 +2410,7 @@ fn bake_static_uv_ports(
                 relative_path: rel_path,
                 is_srgb: false,
                 image: img,
+                source_expr: id,
             });
             diagnostics.push(CompilerDiagnostic {
                 severity: DiagnosticSeverity::StaticBakeInfo,
@@ -2390,6 +2499,7 @@ fn maybe_bake_vec3_port(
         relative_path: rel_path,
         is_srgb,
         image: img,
+        source_expr: id,
     });
     diagnostics.push(CompilerDiagnostic {
         severity: DiagnosticSeverity::StaticBakeInfo,
@@ -2439,6 +2549,7 @@ fn maybe_bake_scalar_port(
         relative_path: rel_path,
         is_srgb: false,
         image: img,
+        source_expr: id,
     });
     diagnostics.push(CompilerDiagnostic {
         severity: DiagnosticSeverity::StaticBakeInfo,
