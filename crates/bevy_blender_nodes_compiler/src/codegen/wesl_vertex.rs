@@ -11,6 +11,7 @@ use crate::{
     shader_lower::DisplacementSpace,
 };
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
+use openpbr_core::textures::{TextureKernel, TextureOutput};
 use openpbr_core::{
     Input,
     expr::MapRangeInterp,
@@ -39,7 +40,10 @@ pub const fn supports_vertex_instruction(instr: &GeoInstr) -> bool {
             | GeoInstr::MixFloat { .. }
             | GeoInstr::MixVector { .. }
             | GeoInstr::MixVec3 { .. }
-            | GeoInstr::NoiseTexture3d { .. }
+            | GeoInstr::ProceduralTexture {
+                kernel: TextureKernel::Noise { .. },
+                ..
+            }
             | GeoInstr::Math {
                 op: M::Add
                     | M::Subtract
@@ -691,30 +695,27 @@ fn emit_hoisted_texture(out: &mut String, var: &str, instr: &GeoInstr) {
     let vref = |r: GeoReg| format!("gv_{}", r.0);
     let sref = |r: GeoReg| format!("gv_{}.x", r.0);
     match instr {
-        GeoInstr::NoiseTexture3d {
+        GeoInstr::ProceduralTexture {
+            kernel:
+                TextureKernel::Noise {
+                    dimensions,
+                    noise_type,
+                    normalize,
+                },
+            output,
             vector,
-            scale,
-            detail,
-            roughness,
-            lacunarity,
-            color_output,
+            inputs,
         } => {
             let pos = vector.map_or_else(|| "rest_zup".to_string(), vref);
-            let sc = sref(*scale);
-            let det = sref(*detail);
-            let rgh = sref(*roughness);
-            let lac = sref(*lacunarity);
-            if *color_output {
-                let _ = writeln!(
-                    out,
-                    "    let {var}: vec3<f32> = vec3<f32>(openpbr_fbm_3d({pos}, {sc}, {det}, {rgh}, {lac}, 0), openpbr_fbm_3d({pos}, {sc}, {det}, {rgh}, {lac}, 17), openpbr_fbm_3d({pos}, {sc}, {det}, {rgh}, {lac}, 53));"
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "    let {var}: vec3<f32> = vec3<f32>(openpbr_fbm_3d({pos}, {sc}, {det}, {rgh}, {lac}, 0));"
-                );
-            }
+            let args: Vec<String> = inputs.iter().map(|&r| sref(r)).collect();
+            let color = *output == TextureOutput::Color;
+            let width = if color { "" } else { ".xxx" };
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = openpbr_blender_noise({pos}, {}, {dimensions}u, {}u, {normalize}, {color}){width};",
+                args.join(", "),
+                *noise_type as u32
+            );
         }
         _ => unreachable!("vertex instruction was checked before placement"),
     }

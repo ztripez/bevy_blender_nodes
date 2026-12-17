@@ -94,13 +94,6 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
             RandomDataType::Bool => RustValKind::Bool,
             RandomDataType::Vec3 => RustValKind::Vec3,
         },
-        GeoInstr::NoiseTexture3d { color_output, .. } => {
-            if *color_output {
-                RustValKind::Vec3
-            } else {
-                RustValKind::Float
-            }
-        }
         GeoInstr::ProceduralTexture { output, .. } => {
             if output.is_vector() {
                 RustValKind::Vec3
@@ -2959,46 +2952,6 @@ fn emit_field_tex_or_switch_body(
                     call_field_as(*max, kinds, RustValKind::Vec3, "g", "dom", "i"),
                 ),
             }
-        }
-        GeoInstr::NoiseTexture3d {
-            vector,
-            scale,
-            detail,
-            roughness,
-            lacunarity,
-            color_output,
-        } => {
-            let pos = vector.map_or_else(
-                || "g.points.domain_position(dom, i)".to_string(),
-                |vr| call_field_as(vr, kinds, RustValKind::Vec3, "g", "dom", "i"),
-            );
-            let fn_name = if *color_output {
-                "perlin_fbm_color_3d"
-            } else {
-                "perlin_fbm_3d"
-            };
-            format!(
-                "{fn_name}({pos}, {}, {}, {}, {})",
-                call_field_as(*scale, kinds, RustValKind::Float, "g", "dom", "i"),
-                call_field_as(*detail, kinds, RustValKind::Float, "g", "dom", "i"),
-                call_field_as(*roughness, kinds, RustValKind::Float, "g", "dom", "i"),
-                call_field_as(*lacunarity, kinds, RustValKind::Float, "g", "dom", "i"),
-            )
-        }
-        GeoInstr::VoronoiTexture3d {
-            vector,
-            scale,
-            randomness,
-        } => {
-            let pos = vector.map_or_else(
-                || "g.points.domain_position(dom, i)".to_string(),
-                |vr| call_field_as(vr, kinds, RustValKind::Vec3, "g", "dom", "i"),
-            );
-            format!(
-                "voronoi_f1_3d({pos}, {}, {})",
-                call_field_as(*scale, kinds, RustValKind::Float, "g", "dom", "i"),
-                call_field_as(*randomness, kinds, RustValKind::Float, "g", "dom", "i"),
-            )
         }
         other => emit_field_wave_or_switch_body(kinds, out_kind, other),
     }

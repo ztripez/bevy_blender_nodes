@@ -2,7 +2,7 @@
 //! (see `openpbr-core/tests/patterns.rs`); unlisted sockets take the node defaults.
 
 use super::{link, node, sock};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bevy_blender_nodes_compiler::{analyze_project, codegen::generate_plugin, eval_full_geometry};
 use bevy_blender_nodes_core::{AttrColumn, GeoData};
 use bevy_blender_nodes_ir::{
@@ -212,5 +212,39 @@ fn every_texture_mode_evaluates_and_generates() -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn noise_displacement_stays_on_the_gpu_vertex_stage() -> Result<()> {
+    let mut project = super::armored_crate_fixture();
+    let tree = project
+        .geo_trees
+        .get_mut("CrateTree")
+        .context("crate fixture has its tree")?;
+    tree.nodes.push(node(
+        "Noise",
+        "ShaderNodeTexNoise",
+        &[("noise_type", SocketValue::Str("HETERO_TERRAIN".into()))],
+        vec![sock("Scale", "NodeSocketFloat", None)],
+        vec![sock("Fac", "NodeSocketFloat", None)],
+    ));
+    let amplitude = tree
+        .links
+        .iter_mut()
+        .find(|link| link.from_socket == "WaveAmp")
+        .context("crate fixture links WaveAmp")?;
+    let target = (amplitude.to_node.clone(), amplitude.to_socket.clone());
+    amplitude.from_node = "Noise".into();
+    amplitude.from_socket = "Fac".into();
+    amplitude.from_socket_name = "Fac".into();
+    assert_ne!(target.0, "Noise");
+    tree.links
+        .push(link("Group Input", "WaveAmp", "Noise", "Scale", 0));
+
+    let bundle = analyze_project(&project);
+    assert!(bundle.report.hoisted_gpu_vertex_set_position);
+    let files = generate_plugin(&bundle, "noisy_crate", None, None)?;
+    assert!(files.vertex_wesl.contains("= openpbr_blender_noise("));
     Ok(())
 }

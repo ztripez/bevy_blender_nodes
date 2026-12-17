@@ -707,30 +707,6 @@ pub enum GeoInstr {
         /// Integer seed.
         seed: GeoReg,
     },
-    /// `ShaderNodeTexNoise` 3D Perlin fBm (`Fac` or `Color`).
-    NoiseTexture3d {
-        /// Optional coordinate override (`None` = `Position`).
-        vector: Option<GeoReg>,
-        /// Frequency scale.
-        scale: GeoReg,
-        /// Octave detail.
-        detail: GeoReg,
-        /// Octave roughness.
-        roughness: GeoReg,
-        /// Frequency lacunarity.
-        lacunarity: GeoReg,
-        /// `true` for 3-channel RGB `Color` output; `false` for scalar `Fac`.
-        color_output: bool,
-    },
-    /// `ShaderNodeTexVoronoi` 3D F1 distance.
-    VoronoiTexture3d {
-        /// Optional coordinate override.
-        vector: Option<GeoReg>,
-        /// Frequency scale.
-        scale: GeoReg,
-        /// Jitter randomness in `[0, 1]`.
-        randomness: GeoReg,
-    },
     /// `ShaderNodeTexChecker` 3D alternating cells (`Fac`).
     CheckerTexture3d {
         /// Optional coordinate override.
@@ -745,7 +721,7 @@ pub enum GeoInstr {
         /// Gradient formula.
         kind: GradientKind,
     },
-    /// Any other procedural texture mode, evaluated by the shared CPU kernel.
+    /// Noise, Voronoi, Wave, White Noise, Magic, Brick and Gabor textures.
     ProceduralTexture {
         /// Node settings.
         kernel: openpbr_core::textures::TextureKernel,
@@ -2234,31 +2210,6 @@ impl GeoInstr {
 
     fn geometry_operand_regs(&self) -> Vec<GeoReg> {
         match self {
-            Self::NoiseTexture3d {
-                vector,
-                scale,
-                detail,
-                roughness,
-                lacunarity,
-                ..
-            } => {
-                let mut v = vec![*scale, *detail, *roughness, *lacunarity];
-                if let Some(vr) = vector {
-                    v.push(*vr);
-                }
-                v
-            }
-            Self::VoronoiTexture3d {
-                vector,
-                scale,
-                randomness,
-            } => {
-                let mut v = vec![*scale, *randomness];
-                if let Some(vr) = vector {
-                    v.push(*vr);
-                }
-                v
-            }
             Self::ProceduralTexture { vector, inputs, .. } => {
                 inputs.iter().copied().chain(*vector).collect()
             }

@@ -20,8 +20,8 @@ use bevy_blender_nodes_core::{
     eval_integer_math, flip_faces, hash_value_color, hash_value_float, hash_value_int,
     hash_value_mat4, hash_value_quat, hash_value_string, hash_value_vec3, invert_matrix,
     matrix_determinant, matrix_multiply, matrix_svd, mesh_circle, mesh_cone, mesh_cube,
-    mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
-    perlin_fbm_color_3d, primitives::extrude_faces_with_offset, project_point, quat_to_euler_xyz,
+    mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere,
+    primitives::extrude_faces_with_offset, project_point, quat_to_euler_xyz,
     quaternion_to_rotation, radial_tiling, random_value_bool, random_value_float, random_value_int,
     random_value_vec3, rotate_euler, rotate_rotation, rotation_to_axis_angle,
     rotation_to_quaternion_elem, scale_elements_faces, separate_matrix_element, separate_transform,
@@ -33,7 +33,7 @@ use bevy_math::{Mat4, Quat, Vec3};
 use openpbr_core::textures::{TextureKernel, TextureOutput, TextureSocket};
 use openpbr_core::{
     expr::{ColorRampStop, GradientKind, RampInterp},
-    math::{eval_color_ramp, eval_float_curve, eval_map_range, voronoi_f1_3d},
+    math::{eval_color_ramp, eval_float_curve, eval_map_range},
 };
 use std::{collections::BTreeMap, f32::consts::TAU, sync::Arc};
 
@@ -2921,41 +2921,6 @@ fn eval_field_texture_or_switch(
                     seed_val,
                 )),
             }
-        }
-        GeoInstr::NoiseTexture3d {
-            vector,
-            scale,
-            detail,
-            roughness,
-            lacunarity,
-            color_output,
-        } => {
-            let pos = vector.map_or_else(
-                || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
-                |vr| eval_field(state, vr, ectx).as_vec3(),
-            );
-            let sc = eval_field(state, *scale, ectx).as_f32();
-            let det = eval_field(state, *detail, ectx).as_f32();
-            let rgh = eval_field(state, *roughness, ectx).as_f32();
-            let lac = eval_field(state, *lacunarity, ectx).as_f32();
-            if *color_output {
-                FieldVal::Vec3(perlin_fbm_color_3d(pos, sc, det, rgh, lac))
-            } else {
-                FieldVal::Float(perlin_fbm_3d(pos, sc, det, rgh, lac))
-            }
-        }
-        GeoInstr::VoronoiTexture3d {
-            vector,
-            scale,
-            randomness,
-        } => {
-            let pos = vector.map_or_else(
-                || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
-                |vr| eval_field(state, vr, ectx).as_vec3(),
-            );
-            let sc = eval_field(state, *scale, ectx).as_f32();
-            let rnd = eval_field(state, *randomness, ectx).as_f32();
-            FieldVal::Float(voronoi_f1_3d(pos, sc, rnd))
         }
         other => eval_field_wave_or_switch(state, other, ectx),
     }
