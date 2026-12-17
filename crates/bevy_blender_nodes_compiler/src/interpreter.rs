@@ -315,6 +315,15 @@ fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
                 *separate_children,
             ))
         }
+        _ => eval_geo_switch_combine_or_loop(state, instr),
+    }
+}
+
+fn eval_geo_switch_combine_or_loop(
+    state: &mut InterpState<'_>,
+    instr: &GeoInstr,
+) -> Option<GeoData> {
+    match instr {
         GeoInstr::SwitchGeometry {
             cond,
             if_false,
@@ -396,86 +405,8 @@ fn eval_geo_attribute_or_edit(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
             }
             let base = (*eval_geo_reg(state, *geo)).clone();
             Some(base.map_components_on(*domain, |base| {
-                let len = base.attribute_domain_len(*domain);
-                let sel = |i: usize| {
-                    selection.is_none_or(|sr| {
-                        eval_field(state, sr, EvalContext::on(&base, *domain, i)).as_bool()
-                    })
-                };
-                let col = match ty {
-                    AttrStorageType::Float => AttrColumn::Float(
-                        (0..len)
-                            .map(|i| {
-                                if sel(i) {
-                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                        .as_f32()
-                                } else {
-                                    base.attr_on_domain(*domain, name, i).as_f32()
-                                }
-                            })
-                            .collect(),
-                    ),
-                    AttrStorageType::Int => AttrColumn::Int(
-                        (0..len)
-                            .map(|i| {
-                                if sel(i) {
-                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                        .as_i32()
-                                } else {
-                                    base.attr_on_domain(*domain, name, i).as_i32()
-                                }
-                            })
-                            .collect(),
-                    ),
-                    AttrStorageType::Bool => AttrColumn::Bool(
-                        (0..len)
-                            .map(|i| {
-                                if sel(i) {
-                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                        .as_bool()
-                                } else {
-                                    base.attr_on_domain(*domain, name, i).as_bool()
-                                }
-                            })
-                            .collect(),
-                    ),
-                    AttrStorageType::Vec3 => AttrColumn::Vec3(
-                        (0..len)
-                            .map(|i| {
-                                if sel(i) {
-                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                        .as_vec3()
-                                } else {
-                                    base.attr_on_domain(*domain, name, i).as_vec3()
-                                }
-                            })
-                            .collect(),
-                    ),
-                    AttrStorageType::Quat => AttrColumn::Quat(
-                        (0..len)
-                            .map(|i| {
-                                if sel(i) {
-                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                        .as_quat()
-                                } else {
-                                    base.attr_on_domain(*domain, name, i).as_quat()
-                                }
-                            })
-                            .collect(),
-                    ),
-                    AttrStorageType::Mat4 => AttrColumn::Mat4(
-                        (0..len)
-                            .map(|i| {
-                                if sel(i) {
-                                    eval_field(state, *value, EvalContext::on(&base, *domain, i))
-                                        .as_mat4()
-                                } else {
-                                    base.attr_on_domain(*domain, name, i).as_mat4()
-                                }
-                            })
-                            .collect(),
-                    ),
-                };
+                let col =
+                    eval_attribute_column(state, &base, *domain, name, *selection, *value, *ty);
                 base.store_attribute_on(*domain, name.clone(), col)
             }))
         }
@@ -543,6 +474,89 @@ fn eval_geo_attribute_or_edit(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
             Some(base.replace_material(*old_index, *new_index))
         }
         _ => eval_geo_position_or_filter(state, instr),
+    }
+}
+
+fn eval_attribute_column(
+    state: &InterpState<'_>,
+    base: &GeoData,
+    domain: AttrDomainIr,
+    name: &str,
+    selection: Option<GeoReg>,
+    value: GeoReg,
+    ty: AttrStorageType,
+) -> AttrColumn {
+    let len = base.attribute_domain_len(domain);
+    let sel = |i: usize| {
+        selection.is_none_or(|sr| eval_field(state, sr, EvalContext::on(base, domain, i)).as_bool())
+    };
+    match ty {
+        AttrStorageType::Float => AttrColumn::Float(
+            (0..len)
+                .map(|i| {
+                    if sel(i) {
+                        eval_field(state, value, EvalContext::on(base, domain, i)).as_f32()
+                    } else {
+                        base.attr_on_domain(domain, name, i).as_f32()
+                    }
+                })
+                .collect(),
+        ),
+        AttrStorageType::Int => AttrColumn::Int(
+            (0..len)
+                .map(|i| {
+                    if sel(i) {
+                        eval_field(state, value, EvalContext::on(base, domain, i)).as_i32()
+                    } else {
+                        base.attr_on_domain(domain, name, i).as_i32()
+                    }
+                })
+                .collect(),
+        ),
+        AttrStorageType::Bool => AttrColumn::Bool(
+            (0..len)
+                .map(|i| {
+                    if sel(i) {
+                        eval_field(state, value, EvalContext::on(base, domain, i)).as_bool()
+                    } else {
+                        base.attr_on_domain(domain, name, i).as_bool()
+                    }
+                })
+                .collect(),
+        ),
+        AttrStorageType::Vec3 => AttrColumn::Vec3(
+            (0..len)
+                .map(|i| {
+                    if sel(i) {
+                        eval_field(state, value, EvalContext::on(base, domain, i)).as_vec3()
+                    } else {
+                        base.attr_on_domain(domain, name, i).as_vec3()
+                    }
+                })
+                .collect(),
+        ),
+        AttrStorageType::Quat => AttrColumn::Quat(
+            (0..len)
+                .map(|i| {
+                    if sel(i) {
+                        eval_field(state, value, EvalContext::on(base, domain, i)).as_quat()
+                    } else {
+                        base.attr_on_domain(domain, name, i).as_quat()
+                    }
+                })
+                .collect(),
+        ),
+        AttrStorageType::Mat4 => AttrColumn::Mat4(
+            (0..len)
+                .map(|i| {
+                    if sel(i) {
+                        eval_field(state, value, EvalContext::on(base, domain, i)).as_mat4()
+                    } else {
+                        base.attr_on_domain(domain, name, i).as_mat4()
+                    }
+                })
+                .collect(),
+        ),
     }
 }
 
@@ -982,6 +996,12 @@ fn eval_geo_mesh_face_attr_ops(state: &mut InterpState<'_>, instr: &GeoInstr) ->
                 })
             }))
         }
+        _ => eval_geo_face_shading_ops(state, instr),
+    }
+}
+
+fn eval_geo_face_shading_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
+    match instr {
         GeoInstr::SetShadeSmooth {
             mesh,
             selection,
@@ -1116,6 +1136,12 @@ fn eval_geo_curve_or_instance(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
                     .then(|| eval_field(state, *radius, ctx).as_f32())
             }))
         }
+        _ => eval_geo_point_generation_ops(state, instr),
+    }
+}
+
+fn eval_geo_point_generation_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
+    match instr {
         GeoInstr::PointsPrimitive {
             count,
             position,
@@ -1422,6 +1448,12 @@ fn eval_curve_primitive(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option
                 curve_ops::quadrilateral_mode(*mode, va, vb, vc, vd),
             )))
         }
+        _ => eval_curve_spiral_or_bezier(state, instr),
+    }
+}
+
+fn eval_curve_spiral_or_bezier(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
+    match instr {
         GeoInstr::CurveSpiral {
             resolution,
             rotations,
@@ -1550,6 +1582,15 @@ fn eval_geo_curve_edit_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opt
                 }
             }))
         }
+        _ => eval_geo_curve_value_or_convert_ops(state, instr),
+    }
+}
+
+fn eval_geo_curve_value_or_convert_ops(
+    state: &mut InterpState<'_>,
+    instr: &GeoInstr,
+) -> Option<GeoData> {
+    match instr {
         GeoInstr::SetCurveRadius {
             curves,
             selection,
@@ -1728,6 +1769,12 @@ fn eval_curve_ops_tier1(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option
                 Some(&|_, pi| counts[pi]),
             ))
         }
+        _ => eval_curve_fill_or_build_ops(state, instr),
+    }
+}
+
+fn eval_curve_fill_or_build_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
+    match instr {
         GeoInstr::FillCurve {
             curves,
             group_id,
@@ -1918,6 +1965,16 @@ fn eval_field_leaf_or_query(
         GeoInstr::FieldRadius => Some(FieldVal::Float(
             ectx.geo.domain_radius(ectx.domain, ectx.idx),
         )),
+        _ => eval_field_curve_queries(state, instr, ectx),
+    }
+}
+
+fn eval_field_curve_queries(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> Option<FieldVal> {
+    match instr {
         GeoInstr::SplineLength => Some(FieldVal::Float(
             ectx.geo
                 .spline_at(ectx.domain, ectx.idx)
@@ -2264,6 +2321,24 @@ fn eval_field_spatial_queries(
                 SampleCurveOutput::Radius => FieldVal::Float(sample.radius),
             })
         }
+        _ => eval_field_curve_value_queries(state, instr, ectx),
+    }
+}
+
+fn eval_field_curve_value_queries(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> Option<FieldVal> {
+    match instr {
+        GeoInstr::CurveLength { curves } => {
+            let len = state
+                .geo_cache
+                .get(curves)
+                .and_then(|g| g.curves.as_ref())
+                .map_or(0.0, |c| c.total_length());
+            Some(FieldVal::Float(len))
+        }
         GeoInstr::SampleCurveValue {
             curves,
             value_field,
@@ -2353,14 +2428,16 @@ fn eval_field_spatial_queries(
                 AttrStorageType::Quat | AttrStorageType::Mat4 => default(),
             })
         }
-        GeoInstr::CurveLength { curves } => {
-            let len = state
-                .geo_cache
-                .get(curves)
-                .and_then(|g| g.curves.as_ref())
-                .map_or(0.0, |c| c.total_length());
-            Some(FieldVal::Float(len))
-        }
+        _ => eval_field_geo_sample_queries(state, instr, ectx),
+    }
+}
+
+fn eval_field_geo_sample_queries(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> Option<FieldVal> {
+    match instr {
         GeoInstr::SampleIndex {
             target_geo,
             domain,
@@ -2727,6 +2804,16 @@ fn eval_field_vec_and_rot(
                 *mode, v, c, ax, ang, rot, *invert,
             )))
         }
+        _ => eval_field_rotation_ops(state, instr, ectx),
+    }
+}
+
+fn eval_field_rotation_ops(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> Option<FieldVal> {
+    match instr {
         GeoInstr::AxesToRotation {
             primary_axis,
             secondary_axis,
@@ -3055,6 +3142,16 @@ fn eval_field_matrices_and_utils(
             eval_field(state, *vector, ectx).as_vec3(),
             eval_field(state, *transform, ectx).as_mat4(),
         )),
+        _ => eval_field_rotation_conversions(state, instr, ectx),
+    }
+}
+
+fn eval_field_rotation_conversions(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> FieldVal {
+    match instr {
         GeoInstr::AlignEulerToVector {
             rotation,
             factor,
@@ -3104,6 +3201,16 @@ fn eval_field_matrices_and_utils(
                 FieldVal::Vec3(axis)
             }
         }
+        _ => eval_field_hash_and_color_utils(state, instr, ectx),
+    }
+}
+
+fn eval_field_hash_and_color_utils(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> FieldVal {
+    match instr {
         GeoInstr::HashValue {
             data_type,
             value,
