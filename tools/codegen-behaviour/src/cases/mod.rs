@@ -6,6 +6,7 @@ use bevy_blender_nodes_ir::{
 };
 
 mod strings;
+mod textures;
 mod zones;
 
 /// One fixture graph; `project.asset_name` names it and must be a Rust module name.
@@ -18,6 +19,7 @@ pub struct Case {
 pub fn all() -> Vec<Case> {
     let mut cases = zones::all();
     cases.extend(strings::all());
+    cases.extend(textures::all());
     cases
 }
 

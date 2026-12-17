@@ -76,3 +76,16 @@ fn string_join_follows_socket_order() {
     let geo = both("string_join");
     assert_eq!(ints(&geo, Domain::Point, "found"), [5; 6]);
 }
+
+#[test]
+fn checker_outputs_its_colors() {
+    let geo = both("checker_color");
+    let color = geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "color".to_string()));
+    assert!(
+        matches!(color, Some(AttrColumn::Vec3(v)) if v[..2] == [Vec3::X, Vec3::Y]),
+        "{color:?}"
+    );
+}
