@@ -24,7 +24,11 @@ use bevy_blender_nodes_core::{
             mesh_ico_sphere_with_attrs, mesh_to_curve, mesh_uv_sphere_with_attrs, split_edges,
             subdivide_mesh, subdivision_surface, triangulate_mesh,
         },
-        mesh_topology::domain_normal,
+        mesh_topology::{
+            corners_of_edge, corners_of_face, corners_of_vertex, domain_normal, edges_of_corner,
+            edges_of_vertex, edges_to_face_groups, face_group_boundaries, face_of_corner_query,
+            mesh_island, offset_corner_in_face, vertex_of_corner,
+        },
     },
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
@@ -218,8 +222,95 @@ pub enum MeshOpInstr {
 /// Mesh topology query and path field instructions lowered outside the monolithic `GeoInstr` enum.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MeshTopoInstr {
-    /// Placeholder variant until Tier 2 topology query nodes are wired in Phase 4.
-    Placeholder,
+    /// `GeometryNodeCornersOfEdge` (`Corner Index` or `Total`).
+    CornersOfEdge {
+        /// Evaluated edge index (defaults to element `Index`).
+        edge_index: GeoReg,
+        /// Optional `CORNER` domain sort weight field.
+        weights: Option<GeoReg>,
+        /// Index within sorted corner list.
+        sort_index: GeoReg,
+        /// When `true`, returns `Total` count instead of `Corner Index`.
+        is_total: bool,
+    },
+    /// `GeometryNodeCornersOfFace` (`Corner Index` or `Total`).
+    CornersOfFace {
+        /// Evaluated face index (defaults to element `Index`).
+        face_index: GeoReg,
+        /// Optional `CORNER` domain sort weight field.
+        weights: Option<GeoReg>,
+        /// Index within sorted corner list.
+        sort_index: GeoReg,
+        /// When `true`, returns `Total` count instead of `Corner Index`.
+        is_total: bool,
+    },
+    /// `GeometryNodeCornersOfVertex` (`Corner Index` or `Total`).
+    CornersOfVertex {
+        /// Evaluated vertex index (defaults to element `Index`).
+        vert_index: GeoReg,
+        /// Optional `CORNER` domain sort weight field.
+        weights: Option<GeoReg>,
+        /// Index within sorted corner list.
+        sort_index: GeoReg,
+        /// When `true`, returns `Total` count instead of `Corner Index`.
+        is_total: bool,
+    },
+    /// `GeometryNodeEdgesOfCorner` (`Next Edge Index` or `Previous Edge Index`).
+    EdgesOfCorner {
+        /// Evaluated corner index (defaults to element `Index`).
+        corner_index: GeoReg,
+        /// When `true`, returns `Previous Edge Index`; otherwise `Next Edge Index`.
+        is_previous: bool,
+    },
+    /// `GeometryNodeEdgesOfVertex` (`Edge Index` or `Total`).
+    EdgesOfVertex {
+        /// Evaluated vertex index (defaults to element `Index`).
+        vert_index: GeoReg,
+        /// Optional `EDGE` domain sort weight field.
+        weights: Option<GeoReg>,
+        /// Index within sorted edge list.
+        sort_index: GeoReg,
+        /// When `true`, returns `Total` count instead of `Edge Index`.
+        is_total: bool,
+    },
+    /// `GeometryNodeFaceOfCorner` (`Face Index` or `Index in Face`).
+    FaceOfCorner {
+        /// Evaluated corner index (defaults to element `Index`).
+        corner_index: GeoReg,
+        /// When `true`, returns `Index in Face`; otherwise `Face Index`.
+        is_index_in_face: bool,
+    },
+    /// `GeometryNodeOffsetCornerInFace` (`Corner Index`).
+    OffsetCornerInFace {
+        /// Evaluated corner index (defaults to element `Index`).
+        corner_index: GeoReg,
+        /// Offset added modulo polygon corner count.
+        offset: GeoReg,
+    },
+    /// `GeometryNodeVertexOfCorner` (`Vertex Index`).
+    VertexOfCorner {
+        /// Evaluated corner index (defaults to element `Index`).
+        corner_index: GeoReg,
+    },
+    /// `GeometryNodeInputMeshIsland` (`Island Index` or `Island Count`).
+    MeshIsland {
+        /// When `true`, returns total `Island Count`; otherwise `Island Index`.
+        is_count: bool,
+    },
+    /// `GeometryNodeEdgesToFaceGroups` (`Face Group ID`).
+    EdgesToFaceGroups {
+        /// Edge boundary boolean field (`None` implies `true` everywhere).
+        boundary_edges: Option<GeoReg>,
+        /// Unique instruction cache key per lowered node instance.
+        cache_key: u64,
+    },
+    /// `GeometryNodeMeshFaceSetBoundaries` (`Boundary Edges`).
+    FaceGroupBoundaries {
+        /// Face group integer field (`None` implies `0` everywhere).
+        face_set: Option<GeoReg>,
+        /// Unique instruction cache key per lowered node instance.
+        cache_key: u64,
+    },
 }
 
 impl MeshOpInstr {
@@ -361,7 +452,8 @@ impl MeshTopoInstr {
     #[must_use]
     pub(crate) const fn val_kind(&self) -> RustValKind {
         match self {
-            Self::Placeholder => RustValKind::Int,
+            Self::FaceGroupBoundaries { .. } => RustValKind::Bool,
+            _ => RustValKind::Int,
         }
     }
 
@@ -369,7 +461,46 @@ impl MeshTopoInstr {
     #[must_use]
     pub fn operand_regs(&self) -> Vec<GeoReg> {
         match self {
-            Self::Placeholder => Vec::new(),
+            Self::CornersOfEdge {
+                edge_index: idx,
+                weights,
+                sort_index,
+                ..
+            }
+            | Self::CornersOfFace {
+                face_index: idx,
+                weights,
+                sort_index,
+                ..
+            }
+            | Self::CornersOfVertex {
+                vert_index: idx,
+                weights,
+                sort_index,
+                ..
+            }
+            | Self::EdgesOfVertex {
+                vert_index: idx,
+                weights,
+                sort_index,
+                ..
+            } => {
+                let mut v = vec![*idx, *sort_index];
+                v.extend(*weights);
+                v
+            }
+            Self::EdgesOfCorner { corner_index, .. }
+            | Self::FaceOfCorner { corner_index, .. }
+            | Self::VertexOfCorner { corner_index } => vec![*corner_index],
+            Self::OffsetCornerInFace {
+                corner_index,
+                offset,
+            } => vec![*corner_index, *offset],
+            Self::MeshIsland { .. } => Vec::new(),
+            Self::EdgesToFaceGroups { boundary_edges, .. } => {
+                boundary_edges.iter().copied().collect()
+            }
+            Self::FaceGroupBoundaries { face_set, .. } => face_set.iter().copied().collect(),
         }
     }
 }
@@ -574,6 +705,92 @@ fn finish_prim_output(
     }
 }
 
+fn sock_index_default(
+    node: &GraphNodeIr,
+    name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    if let Some(sock) = sockets::input(node, name)
+        && has_incoming_link(scope.tree, &node.name, &sock.identifier)
+    {
+        eval_geo_socket(node, sock, scope, ctx, depth)
+    } else {
+        ctx.prog.push(GeoInstr::FieldIndex)
+    }
+}
+
+fn lower_mesh_topo(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    let instr = match node.bl_idname.as_str() {
+        "GeometryNodeCornersOfEdge" => MeshTopoInstr::CornersOfEdge {
+            edge_index: sock_index_default(node, "Edge Index", scope, ctx, depth + 1),
+            weights: eval_geo_socket_optional(node, "Weights", scope, ctx, depth + 1),
+            sort_index: sock_int(node, "Sort Index", 0, scope, ctx, depth + 1),
+            is_total: out_name == "Total",
+        },
+        "GeometryNodeCornersOfFace" => MeshTopoInstr::CornersOfFace {
+            face_index: sock_index_default(node, "Face Index", scope, ctx, depth + 1),
+            weights: eval_geo_socket_optional(node, "Weights", scope, ctx, depth + 1),
+            sort_index: sock_int(node, "Sort Index", 0, scope, ctx, depth + 1),
+            is_total: out_name == "Total",
+        },
+        "GeometryNodeCornersOfVertex" => MeshTopoInstr::CornersOfVertex {
+            vert_index: sock_index_default(node, "Vertex Index", scope, ctx, depth + 1),
+            weights: eval_geo_socket_optional(node, "Weights", scope, ctx, depth + 1),
+            sort_index: sock_int(node, "Sort Index", 0, scope, ctx, depth + 1),
+            is_total: out_name == "Total",
+        },
+        "GeometryNodeEdgesOfCorner" => MeshTopoInstr::EdgesOfCorner {
+            corner_index: sock_index_default(node, "Corner Index", scope, ctx, depth + 1),
+            is_previous: out_name == "Previous Edge Index",
+        },
+        "GeometryNodeEdgesOfVertex" => MeshTopoInstr::EdgesOfVertex {
+            vert_index: sock_index_default(node, "Vertex Index", scope, ctx, depth + 1),
+            weights: eval_geo_socket_optional(node, "Weights", scope, ctx, depth + 1),
+            sort_index: sock_int(node, "Sort Index", 0, scope, ctx, depth + 1),
+            is_total: out_name == "Total",
+        },
+        "GeometryNodeFaceOfCorner" => MeshTopoInstr::FaceOfCorner {
+            corner_index: sock_index_default(node, "Corner Index", scope, ctx, depth + 1),
+            is_index_in_face: out_name == "Index in Face",
+        },
+        "GeometryNodeOffsetCornerInFace" => MeshTopoInstr::OffsetCornerInFace {
+            corner_index: sock_index_default(node, "Corner Index", scope, ctx, depth + 1),
+            offset: sock_int(node, "Offset", 0, scope, ctx, depth + 1),
+        },
+        "GeometryNodeVertexOfCorner" => MeshTopoInstr::VertexOfCorner {
+            corner_index: sock_index_default(node, "Corner Index", scope, ctx, depth + 1),
+        },
+        "GeometryNodeInputMeshIsland" => MeshTopoInstr::MeshIsland {
+            is_count: out_name == "Island Count",
+        },
+        "GeometryNodeEdgesToFaceGroups" => MeshTopoInstr::EdgesToFaceGroups {
+            boundary_edges: eval_geo_socket_optional(node, "Boundary Edges", scope, ctx, depth + 1),
+            cache_key: ctx.prog.instructions.len() as u64 + 1,
+        },
+        "GeometryNodeMeshFaceSetBoundaries" | "GeometryNodeFaceGroupBoundaries" => {
+            let face_set = if sockets::input(node, "Face Set").is_some() {
+                eval_geo_socket_optional(node, "Face Set", scope, ctx, depth + 1)
+            } else {
+                eval_geo_socket_optional(node, "Face Group ID", scope, ctx, depth + 1)
+            };
+            MeshTopoInstr::FaceGroupBoundaries {
+                face_set,
+                cache_key: ctx.prog.instructions.len() as u64 + 1,
+            }
+        }
+        _ => return None,
+    };
+    Some(ctx.prog.push(GeoInstr::MeshTopo(instr)))
+}
+
 /// Lowers Track-2 mesh primitives, mesh topology queries, and mesh operations.
 ///
 /// Returns `None` if `node.bl_idname` is not handled here so callers fall through to other lowerers.
@@ -586,6 +803,9 @@ pub(super) fn lower(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> Option<GeoReg> {
+    if let Some(topo_reg) = lower_mesh_topo(node, out_name, scope, ctx, depth) {
+        return Some(topo_reg);
+    }
     let handled = matches!(
         node.bl_idname.as_str(),
         "GeometryNodeMeshCube"
@@ -1193,13 +1413,125 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
 }
 
 /// Evaluates a [`MeshTopoInstr`] inside the CPU interpreter.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn eval_mesh_topo(
-    _state: &InterpState<'_>,
+    state: &InterpState<'_>,
     op: &MeshTopoInstr,
-    _ectx: EvalContext<'_>,
+    ectx: EvalContext<'_>,
 ) -> FieldVal {
+    let pt = &ectx.geo.points;
     match op {
-        MeshTopoInstr::Placeholder => FieldVal::Int(0),
+        MeshTopoInstr::CornersOfEdge {
+            edge_index,
+            weights,
+            sort_index,
+            is_total,
+        } => {
+            let ei = eval_field(state, *edge_index, ectx).as_i32();
+            let si = eval_field(state, *sort_index, ectx).as_i32();
+            let wf = weights.map(|r| {
+                move |c: usize| eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Corner, c)).as_f32()
+            });
+            let (corner, total) = corners_of_edge(pt, ei, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
+            FieldVal::Int(if *is_total { total } else { corner })
+        }
+        MeshTopoInstr::CornersOfFace {
+            face_index,
+            weights,
+            sort_index,
+            is_total,
+        } => {
+            let fi = eval_field(state, *face_index, ectx).as_i32();
+            let si = eval_field(state, *sort_index, ectx).as_i32();
+            let wf = weights.map(|r| {
+                move |c: usize| eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Corner, c)).as_f32()
+            });
+            let (corner, total) = corners_of_face(pt, fi, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
+            FieldVal::Int(if *is_total { total } else { corner })
+        }
+        MeshTopoInstr::CornersOfVertex {
+            vert_index,
+            weights,
+            sort_index,
+            is_total,
+        } => {
+            let vi = eval_field(state, *vert_index, ectx).as_i32();
+            let si = eval_field(state, *sort_index, ectx).as_i32();
+            let wf = weights.map(|r| {
+                move |c: usize| eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Corner, c)).as_f32()
+            });
+            let (corner, total) = corners_of_vertex(pt, vi, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
+            FieldVal::Int(if *is_total { total } else { corner })
+        }
+        MeshTopoInstr::EdgesOfCorner {
+            corner_index,
+            is_previous,
+        } => {
+            let ci = eval_field(state, *corner_index, ectx).as_i32();
+            let (next_e, prev_e) = edges_of_corner(pt, ci);
+            FieldVal::Int(if *is_previous { prev_e } else { next_e })
+        }
+        MeshTopoInstr::EdgesOfVertex {
+            vert_index,
+            weights,
+            sort_index,
+            is_total,
+        } => {
+            let vi = eval_field(state, *vert_index, ectx).as_i32();
+            let si = eval_field(state, *sort_index, ectx).as_i32();
+            let wf = weights.map(|r| {
+                move |ei: usize| eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei)).as_f32()
+            });
+            let (edge, total) = edges_of_vertex(pt, vi, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
+            FieldVal::Int(if *is_total { total } else { edge })
+        }
+        MeshTopoInstr::FaceOfCorner {
+            corner_index,
+            is_index_in_face,
+        } => {
+            let ci = eval_field(state, *corner_index, ectx).as_i32();
+            let (face, local) = face_of_corner_query(pt, ci);
+            FieldVal::Int(if *is_index_in_face { local } else { face })
+        }
+        MeshTopoInstr::OffsetCornerInFace {
+            corner_index,
+            offset,
+        } => {
+            let ci = eval_field(state, *corner_index, ectx).as_i32();
+            let off = eval_field(state, *offset, ectx).as_i32();
+            FieldVal::Int(offset_corner_in_face(pt, ci, off))
+        }
+        MeshTopoInstr::VertexOfCorner { corner_index } => {
+            let ci = eval_field(state, *corner_index, ectx).as_i32();
+            FieldVal::Int(vertex_of_corner(pt, ci))
+        }
+        MeshTopoInstr::MeshIsland { is_count } => {
+            let (idx, cnt) = mesh_island(pt, ectx.domain, ectx.idx);
+            FieldVal::Int(if *is_count { cnt } else { idx })
+        }
+        MeshTopoInstr::EdgesToFaceGroups {
+            boundary_edges,
+            cache_key,
+        } => {
+            let id = edges_to_face_groups(pt, ectx.domain, ectx.idx, *cache_key, |ei| {
+                boundary_edges.is_none_or(|r| {
+                    eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei))
+                        .as_bool()
+                })
+            });
+            FieldVal::Int(id)
+        }
+        MeshTopoInstr::FaceGroupBoundaries {
+            face_set,
+            cache_key,
+        } => {
+            let b = face_group_boundaries(pt, ectx.domain, ectx.idx, *cache_key, |fi| {
+                face_set.map_or(0, |r| {
+                    eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Face, fi)).as_i32()
+                })
+            });
+            FieldVal::Bool(b)
+        }
     }
 }
 
@@ -1497,9 +1829,159 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
     }
 }
 
+fn emit_weighted_topo_call(
+    kinds: &[RustValKind],
+    fn_name: &str,
+    index: GeoReg,
+    weights: Option<GeoReg>,
+    sort_index: GeoReg,
+    is_total: bool,
+    weight_dom_tok: &str,
+) -> String {
+    let idx = call_field_as(index, kinds, RustValKind::Int, "g", "dom", "i");
+    let si = call_field_as(sort_index, kinds, RustValKind::Int, "g", "dom", "i");
+    let sel = usize::from(is_total);
+    let wf_bind = weights.map_or_else(
+        || "()".to_string(),
+        |r| {
+            let c = call_field_as(r, kinds, RustValKind::Float, "g", weight_dom_tok, "k");
+            format!("let _wf = |k: usize| {c}")
+        },
+    );
+    let wf_arg = if weights.is_some() {
+        "Some(&_wf as &dyn Fn(usize) -> f32)"
+    } else {
+        "None"
+    };
+    format!(
+        "{{ {wf_bind}; bevy_blender_nodes::core::domain::mesh_topology::{fn_name}(&g.points, {idx}, {si}, {wf_arg}).{sel} }}"
+    )
+}
+
 /// Emits a Rust SSA expression body evaluating `op` on `(g: &GeoData, dom: AttrDomainIr, i: usize)`.
-pub(crate) fn emit_mesh_topo_body(_kinds: &[RustValKind], op: &MeshTopoInstr) -> String {
+#[allow(clippy::too_many_lines)]
+pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> String {
+    let field = |r: GeoReg, kind: RustValKind| call_field_as(r, kinds, kind, "g", "dom", "i");
     match op {
-        MeshTopoInstr::Placeholder => "0_i32".to_string(),
+        MeshTopoInstr::CornersOfEdge {
+            edge_index,
+            weights,
+            sort_index,
+            is_total,
+        } => emit_weighted_topo_call(
+            kinds,
+            "corners_of_edge",
+            *edge_index,
+            *weights,
+            *sort_index,
+            *is_total,
+            "AttrDomainIr::Corner",
+        ),
+        MeshTopoInstr::CornersOfFace {
+            face_index,
+            weights,
+            sort_index,
+            is_total,
+        } => emit_weighted_topo_call(
+            kinds,
+            "corners_of_face",
+            *face_index,
+            *weights,
+            *sort_index,
+            *is_total,
+            "AttrDomainIr::Corner",
+        ),
+        MeshTopoInstr::CornersOfVertex {
+            vert_index,
+            weights,
+            sort_index,
+            is_total,
+        } => emit_weighted_topo_call(
+            kinds,
+            "corners_of_vertex",
+            *vert_index,
+            *weights,
+            *sort_index,
+            *is_total,
+            "AttrDomainIr::Corner",
+        ),
+        MeshTopoInstr::EdgesOfCorner {
+            corner_index,
+            is_previous,
+        } => {
+            let ci = field(*corner_index, RustValKind::Int);
+            let sel = usize::from(*is_previous);
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::edges_of_corner(&g.points, {ci}).{sel}"
+            )
+        }
+        MeshTopoInstr::EdgesOfVertex {
+            vert_index,
+            weights,
+            sort_index,
+            is_total,
+        } => emit_weighted_topo_call(
+            kinds,
+            "edges_of_vertex",
+            *vert_index,
+            *weights,
+            *sort_index,
+            *is_total,
+            "AttrDomainIr::Edge",
+        ),
+        MeshTopoInstr::FaceOfCorner {
+            corner_index,
+            is_index_in_face,
+        } => {
+            let ci = field(*corner_index, RustValKind::Int);
+            let sel = usize::from(*is_index_in_face);
+            format!("bevy_blender_nodes::core::domain::mesh_topology::face_of_corner_query(&g.points, {ci}).{sel}")
+        }
+        MeshTopoInstr::OffsetCornerInFace {
+            corner_index,
+            offset,
+        } => {
+            let ci = field(*corner_index, RustValKind::Int);
+            let off = field(*offset, RustValKind::Int);
+            format!("bevy_blender_nodes::core::domain::mesh_topology::offset_corner_in_face(&g.points, {ci}, {off})")
+        }
+        MeshTopoInstr::VertexOfCorner { corner_index } => {
+            let ci = field(*corner_index, RustValKind::Int);
+            format!("bevy_blender_nodes::core::domain::mesh_topology::vertex_of_corner(&g.points, {ci})")
+        }
+        MeshTopoInstr::MeshIsland { is_count } => {
+            let sel = usize::from(*is_count);
+            format!("bevy_blender_nodes::core::domain::mesh_topology::mesh_island(&g.points, dom, i).{sel}")
+        }
+        MeshTopoInstr::EdgesToFaceGroups {
+            boundary_edges,
+            cache_key,
+        } => {
+            let b_fn = boundary_edges.map_or_else(
+                || "|_ei: usize| true".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "ei");
+                    format!("|ei: usize| {c}")
+                },
+            );
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::edges_to_face_groups(&g.points, dom, i, {cache_key}_u64, {b_fn})"
+            )
+        }
+        MeshTopoInstr::FaceGroupBoundaries {
+            face_set,
+            cache_key,
+        } => {
+            let fs_fn = face_set.map_or_else(
+                || "|_fi: usize| 0_i32".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Int, "g", "AttrDomainIr::Face", "fi");
+                    format!("|fi: usize| {c}")
+                },
+            );
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::face_group_boundaries(&g.points, dom, i, {cache_key}_u64, {fs_fn})"
+            )
+        }
     }
 }

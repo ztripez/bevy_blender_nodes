@@ -670,3 +670,164 @@ fn mesh_to_curve_faces_mode() {
         4
     );
 }
+
+#[test]
+fn topology_queries_and_face_group_boundaries() {
+    let geo = run_two_stage_and_codegen(
+        "TopoQueries",
+        GeoTreeIr {
+            name: "TopoTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Cube",
+                    "GeometryNodeMeshCube",
+                    &[],
+                    vec![
+                        vec_sock("Size", [2.0, 2.0, 2.0]),
+                        int_sock("Vertices X", 2),
+                        int_sock("Vertices Y", 2),
+                        int_sock("Vertices Z", 2),
+                    ],
+                    vec![geo_sock("Mesh")],
+                ),
+                node(
+                    "Cov",
+                    "GeometryNodeCornersOfVertex",
+                    &[],
+                    vec![int_sock("Vertex Index", 0), float_sock("Weights", 0.0), int_sock("Sort Index", 0)],
+                    vec![int_sock("Corner Index", 0), int_sock("Total", 0)],
+                ),
+                node(
+                    "Island",
+                    "GeometryNodeInputMeshIsland",
+                    &[],
+                    vec![],
+                    vec![int_sock("Island Index", 0), int_sock("Island Count", 0)],
+                ),
+                node(
+                    "Ocf",
+                    "GeometryNodeOffsetCornerInFace",
+                    &[],
+                    vec![int_sock("Corner Index", 0), int_sock("Offset", 1)],
+                    vec![int_sock("Corner Index", 0)],
+                ),
+                node(
+                    "StoreCov",
+                    "GeometryNodeStoreNamedAttribute",
+                    &[("domain", SocketValue::Str("POINT".into())), ("data_type", SocketValue::Str("INT".into()))],
+                    vec![geo_sock("Geometry"), bool_sock("Selection", true), sock("Name", "NodeSocketString", Some(SocketValue::Str("cov_tot".into()))), int_sock("Value", 0)],
+                    vec![geo_sock("Geometry")],
+                ),
+                node(
+                    "StoreIsl",
+                    "GeometryNodeStoreNamedAttribute",
+                    &[("domain", SocketValue::Str("FACE".into())), ("data_type", SocketValue::Str("INT".into()))],
+                    vec![geo_sock("Geometry"), bool_sock("Selection", true), sock("Name", "NodeSocketString", Some(SocketValue::Str("isl_cnt".into()))), int_sock("Value", 0)],
+                    vec![geo_sock("Geometry")],
+                ),
+                node(
+                    "StoreOcf",
+                    "GeometryNodeStoreNamedAttribute",
+                    &[("domain", SocketValue::Str("CORNER".into())), ("data_type", SocketValue::Str("INT".into()))],
+                    vec![geo_sock("Geometry"), bool_sock("Selection", true), sock("Name", "NodeSocketString", Some(SocketValue::Str("next_c".into()))), int_sock("Value", 0)],
+                    vec![geo_sock("Geometry")],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Cube", "Mesh", "StoreCov", "Geometry", 0),
+                link("Cov", "Total", "StoreCov", "Value", 0),
+                link("StoreCov", "Geometry", "StoreIsl", "Geometry", 0),
+                link("Island", "Island Count", "StoreIsl", "Value", 0),
+                link("StoreIsl", "Geometry", "StoreOcf", "Geometry", 0),
+                link("Ocf", "Corner Index", "StoreOcf", "Value", 0),
+                link("StoreOcf", "Geometry", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert!(matches!(
+        geo.points.attributes.get(&(AttrDomainIr::Point, "cov_tot".into())),
+        Some(AttrColumn::Int(v)) if v.iter().all(|&x| x == 3)
+    ));
+    assert!(matches!(
+        geo.points.attributes.get(&(AttrDomainIr::Face, "isl_cnt".into())),
+        Some(AttrColumn::Int(v)) if v.iter().all(|&x| x == 1)
+    ));
+    assert!(matches!(
+        geo.points.attributes.get(&(AttrDomainIr::Corner, "next_c".into())),
+        Some(AttrColumn::Int(v)) if v[0] == 1 && v[3] == 0
+    ));
+}
+
+#[test]
+fn separate_edge_domain_and_face_group_boundaries() {
+    let sep = run_two_stage_and_codegen(
+        "FaceGroupSep",
+        GeoTreeIr {
+            name: "FgTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Grid",
+                    "GeometryNodeMeshGrid",
+                    &[],
+                    vec![float_sock("Size X", 2.0), float_sock("Size Y", 2.0), int_sock("Vertices X", 3), int_sock("Vertices Y", 3)],
+                    vec![geo_sock("Mesh")],
+                ),
+                node("Idx", "GeometryNodeInputIndex", &[], vec![], vec![int_sock("Index", 0)]),
+                node(
+                    "Mod",
+                    "FunctionNodeIntegerMath",
+                    &[("operation", SocketValue::Str("DIVIDE".into()))],
+                    vec![int_sock("Value", 0), sock("Value_001", "NodeSocketInt", Some(SocketValue::Int(2)))],
+                    vec![int_sock("Value", 0)],
+                ),
+                node(
+                    "Fg",
+                    "GeometryNodeMeshFaceSetBoundaries",
+                    &[],
+                    vec![int_sock("Face Set", 0)],
+                    vec![bool_sock("Boundary Edges", false)],
+                ),
+                node(
+                    "E2F",
+                    "GeometryNodeEdgesToFaceGroups",
+                    &[],
+                    vec![bool_sock("Boundary Edges", false)],
+                    vec![int_sock("Face Group ID", 0)],
+                ),
+                node(
+                    "Store",
+                    "GeometryNodeStoreNamedAttribute",
+                    &[
+                        ("domain", SocketValue::Str("FACE".into())),
+                        ("data_type", SocketValue::Str("INT".into())),
+                    ],
+                    vec![geo_sock("Geometry"), bool_sock("Selection", true), sock("Name", "NodeSocketString", Some(SocketValue::Str("fg_id".into()))), int_sock("Value", 0)],
+                    vec![geo_sock("Geometry")],
+                ),
+                node(
+                    "Sep",
+                    "GeometryNodeSeparateGeometry",
+                    &[("domain", SocketValue::Str("EDGE".into()))],
+                    vec![geo_sock("Geometry"), bool_sock("Selection", true)],
+                    vec![geo_sock("Selection"), geo_sock("Inverted")],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Idx", "Index", "Mod", "Value", 0),
+                link("Mod", "Value", "Fg", "Face Set", 0),
+                link("Fg", "Boundary Edges", "E2F", "Boundary Edges", 0),
+                link("Grid", "Mesh", "Store", "Geometry", 0),
+                link("E2F", "Face Group ID", "Store", "Value", 0),
+                link("Store", "Geometry", "Sep", "Geometry", 0),
+                link("Fg", "Boundary Edges", "Sep", "Selection", 0),
+                link("Sep", "Selection", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert_eq!(sep.points.face_count(), 0);
+    assert_eq!(sep.points.edges.len(), 2);
+}

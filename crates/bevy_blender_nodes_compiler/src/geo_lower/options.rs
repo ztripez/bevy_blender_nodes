@@ -13,7 +13,8 @@ impl Options<'_> {
         let mode = node_prop_str(self.node, "mode", "ALL");
         if matches!(
             (domain, mode),
-            ("POINT" | "INSTANCE", "ALL") | ("FACE", "ONLY_FACE")
+            ("POINT" | "EDGE" | "FACE", "ALL" | "EDGE_FACE" | "ONLY_FACE")
+                | ("INSTANCE", "ALL")
         ) {
             return Ok(());
         }
@@ -173,7 +174,7 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
         }
         "GeometryNodeDeleteGeometry" => opts.delete_geometry()?,
         "GeometryNodeSeparateGeometry" => {
-            opts.property("domain", "POINT", &["POINT", "INSTANCE"])?;
+            opts.property("domain", "POINT", &["POINT", "EDGE", "FACE", "INSTANCE"])?;
         }
         "GeometryNodeTransform" => {
             opts.fixed("Mode", &SocketValue::Str("Components".into()))?;

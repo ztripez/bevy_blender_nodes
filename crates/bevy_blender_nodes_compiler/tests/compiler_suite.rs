@@ -1284,26 +1284,12 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
         )
     };
     let mut cases = vec![(op("GeometryNodeObjectInfo", "Location"), None, "Location")];
-    for (id, out, prop, value) in [
-        (
-            "GeometryNodeObjectInfo",
-            "Geometry",
-            "transform_space",
-            "RELATIVE",
-        ),
-        (
-            "GeometryNodeDeleteGeometry",
-            "Geometry",
-            "mode",
-            "EDGE_FACE",
-        ),
-        (
-            "GeometryNodeSeparateGeometry",
-            "Selection",
-            "domain",
-            "FACE",
-        ),
-    ] {
+    for (id, out, prop, value) in [(
+        "GeometryNodeObjectInfo",
+        "Geometry",
+        "transform_space",
+        "RELATIVE",
+    )] {
         let mut operation = op(id, out);
         operation
             .properties

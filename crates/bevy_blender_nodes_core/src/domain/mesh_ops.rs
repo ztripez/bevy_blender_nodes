@@ -3783,3 +3783,213 @@ pub fn mesh_to_curve(
         g
     })
 }
+
+/// Deletes mesh vertices, edges, or faces according to Blender's `GeometryNodeDeleteGeometry`
+/// (`All`, `EdgeFace`, `OnlyFace`) and returns the compact resulting [`PointTable`].
+#[allow(clippy::too_many_lines)]
+pub fn delete_mesh_domain(
+    pt: &mut PointTable,
+    domain: AttrDomainIr,
+    mode: crate::domain::DeleteMode,
+    del: &[bool],
+) {
+    use crate::domain::DeleteMode;
+    let nv = pt.positions.len();
+    let ne = pt.edges.len();
+    let nf = pt.face_count();
+    if nv == 0 {
+        return;
+    }
+
+    let corner_edges = corner_edges_from_table(pt);
+    let edge_faces = build_edge_to_face_map(pt, &corner_edges);
+    let vert_edges = build_vert_edge_table(&pt.edges, nv);
+
+    let mut vert_has_face = vec![false; nv];
+    for &v in &pt.face_corners {
+        if (v as usize) < nv {
+            vert_has_face[v as usize] = true;
+        }
+    }
+
+    let mut keep_vert = vec![true; nv];
+    let mut keep_edge = vec![true; ne];
+    let mut keep_face = vec![true; nf];
+
+    match domain {
+        AttrDomainIr::Point => {
+            let del_v = |vi: usize| del.get(vi).copied().unwrap_or(false);
+            for f in 0..nf {
+                let s = pt.face_offsets[f] as usize;
+                let e = pt.face_offsets[f + 1] as usize;
+                if pt.face_corners[s..e].iter().any(|&v| del_v(v as usize)) {
+                    keep_face[f] = false;
+                }
+            }
+            if mode != DeleteMode::OnlyFace {
+                for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+                    if del_v(a as usize) || del_v(b as usize) {
+                        keep_edge[ei] = false;
+                    }
+                }
+            }
+            if mode == DeleteMode::All {
+                for (vi, kv) in keep_vert.iter_mut().enumerate() {
+                    *kv = !del_v(vi);
+                }
+            }
+        }
+        AttrDomainIr::Edge => {
+            let del_e = |ei: usize| del.get(ei).copied().unwrap_or(false);
+            for f in 0..nf {
+                let s = pt.face_offsets[f] as usize;
+                let e = pt.face_offsets[f + 1] as usize;
+                if corner_edges[s..e].iter().any(|&ei| del_e(ei as usize)) {
+                    keep_face[f] = false;
+                }
+            }
+            if mode != DeleteMode::OnlyFace {
+                for (ei, ke) in keep_edge.iter_mut().enumerate() {
+                    if del_e(ei) {
+                        *ke = false;
+                    }
+                }
+            }
+            if mode == DeleteMode::All {
+                for (vi, kv) in keep_vert.iter_mut().enumerate() {
+                    if !vert_edges[vi].is_empty()
+                        && vert_edges[vi].iter().all(|&ei| !keep_edge[ei])
+                    {
+                        *kv = false;
+                    }
+                }
+            }
+        }
+        AttrDomainIr::Face => {
+            for (f, kf) in keep_face.iter_mut().enumerate() {
+                if del.get(f).copied().unwrap_or(false) {
+                    *kf = false;
+                }
+            }
+            if mode != DeleteMode::OnlyFace {
+                for (ei, fs) in edge_faces.iter().enumerate() {
+                    if !fs.is_empty() && fs.iter().all(|&f| !keep_face[f]) {
+                        keep_edge[ei] = false;
+                    }
+                }
+            }
+            if mode == DeleteMode::All {
+                let mut vert_survives_face_or_loose = vec![false; nv];
+                for f in 0..nf {
+                    if keep_face[f] {
+                        let s = pt.face_offsets[f] as usize;
+                        let e = pt.face_offsets[f + 1] as usize;
+                        for &v in &pt.face_corners[s..e] {
+                            vert_survives_face_or_loose[v as usize] = true;
+                        }
+                    }
+                }
+                for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+                    if keep_edge[ei] {
+                        vert_survives_face_or_loose[a as usize] = true;
+                        vert_survives_face_or_loose[b as usize] = true;
+                    }
+                }
+                for vi in 0..nv {
+                    if vert_has_face[vi] && !vert_survives_face_or_loose[vi] {
+                        keep_vert[vi] = false;
+                    }
+                }
+            }
+        }
+        _ => return,
+    }
+
+    let mut vert_remap = vec![0_u32; nv];
+    let mut kept_vert_indices = Vec::with_capacity(nv);
+    for (vi, &k) in keep_vert.iter().enumerate() {
+        if k {
+            vert_remap[vi] = kept_vert_indices.len() as u32;
+            kept_vert_indices.push(vi);
+        }
+    }
+    let kept_edge_indices: Vec<usize> = keep_edge
+        .iter()
+        .enumerate()
+        .filter_map(|(ei, &k)| k.then_some(ei))
+        .collect();
+
+    let mut new_offsets = vec![0_u32];
+    let mut new_corners = Vec::new();
+    let mut kept_face_indices = Vec::with_capacity(nf);
+    let mut kept_corner_indices = Vec::with_capacity(pt.face_corners.len());
+    for (f, &k) in keep_face.iter().enumerate() {
+        if !k {
+            continue;
+        }
+        let s = pt.face_offsets[f] as usize;
+        let e = pt.face_offsets[f + 1] as usize;
+        for c in s..e {
+            new_corners.push(vert_remap[pt.face_corners[c] as usize]);
+            kept_corner_indices.push(c);
+        }
+        new_offsets.push(new_corners.len() as u32);
+        kept_face_indices.push(f);
+    }
+    if new_offsets.len() <= 1 {
+        new_offsets.clear();
+    }
+
+    let old_positions = std::mem::take(&mut pt.positions);
+    pt.positions = kept_vert_indices.iter().map(|&i| old_positions[i]).collect();
+    if pt.normals.len() == nv {
+        let old_n = std::mem::take(&mut pt.normals);
+        pt.normals = kept_vert_indices.iter().map(|&i| old_n[i]).collect();
+    }
+    if pt.radii.len() == nv {
+        let old_r = std::mem::take(&mut pt.radii);
+        pt.radii = kept_vert_indices.iter().map(|&i| old_r[i]).collect();
+    }
+    let old_edges = std::mem::take(&mut pt.edges);
+    pt.edges = kept_edge_indices
+        .iter()
+        .map(|&ei| {
+            let [a, b] = old_edges[ei];
+            [vert_remap[a as usize], vert_remap[b as usize]]
+        })
+        .collect();
+
+    if !pt.corner_uvs.is_empty() {
+        let old_uvs = std::mem::take(&mut pt.corner_uvs);
+        pt.corner_uvs = kept_corner_indices
+            .iter()
+            .map(|&c| old_uvs.get(c).copied().unwrap_or([0.0, 0.0]))
+            .collect();
+    }
+    let old_mats = std::mem::take(&mut pt.face_materials);
+    pt.face_materials = kept_face_indices
+        .iter()
+        .map(|&f| old_mats.get(f).copied().unwrap_or(0))
+        .collect();
+    let old_smooth = std::mem::take(&mut pt.face_smooth);
+    pt.face_smooth = kept_face_indices
+        .iter()
+        .map(|&f| old_smooth.get(f).copied().unwrap_or(false))
+        .collect();
+    pt.face_offsets = new_offsets;
+    pt.face_corners = new_corners;
+
+    let old_attrs = std::mem::take(&mut pt.attributes);
+    let mut new_attrs = BTreeMap::new();
+    for ((dom, name), col) in &old_attrs {
+        let mapped = match dom {
+            AttrDomainIr::Point => gather_column(col, &kept_vert_indices),
+            AttrDomainIr::Edge => gather_column(col, &kept_edge_indices),
+            AttrDomainIr::Face => gather_column(col, &kept_face_indices),
+            AttrDomainIr::Corner => gather_column(col, &kept_corner_indices),
+            _ => col.clone(),
+        };
+        new_attrs.insert((*dom, name.clone()), mapped);
+    }
+    pt.attributes = new_attrs;
+}
