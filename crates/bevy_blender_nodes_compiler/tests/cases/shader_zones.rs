@@ -182,3 +182,54 @@ fn bundles_carry_values_and_shaders() {
         Vec3::new(0.2, 0.4, 0.6),
     );
 }
+
+#[test]
+fn joined_bundles_keep_the_first_duplicate() {
+    let combine = |name: &str, items: &[(&str, f32)]| {
+        node(
+            name,
+            "NodeCombineBundle",
+            &[],
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, (item_name, value))| number(&format!("Item_{i}"), item_name, *value))
+                .collect(),
+            vec![out("Bundle", "NodeSocketBundle")],
+        )
+    };
+    let join = node(
+        "Join",
+        "NodeJoinBundle",
+        &[],
+        vec![item("Bundle", "Bundle", "NodeSocketBundle", None)],
+        vec![out("Bundle", "NodeSocketBundle")],
+    );
+    let separate = node(
+        "Separate",
+        "NodeSeparateBundle",
+        &[],
+        vec![item("Bundle", "Bundle", "NodeSocketBundle", None)],
+        vec![
+            item("Item_0", "A", "NodeSocketFloat", None),
+            item("Item_1", "B", "NodeSocketFloat", None),
+        ],
+    );
+    let nodes = vec![
+        combine("First", &[("A", 2.0)]),
+        combine("Second", &[("A", 7.0), ("B", 3.0)]),
+        join,
+        separate,
+    ];
+    let links = vec![
+        link("Second", "Bundle", "Join", "Bundle", 1),
+        link("First", "Bundle", "Join", "Bundle", 0),
+        link("Join", "Bundle", "Separate", "Bundle", 0),
+    ];
+    for (socket, expected) in [("Item_0", 2.0), ("Item_1", 3.0)] {
+        close(
+            evaluated(nodes.clone(), links.clone(), ("Separate", socket)),
+            Vec3::splat(expected),
+        );
+    }
+}

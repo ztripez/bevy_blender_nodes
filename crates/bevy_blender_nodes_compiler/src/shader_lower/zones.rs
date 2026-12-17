@@ -4,7 +4,7 @@
 //! node's outputs in [`ScopeEnv::zone_values`] and lowers the body with a fresh memo.
 
 use super::{LowerCtx, ScopeEnv, bsdf, eval_socket, find_node, lower_surface, shader_error};
-use bevy_blender_nodes_ir::{GraphNodeIr, NodeSocketIr};
+use bevy_blender_nodes_ir::{GraphNodeIr, NodeLinkIr, NodeSocketIr};
 use openpbr_core::{
     OpenPbrSurface,
     expr::{ExprId, ExprNode},
@@ -181,28 +181,33 @@ fn with_bindings<T>(
     result
 }
 
-/// Follows a link back through reroutes and bundles to the node that makes the value.
+/// The links into `socket` of the node named `node`, in multi-input order.
+fn links_into<'a>(env: &ScopeEnv<'a>, node: &str, socket: &str) -> Vec<&'a NodeLinkIr> {
+    let tree = env.tree;
+    let mut links: Vec<_> = tree
+        .links
+        .iter()
+        .filter(|l| l.to_node == node && l.to_socket == socket)
+        .collect();
+    links.sort_by_key(|l| l.multi_input_sort_id);
+    links
+}
+
+/// Follows `link` back through reroutes and bundles to the node that makes the value.
 fn source_of<'a>(
     env: &ScopeEnv<'a>,
-    node: &GraphNodeIr,
-    socket: &str,
+    mut link: &'a NodeLinkIr,
 ) -> Option<(&'a GraphNodeIr, &'a str)> {
-    let mut to = (node.name.as_str(), socket);
     for _ in 0..MAX_DEPTH {
-        let link = env
-            .tree
-            .links
-            .iter()
-            .find(|l| l.to_node == to.0 && l.to_socket == to.1)?;
         let source = find_node(env.tree, &link.from_node)?;
-        match source.bl_idname.as_str() {
-            "NodeReroute" => to = (source.name.as_str(), "Input"),
+        link = match source.bl_idname.as_str() {
+            "NodeReroute" => *links_into(env, &source.name, "Input").first()?,
             "NodeSeparateBundle" => {
                 let (combine, item) = bundle_source(env, source, &link.from_socket)?;
-                to = (combine.name.as_str(), item.identifier.as_str());
+                *links_into(env, &combine.name, &item.identifier).first()?
             }
             _ => return Some((source, link.from_socket.as_str())),
-        }
+        };
     }
     None
 }
@@ -218,13 +223,35 @@ fn bundle_source<'a>(
         .iter()
         .find(|s| s.identifier == output)?
         .name;
-    let bundle = separate.inputs.iter().find(|s| s.identifier == "Bundle")?;
-    let (combine, _) = source_of(env, separate, &bundle.identifier)?;
-    if combine.bl_idname != "NodeCombineBundle" {
-        return None;
+    find_item(env, &separate.name, name, 0).ok().flatten()
+}
+
+/// The first item called `name` in the bundles linked to `consumer`'s `Bundle` input.
+///
+/// `Err` means a bundle could not be traced, so no answer can be trusted.
+fn find_item<'a>(
+    env: &ScopeEnv<'a>,
+    consumer: &str,
+    name: &str,
+    depth: usize,
+) -> Result<Option<(&'a GraphNodeIr, &'a NodeSocketIr)>, ()> {
+    if depth > MAX_DEPTH {
+        return Err(());
     }
-    let item = items(&combine.inputs).find(|s| &s.name == name)?;
-    Some((combine, item))
+    for link in links_into(env, consumer, "Bundle") {
+        let (bundle, _) = source_of(env, link).ok_or(())?;
+        let found = match bundle.bl_idname.as_str() {
+            "NodeCombineBundle" => items(&bundle.inputs)
+                .find(|s| s.name == name)
+                .map(|item| (bundle, item)),
+            "NodeJoinBundle" => find_item(env, &bundle.name, name, depth + 1)?,
+            _ => return Err(()),
+        };
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    Ok(None)
 }
 
 fn bundle_item(
@@ -252,7 +279,9 @@ fn closure(
     ctx: &mut LowerCtx<'_>,
     depth: usize,
 ) -> ZoneValue {
-    let Some((body, _)) = source_of(env, node, "Closure")
+    let Some((body, _)) = links_into(env, &node.name, "Closure")
+        .first()
+        .and_then(|link| source_of(env, link))
         .filter(|(source, _)| source.bl_idname == "NodeClosureOutput")
     else {
         return fail(
