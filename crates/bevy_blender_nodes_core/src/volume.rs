@@ -1363,3 +1363,103 @@ pub fn nearest_other_index(
     }
     (if found { best_idx as i32 } else { 0 }, found)
 }
+
+/// Point-cloud context of `n` points at the origin, used to evaluate list fields (Index node etc.).
+#[must_use]
+pub fn index_context_geo(n: usize) -> GeoData {
+    let mut geo = GeoData::default();
+    geo.points.is_point_cloud = true;
+    geo.points.positions = vec![Vec3::ZERO; n];
+    geo.points.normals = vec![Vec3::Z; n];
+    geo
+}
+
+/// Computes the permutation Blender's `Sort List` applies: selected elements are stably sorted by
+/// ascending `(group, weight)` and written back into the slots the selected elements occupied.
+#[must_use]
+pub fn sort_list_order(n: usize, key: impl Fn(usize) -> Option<(i32, f32)>) -> Vec<usize> {
+    let mut selected: Vec<(usize, i32, f32)> = (0..n)
+        .filter_map(|i| key(i).map(|(group, weight)| (i, group, weight)))
+        .collect();
+    let slots: Vec<usize> = selected.iter().map(|x| x.0).collect();
+    selected.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| a.2.partial_cmp(&b.2).unwrap_or_else(|| a.2.total_cmp(&b.2)))
+    });
+    let mut order: Vec<usize> = (0..n).collect();
+    for (slot, (source, _, _)) in slots.into_iter().zip(selected) {
+        order[slot] = source;
+    }
+    order
+}
+
+/// Gathers `list` items in `order` (indices past the end are skipped).
+#[must_use]
+pub fn gather_list(list: &GeoList, order: &[usize]) -> GeoList {
+    GeoList {
+        elem_type: list.elem_type.clone(),
+        items: order
+            .iter()
+            .filter_map(|&i| list.items.get(i).cloned())
+            .collect(),
+    }
+}
+
+/// Keeps list items whose `mask` entry equals `keep` (`false` yields Blender's `Inverted` output).
+#[must_use]
+pub fn filter_list_items(list: &GeoList, mask: &[bool], keep: bool) -> GeoList {
+    GeoList {
+        elem_type: list.elem_type.clone(),
+        items: list
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| mask.get(*i).copied().unwrap_or(false) == keep)
+            .map(|(_, v)| v.clone())
+            .collect(),
+    }
+}
+
+/// Returns item `k` when `v` is a list, otherwise `v` itself (list-or-single operand access).
+#[must_use]
+pub fn list_or_single_item(v: &DynamicVal, k: usize) -> DynamicVal {
+    match v {
+        DynamicVal::List(l) => l.get_item(i32::try_from(k).unwrap_or(i32::MAX)),
+        other => other.clone(),
+    }
+}
+
+/// Blender's `tag_filter_matches`: an empty filter matches everything, otherwise any trimmed
+/// comma-separated filter entry that is contained in `tags` matches.
+#[must_use]
+pub fn tag_filter_matches(filter: &str, tags: &[String]) -> bool {
+    if filter.is_empty() {
+        return true;
+    }
+    filter
+        .split(',')
+        .any(|entry| tags.iter().any(|t| t == entry.trim()))
+}
+
+/// Returns `true` when the runtime variant of `v` corresponds to `ty` (bundle data type filters).
+#[must_use]
+pub fn dyn_value_has_type(v: &DynamicVal, ty: &DynType) -> bool {
+    matches!(
+        (v, ty),
+        (DynamicVal::Float(_), DynType::Float)
+            | (DynamicVal::Int(_), DynType::Int)
+            | (DynamicVal::Bool(_), DynType::Bool)
+            | (DynamicVal::Vec3(_), DynType::Vec3)
+            | (DynamicVal::Color(_), DynType::Color)
+            | (DynamicVal::Rotation(_), DynType::Rotation)
+            | (DynamicVal::Matrix(_), DynType::Matrix)
+            | (DynamicVal::String(_), DynType::String)
+            | (DynamicVal::Geometry(_), DynType::Geometry)
+            | (DynamicVal::Object(_), DynType::Object)
+            | (DynamicVal::Collection(_), DynType::Collection)
+            | (DynamicVal::Material(_), DynType::Material)
+            | (DynamicVal::Image(_), DynType::Image)
+            | (DynamicVal::Bundle(_), DynType::Bundle)
+            | (DynamicVal::Closure(_), DynType::Closure)
+    )
+}

@@ -3,6 +3,7 @@
 //! into a flat, topologically ordered SSA instruction list ([`GeoSsaProgram`]).
 
 mod arc_star;
+pub(crate) mod closures_bundles;
 mod collections;
 mod compare;
 mod curve_fields;
