@@ -107,9 +107,12 @@ fn volume_cube(n: &mut Node<'_, '_, '_, '_, '_>) -> GeoReg {
     n.push(op)
 }
 
-fn volume_to_mesh(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+fn resolution_mode_and_setting(
+    n: &mut Node<'_, '_, '_, '_, '_>,
+    default_mode: &str,
+) -> Option<(VolumeMeshMode, GeoReg)> {
     let mode = match n
-        .menu("Resolution Mode", "resolution_mode", "GRID")?
+        .menu("Resolution Mode", "resolution_mode", default_mode)?
         .as_str()
     {
         "GRID" => VolumeMeshMode::Grid,
@@ -122,12 +125,47 @@ fn volume_to_mesh(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
         VolumeMeshMode::Amount => n.input("Voxel Amount"),
         VolumeMeshMode::Size => n.input("Voxel Size"),
     };
+    Some((mode, setting))
+}
+
+fn volume_to_mesh(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let (mode, setting) = resolution_mode_and_setting(n, "GRID")?;
     let op = VolumeOpInstr::VolumeToMesh {
         volume: n.volume("Volume"),
         mode,
         setting,
         threshold: n.input("Threshold"),
         adaptivity: n.input("Adaptivity"),
+    };
+    Some(n.push(op))
+}
+
+fn points_to_volume(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let (mode, setting) = resolution_mode_and_setting(n, "VOXEL_AMOUNT")?;
+    if mode == VolumeMeshMode::Grid {
+        return n.unsupported("GRID");
+    }
+    let op = VolumeOpInstr::PointsToVolume {
+        points: n.input("Points"),
+        density: n.input("Density"),
+        mode,
+        setting,
+        radius: n.input("Radius"),
+    };
+    Some(n.push(op))
+}
+
+fn mesh_to_volume(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let (mode, setting) = resolution_mode_and_setting(n, "VOXEL_AMOUNT")?;
+    if mode == VolumeMeshMode::Grid {
+        return n.unsupported("GRID");
+    }
+    let op = VolumeOpInstr::MeshToVolume {
+        mesh: n.input("Mesh"),
+        density: n.input("Density"),
+        mode,
+        setting,
+        interior_band_width: n.input("Interior Band Width"),
     };
     Some(n.push(op))
 }
@@ -186,6 +224,33 @@ pub(in crate::geo_lower) fn lower(
             Some(n.push(VolumeOpInstr::StoreNamedGrid { volume, name, grid }))
         }
         "GeometryNodeGetNamedGrid" => get_named_grid(n, out_name),
+        "GeometryNodePointsToSDFGrid" => {
+            let op = VolumeOpInstr::PointsToSdfGrid {
+                points: n.input("Points"),
+                radius: n.input("Radius"),
+                voxel_size: n.input("Voxel Size"),
+            };
+            Some(n.push(op))
+        }
+        "GeometryNodeMeshToSDFGrid" => {
+            let op = VolumeOpInstr::MeshToSdfGrid {
+                mesh: n.input("Mesh"),
+                voxel_size: n.input("Voxel Size"),
+                band_width: n.input("Band Width"),
+            };
+            Some(n.push(op))
+        }
+        "GeometryNodeMeshToDensityGrid" => {
+            let op = VolumeOpInstr::MeshToDensityGrid {
+                mesh: n.input("Mesh"),
+                density: n.input("Density"),
+                voxel_size: n.input("Voxel Size"),
+                gradient_width: n.input("Gradient Width"),
+            };
+            Some(n.push(op))
+        }
+        "GeometryNodePointsToVolume" => points_to_volume(n),
+        "GeometryNodeMeshToVolume" => mesh_to_volume(n),
         _ => None,
     }
 }

@@ -290,3 +290,15 @@ fn edge_paths_and_curves_agree() {
     assert_eq!(curves.splines.len(), 1);
     assert_eq!(curves.splines[0].control_point_count, 4);
 }
+
+#[test]
+fn points_to_sdf_and_volume_mesh_cleanly() {
+    let geo = both("points_to_sdf_and_volume");
+    assert!(geo.points.face_count() > 0);
+}
+
+#[test]
+fn mesh_to_sdf_density_and_volume_mesh_cleanly() {
+    let geo = both("mesh_to_sdf_density_and_volume");
+    assert!(geo.points.face_count() > 0);
+}

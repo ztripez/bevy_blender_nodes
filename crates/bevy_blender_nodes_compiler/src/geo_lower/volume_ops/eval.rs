@@ -42,8 +42,106 @@ fn volume_cube(
     grid::volume_cube(&densities, resolution, min, max, background)
 }
 
+fn resolution(
+    state: &mut InterpState<'_>,
+    mode: VolumeMeshMode,
+    setting: GeoReg,
+) -> grid::VolumeResolution {
+    let val = float(state, setting);
+    match mode {
+        VolumeMeshMode::Grid => grid::VolumeResolution::Grid,
+        VolumeMeshMode::Amount => grid::VolumeResolution::Amount(val),
+        VolumeMeshMode::Size => grid::VolumeResolution::Size(val),
+    }
+}
+
+fn eval_convert(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoData> {
+    match op {
+        VolumeOpInstr::PointsToSdfGrid {
+            points,
+            radius,
+            voxel_size,
+        } => {
+            let pts = eval_geo_reg(state, *points);
+            let vs = float(state, *voxel_size);
+            prewarm_geo_deps(state, *radius);
+            Some(grid::points_to_sdf_grid(&pts, vs, |comp, i| {
+                eval_field(
+                    state,
+                    *radius,
+                    EvalContext::on(comp, AttrDomainIr::Point, i),
+                )
+                .as_f32()
+            }))
+        }
+        VolumeOpInstr::MeshToSdfGrid {
+            mesh,
+            voxel_size,
+            band_width,
+        } => {
+            let mesh = eval_geo_reg(state, *mesh);
+            Some(grid::mesh_to_sdf_grid(
+                &mesh,
+                float(state, *voxel_size),
+                int(state, *band_width),
+            ))
+        }
+        VolumeOpInstr::MeshToDensityGrid {
+            mesh,
+            density,
+            voxel_size,
+            gradient_width,
+        } => {
+            let mesh = eval_geo_reg(state, *mesh);
+            Some(grid::mesh_to_density_grid(
+                &mesh,
+                float(state, *density),
+                float(state, *voxel_size),
+                float(state, *gradient_width),
+            ))
+        }
+        VolumeOpInstr::PointsToVolume {
+            points,
+            density,
+            mode,
+            setting,
+            radius,
+        } => {
+            let pts = eval_geo_reg(state, *points);
+            let density = float(state, *density);
+            let res = resolution(state, *mode, *setting);
+            prewarm_geo_deps(state, *radius);
+            Some(grid::points_to_volume(&pts, res, density, |comp, i| {
+                eval_field(
+                    state,
+                    *radius,
+                    EvalContext::on(comp, AttrDomainIr::Point, i),
+                )
+                .as_f32()
+            }))
+        }
+        VolumeOpInstr::MeshToVolume {
+            mesh,
+            density,
+            mode,
+            setting,
+            interior_band_width,
+        } => {
+            let mesh = eval_geo_reg(state, *mesh);
+            let density = float(state, *density);
+            let res = resolution(state, *mode, *setting);
+            let grad = float(state, *interior_band_width);
+            Some(grid::mesh_to_volume(&mesh, density, res, grad))
+        }
+        _ => None,
+    }
+}
+
 /// Evaluates a [`VolumeOpInstr`].
 pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
+    if let Some(out) = eval_convert(state, op) {
+        return out;
+    }
     match op {
         VolumeOpInstr::EmptyVolume | VolumeOpInstr::EmptyGrid => GeoData::default(),
         VolumeOpInstr::VolumeCube {
@@ -61,15 +159,10 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
             adaptivity,
         } => {
             let volume = eval_geo_reg(state, *volume);
-            let setting = float(state, *setting);
-            let resolution = match mode {
-                VolumeMeshMode::Grid => grid::VolumeResolution::Grid,
-                VolumeMeshMode::Amount => grid::VolumeResolution::Amount(setting),
-                VolumeMeshMode::Size => grid::VolumeResolution::Size(setting),
-            };
+            let res = resolution(state, *mode, *setting);
             let threshold = float(state, *threshold);
             let adaptivity = float(state, *adaptivity);
-            grid::volume_to_mesh(&volume, resolution, threshold, adaptivity)
+            grid::volume_to_mesh(&volume, res, threshold, adaptivity)
         }
         VolumeOpInstr::GridToMesh {
             grid,
@@ -100,5 +193,10 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
             name,
             value_type,
         } => grid::named_grid(&eval_geo_reg(state, *volume), name, *value_type),
+        VolumeOpInstr::PointsToSdfGrid { .. }
+        | VolumeOpInstr::MeshToSdfGrid { .. }
+        | VolumeOpInstr::MeshToDensityGrid { .. }
+        | VolumeOpInstr::PointsToVolume { .. }
+        | VolumeOpInstr::MeshToVolume { .. } => unreachable!("handled in eval_convert"),
     }
 }
