@@ -1373,3 +1373,119 @@ fn shortest_edge_paths_selection_and_curves() {
     assert_eq!(curves.splines.len(), 1);
     assert_eq!(curves.splines[0].control_point_count, 5);
 }
+
+#[test]
+fn cluster_by_connected_and_distance_match_blender() {
+    let mut project = ProjectIr::new("ClusterTest", "Main");
+    project.input_mesh = Some(bevy_blender_nodes_ir::MeshIr {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [5.0, 0.0, 0.0],
+            [5.2, 0.0, 0.0],
+        ],
+        edges: vec![[0, 1], [1, 2], [2, 3]],
+        ..bevy_blender_nodes_ir::MeshIr::default()
+    });
+    let tree = GeoTreeIr {
+        name: "Main".into(),
+        interface_inputs: vec![],
+        nodes: vec![
+            node(
+                "In",
+                "NodeGroupInput",
+                &[],
+                vec![],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "Conn",
+                "GeometryNodeClusterByConnected",
+                &[],
+                vec![
+                    bool_sock("Selection", true),
+                    vec_sock("Position", [0.0; 3]),
+                    float_sock("Distance", 0.6),
+                ],
+                vec![int_sock("Cluster ID", 0)],
+            ),
+            node(
+                "Dist",
+                "GeometryNodeClusterByDistance",
+                &[],
+                vec![
+                    bool_sock("Selection", true),
+                    int_sock("Group ID", 0),
+                    vec_sock("Position", [0.0; 3]),
+                    float_sock("Distance", 0.6),
+                ],
+                vec![int_sock("Cluster ID", 0)],
+            ),
+            node(
+                "StoreConn",
+                "GeometryNodeStoreNamedAttribute",
+                &[
+                    ("domain", SocketValue::Str("POINT".into())),
+                    ("data_type", SocketValue::Str("INT".into())),
+                ],
+                vec![
+                    geo_sock("Geometry"),
+                    bool_sock("Selection", true),
+                    str_sock("Name", "cid_conn"),
+                    int_sock("Value", 0),
+                ],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "StoreDist",
+                "GeometryNodeStoreNamedAttribute",
+                &[
+                    ("domain", SocketValue::Str("POINT".into())),
+                    ("data_type", SocketValue::Str("INT".into())),
+                ],
+                vec![
+                    geo_sock("Geometry"),
+                    bool_sock("Selection", true),
+                    str_sock("Name", "cid_dist"),
+                    int_sock("Value", 0),
+                ],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![],
+            ),
+        ],
+        links: vec![
+            link("In", "Geometry", "StoreConn", "Geometry", 0),
+            link("Conn", "Cluster ID", "StoreConn", "Value", 0),
+            link("StoreConn", "Geometry", "StoreDist", "Geometry", 0),
+            link("Dist", "Cluster ID", "StoreDist", "Value", 0),
+            link("StoreDist", "Geometry", "Out", "Geometry", 0),
+        ],
+    };
+    project.geo_trees.insert("Main".into(), tree);
+    let bundle = analyze_project(&project);
+    assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
+    let generated = generate_bevy_plugin_crate(&bundle, "cluster_test", Path::new("../.."))
+        .expect("codegen should succeed");
+    assert!(generated.lib_rs.contains("cluster_by_connected("));
+    assert!(generated.lib_rs.contains("cluster_by_distance("));
+
+    let out = eval_full_geometry(&bundle, &std::collections::BTreeMap::new());
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(AttrDomainIr::Point, "cid_conn".into())),
+        Some(&AttrColumn::Int(vec![0, 0, 2, 2]))
+    );
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(AttrDomainIr::Point, "cid_dist".into())),
+        Some(&AttrColumn::Int(vec![0, 0, 2, 2]))
+    );
+}

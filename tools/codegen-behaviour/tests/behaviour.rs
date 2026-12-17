@@ -275,3 +275,9 @@ fn edge_paths_and_curves_agree() {
     assert_eq!(curves.splines.len(), 1);
     assert_eq!(curves.splines[0].control_point_count, 4);
 }
+
+#[test]
+fn cluster_nodes_agree() {
+    let geo = both("cluster_nodes");
+    assert_eq!(ints(&geo, Domain::Point, "dist_id"), [0, 0, 2, 0, 4, 2]);
+}

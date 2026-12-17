@@ -29,10 +29,10 @@ use bevy_blender_nodes_core::{
             triangulate_mesh,
         },
         mesh_topology::{
-            corners_of_edge, corners_of_face, corners_of_vertex, domain_normal,
-            edge_paths_to_selection, edges_of_corner, edges_of_vertex, edges_to_face_groups,
-            face_group_boundaries, face_of_corner_query, mesh_island, offset_corner_in_face,
-            shortest_edge_paths, vertex_of_corner,
+            cluster_by_connected, corners_of_edge, corners_of_face, corners_of_vertex,
+            domain_normal, edge_paths_to_selection, edges_of_corner, edges_of_vertex,
+            edges_to_face_groups, face_group_boundaries, face_of_corner_query, mesh_island,
+            offset_corner_in_face, shortest_edge_paths, vertex_of_corner,
         },
     },
 };
@@ -379,6 +379,30 @@ pub enum MeshTopoInstr {
         /// Shared node cache key.
         cache_key: u64,
     },
+    /// `GeometryNodeClusterByConnected` (`Cluster ID`).
+    ClusterByConnected {
+        /// `Selection` boolean field on `Edge`.
+        selection: GeoReg,
+        /// `Position` vector field on `Point`.
+        position: GeoReg,
+        /// `Distance` float scalar.
+        distance: GeoReg,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
+    /// `GeometryNodeClusterByDistance` (`Cluster ID`).
+    ClusterByDistance {
+        /// `Selection` boolean field.
+        selection: GeoReg,
+        /// `Group ID` integer field.
+        group_id: GeoReg,
+        /// `Position` vector field.
+        position: GeoReg,
+        /// `Distance` float scalar.
+        distance: GeoReg,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
 }
 
 impl MeshOpInstr {
@@ -606,6 +630,19 @@ impl MeshTopoInstr {
                 next_vertex,
                 ..
             } => vec![*start_vertices, *next_vertex],
+            Self::ClusterByConnected {
+                selection,
+                position,
+                distance,
+                ..
+            } => vec![*selection, *position, *distance],
+            Self::ClusterByDistance {
+                selection,
+                group_id,
+                position,
+                distance,
+                ..
+            } => vec![*selection, *group_id, *position, *distance],
         }
     }
 }
@@ -947,6 +984,34 @@ fn lower_mesh_topo(
             MeshTopoInstr::EdgePathsToSelection {
                 start_vertices,
                 next_vertex,
+                cache_key,
+            }
+        }
+        "GeometryNodeClusterByConnected" => {
+            let selection = eval_geo_socket_in(node, "Selection", 0, scope, ctx, depth + 1);
+            let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1)
+                .unwrap_or_else(|| ctx.prog.push(GeoInstr::FieldPosition));
+            let distance = sock_float(node, "Distance", 0.001, scope, ctx, depth + 1);
+            let cache_key = topo_node_cache_key(node, scope, ctx);
+            MeshTopoInstr::ClusterByConnected {
+                selection,
+                position,
+                distance,
+                cache_key,
+            }
+        }
+        "GeometryNodeClusterByDistance" => {
+            let selection = eval_geo_socket_in(node, "Selection", 0, scope, ctx, depth + 1);
+            let group_id = eval_geo_socket_in(node, "Group ID", 1, scope, ctx, depth + 1);
+            let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1)
+                .unwrap_or_else(|| ctx.prog.push(GeoInstr::FieldPosition));
+            let distance = sock_float(node, "Distance", 0.001, scope, ctx, depth + 1);
+            let cache_key = topo_node_cache_key(node, scope, ctx);
+            MeshTopoInstr::ClusterByDistance {
+                selection,
+                group_id,
+                position,
+                distance,
                 cache_key,
             }
         }
@@ -1950,6 +2015,58 @@ pub(crate) fn eval_mesh_topo(
             );
             FieldVal::Bool(sel)
         }
+        MeshTopoInstr::ClusterByConnected {
+            selection,
+            position,
+            distance,
+            cache_key,
+        } => {
+            let dist = eval_field(state, *distance, ectx).as_f32();
+            let id = cluster_by_connected(
+                pt,
+                ectx.domain,
+                ectx.idx,
+                *cache_key,
+                dist,
+                |ei| {
+                    eval_field(
+                        state,
+                        *selection,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei),
+                    )
+                    .as_bool()
+                },
+                |vi| {
+                    eval_field(
+                        state,
+                        *position,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Point, vi),
+                    )
+                    .as_vec3()
+                },
+            );
+            FieldVal::Int(id)
+        }
+        MeshTopoInstr::ClusterByDistance {
+            selection,
+            group_id,
+            position,
+            distance,
+            cache_key,
+        } => {
+            let dist = eval_field(state, *distance, ectx).as_f32();
+            let dom = ectx.domain;
+            let id = ectx.geo.cluster_by_distance(
+                dom,
+                ectx.idx,
+                *cache_key,
+                dist,
+                |k| eval_field(state, *selection, EvalContext::on(ectx.geo, dom, k)).as_bool(),
+                |k| eval_field(state, *group_id, EvalContext::on(ectx.geo, dom, k)).as_i32(),
+                |k| eval_field(state, *position, EvalContext::on(ectx.geo, dom, k)).as_vec3(),
+            );
+            FieldVal::Int(id)
+        }
     }
 }
 
@@ -2563,6 +2680,48 @@ pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> 
             );
             format!(
                 "bevy_blender_nodes::core::domain::mesh_topology::edge_paths_to_selection(&g.points, dom, i, {cache_key}_u64, |vi: usize| {sv}, |vi: usize| {nv})"
+            )
+        }
+        MeshTopoInstr::ClusterByConnected {
+            selection,
+            position,
+            distance,
+            cache_key,
+        } => {
+            let sel = call_field_as(
+                *selection,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Edge",
+                "ei",
+            );
+            let pos = call_field_as(
+                *position,
+                kinds,
+                RustValKind::Vec3,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            let dist = call_scalar_as(*distance, kinds, RustValKind::Float);
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::cluster_by_connected(&g.points, dom, i, {cache_key}_u64, {dist}, |ei: usize| {sel}, |vi: usize| {pos})"
+            )
+        }
+        MeshTopoInstr::ClusterByDistance {
+            selection,
+            group_id,
+            position,
+            distance,
+            cache_key,
+        } => {
+            let sel = call_field_as(*selection, kinds, RustValKind::Bool, "g", "dom", "k");
+            let grp = call_field_as(*group_id, kinds, RustValKind::Int, "g", "dom", "k");
+            let pos = call_field_as(*position, kinds, RustValKind::Vec3, "g", "dom", "k");
+            let dist = call_scalar_as(*distance, kinds, RustValKind::Float);
+            format!(
+                "g.cluster_by_distance(dom, i, {cache_key}_u64, {dist}, |k: usize| {sel}, |k: usize| {grp}, |k: usize| {pos})"
             )
         }
     }

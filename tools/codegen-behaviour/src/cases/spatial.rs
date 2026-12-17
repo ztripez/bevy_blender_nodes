@@ -9,6 +9,7 @@ pub(super) fn all() -> Vec<Case> {
         raycast_and_sample_uv(),
         convex_hull_and_normals(),
         edge_paths_and_curves(),
+        cluster_nodes(),
     ]
 }
 
@@ -317,6 +318,47 @@ fn edge_paths_and_curves() -> Case {
             ("esel.Geometry", "Join.Geometry"),
             ("ToCurves.Curves", "Join.Geometry"),
             ("Join.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+fn cluster_nodes() -> Case {
+    case(
+        "cluster_nodes",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Conn",
+                "GeometryNodeClusterByConnected",
+                &[],
+                vec![
+                    value("Selection", SocketValue::Bool(true)),
+                    sock("Position", "Vector"),
+                    value("Distance", SocketValue::Float(1.1)),
+                ],
+                vec![sock("Cluster ID", "Int")],
+            ),
+            node(
+                "Dist",
+                "GeometryNodeClusterByDistance",
+                &[],
+                vec![
+                    value("Selection", SocketValue::Bool(true)),
+                    value("Group ID", SocketValue::Int(0)),
+                    sock("Position", "Vector"),
+                    value("Distance", SocketValue::Float(1.1)),
+                ],
+                vec![sock("Cluster ID", "Int")],
+            ),
+            store("conn_id", "POINT", "INT", "Int"),
+            store("dist_id", "POINT", "INT", "Int"),
+        ],
+        &[
+            ("In.Geometry", "conn_id.Geometry"),
+            ("Conn.Cluster ID", "conn_id.Value"),
+            ("conn_id.Geometry", "dist_id.Geometry"),
+            ("Dist.Cluster ID", "dist_id.Value"),
+            ("dist_id.Geometry", "Out.Geometry"),
         ],
     )
 }
