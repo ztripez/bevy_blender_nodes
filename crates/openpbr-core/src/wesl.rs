@@ -733,11 +733,15 @@ pub fn emit_map_range_wgsl(
 ) {
     let _ = writeln!(out, "    let {var}_span = {f1} - {f0};");
     let clamp_t = matches!(
-            interp,
-            MapRangeInterp::Smoothstep | MapRangeInterp::Smootherstep
-        );
+        interp,
+        MapRangeInterp::Smoothstep | MapRangeInterp::Smootherstep
+    );
     let ratio = format!("(({val} - {f0}) / select({var}_span, 1.0, {var}_span == 0.0))");
-    let ratio = if clamp_t { format!("clamp({ratio}, 0.0, 1.0)") } else { ratio };
+    let ratio = if clamp_t {
+        format!("clamp({ratio}, 0.0, 1.0)")
+    } else {
+        ratio
+    };
     let _ = writeln!(
         out,
         "    let {var}_t = select(0.0, {ratio}, {var}_span != 0.0);"
@@ -1134,7 +1138,9 @@ fn emit_procedural_tex_wgsl(
                 GradientKind::Diagonal => format!("clamp(({p}.x + {p}.y) * 0.5, 0.0, 1.0)"),
                 GradientKind::Spherical => format!("clamp(0.999999 - length({p}), 0.0, 1.0)"),
                 GradientKind::QuadraticSphere => {
-                    format!("clamp(max(0.0, 0.999999 - length({p})) * max(0.0, 0.999999 - length({p})), 0.0, 1.0)")
+                    format!(
+                        "clamp(max(0.0, 0.999999 - length({p})) * max(0.0, 0.999999 - length({p})), 0.0, 1.0)"
+                    )
                 }
                 GradientKind::Radial => format!(
                     "clamp(select(atan2({p}.y, {p}.x), 0.0, {p}.x == 0.0 && {p}.y == 0.0) / OPENPBR_TAU + 0.5, 0.0, 1.0)"

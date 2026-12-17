@@ -41,7 +41,7 @@ pub(crate) fn eval_tex_projection(co: Vec3, kind: TexProjectionKind) -> Vec3 {
             if len > 0.0 {
                 Vec3::new(
                     (1.0 - (p.x / len).atan2(p.y / len) / PI) * 0.5,
-                    (p.z + 1.0) * 0.5,
+                    f32::midpoint(p.z, 1.0),
                     0.0,
                 )
             } else {
@@ -81,7 +81,7 @@ pub(crate) fn eval_tex_projection(co: Vec3, kind: TexProjectionKind) -> Vec3 {
             } else {
                 dir = Vec3::ZERO;
             }
-            Vec3::new(0.5 * (dir.x + 1.0), 0.5 * (dir.z + 1.0), 0.0)
+            Vec3::new(f32::midpoint(dir.x, 1.0), f32::midpoint(dir.z, 1.0), 0.0)
         }
     }
 }
@@ -285,7 +285,11 @@ fn snoise_1d(px: f32) -> f32 {
     let u = fade(fx);
     let x0 = xi as u32;
     let x1 = xi.wrapping_add(1) as u32;
-    0.25 * lerp_f(grad1(hash_uint1(x0), fx), grad1(hash_uint1(x1), fx - 1.0), u)
+    0.25 * lerp_f(
+        grad1(hash_uint1(x0), fx),
+        grad1(hash_uint1(x1), fx - 1.0),
+        u,
+    )
 }
 
 fn snoise_2d(px: f32, py: f32) -> f32 {
@@ -490,7 +494,7 @@ fn noise_select(
                 p *= lacunarity;
                 let weight = (signal * gain).clamp(0.0, 1.0);
                 signal = offset - snoise_dim(dims, p).abs();
-                signal *= signal * weight;
+                signal = signal * signal * weight;
                 val += signal * pwr;
                 pwr *= roughness;
             }
@@ -695,7 +699,10 @@ fn cell_jitter_and_color(dims: u8, cell_f: Vec4, cell_i: [i32; 4], off: [i32; 4]
     match dims {
         1 => {
             let c = cell_f.w + off[3] as f32;
-            (Vec4::new(0.0, 0.0, 0.0, hash_float_to_float(c)), hash_float_to_vec3(c))
+            (
+                Vec4::new(0.0, 0.0, 0.0, hash_float_to_float(c)),
+                hash_float_to_vec3(c),
+            )
         }
         2 => {
             let h = hash_pcg2d([
@@ -743,7 +750,11 @@ fn voronoi_loop<F: FnMut([i32; 4], Vec4)>(dims: u8, r: i32, mut f: F) {
     let rx = if dims >= 2 { -r..=r } else { 0..=0 };
     let ry = if dims >= 2 { -r..=r } else { 0..=0 };
     let rz = if dims >= 3 { -r..=r } else { 0..=0 };
-    let rw = if dims == 1 || dims == 4 { -r..=r } else { 0..=0 };
+    let rw = if dims == 1 || dims == 4 {
+        -r..=r
+    } else {
+        0..=0
+    };
     for w in rw {
         for z in rz.clone() {
             for y in ry.clone() {
@@ -753,7 +764,11 @@ fn voronoi_loop<F: FnMut([i32; 4], Vec4)>(dims: u8, r: i32, mut f: F) {
                         if dims >= 2 { x as f32 } else { 0.0 },
                         if dims >= 2 { y as f32 } else { 0.0 },
                         if dims >= 3 { z as f32 } else { 0.0 },
-                        if dims == 1 || dims == 4 { w as f32 } else { 0.0 },
+                        if dims == 1 || dims == 4 {
+                            w as f32
+                        } else {
+                            0.0
+                        },
                     );
                     f(off, off_f);
                 }
@@ -900,9 +915,21 @@ fn voronoi_n_sphere_radius_eval(cfg: &VoronoiCfg, coord: Vec4) -> f32 {
             off[3] + closest_off[3],
         ];
         let sh_f = Vec4::new(
-            if cfg.dims >= 2 { shifted[0] as f32 } else { 0.0 },
-            if cfg.dims >= 2 { shifted[1] as f32 } else { 0.0 },
-            if cfg.dims >= 3 { shifted[2] as f32 } else { 0.0 },
+            if cfg.dims >= 2 {
+                shifted[0] as f32
+            } else {
+                0.0
+            },
+            if cfg.dims >= 2 {
+                shifted[1] as f32
+            } else {
+                0.0
+            },
+            if cfg.dims >= 3 {
+                shifted[2] as f32
+            } else {
+                0.0
+            },
             if cfg.dims == 1 || cfg.dims == 4 {
                 shifted[3] as f32
             } else {

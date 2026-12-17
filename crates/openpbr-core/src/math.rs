@@ -361,10 +361,9 @@ pub fn eval_map_range(
     }
     let mut t = (value - from_min) / span;
     if matches!(
-            interp,
-            MapRangeInterp::Smoothstep | MapRangeInterp::Smootherstep
-        )
-    {
+        interp,
+        MapRangeInterp::Smoothstep | MapRangeInterp::Smootherstep
+    ) {
         t = t.clamp(0.0, 1.0);
     }
     let mapped_t = match interp {
@@ -1441,6 +1440,12 @@ fn eval_blender_texture_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
             *rings_dir,
             *profile,
         )),
+        other => eval_blender_voronoi_vec3(other, graph, ctx),
+    }
+}
+
+fn eval_blender_voronoi_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> Vec3 {
+    match node {
         ExprNode::BlenderVoronoi {
             vector,
             w,

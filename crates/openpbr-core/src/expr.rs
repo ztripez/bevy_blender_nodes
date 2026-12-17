@@ -1381,6 +1381,12 @@ impl ExprNode {
                 steps,
                 ..
             } => vec![*value, *from_min, *from_max, *to_min, *to_max, *steps],
+            other => other.blender_child_ids(),
+        }
+    }
+
+    fn blender_child_ids(&self) -> Vec<ExprId> {
+        match self {
             Self::VectorMapping {
                 vector,
                 location,

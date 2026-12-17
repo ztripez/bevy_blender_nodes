@@ -1108,38 +1108,34 @@ fn lower_shader_io_or_texture_node(
                 }
             }
         }
-        "GeometryNodeMenuSwitch" => {
-            match resolve_shader_menu_item(node, env) {
-                Ok(s) if out_sock_ident == "Output" => {
-                    Some(eval_socket(node, s, env, ctx, depth + 1))
-                }
-                Ok(s)
-                    if node
-                        .dynamic_items
+        "GeometryNodeMenuSwitch" => match resolve_shader_menu_item(node, env) {
+            Ok(s) if out_sock_ident == "Output" => Some(eval_socket(node, s, env, ctx, depth + 1)),
+            Ok(s)
+                if node
+                    .dynamic_items
+                    .iter()
+                    .any(|i| i.identifier == out_sock_ident)
+                    || node
+                        .inputs
                         .iter()
-                        .any(|i| i.identifier == out_sock_ident)
-                        || node
-                            .inputs
-                            .iter()
-                            .skip(1)
-                            .any(|i| i.identifier == out_sock_ident) =>
-                {
-                    Some(
-                        ctx.graph
-                            .const_f32(f32::from(s.identifier == out_sock_ident)),
-                    )
-                }
-                item => {
-                    shader_error(
-                        ctx,
-                        env.tree,
-                        node,
-                        item.err().unwrap_or("invalid menu output"),
-                    );
-                    Some(ctx.graph.const_f32(0.))
-                }
+                        .skip(1)
+                        .any(|i| i.identifier == out_sock_ident) =>
+            {
+                Some(
+                    ctx.graph
+                        .const_f32(f32::from(s.identifier == out_sock_ident)),
+                )
             }
-        }
+            item => {
+                shader_error(
+                    ctx,
+                    env.tree,
+                    node,
+                    item.err().unwrap_or("invalid menu output"),
+                );
+                Some(ctx.graph.const_f32(0.))
+            }
+        },
         "NodeGroupInput" => Some(
             env.group_inputs
                 .get(out_sock_ident)
@@ -1179,9 +1175,17 @@ fn lower_shader_io_or_texture_node(
                 .map_or([0.5, 0.5, 0.5], SocketValue::as_vec3);
             Some(ctx.graph.const_vec3(c))
         }
-        "ShaderNodeGroup" => Some(lower_shader_group_value(node, out_sock_ident, env, ctx, depth)),
+        "ShaderNodeGroup" => Some(lower_shader_group_value(
+            node,
+            out_sock_ident,
+            env,
+            ctx,
+            depth,
+        )),
         "ShaderNodeTexImage" => Some(lower_tex_image_node(node, out_sock_ident, env, ctx, depth)),
-        _ => lower_shader_geometry_or_attr_node(node, out_sock_ident, out_sock_name, env, ctx, depth),
+        _ => {
+            lower_shader_geometry_or_attr_node(node, out_sock_ident, out_sock_name, env, ctx, depth)
+        }
     }
 }
 
@@ -1332,7 +1336,9 @@ fn lower_shader_geometry_or_attr_node(
             }
             Some(match sock_key {
                 "Generated" => ctx.graph.push(ExprNode::GeneratedPosition),
-                "Normal" => ctx.graph.push(ExprNode::Geometry(GeometryInput::WorldNormal)),
+                "Normal" => ctx
+                    .graph
+                    .push(ExprNode::Geometry(GeometryInput::WorldNormal)),
                 "UV" => ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0)),
                 "Reflection" => ctx.graph.push(ExprNode::TexCoordReflection),
                 "Window" => ctx.graph.push(ExprNode::TexCoordWindow),

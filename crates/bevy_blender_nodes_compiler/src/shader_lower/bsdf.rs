@@ -475,8 +475,16 @@ fn mix_surfaces(
         out.geometry_coat_normal =
             mix_vec3_port(&sa.geometry_coat_normal, &sb.geometry_coat_normal, t, graph);
     } else {
-        let ca = world_normal_expr(&sa.geometry_coat_normal, sa.geometry_coat_normal_space, graph);
-        let cb = world_normal_expr(&sb.geometry_coat_normal, sb.geometry_coat_normal_space, graph);
+        let ca = world_normal_expr(
+            &sa.geometry_coat_normal,
+            sa.geometry_coat_normal_space,
+            graph,
+        );
+        let cb = world_normal_expr(
+            &sb.geometry_coat_normal,
+            sb.geometry_coat_normal_space,
+            graph,
+        );
         out.geometry_coat_normal_space = NormalSpace::BlenderWorld;
         out.geometry_coat_normal = mix_vec3_port(&ca, &cb, t, graph);
     }
@@ -499,8 +507,7 @@ fn lower_mix_shader(
             return;
         }
         if clamped >= 1.0 {
-            let (_, sb) =
-                eval_shader_branch(node, "Shader_001", 2, env, ctx, &surface.name, depth);
+            let (_, sb) = eval_shader_branch(node, "Shader_001", 2, env, ctx, &surface.name, depth);
             *surface = sb;
             return;
         }
@@ -552,7 +559,8 @@ fn lower_add_shader(
             let bb = input_vec3_to_expr(&sb.base_color, g);
             let bsum = vbin(g, VecBinaryOp::Add, ba, bb);
             out.base_color = simplify_vec3_input(bsum, g);
-            out.base_metalness = add_scalar_clamped(&sa.base_metalness, &sb.base_metalness, true, g);
+            out.base_metalness =
+                add_scalar_clamped(&sa.base_metalness, &sb.base_metalness, true, g);
             out.coat_weight = add_scalar_clamped(&sa.coat_weight, &sb.coat_weight, true, g);
             out.fuzz_weight = add_scalar_clamped(&sa.fuzz_weight, &sb.fuzz_weight, true, g);
             out.subsurface_weight =
