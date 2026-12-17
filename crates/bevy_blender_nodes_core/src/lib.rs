@@ -4,6 +4,7 @@ pub mod blender_hash;
 pub mod curve_mesh;
 pub mod curves;
 pub mod domain;
+pub mod grid;
 pub mod importers;
 pub mod math_ops;
 pub mod matrix_ops;
