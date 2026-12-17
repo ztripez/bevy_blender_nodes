@@ -3,7 +3,7 @@
 use super::{
     AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue,
     TransferPatternsSource, TreeScope, collections, eval_geo_socket, eval_geo_socket_in,
-    eval_geo_socket_optional, find_geo_node, has_incoming_link, node_prop_str,
+    eval_geo_socket_optional, find_geo_node, has_incoming_link, node_error, node_prop_str,
     parse_attr_storage_type, parse_domain, sockets, strings, unsupported_operation,
 };
 use bevy_blender_nodes_core::{
@@ -411,12 +411,7 @@ fn lower_replace_material(
             .position(|m| m.name == old_name)
             .map(|i| i as u16)
     };
-    let new_index = ctx
-        .project
-        .materials
-        .iter()
-        .position(|m| m.name == new_name)
-        .unwrap_or(0) as u16;
+    let new_index = material_slot(&new_name, node, scope, ctx) as u16;
     Some(ctx.prog.push(GeoInstr::ReplaceMaterial {
         geo,
         old_index,
@@ -566,6 +561,41 @@ fn resolve_bool_literal(
         .default_value
         .as_ref()
         .is_some_and(SocketValue::as_bool))
+}
+
+/// Slot of the material assigned by Set Material.
+pub(super) fn set_material_slot(
+    node: &GraphNodeIr,
+    scope: &TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+) -> i32 {
+    match resolve_material_name(scope.tree, node, "Material") {
+        Ok(name) => material_slot(&name, node, scope, ctx),
+        Err(message) => {
+            node_error(message, node, scope, ctx);
+            0
+        }
+    }
+}
+
+/// Slot of material `name`. No material keeps slot 0; an unknown name is an error.
+fn material_slot(
+    name: &str,
+    node: &GraphNodeIr,
+    scope: &TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+) -> i32 {
+    if name.is_empty() {
+        return 0;
+    }
+    let position = ctx.project.materials.iter().position(|m| m.name == name);
+    position.map_or_else(
+        || {
+            node_error(format!("unknown material `{name}`"), node, scope, ctx);
+            0
+        },
+        |slot| slot as i32,
+    )
 }
 
 fn resolve_material_name(

@@ -3251,7 +3251,7 @@ pub(super) fn parse_domain(s: &str) -> AttrDomainIr {
         "EDGE" | "EDGES" => AttrDomainIr::Edge,
         "FACE" | "FACES" => AttrDomainIr::Face,
         "CORNER" | "CORNERS" => AttrDomainIr::Corner,
-        "CURVE" => AttrDomainIr::Curve,
+        "CURVE" | "SPLINE" => AttrDomainIr::Curve,
         "INSTANCE" | "INSTANCES" => AttrDomainIr::Instance,
         _ => AttrDomainIr::Point,
     }
@@ -4107,16 +4107,7 @@ fn lower_mesh_material_or_filter_node(
         "GeometryNodeSetMaterial" => {
             let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-            let mat_name = sockets::input(node, "Material")
-                .and_then(|s| s.default_value.as_ref())
-                .and_then(SocketValue::as_str)
-                .unwrap_or("");
-            let idx = ctx
-                .project
-                .materials
-                .iter()
-                .position(|m| m.name == mat_name)
-                .unwrap_or(0) as i32;
+            let idx = fields_attrs::set_material_slot(node, scope, ctx);
             let material_index = ctx.prog.push(GeoInstr::ConstInt(idx));
             Some(ctx.prog.push(GeoInstr::SetMaterialIndex {
                 mesh,
@@ -4929,19 +4920,29 @@ fn lower_integer_math(
     Some(ctx.prog.push(GeoInstr::IntegerMath { op, a, b, c }))
 }
 
+/// Reports `message` as an error on `node`.
+pub(super) fn node_error(
+    message: String,
+    node: &GraphNodeIr,
+    scope: &TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+) {
+    ctx.diagnostics.push(CompilerDiagnostic {
+        severity: DiagnosticSeverity::Error,
+        tree: scope.tree.name.clone(),
+        node: node.name.clone(),
+        bl_idname: node.bl_idname.clone(),
+        message,
+    });
+}
+
 pub(super) fn unsupported_operation<T>(
     op: &str,
     node: &GraphNodeIr,
     scope: &TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
 ) -> Option<T> {
-    ctx.diagnostics.push(CompilerDiagnostic {
-        severity: DiagnosticSeverity::Error,
-        tree: scope.tree.name.clone(),
-        node: node.name.clone(),
-        bl_idname: node.bl_idname.clone(),
-        message: format!("unsupported operation {op:?}"),
-    });
+    node_error(format!("unsupported operation {op:?}"), node, scope, ctx);
     None
 }
 
@@ -5279,7 +5280,18 @@ fn lower_texture_or_switch_node(
         "ShaderNodeTexChecker" => {
             let vector = eval_geo_socket_optional(node, "Vector", scope, ctx, depth + 1);
             let scale = eval_geo_socket_in(node, "Scale", 3, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::CheckerTexture3d { vector, scale }))
+            let fac = ctx.prog.push(GeoInstr::CheckerTexture3d { vector, scale });
+            if out_name != "Color" {
+                return Some(fac);
+            }
+            let if_true = eval_geo_socket_in(node, "Color1", 1, scope, ctx, depth + 1);
+            let if_false = eval_geo_socket_in(node, "Color2", 2, scope, ctx, depth + 1);
+            Some(ctx.prog.push(GeoInstr::SwitchValue {
+                ty: SwitchValueType::Vec3,
+                cond: fac,
+                if_false,
+                if_true,
+            }))
         }
         _ => lower_gradient_or_switch_node(node, scope, ctx, depth),
     }

@@ -5,7 +5,7 @@ use super::{CbInstr, closure_body_scope, default_reg, is_item_socket, push_cb, r
 use crate::geo_lower::zones_vol::{self, ZonesVolInstr};
 use crate::geo_lower::{
     GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, TreeScope, eval_geo_socket, eval_geo_socket_in,
-    eval_geo_socket_optional, find_geo_node, node_prop_str,
+    eval_geo_socket_optional, find_geo_node, node_error, node_prop_str,
 };
 use bevy_blender_nodes_core::volume::DynType;
 use bevy_blender_nodes_ir::NodeSocketIr;
@@ -138,6 +138,10 @@ pub(super) fn lower_closure_to_list(
         .map(|s| eval_geo_socket(node, s, scope, ctx, depth + 1));
     let resolved = closure_reg.and_then(|r| resolve_closure(ctx, r));
     let Some((def, tree)) = resolved else {
+        if closure_reg.is_some() {
+            let message = "the linked closure cannot be resolved at compile time";
+            node_error(message.to_string(), node, scope, ctx);
+        }
         let zero = ctx.prog.push(GeoInstr::ConstInt(0));
         let field = ctx.prog.push(GeoInstr::ConstFloat(0.0));
         return push_cb(

@@ -17,7 +17,7 @@ mod runtime;
 use super::zones_vol::{self, ZonesVolInstr};
 use super::{
     GeoInstr, GeoLowerCtx, GeoReg, GeoTreeIr, GraphNodeIr, NodeSocketIr, TreeScope,
-    eval_geo_socket, find_geo_node,
+    eval_geo_socket, find_geo_node, node_error,
 };
 use bevy_blender_nodes_core::volume::DynType;
 use serde::{Deserialize, Serialize};
@@ -515,6 +515,10 @@ fn lower_evaluate_closure(
         .filter(|s| super::has_incoming_link(scope.tree, &node.name, &s.identifier))
         .map(|s| eval_geo_socket(node, s, scope, ctx, depth + 1));
     let Some(id) = closure_reg.and_then(|r| closure_id_of(ctx, r)) else {
+        if closure_reg.is_some() {
+            let message = "the linked closure cannot be resolved at compile time";
+            node_error(message.to_string(), node, scope, ctx);
+        }
         return pass_through(node, out_sock, scope, ctx, depth);
     };
     let key = (scope.tree.name.clone(), node.name.clone());

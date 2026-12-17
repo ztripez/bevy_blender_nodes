@@ -2,6 +2,21 @@
 
 use super::{GeoTreeIr, GraphNodeIr, SocketValue, has_incoming_link, node_prop_str};
 
+/// Domain identifiers that `parse_domain` distinguishes.
+const DOMAINS: &[&str] = &[
+    "POINT",
+    "EDGE",
+    "EDGES",
+    "FACE",
+    "FACES",
+    "CORNER",
+    "CORNERS",
+    "CURVE",
+    "SPLINE",
+    "INSTANCE",
+    "INSTANCES",
+];
+
 struct Options<'a> {
     node: &'a GraphNodeIr,
     tree: &'a GeoTreeIr,
@@ -159,6 +174,92 @@ impl Options<'_> {
         Ok(())
     }
 
+    /// Rejects enum values that lowering would otherwise replace with a default.
+    fn enumerations(&self) -> Result<(), String> {
+        for key in ["domain", "generation_domains"] {
+            let listed = node_prop_str(self.node, key, "");
+            if let Some(unknown) = listed
+                .split(',')
+                .find(|d| !d.is_empty() && !DOMAINS.contains(d))
+            {
+                return Err(format!("unsupported `{key}` value `{unknown}`"));
+            }
+        }
+        let type_property = match self.node.bl_idname.as_str() {
+            "GeometryNodeSwitch" => "input_type",
+            "GeometryNodeIndexSwitch" => "data_type",
+            _ => return Ok(()),
+        };
+        match node_prop_str(self.node, type_property, "") {
+            ty @ ("MATERIAL" | "IMAGE" | "FONT") => {
+                Err(format!("unsupported `{type_property}` value `{ty}`"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Procedural textures implement one mode each.
+    fn textures(&self, out: &str) -> Result<(), String> {
+        match self.node.bl_idname.as_str() {
+            "ShaderNodeTexNoise" => {
+                self.property("noise_dimensions", "3D", &["3D"])?;
+                self.property("noise_type", "FBM", &["FBM"])?;
+                if self
+                    .node
+                    .properties
+                    .get("normalize")
+                    .is_some_and(|v| !v.as_bool())
+                {
+                    return Err("unsupported `normalize` value `false`".into());
+                }
+                self.fixed("Distortion", &SocketValue::Float(0.0))
+            }
+            "ShaderNodeTexVoronoi" => {
+                self.property("voronoi_dimensions", "3D", &["3D"])?;
+                self.property("feature", "F1", &["F1"])?;
+                self.property("distance", "EUCLIDEAN", &["EUCLIDEAN"])?;
+                output(out, &["Distance"])?;
+                self.fixed("Detail", &SocketValue::Float(0.0))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Nodes whose kernel covers a subset of their data types or modes.
+    fn value_modes(&self, out: &str) -> Result<(), String> {
+        match self.node.bl_idname.as_str() {
+            "GeometryNodeAttributeStatistic" => self.property("data_type", "FLOAT", &["FLOAT"]),
+            "GeometryNodeFieldOnDomain" => self.property(
+                "data_type",
+                "FLOAT",
+                &[
+                    "FLOAT",
+                    "INT",
+                    "BOOLEAN",
+                    "FLOAT_VECTOR",
+                    "FLOAT_COLOR",
+                    "BYTE_COLOR",
+                    "FLOAT2",
+                    "FLOAT4X4",
+                ],
+            ),
+            "GeometryNodeMeshLine" if node_prop_str(self.node, "mode", "") == "END_POINTS" => {
+                self.property("count_mode", "TOTAL", &["TOTAL"])
+            }
+            "FunctionNodeCombineColor" => {
+                self.property("mode", "RGB", &["RGB"])?;
+                self.fixed("Alpha", &SocketValue::Float(1.0))
+            }
+            "FunctionNodeSeparateColor" => {
+                self.property("mode", "RGB", &["RGB"])?;
+                output(out, &["Red", "Green", "Blue"])
+            }
+            "GeometryNodeCurveSpiral" => self.literal("Reverse").map(drop),
+            "GeometryNodeCurveToMesh" => self.literal("Fill Caps").map(drop),
+            _ => self.textures(out),
+        }
+    }
+
     fn literal(&self, name: &str) -> Result<Option<&SocketValue>, String> {
         let Some(socket) = crate::sockets::input(self.node, name) else {
             return Ok(None);
@@ -200,6 +301,8 @@ fn output(actual: &str, supported: &[&str]) -> Result<(), String> {
 
 pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Result<(), String> {
     let opts = Options { node, tree };
+    opts.enumerations()?;
+    opts.value_modes(out)?;
     match node.bl_idname.as_str() {
         "GeometryNodeMaterialSelection" => {
             opts.literal("Material")?;
