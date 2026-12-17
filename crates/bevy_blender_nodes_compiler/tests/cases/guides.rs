@@ -21,7 +21,7 @@ fn point(co: [f32; 3], radius: f32) -> BezierPointIr {
         handle_left: co,
         handle_right: co,
         radius,
-        tilt: 0.,
+        ..Default::default()
     }
 }
 
@@ -38,6 +38,7 @@ fn guide_project(space: &str) -> ProjectIr {
         resolution_u: 1,
         cyclic: false,
         points,
+        ..Default::default()
     };
     project.referenced_curves.insert(
         "Guide".into(),
@@ -283,6 +284,7 @@ fn sample_curve_interpolates_tangents_and_preserves_bezier_endpoint_handles() {
         resolution_u: 4,
         cyclic: false,
         points: vec![a, b],
+        ..Default::default()
     });
     assert_eq!(curve.sample_full_factor(0.).tangent, Vec3::X);
     assert_eq!(curve.sample_full_factor(1.).tangent, Vec3::Y);

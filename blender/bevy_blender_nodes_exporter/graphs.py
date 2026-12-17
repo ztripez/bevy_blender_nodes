@@ -23,6 +23,8 @@ def default_value(value):
     """Convert socket defaults and RNA ID references to source IR literal values."""
     if value is None or isinstance(value, (str, bool, int, float)):
         return value
+    if isinstance(value, set):
+        return ",".join(sorted(str(v) for v in value))
     if isinstance(value, bpy.types.ID):
         return value.name
     if hasattr(value, "__len__") and len(value) in {3, 4}:

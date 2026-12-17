@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
 mod arc_star;
+pub mod ops;
+
+use ops::{CurveNormalMode, CurveType, HandleType, NurbsKnotsMode};
 
 /// Full geometric frame sampled at an arc-length parameter along an [`EvaluatedSpline`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,8 +34,32 @@ pub struct EvaluatedSpline {
     pub attributes: BTreeMap<(AttrDomainIr, String), AttrColumn>,
     /// Points on Blender's curve domain, before tessellation or a closing sample.
     pub control_point_count: usize,
+    /// Blender spline interpolation type (`Poly`, `CatmullRom`, `Bezier`, or `Nurbs`).
+    pub curve_type: CurveType,
+    /// Segment subdivision resolution (`resolution_u`).
+    pub resolution_u: u32,
+    /// Control-point positions on Blender's curve point domain.
+    pub control_positions: Vec<Vec3>,
+    /// Control-point radius multipliers.
+    pub control_radii: Vec<f32>,
+    /// Control-point tilt angles in radians.
+    pub control_tilts: Vec<f32>,
     /// Incoming and outgoing Bézier handles in authoring space, absent on poly splines.
     pub bezier_handles: Option<Vec<[Vec3; 2]>>,
+    /// Incoming and outgoing Bézier handle types per control point.
+    pub bezier_handle_types: Option<Vec<[HandleType; 2]>>,
+    /// NURBS spline order (`2..=6`).
+    pub nurbs_order: u32,
+    /// NURBS knot vector mode.
+    pub nurbs_knots_mode: NurbsKnotsMode,
+    /// Per-control-point NURBS rational weights.
+    pub nurbs_weights: Option<Vec<f32>>,
+    /// Blender spline normal calculation mode.
+    pub normal_mode: CurveNormalMode,
+    /// Custom normals per control point when `normal_mode == CurveNormalMode::Free`.
+    pub custom_normals: Option<Vec<Vec3>>,
+    /// Evaluated sample offsets for each control point (`len == control_point_count + 1`).
+    pub eval_offsets: Vec<usize>,
     /// Sampled polyline vertices.
     pub polyline: Vec<Vec3>,
     /// Unit forward tangent at each vertex.
@@ -62,6 +89,12 @@ impl EvaluatedSpline {
         Self::from_samples(points, radii, tilts, cyclic, None)
     }
 
+    /// Re-evaluates `polyline`, `tangents`, `normals`, `radii`, `tilts`, `cumulative_lengths`,
+    /// and `eval_offsets` from control-point buffers and spline metadata.
+    pub fn recompute_evaluation(&mut self) {
+        ops::evaluate_spline(self);
+    }
+
     fn from_samples(
         points: Vec<Vec3>,
         radii: Vec<f32>,
@@ -72,8 +105,20 @@ impl EvaluatedSpline {
         if points.is_empty() {
             return Self {
                 attributes: BTreeMap::new(),
-                bezier_handles: None,
                 control_point_count: 0,
+                curve_type: CurveType::Poly,
+                resolution_u: 12,
+                control_positions: Vec::new(),
+                control_radii: Vec::new(),
+                control_tilts: Vec::new(),
+                bezier_handles: None,
+                bezier_handle_types: None,
+                nurbs_order: 4,
+                nurbs_knots_mode: NurbsKnotsMode::Normal,
+                nurbs_weights: None,
+                normal_mode: CurveNormalMode::MinimumTwist,
+                custom_normals: None,
+                eval_offsets: vec![0],
                 polyline: vec![Vec3::ZERO],
                 tangents: vec![Vec3::Z],
                 normals: vec![Vec3::X],
@@ -85,18 +130,23 @@ impl EvaluatedSpline {
             };
         }
         let control_point_count = points.len();
-        let mut poly = points;
-        let mut rad = if radii.len() == poly.len() {
+        let ctrl_rad = if radii.len() == control_point_count {
             radii
         } else {
-            vec![1.0; poly.len()]
+            vec![1.0; control_point_count]
         };
-        let mut tlt = if tilts.len() == poly.len() {
+        let ctrl_tlt = if tilts.len() == control_point_count {
             tilts
         } else {
-            vec![0.0; poly.len()]
+            vec![0.0; control_point_count]
         };
-        if cyclic && poly.len() >= 2 && poly.first() != poly.last() {
+        let control_positions = points.clone();
+        let control_radii = ctrl_rad.clone();
+        let control_tilts = ctrl_tlt.clone();
+        let mut poly = points;
+        let mut rad = ctrl_rad;
+        let mut tlt = ctrl_tlt;
+        if cyclic && poly.len() >= 2 {
             poly.push(poly[0]);
             rad.push(rad[0]);
             tlt.push(tlt[0]);
@@ -109,13 +159,32 @@ impl EvaluatedSpline {
             cum.push(cum[i - 1] + poly[i].distance(poly[i - 1]));
         }
         let total_length = *cum.last().unwrap_or(&0.0);
-        let (tangents, normals) =
-            compute_parallel_transport_frames(&poly, &tlt, cyclic, endpoint_tangents);
+        let (tangents, normals) = ops::compute_tangents_and_normals(
+            &poly,
+            &tlt,
+            cyclic,
+            CurveNormalMode::MinimumTwist,
+            None,
+            endpoint_tangents,
+        );
+        let eval_offsets = (0..=control_point_count).collect();
 
         Self {
             attributes: BTreeMap::new(),
-            bezier_handles: None,
             control_point_count,
+            curve_type: CurveType::Poly,
+            resolution_u: 12,
+            control_positions,
+            control_radii,
+            control_tilts,
+            bezier_handles: None,
+            bezier_handle_types: None,
+            nurbs_order: 4,
+            nurbs_knots_mode: NurbsKnotsMode::Normal,
+            nurbs_weights: None,
+            normal_mode: CurveNormalMode::MinimumTwist,
+            custom_normals: None,
+            eval_offsets,
             polyline: poly,
             tangents,
             normals,
@@ -128,6 +197,7 @@ impl EvaluatedSpline {
     }
 
     pub(crate) fn with_resolution(mut self, resolution: u32) -> Self {
+        self.resolution_u = resolution.max(1);
         self.attributes.insert(
             (AttrDomainIr::Curve, "resolution".into()),
             AttrColumn::Int(vec![resolution as i32]),
@@ -137,128 +207,140 @@ impl EvaluatedSpline {
 
     /// Evaluates a Blender [`BezierSplineIr`] into a uniform-subdivision [`EvaluatedSpline`].
     pub fn from_bezier_ir(ir: &BezierSplineIr) -> Self {
-        let res = ir.resolution_u.max(1) as usize;
         if ir.points.is_empty() {
             return Self::from_polyline(Vec::new(), Vec::new(), Vec::new(), false);
         }
-        let handles = || {
-            Some(
-                ir.points
-                    .iter()
-                    .map(|p| {
-                        [
-                            Vec3::from_array(p.handle_left),
-                            Vec3::from_array(p.handle_right),
-                        ]
-                    })
-                    .collect(),
-            )
+        let curve_type = match ir.spline_type.as_deref() {
+            Some(s) => CurveType::from_blender_str(s),
+            None => CurveType::Bezier,
         };
-        if ir.points.len() == 1 {
-            let p = &ir.points[0];
-            return Self {
-                bezier_handles: handles(),
-                ..Self::from_polyline(
-                    vec![Vec3::from_array(p.co)],
-                    vec![p.radius],
-                    vec![p.tilt],
-                    false,
-                )
-            }
-            .with_resolution(ir.resolution_u);
-        }
-
-        let seg_count = if ir.cyclic {
-            ir.points.len()
-        } else {
-            ir.points.len() - 1
-        };
-        let cap = seg_count * res + 1;
-        let mut poly = Vec::with_capacity(cap);
-        let mut radii = Vec::with_capacity(cap);
-        let mut tilts = Vec::with_capacity(cap);
-
-        for seg in 0..seg_count {
-            let next = (seg + 1) % ir.points.len();
-            let bp0 = &ir.points[seg];
-            let bp1 = &ir.points[next];
-            let p0 = Vec3::from_array(bp0.co);
-            let p1 = Vec3::from_array(bp0.handle_right);
-            let p2 = Vec3::from_array(bp1.handle_left);
-            let p3 = Vec3::from_array(bp1.co);
-            for s in 0..res {
-                let t = (s as f32) / (res as f32);
-                let u = 1.0 - t;
-                let pt = (u * u * u) * p0
-                    + (3.0 * u * u * t) * p1
-                    + (3.0 * u * t * t) * p2
-                    + (t * t * t) * p3;
-                poly.push(pt);
-                radii.push(bp0.radius + (bp1.radius - bp0.radius) * t);
-                tilts.push(bp0.tilt + (bp1.tilt - bp0.tilt) * t);
-            }
-        }
-        let end_pt = &ir.points[if ir.cyclic { 0 } else { ir.points.len() - 1 }];
-        poly.push(Vec3::from_array(end_pt.co));
-        radii.push(end_pt.radius);
-        tilts.push(end_pt.tilt);
-
-        // Blender uses the actual outer Bézier handles at the endpoints. Poly
-        // splines are exported with coincident handles and use their edge direction.
-        let first = &ir.points[0];
-        let endpoint_tangents = (!ir.cyclic).then(|| {
-            [
-                Vec3::from_array(first.handle_right) - Vec3::from_array(first.co),
-                Vec3::from_array(end_pt.co) - Vec3::from_array(end_pt.handle_left),
-            ]
+        let n = ir.points.len();
+        let control_positions: Vec<Vec3> = ir.points.iter().map(|p| Vec3::from_array(p.co)).collect();
+        let control_radii: Vec<f32> = ir.points.iter().map(|p| p.radius).collect();
+        let control_tilts: Vec<f32> = ir.points.iter().map(|p| p.tilt).collect();
+        let is_bezier = curve_type == CurveType::Bezier;
+        let bezier_handles = is_bezier.then(|| {
+            ir.points
+                .iter()
+                .map(|p| {
+                    [
+                        Vec3::from_array(p.handle_left),
+                        Vec3::from_array(p.handle_right),
+                    ]
+                })
+                .collect()
         });
-        Self {
-            bezier_handles: handles(),
-            control_point_count: ir.points.len(),
-            ..Self::from_samples(poly, radii, tilts, ir.cyclic, endpoint_tangents)
-        }
-        .with_resolution(ir.resolution_u)
+        let bezier_handle_types = is_bezier.then(|| {
+            ir.points
+                .iter()
+                .map(|p| {
+                    [
+                        p.handle_left_type
+                            .as_deref()
+                            .map_or(HandleType::Free, HandleType::from_blender_str),
+                        p.handle_right_type
+                            .as_deref()
+                            .map_or(HandleType::Free, HandleType::from_blender_str),
+                    ]
+                })
+                .collect()
+        });
+        let nurbs_order = ir.order_u.unwrap_or(4).max(2);
+        let nurbs_knots_mode = ir
+            .knots_mode
+            .as_deref()
+            .map_or(NurbsKnotsMode::Normal, NurbsKnotsMode::from_blender_str);
+        let nurbs_weights = (curve_type == CurveType::Nurbs && ir.weights.len() == n)
+            .then(|| ir.weights.clone());
+        let resolution_u = ir.resolution_u.max(1);
+        let mut spline = Self {
+            attributes: BTreeMap::new(),
+            control_point_count: n,
+            curve_type,
+            resolution_u,
+            control_positions,
+            control_radii,
+            control_tilts,
+            bezier_handles,
+            bezier_handle_types,
+            nurbs_order,
+            nurbs_knots_mode,
+            nurbs_weights,
+            normal_mode: CurveNormalMode::MinimumTwist,
+            custom_normals: None,
+            eval_offsets: Vec::new(),
+            polyline: Vec::new(),
+            tangents: Vec::new(),
+            normals: Vec::new(),
+            radii: Vec::new(),
+            tilts: Vec::new(),
+            cumulative_lengths: Vec::new(),
+            total_length: 0.0,
+            cyclic: ir.cyclic && n >= 2,
+        };
+        ops::evaluate_spline(&mut spline);
+        spline.with_resolution(ir.resolution_u)
     }
 
     /// Transform the evaluated path while retaining Bézier endpoint directions.
     pub(crate) fn transformed(&self, matrix: bevy_math::Mat4) -> Self {
-        let points = self
-            .polyline
-            .iter()
-            .map(|&p| matrix.transform_point3(p))
-            .collect();
-        let ends = (!self.cyclic && !self.tangents.is_empty()).then(|| {
-            [
-                matrix.transform_vector3(self.tangents[0]),
-                matrix.transform_vector3(self.tangents[self.tangents.len() - 1]),
-            ]
-        });
-        Self {
-            attributes: self.attributes.clone(),
-            control_point_count: self.control_point_count,
-            bezier_handles: self.bezier_handles.as_ref().map(|pairs| {
-                pairs
-                    .iter()
-                    .map(|pair| pair.map(|v| matrix.transform_point3(v)))
-                    .collect()
-            }),
-            ..Self::from_samples(
-                points,
-                self.radii.clone(),
-                self.tilts.clone(),
-                self.cyclic,
-                ends,
-            )
+        let mut out = self.clone();
+        out.control_positions = if out.control_positions.len() == out.control_point_count {
+            out.control_positions
+                .iter()
+                .map(|&p| matrix.transform_point3(p))
+                .collect()
+        } else {
+            (0..out.control_point_count)
+                .map(|j| {
+                    let s = out.eval_offsets.get(j).copied().unwrap_or(j);
+                    matrix.transform_point3(out.polyline[s])
+                })
+                .collect()
+        };
+        if let Some(handles) = &mut out.bezier_handles {
+            for pair in handles {
+                pair[0] = matrix.transform_point3(pair[0]);
+                pair[1] = matrix.transform_point3(pair[1]);
+            }
         }
+        if let Some(cn) = &mut out.custom_normals {
+            for n in cn {
+                *n = matrix.transform_vector3(*n).normalize_or(*n);
+            }
+        }
+        ops::evaluate_spline(&mut out);
+        out
     }
 
     /// Recompute samples and frames after an edit that preserves the control points.
     pub(crate) fn with_samples(&self, points: Vec<Vec3>, radii: Vec<f32>, tilts: Vec<f32>) -> Self {
+        let base = Self::from_polyline(points, radii, tilts, self.cyclic);
         Self {
             attributes: self.attributes.clone(),
             control_point_count: self.control_point_count,
+            curve_type: self.curve_type,
+            resolution_u: self.resolution_u,
+            control_positions: if self.control_positions.len() == self.control_point_count {
+                self.control_positions.clone()
+            } else {
+                base.control_positions
+            },
+            control_radii: self.control_radii.clone(),
+            control_tilts: self.control_tilts.clone(),
             bezier_handles: self.bezier_handles.clone(),
-            ..Self::from_polyline(points, radii, tilts, self.cyclic)
+            bezier_handle_types: self.bezier_handle_types.clone(),
+            nurbs_order: self.nurbs_order,
+            nurbs_knots_mode: self.nurbs_knots_mode,
+            nurbs_weights: self.nurbs_weights.clone(),
+            normal_mode: self.normal_mode,
+            custom_normals: self.custom_normals.clone(),
+            eval_offsets: if self.eval_offsets.len() == self.control_point_count + 1 {
+                self.eval_offsets.clone()
+            } else {
+                base.eval_offsets
+            },
+            ..base
         }
     }
 
@@ -330,79 +412,11 @@ impl EvaluatedSpline {
 }
 
 fn fallback_ortho(tangent: Vec3) -> Vec3 {
-    let ref_up = if tangent.z.abs() < 0.99 {
-        Vec3::Z
-    } else {
+    if tangent.x.abs() + tangent.y.abs() < 1.0e-4 {
         Vec3::X
-    };
-    tangent.cross(ref_up).normalize_or_zero()
-}
-
-fn compute_parallel_transport_frames(
-    poly: &[Vec3],
-    tilts: &[f32],
-    cyclic: bool,
-    endpoint_tangents: Option<[Vec3; 2]>,
-) -> (Vec<Vec3>, Vec<Vec3>) {
-    let n = poly.len();
-    if n <= 1 {
-        return (vec![Vec3::Z; n], vec![Vec3::X; n]);
+    } else {
+        Vec3::new(tangent.y, -tangent.x, 0.0).normalize_or(Vec3::X)
     }
-    let mut tangents = Vec::with_capacity(n);
-    for i in 0..n {
-        let dir = if i + 1 < n {
-            let d = poly[i + 1] - poly[i];
-            if i > 0 && d.length_squared() > 1e-16 {
-                let prev = poly[i] - poly[i - 1];
-                (prev.normalize_or_zero() + d.normalize_or_zero()).normalize_or_zero()
-            } else {
-                d.normalize_or_zero()
-            }
-        } else if cyclic && n >= 3 {
-            (poly[1] - poly[n - 2]).normalize_or_zero()
-        } else {
-            (poly[n - 1] - poly[n - 2]).normalize_or_zero()
-        };
-        tangents.push(if dir.length_squared() > 1e-12 {
-            dir
-        } else {
-            Vec3::Z
-        });
-    }
-
-    if let Some([first, last]) = endpoint_tangents {
-        tangents[0] = first.try_normalize().unwrap_or(tangents[0]);
-        tangents[n - 1] = last.try_normalize().unwrap_or(tangents[n - 1]);
-    }
-
-    let mut base_normals = Vec::with_capacity(n);
-    let mut cur_n = fallback_ortho(tangents[0]);
-    base_normals.push(cur_n);
-    for i in 1..n {
-        let t_prev = tangents[i - 1];
-        let t_cur = tangents[i];
-        let rot = Quat::from_rotation_arc(t_prev, t_cur);
-        cur_n = (rot * cur_n).normalize_or_zero();
-        cur_n = (cur_n - t_cur * cur_n.dot(t_cur)).normalize_or_zero();
-        if cur_n.length_squared() < 1e-8 {
-            cur_n = fallback_ortho(t_cur);
-        }
-        base_normals.push(cur_n);
-    }
-
-    let normals = base_normals
-        .into_iter()
-        .enumerate()
-        .map(|(i, bn)| {
-            let tilt = tilts.get(i).copied().unwrap_or(0.0);
-            if tilt.abs() > 1e-7 {
-                (Quat::from_axis_angle(tangents[i], tilt) * bn).normalize_or_zero()
-            } else {
-                bn
-            }
-        })
-        .collect();
-    (tangents, normals)
 }
 
 /// Multi-spline curve object supporting Blender curve primitives, resampling, trimming, and sweeping.
@@ -456,13 +470,13 @@ impl EvaluatedCurve {
 
     /// Builds a closed rectangle in the XY plane (`GeometryNodeCurvePrimitiveQuadrilateral`).
     pub fn quadrilateral(width: f32, height: f32) -> Self {
-        let hw = width * 0.5;
-        let hh = height * 0.5;
+        let hw = width.max(0.0) * 0.5;
+        let hh = height.max(0.0) * 0.5;
         let pts = vec![
-            Vec3::new(-hw, -hh, 0.0),
-            Vec3::new(hw, -hh, 0.0),
             Vec3::new(hw, hh, 0.0),
             Vec3::new(-hw, hh, 0.0),
+            Vec3::new(-hw, -hh, 0.0),
+            Vec3::new(hw, -hh, 0.0),
         ];
         Self {
             splines: vec![EvaluatedSpline::from_polyline(
@@ -483,15 +497,23 @@ impl EvaluatedCurve {
         height: f32,
         reverse: bool,
     ) -> Self {
-        let total_steps = ((resolution.max(1) as f32) * rotations.abs().max(0.01)).ceil() as usize;
-        let steps = total_steps.max(2);
+        let rotations = rotations.max(0.0);
+        if rotations == 0.0 {
+            return Self {
+                splines: Vec::new(),
+            };
+        }
+        let steps = ((resolution.max(1) as f32 * rotations) as i32).max(1) as usize;
         let mut pts = Vec::with_capacity(steps + 1);
-        let dir = if reverse { -1.0 } else { 1.0 };
+        let dir = if reverse { 1.0 } else { -1.0 };
+        let delta_theta = TAU * rotations / (steps as f32) * dir;
+        let delta_radius = (end_radius - start_radius) / (steps as f32);
+        let delta_height = height / (steps as f32);
         for i in 0..=steps {
-            let t = (i as f32) / (steps as f32);
-            let angle = dir * TAU * rotations * t;
-            let r = start_radius + (end_radius - start_radius) * t;
-            pts.push(Vec3::new(r * angle.cos(), r * angle.sin(), height * t));
+            let fi = i as f32;
+            let theta = fi * delta_theta;
+            let r = start_radius + fi * delta_radius;
+            pts.push(Vec3::new(r * theta.cos(), r * theta.sin(), delta_height * fi));
         }
         let n = pts.len();
         Self {
@@ -532,31 +554,22 @@ impl EvaluatedCurve {
         end_handle: Vec3,
         end: Vec3,
     ) -> Self {
-        let res = resolution.max(1) as usize;
-        let mut pts = Vec::with_capacity(res + 1);
-        for i in 0..=res {
-            let t = (i as f32) / (res as f32);
-            let u = 1.0 - t;
-            pts.push(
-                (u * u * u) * start
-                    + (3.0 * u * u * t) * start_handle
-                    + (3.0 * u * t * t) * end_handle
-                    + (t * t * t) * end,
-            );
-        }
-        let n = pts.len();
+        let mut sp = EvaluatedSpline::from_polyline(
+            vec![start, end],
+            vec![1.0, 1.0],
+            vec![0.0, 0.0],
+            false,
+        );
+        sp.curve_type = CurveType::Bezier;
+        sp.resolution_u = resolution.max(1);
+        sp.bezier_handles = Some(vec![
+            [2.0 * start - start_handle, start_handle],
+            [end_handle, 2.0 * end - end_handle],
+        ]);
+        sp.bezier_handle_types = Some(vec![[HandleType::Free, HandleType::Free]; 2]);
+        ops::evaluate_spline(&mut sp);
         Self {
-            splines: vec![
-                EvaluatedSpline {
-                    bezier_handles: Some(vec![
-                        [2. * start - start_handle, start_handle],
-                        [end_handle, 2. * end - end_handle],
-                    ]),
-                    control_point_count: 2,
-                    ..EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], false)
-                }
-                .with_resolution(resolution.max(1)),
-            ],
+            splines: vec![sp.with_resolution(resolution.max(1))],
         }
     }
 

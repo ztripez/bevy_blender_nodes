@@ -785,7 +785,7 @@ impl GeoData {
         })
     }
 
-    /// Updates both mesh and cloud positions using the original geometry as field context.
+    /// Updates mesh, cloud, and curve positions using the original geometry as field context.
     #[must_use]
     pub fn set_position_with_fields(self, field: impl Fn(&Self, usize) -> Vec3) -> Self {
         self.map_inline_geometry(|root| {
@@ -794,9 +794,39 @@ impl GeoData {
                 if g.points.face_count() > 0 {
                     crate::primitives::recompute_vertex_normals(&mut g.points);
                 }
+                if g.curves.is_some() {
+                    g = crate::curves::ops::set_curve_positions(g, &field);
+                }
                 g
             })
         })
+    }
+
+    /// Evaluates the built-in `Normal` vector on a mesh, cloud, or curve element.
+    pub fn domain_normal(&self, domain: AttrDomainIr, i: usize) -> Vec3 {
+        match domain {
+            AttrDomainIr::Face if i < self.points.face_count() => {
+                let (s, e) = (
+                    self.points.face_offsets[i] as usize,
+                    self.points.face_offsets[i + 1] as usize,
+                );
+                crate::primitives::polygon_normal(
+                    &self.points.positions,
+                    &self.points.face_corners[s..e],
+                )
+            }
+            AttrDomainIr::Curve => self.spline_at(domain, i).map_or(Vec3::Z, |sp| {
+                let n = sp.control_point_count.max(1);
+                let sum: Vec3 = (0..sp.control_point_count)
+                    .map(|j| crate::curves::ops::curve_normal_point_domain(sp, j))
+                    .sum();
+                (sum / n as f32).normalize_or(Vec3::Z)
+            }),
+            AttrDomainIr::Point if self.points.is_empty() && self.curves.is_some() => self
+                .control_at(i)
+                .map_or(Vec3::Z, |(sp, j)| crate::curves::ops::curve_normal_point_domain(sp, j)),
+            _ => self.points.normals.get(i).copied().unwrap_or(Vec3::Z),
+        }
     }
 
     /// Applies an affine transform to points, curves, and instances (`GeometryNodeTransform`).
@@ -956,12 +986,17 @@ impl GeoData {
                 retain_faces(&mut g.points, &keep);
                 g
             }),
+            AttrDomainIr::Curve => self
+                .map_inline_geometry(|g| crate::curves::ops::delete_curves(g, &delete_mask)),
             _ => self.map_inline_geometry(|root| {
                 root.map_point_components(|mut g| {
                     let keep = (0..g.points.len())
                         .map(|i| !delete_mask(&g, i))
                         .collect::<Vec<_>>();
                     retain_points(&mut g.points, &keep);
+                    if g.curves.is_some() {
+                        g = crate::curves::ops::delete_curve_points(g, &delete_mask);
+                    }
                     g
                 })
             }),

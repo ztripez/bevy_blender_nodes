@@ -75,12 +75,8 @@ impl GeoData {
                 let Some((_, spline, local)) = self.indexed_control(i) else {
                     return (0., 0., 0);
                 };
-                (
-                    spline.cumulative_lengths[spline.control_sample(local)],
-                    spline.total_length,
-                    local,
-                    spline.control_point_count,
-                )
+                let (dist, total) = crate::curves::ops::spline_point_length_and_total(spline, local);
+                (dist, total, local, spline.control_point_count)
             }
             Domain::Curve if i < curve.splines.len() => (
                 curve.splines[..i].iter().map(|s| s.total_length).sum(),

@@ -58,23 +58,48 @@ def geometry_mesh(mesh, material_slots):
 
 
 def curve_object(obj):
-    """Extract Bézier and poly splines, preserving radius, tilt and cyclic state."""
+    """Extract Bézier, poly, and NURBS splines, preserving radius, tilt, handles, and cyclic state."""
     splines = []
     for spline in obj.data.splines:
-        if spline.type not in {"BEZIER", "POLY"}:
+        if spline.type not in {"BEZIER", "POLY", "NURBS"}:
             raise ValueError(f"{obj.name}: unsupported spline type {spline.type}")
         points = []
+        weights = []
         bezier = spline.type == "BEZIER"
+        nurbs = spline.type == "NURBS"
         for point in (spline.bezier_points if bezier else spline.points):
             co = list(point.co[:3])
-            points.append({
+            rec = {
                 "co": co,
                 "handle_left": list(point.handle_left) if bezier else co,
                 "handle_right": list(point.handle_right) if bezier else co,
                 "radius": point.radius, "tilt": point.tilt,
-            })
-        splines.append({"resolution_u": spline.resolution_u if bezier else 1,
-                        "cyclic": spline.use_cyclic_u, "points": points})
+            }
+            if bezier:
+                rec["handle_left_type"] = str(point.handle_left_type)
+                rec["handle_right_type"] = str(point.handle_right_type)
+            points.append(rec)
+            if nurbs:
+                weights.append(float(point.co[3]))
+        entry = {
+            "spline_type": str(spline.type),
+            "resolution_u": spline.resolution_u if (bezier or nurbs) else 1,
+            "cyclic": spline.use_cyclic_u,
+            "points": points,
+        }
+        if nurbs:
+            if spline.use_endpoint_u and spline.use_bezier_u:
+                knots_mode = "ENDPOINT_BEZIER"
+            elif spline.use_endpoint_u:
+                knots_mode = "ENDPOINT"
+            elif spline.use_bezier_u:
+                knots_mode = "BEZIER"
+            else:
+                knots_mode = "NORMAL"
+            entry["order_u"] = int(spline.order_u)
+            entry["knots_mode"] = knots_mode
+            entry["weights"] = weights
+        splines.append(entry)
     return {"name": obj.name, "splines": splines}
 
 
