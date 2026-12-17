@@ -931,6 +931,7 @@ fn eval_geo_mesh_ops_only(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
             Some(base.triangulate_quads(*method, |f| mask[f]))
         }
         GeoInstr::MeshOp(op) => Some(crate::geo_lower::mesh_ops::eval_mesh_op(state, op)),
+        GeoInstr::VolumeOp(op) => Some(crate::geo_lower::volume_ops::eval(state, op)),
         _ => eval_geo_mesh_face_attr_ops(state, instr),
     }
 }

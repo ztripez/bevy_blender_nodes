@@ -2,7 +2,7 @@
 
 use super::tree::{LEAF_DIM, Leaf, LeafMask, Tile, Tree, offset_coord};
 use super::{GridClass, VolumeGrid};
-use crate::GeoData;
+use crate::{GeoData, PointTable};
 use bevy_math::{DMat4, IVec3, Vec3};
 use std::sync::Arc;
 
@@ -80,6 +80,22 @@ pub fn volume_cube_positions(resolution: [i32; 3], min: Vec3, max: Vec3) -> Vec<
         }
     }
     positions
+}
+
+/// The geometry a Volume Cube density field is evaluated on: one point per voxel.
+#[must_use]
+pub fn volume_cube_context(resolution: [i32; 3], min: Vec3, max: Vec3) -> GeoData {
+    let positions = volume_cube_positions(resolution, min, max);
+    GeoData {
+        points: PointTable {
+            is_point_cloud: true,
+            normals: vec![Vec3::Z; positions.len()],
+            radii: vec![0.0; positions.len()],
+            positions,
+            ..PointTable::default()
+        },
+        ..GeoData::default()
+    }
 }
 
 /// Largest voxel count this runtime allocates for one dense node.

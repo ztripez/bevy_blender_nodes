@@ -8,6 +8,7 @@ use bevy_blender_nodes_ir::{
 mod statistics;
 mod strings;
 mod textures;
+mod volumes;
 mod zones;
 
 /// One fixture graph; `project.asset_name` names it and must be a Rust module name.
@@ -22,6 +23,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(statistics::all());
     cases.extend(strings::all());
     cases.extend(textures::all());
+    cases.extend(volumes::all());
     cases
 }
 

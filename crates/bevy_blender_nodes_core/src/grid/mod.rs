@@ -6,10 +6,14 @@
 mod dense;
 pub mod mesher;
 mod resample;
+mod sockets;
 mod surface;
 pub mod tree;
 
-pub use dense::{copy_from_dense, volume_cube, volume_cube_positions};
+pub use dense::{copy_from_dense, volume_cube, volume_cube_context, volume_cube_positions};
+pub use sockets::{
+    grid_value, named_grid, remove_named_grid, socket_grid, socket_grid_to_mesh, store_named_grid,
+};
 pub use surface::{VolumeResolution, grid_to_mesh, volume_to_mesh};
 
 use bevy_math::{DMat4, Vec3};
@@ -71,6 +75,8 @@ macro_rules! with_tree {
         }
     };
 }
+pub(crate) use with_tree;
+
 /// Sparse voxel grid with an index-to-object affine transform.
 #[derive(Debug, Clone, Default)]
 pub struct VolumeGrid {

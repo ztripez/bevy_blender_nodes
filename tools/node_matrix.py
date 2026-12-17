@@ -79,6 +79,11 @@ SHADER_MISSING_NOTES: dict[str, str] = {
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
 GEO_PARTIAL: dict[str, str] = {
+    "GeometryNodeVolumeCube": "Volume data only feeds other volume nodes (a volume reaching the output is an error); `OpenVDB` tiles larger than 8³ are stored as 8³ blocks.",
+    "GeometryNodeVolumeToMesh": "`Resolution Mode` must not be linked; several grids are meshed in name order.",
+    "GeometryNodeGridToMesh": "Grid values only connect to grid inputs, reroutes, groups and geometry switches.",
+    "GeometryNodeStoreNamedGrid": "`Name` must be constant.",
+    "GeometryNodeGetNamedGrid": "`Name` must be constant; vector grids convert to scalar grids by component average.",
     **dict.fromkeys((
         "FunctionNodeInputSpecialCharacters", "FunctionNodeReverseString", "FunctionNodeReplaceString",
         "FunctionNodeSetStringCase", "FunctionNodeSliceString", "FunctionNodeTrimString",
