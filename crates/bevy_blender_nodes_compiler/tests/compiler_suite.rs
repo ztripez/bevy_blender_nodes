@@ -59,6 +59,8 @@ mod shader_bugs;
 mod shader_nodes;
 #[path = "cases/shader_support.rs"]
 mod shader_support;
+#[path = "cases/shader_textures.rs"]
+mod shader_textures;
 #[path = "cases/shader_zones.rs"]
 mod shader_zones;
 #[path = "cases/socket_identity.rs"]
