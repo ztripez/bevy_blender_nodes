@@ -1069,6 +1069,42 @@ fn lower_material_displacement_socket(
     }
 }
 
+fn lower_scene_time_node(
+    node: &GraphNodeIr,
+    out_sock_ident: &str,
+    env: &ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+) -> Option<ExprId> {
+    let prop = |name, default| {
+        node.properties
+            .get(name)
+            .map_or(default, SocketValue::as_f32)
+    };
+    let (name, default) = ctx
+        .clock
+        .map_or(("Scene Frame", prop("scene_frame", 1.)), |input| {
+            (input.name.as_str(), input.default_value.as_f32())
+        });
+    let frame = ctx.graph.param(name, default);
+    let rate = prop("scene_fps", 24.);
+    match out_sock_ident {
+        "Frame" => Some(frame),
+        "Seconds" if rate.is_finite() && rate > 0. => {
+            let fps = ctx.graph.const_f32(rate);
+            Some(ctx.graph.binary(ScalarBinaryOp::Divide, frame, fps, false))
+        }
+        _ => {
+            shader_error(
+                ctx,
+                env.tree,
+                node,
+                "Scene Time requires Frame or Seconds and a positive frame rate",
+            );
+            Some(frame)
+        }
+    }
+}
+
 fn lower_shader_io_or_texture_node(
     node: &GraphNodeIr,
     out_sock_ident: &str,
@@ -1078,36 +1114,7 @@ fn lower_shader_io_or_texture_node(
     depth: usize,
 ) -> Option<ExprId> {
     match node.bl_idname.as_str() {
-        "GeometryNodeInputSceneTime" => {
-            let prop = |name, default| {
-                node.properties
-                    .get(name)
-                    .map_or(default, SocketValue::as_f32)
-            };
-            let (name, default) = ctx
-                .clock
-                .map_or(("Scene Frame", prop("scene_frame", 1.)), |input| {
-                    (input.name.as_str(), input.default_value.as_f32())
-                });
-            let frame = ctx.graph.param(name, default);
-            let rate = prop("scene_fps", 24.);
-            match out_sock_ident {
-                "Frame" => Some(frame),
-                "Seconds" if rate.is_finite() && rate > 0. => {
-                    let fps = ctx.graph.const_f32(rate);
-                    Some(ctx.graph.binary(ScalarBinaryOp::Divide, frame, fps, false))
-                }
-                _ => {
-                    shader_error(
-                        ctx,
-                        env.tree,
-                        node,
-                        "Scene Time requires Frame or Seconds and a positive frame rate",
-                    );
-                    Some(frame)
-                }
-            }
-        }
+        "GeometryNodeInputSceneTime" => lower_scene_time_node(node, out_sock_ident, env, ctx),
         "GeometryNodeMenuSwitch" => match resolve_shader_menu_item(node, env) {
             Ok(s) if out_sock_ident == "Output" => Some(eval_socket(node, s, env, ctx, depth + 1)),
             Ok(s)
