@@ -1487,10 +1487,23 @@ pub enum GeoInstr {
         /// Optional face selection mask.
         selection: Option<GeoReg>,
     },
+    /// `GeometryNodeMergePoints`.
+    MergePoints {
+        /// Input mesh or point cloud.
+        geo: GeoReg,
+        /// Optional point selection mask.
+        selection: Option<GeoReg>,
+        /// Optional integer merge group ID (`None` = unlinked Index default no-op).
+        merge_id: Option<GeoReg>,
+    },
     /// `GeometryNodeMergeByDistance`.
     MergeByDistance {
-        /// Input mesh.
+        /// Input mesh or point cloud.
         mesh: GeoReg,
+        /// Optional point selection mask.
+        selection: Option<GeoReg>,
+        /// Distance clustering mode (`All` or `Connected`).
+        mode: bevy_blender_nodes_core::MergeDistanceMode,
         /// Weld threshold in meters.
         distance: GeoReg,
     },
@@ -1661,6 +1674,7 @@ impl GeoInstr {
                 | Self::TriangulateMesh { .. }
                 | Self::FlipFaces { .. }
                 | Self::MergeByDistance { .. }
+                | Self::MergePoints { .. }
                 | Self::SetShadeSmooth { .. }
                 | Self::SetMaterialIndex { .. }
                 | Self::RepeatLoopGeo { .. }
@@ -1722,6 +1736,7 @@ impl GeoInstr {
                 | Self::TriangulateMesh { .. }
                 | Self::FlipFaces { .. }
                 | Self::MergeByDistance { .. }
+                | Self::MergePoints { .. }
                 | Self::RepeatZone { .. }
         )
     }
@@ -2385,7 +2400,28 @@ impl GeoInstr {
                 }
                 v
             }
-            Self::MergeByDistance { mesh, distance } => vec![*mesh, *distance],
+            Self::MergePoints {
+                geo,
+                selection,
+                merge_id,
+            } => {
+                let mut v = vec![*geo];
+                v.extend(selection.iter().copied());
+                v.extend(merge_id.iter().copied());
+                v
+            }
+            Self::MergeByDistance {
+                mesh,
+                selection,
+                distance,
+                ..
+            } => {
+                let mut v = vec![*mesh, *distance];
+                if let Some(s) = selection {
+                    v.push(*s);
+                }
+                v
+            }
             Self::RepeatZone {
                 iterations,
                 init_geo,
@@ -3424,11 +3460,6 @@ fn lower_mesh_edit_node(
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             Some(ctx.prog.push(GeoInstr::FlipFaces { mesh, selection }))
-        }
-        "GeometryNodeMergeByDistance" => {
-            let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-            let distance = eval_geo_socket_in(node, "Distance", 2, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::MergeByDistance { mesh, distance }))
         }
         "GeometryNodeSetShadeSmooth" => {
             let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);

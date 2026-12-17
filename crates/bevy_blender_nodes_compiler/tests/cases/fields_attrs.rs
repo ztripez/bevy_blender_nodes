@@ -549,3 +549,265 @@ fn field_eval_accumulate_at_index_on_domain_and_stats() -> Result<()> {
     assert!((acc_mat.w_axis.truncate() - bevy_math::Vec3::new(4.0, 1.0, 4.0)).length() < 1e-5);
     Ok(())
 }
+
+#[test]
+fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
+    use bevy_blender_nodes_core::{AttrValue, DeleteMode, EvaluatedCurve, EvaluatedSpline, MergeDistanceMode};
+    use bevy_math::Vec3;
+
+    // 1. Direct core truth-table checks for DeleteGeometry & SeparateGeometry across domains/modes.
+    let grid = make_two_quad_mesh_for_tier1c();
+    let del_pt_only_face =
+        grid.clone()
+            .delete_geometry(Domain::Point, DeleteMode::OnlyFace, |_, i| i == 0);
+    assert_eq!(del_pt_only_face.points.len(), 6);
+    assert_eq!(del_pt_only_face.points.edges.len(), 7);
+    assert_eq!(del_pt_only_face.points.face_count(), 1);
+
+    let del_pt_edge_face =
+        grid.clone()
+            .delete_geometry(Domain::Point, DeleteMode::EdgeFace, |_, i| i == 0);
+    assert_eq!(del_pt_edge_face.points.len(), 6);
+    assert_eq!(del_pt_edge_face.points.edges.len(), 5);
+    assert_eq!(del_pt_edge_face.points.face_count(), 1);
+
+    let del_edge_all =
+        grid.clone()
+            .delete_geometry(Domain::Edge, DeleteMode::All, |_, e| e < 2);
+    assert_eq!(del_edge_all.points.edges.len(), 5);
+    assert_eq!(del_edge_all.points.len(), 5);
+
+    let del_face_all =
+        grid.clone()
+            .delete_geometry(Domain::Face, DeleteMode::All, |_, f| f == 0);
+    assert_eq!(del_face_all.points.face_count(), 1);
+    assert_eq!(del_face_all.points.len(), 4);
+    let del_face_ef =
+        grid.clone()
+            .delete_geometry(Domain::Face, DeleteMode::EdgeFace, |_, f| f == 0);
+    assert_eq!(del_face_ef.points.len(), 6);
+    assert_eq!(del_face_ef.points.edges.len(), 4);
+
+    let (sep_f0, sep_f1) = grid.separate_geometry(Domain::Face, |_, f| f == 0);
+    assert_eq!(sep_f0.points.face_count(), 1);
+    assert_eq!(sep_f1.points.face_count(), 1);
+
+    // Point cloud MergeByDistance(All + Selection) & MergeByDistance(Connected ignored on cloud).
+    let cloud = GeoData::from_point_fields(4, |_, i| (Vec3::new((i % 2) as f32 * 0.05, 0.0, 0.0), 1.0));
+    let cloud_merged = cloud
+        .clone()
+        .merge_by_distance_with_mode(MergeDistanceMode::All, 0.2, |_, i| i < 3);
+    assert_eq!(cloud_merged.points.len(), 2);
+    let cloud_conn = cloud.merge_by_distance_with_mode(MergeDistanceMode::Connected, 1.0, |_, _| true);
+    assert_eq!(cloud_conn.points.len(), 4);
+
+    let two_splines = GeoData::from_curves(std::sync::Arc::new(EvaluatedCurve {
+        splines: vec![
+            EvaluatedSpline::from_polyline(
+                vec![Vec3::ZERO, Vec3::X, Vec3::X * 2.0, Vec3::X * 3.0],
+                vec![1.0; 4],
+                vec![0.0; 4],
+                true,
+            ),
+            EvaluatedSpline::from_polyline(
+                vec![Vec3::Y, Vec3::Y * 2.0],
+                vec![1.0; 2],
+                vec![0.0; 2],
+                false,
+            ),
+        ],
+    }));
+    let del_curve =
+        two_splines
+            .clone()
+            .delete_geometry(Domain::Curve, DeleteMode::All, |_, c| c == 0);
+    assert_eq!(del_curve.domain_len(Domain::Curve), 1);
+    let del_ctrl = two_splines.delete_geometry(Domain::Point, DeleteMode::All, |_, i| i == 1);
+    assert!(!del_ctrl.curves.as_ref().is_none_or(|c| c.splines[0].cyclic));
+    assert_eq!(del_ctrl.domain_len(Domain::Point), 5);
+
+    // 2. Compiled dual-backend tests for MergePoints, MergeByDistance(Connected + Selection), DeleteGeometry(EDGE), SeparateGeometry(FACE).
+    let mut project = line_grid_project("Tier1CMergeDelete");
+    let tree = project
+        .geo_trees
+        .get_mut(&project.root_geo_tree)
+        .ok_or_else(|| anyhow::anyhow!("missing tree"))?;
+    tree.nodes = vec![
+        node(
+            "Grid",
+            "GeometryNodeMeshGrid",
+            &[],
+            vec![
+                sock("Size X", "NodeSocketFloat", Some(SocketValue::Float(2.0))),
+                sock("Size Y", "NodeSocketFloat", Some(SocketValue::Float(1.0))),
+                sock("Vertices X", "NodeSocketInt", Some(SocketValue::Int(3))),
+                sock("Vertices Y", "NodeSocketInt", Some(SocketValue::Int(2))),
+            ],
+            vec![sock("Mesh", "NodeSocketGeometry", None)],
+        ),
+        node(
+            "Idx",
+            "GeometryNodeInputIndex",
+            &[],
+            vec![],
+            vec![sock("Index", "NodeSocketInt", None)],
+        ),
+        node(
+            "Mod",
+            "ShaderNodeMath",
+            &[("operation", SocketValue::Str("MODULO".into()))],
+            vec![
+                sock("Value", "NodeSocketFloat", None),
+                sock("Value_001", "NodeSocketFloat", Some(SocketValue::Float(2.0))),
+            ],
+            vec![sock("Value", "NodeSocketFloat", None)],
+        ),
+        node(
+            "SelLt",
+            "FunctionNodeCompare",
+            &[
+                ("data_type", SocketValue::Str("INT".into())),
+                ("operation", SocketValue::Str("LESS_THAN".into())),
+            ],
+            vec![
+                sock("A", "NodeSocketInt", None),
+                sock("B", "NodeSocketInt", Some(SocketValue::Int(4))),
+            ],
+            vec![sock("Result", "NodeSocketBool", None)],
+        ),
+        node(
+            "MergePts",
+            "GeometryNodeMergePoints",
+            &[],
+            vec![
+                sock("Geometry", "NodeSocketGeometry", None),
+                sock("Selection", "NodeSocketBool", None),
+                sock("Merge ID", "NodeSocketInt", None),
+            ],
+            vec![sock("Geometry", "NodeSocketGeometry", None)],
+        ),
+        node(
+            "Grid2",
+            "GeometryNodeMeshGrid",
+            &[],
+            vec![
+                sock("Size X", "NodeSocketFloat", Some(SocketValue::Float(0.2))),
+                sock("Size Y", "NodeSocketFloat", Some(SocketValue::Float(1.0))),
+                sock("Vertices X", "NodeSocketInt", Some(SocketValue::Int(3))),
+                sock("Vertices Y", "NodeSocketInt", Some(SocketValue::Int(2))),
+            ],
+            vec![sock("Mesh", "NodeSocketGeometry", None)],
+        ),
+        node(
+            "MergeDist",
+            "GeometryNodeMergeByDistance",
+            &[("mode", SocketValue::Str("CONNECTED".into()))],
+            vec![
+                sock("Geometry", "NodeSocketGeometry", None),
+                sock("Selection", "NodeSocketBool", None),
+                sock("Mode", "NodeSocketMenu", Some(SocketValue::Str("Connected".into()))),
+                sock("Distance", "NodeSocketFloat", Some(SocketValue::Float(0.5))),
+            ],
+            vec![sock("Geometry", "NodeSocketGeometry", None)],
+        ),
+        node(
+            "SepFace",
+            "GeometryNodeSeparateGeometry",
+            &[("domain", SocketValue::Str("FACE".into()))],
+            vec![
+                sock("Geometry", "NodeSocketGeometry", None),
+                sock("Selection", "NodeSocketBool", None),
+            ],
+            vec![
+                sock("Selection", "NodeSocketGeometry", None),
+                sock("Inverted", "NodeSocketGeometry", None),
+            ],
+        ),
+        node(
+            "DelEdge",
+            "GeometryNodeDeleteGeometry",
+            &[
+                ("domain", SocketValue::Str("EDGE".into())),
+                ("mode", SocketValue::Str("ONLY_FACE".into())),
+            ],
+            vec![
+                sock("Geometry", "NodeSocketGeometry", None),
+                sock("Selection", "NodeSocketBool", None),
+            ],
+            vec![sock("Geometry", "NodeSocketGeometry", None)],
+        ),
+        node(
+            "Join",
+            "GeometryNodeJoinGeometry",
+            &[],
+            vec![sock("Geometry", "NodeSocketGeometry", None)],
+            vec![sock("Geometry", "NodeSocketGeometry", None)],
+        ),
+        node(
+            "Out",
+            "NodeGroupOutput",
+            &[],
+            vec![sock("Geometry", "NodeSocketGeometry", None)],
+            vec![],
+        ),
+    ];
+    tree.links = vec![
+        link("Idx", "Index", "Mod", "Value"),
+        link("Idx", "Index", "SelLt", "A"),
+        link("Grid", "Mesh", "MergePts", "Geometry"),
+        link("SelLt", "Result", "MergePts", "Selection"),
+        link("Mod", "Value", "MergePts", "Merge ID"),
+        link("Grid2", "Mesh", "MergeDist", "Geometry"),
+        link("SelLt", "Result", "MergeDist", "Selection"),
+        link("MergeDist", "Geometry", "SepFace", "Geometry"),
+        link("SelLt", "Result", "SepFace", "Selection"),
+        link("Grid2", "Mesh", "DelEdge", "Geometry"),
+        link("SelLt", "Result", "DelEdge", "Selection"),
+        link("MergePts", "Geometry", "Join", "Geometry"),
+        link("SepFace", "Selection", "Join", "Geometry"),
+        link("DelEdge", "Geometry", "Join", "Geometry"),
+        link("Join", "Geometry", "Out", "Geometry"),
+    ];
+    let _ = AttrValue::Int(0);
+    let bundle = analyze_project(&project);
+    assert!(
+        bundle.report.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        bundle.report.diagnostics
+    );
+    check_codegen(&bundle, "tier1c_merge_delete")?;
+    let out = eval_full_geometry(&bundle, &BTreeMap::new());
+    // MergePts: 4 selected verts merged into 2 + 2 unselected = 4 verts; SepFace(4 verts, 2 tris) + DelEdge(6 verts, 7 edges, 0 faces).
+    assert_eq!(out.points.len(), 14);
+    Ok(())
+}
+
+fn make_two_quad_mesh_for_tier1c() -> GeoData {
+    use bevy_blender_nodes_core::PointTable;
+    use bevy_math::Vec3;
+    let mut pt = PointTable {
+        positions: vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.0, 1.0, 0.0),
+        ],
+        normals: vec![Vec3::Z; 6],
+        edges: vec![[0, 1], [1, 2], [2, 3], [3, 0], [1, 4], [4, 5], [5, 2]],
+        face_offsets: vec![0, 4, 8],
+        face_corners: vec![0, 1, 2, 3, 1, 4, 5, 2],
+        face_materials: vec![0, 0],
+        face_smooth: vec![false, false],
+        ..PointTable::default()
+    };
+    pt.attributes.insert(
+        (Domain::Corner, "corner_tag".into()),
+        AttrColumn::Float((0..8).map(|i| i as f32).collect()),
+    );
+    GeoData {
+        points: pt,
+        ..GeoData::default()
+    }
+}

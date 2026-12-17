@@ -15,7 +15,7 @@ use bevy_blender_nodes_core::{
     TransferDomainIds, TransferPatternMode, align_rotation_to_vector, axes_to_rotation,
     curve_to_mesh, curve_to_points, distribute_points_on_faces, euler_xyz_to_quat,
     eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
-    eval_integer_math, flip_faces, merge_by_distance, mesh_circle, mesh_cone, mesh_cube,
+    eval_integer_math, flip_faces, mesh_circle, mesh_cone, mesh_cube,
     mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
     perlin_fbm_color_3d, polygon_normal, primitives::extrude_faces_with_offset, quat_to_euler_xyz,
     random_value_bool, random_value_float, random_value_int, random_value_vec3, rotate_rotation,
@@ -897,10 +897,45 @@ fn eval_geo_mesh_face_attr_ops(state: &mut InterpState<'_>, instr: &GeoInstr) ->
                 .collect();
             Some(flip_faces(base, |f| mask.get(f).copied().unwrap_or(false)))
         }
-        GeoInstr::MergeByDistance { mesh, distance } => {
+        GeoInstr::MergePoints {
+            geo,
+            selection,
+            merge_id,
+        } => {
+            let Some(id_reg) = *merge_id else {
+                return Some((*eval_geo_reg(state, *geo)).clone());
+            };
+            for r in [*selection, Some(id_reg)].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
+            let base = (*eval_geo_reg(state, *geo)).clone();
+            Some(base.merge_points(
+                |g, i| {
+                    selection.is_none_or(|sr| {
+                        eval_field(state, sr, EvalContext::on(g, AttrDomainIr::Point, i)).as_bool()
+                    })
+                },
+                |g, i| {
+                    eval_field(state, id_reg, EvalContext::on(g, AttrDomainIr::Point, i)).as_i32()
+                },
+            ))
+        }
+        GeoInstr::MergeByDistance {
+            mesh,
+            selection,
+            mode,
+            distance,
+        } => {
+            for r in [*selection, Some(*distance)].into_iter().flatten() {
+                prewarm_geo_deps(state, r);
+            }
             let dist = eval_scalar(state, *distance).as_f32();
             let base = (*eval_geo_reg(state, *mesh)).clone();
-            Some(merge_by_distance(base, dist))
+            Some(base.merge_by_distance_with_mode(*mode, dist, |g, i| {
+                selection.is_none_or(|sr| {
+                    eval_field(state, sr, EvalContext::on(g, AttrDomainIr::Point, i)).as_bool()
+                })
+            }))
         }
         GeoInstr::SetShadeSmooth {
             mesh,

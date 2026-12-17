@@ -2040,3 +2040,860 @@ fn zero_like_val(v: AttrValue) -> AttrValue {
         AttrValue::Color(_) => AttrValue::Color([0.0; 4]),
     }
 }
+
+impl GeoData {
+    /// Deletes or filters elements across all geometry domains and deletion modes
+    /// (`GeometryNodeDeleteGeometry` and `GeometryNodeSeparateGeometry`).
+    #[must_use]
+    pub fn filter_geometry<FMask>(
+        mut self,
+        domain: AttrDomainIr,
+        mode: super::DeleteMode,
+        delete_mask: FMask,
+    ) -> Self
+    where
+        FMask: Fn(&Self, usize) -> bool,
+    {
+        match domain {
+            AttrDomainIr::Instance => {
+                let keep: Vec<bool> = (0..self.instances.len())
+                    .map(|i| !delete_mask(&self, i))
+                    .collect();
+                self.instances = self
+                    .instances
+                    .into_iter()
+                    .zip(keep)
+                    .filter_map(|(inst, k)| k.then_some(inst))
+                    .collect();
+                self
+            }
+            AttrDomainIr::Curve => self.map_inline_geometry(|mut g| {
+                if let Some(curve) = g.curves.take() {
+                    let curve_snap = Self::from_curves(Arc::clone(&curve));
+                    let kept: Vec<_> = curve
+                        .splines
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, _)| !delete_mask(&curve_snap, i))
+                        .map(|(_, s)| s.clone())
+                        .collect();
+                    if !kept.is_empty() {
+                        g.curves = Some(Arc::new(super::EvaluatedCurve { splines: kept }));
+                    }
+                }
+                g
+            }),
+            AttrDomainIr::Point => self.map_inline_geometry(|mut root| {
+                if mode == super::DeleteMode::All
+                    && let Some(curve) = root.curves.take()
+                {
+                    let snap = Self::from_curves(Arc::clone(&curve));
+                    let keep_ctrl: Vec<bool> = (0..curve.control_point_count())
+                        .map(|i| !delete_mask(&snap, i))
+                        .collect();
+                    root.curves = filter_curve_controls(&curve.splines, &keep_ctrl);
+                }
+                root.map_point_components(|mut g| {
+                    if g.points.is_point_cloud {
+                        if mode == super::DeleteMode::All {
+                            let keep = (0..g.points.len())
+                                .map(|i| !delete_mask(&g, i))
+                                .collect::<Vec<_>>();
+                            filter_cloud_points(&mut g.points, &keep);
+                        }
+                    } else {
+                        filter_mesh_by_point_mask(&mut g, mode, &delete_mask);
+                    }
+                    g
+                })
+            }),
+            AttrDomainIr::Edge => self.map_inline_geometry(|mut g| {
+                if !g.points.is_point_cloud {
+                    filter_mesh_by_edge_mask(&mut g, mode, &delete_mask);
+                }
+                g
+            }),
+            AttrDomainIr::Face => self.map_inline_geometry(|mut g| {
+                if !g.points.is_point_cloud {
+                    filter_mesh_by_face_mask(&mut g, mode, &delete_mask);
+                }
+                g
+            }),
+            AttrDomainIr::Corner => self,
+        }
+    }
+
+    /// Merges selected points that share the same integer `Merge ID` (`GeometryNodeMergePoints`).
+    #[must_use]
+    pub fn merge_points<FSel, FId>(self, selection: FSel, merge_id: FId) -> Self
+    where
+        FSel: Fn(&Self, usize) -> bool,
+        FId: Fn(&Self, usize) -> i32,
+    {
+        self.map_inline_geometry(|root| {
+            root.map_point_components(|mut g| {
+                let n = g.points.len();
+                if n == 0 {
+                    return g;
+                }
+                let mut id_groups: BTreeMap<i32, usize> = BTreeMap::new();
+                let mut clusters = Vec::with_capacity(n);
+                let mut next_singleton = n;
+                for i in 0..n {
+                    if selection(&g, i) {
+                        let gid = merge_id(&g, i);
+                        let c = *id_groups.entry(gid).or_insert(i);
+                        clusters.push(c);
+                    } else {
+                        clusters.push(next_singleton);
+                        next_singleton += 1;
+                    }
+                }
+                merge_point_table_clusters(&mut g.points, &clusters);
+                g
+            })
+        })
+    }
+
+    /// Merges selected points within `distance` (`GeometryNodeMergeByDistance`), supporting both
+    /// `All` (mesh + point cloud) and `Connected` (mesh edges only) modes.
+    #[must_use]
+    pub fn merge_by_distance_with_mode<FSel>(
+        self,
+        mode: super::MergeDistanceMode,
+        distance: f32,
+        selection: FSel,
+    ) -> Self
+    where
+        FSel: Fn(&Self, usize) -> bool,
+    {
+        let dist = distance.max(0.0);
+        match mode {
+            super::MergeDistanceMode::All => self.map_inline_geometry(|root| {
+                root.map_point_components(|mut g| {
+                    let n = g.points.len();
+                    if n <= 1 {
+                        return g;
+                    }
+                    let sel: Vec<bool> = (0..n).map(|i| selection(&g, i)).collect();
+                    let raw = cluster_indices_by_distance(&g.points.positions, &sel, dist);
+                    let clusters: Vec<usize> = raw.into_iter().map(|v| v.max(0) as usize).collect();
+                    merge_point_table_clusters(&mut g.points, &clusters);
+                    g
+                })
+            }),
+            super::MergeDistanceMode::Connected => self.map_inline_geometry(|mut g| {
+                if g.points.is_point_cloud || g.points.len() <= 1 || g.points.edges.is_empty() {
+                    return g;
+                }
+                let n = g.points.len();
+                let sel: Vec<bool> = (0..n).map(|i| selection(&g, i)).collect();
+                let clusters =
+                    connected_distance_clusters(&g.points.positions, &g.points.edges, &sel, dist);
+                merge_point_table_clusters(&mut g.points, &clusters);
+                g
+            }),
+        }
+    }
+}
+
+fn filter_cloud_points(pt: &mut PointTable, keep: &[bool]) {
+    if !keep.contains(&false) {
+        return;
+    }
+    pt.positions = pt
+        .positions
+        .iter()
+        .zip(keep)
+        .filter_map(|(&p, &k)| k.then_some(p))
+        .collect();
+    pt.normals = pt
+        .normals
+        .iter()
+        .zip(keep)
+        .filter_map(|(&n, &k)| k.then_some(n))
+        .collect();
+    if !pt.radii.is_empty() {
+        pt.radii = pt
+            .radii
+            .iter()
+            .zip(keep)
+            .filter_map(|(&r, &k)| k.then_some(r))
+            .collect();
+    }
+    let mut new_attrs = BTreeMap::new();
+    for ((dom, name), col) in &pt.attributes {
+        if *dom == AttrDomainIr::Point {
+            new_attrs.insert((*dom, name.clone()), col.filter_keep(keep));
+        }
+    }
+    pt.attributes = new_attrs;
+}
+
+fn filter_curve_controls(
+    splines: &[crate::EvaluatedSpline],
+    keep_ctrl: &[bool],
+) -> Option<Arc<super::EvaluatedCurve>> {
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    for sp in splines {
+        let count = sp.control_point_count;
+        let slice = &keep_ctrl[offset..(offset + count).min(keep_ctrl.len())];
+        offset += count;
+        out.extend(split_spline_by_keep_mask(sp, slice));
+    }
+    (!out.is_empty()).then(|| Arc::new(super::EvaluatedCurve { splines: out }))
+}
+
+fn split_spline_by_keep_mask(sp: &crate::EvaluatedSpline, keep: &[bool]) -> Vec<crate::EvaluatedSpline> {
+    let n = sp.control_point_count;
+    if n == 0 || keep.len() < n {
+        return Vec::new();
+    }
+    if keep.iter().all(|&k| k) {
+        return vec![sp.clone()];
+    }
+    let runs = extract_kept_runs(keep, sp.cyclic);
+    if runs.is_empty() {
+        return Vec::new();
+    }
+    let segments = n.saturating_sub(usize::from(!sp.cyclic)).max(1);
+    let poly_last = sp.polyline.len().saturating_sub(1);
+    let resolution_u = (poly_last / segments).max(1) as u32;
+    let ctrl_sample = |i: usize| i * poly_last / segments;
+    runs.into_iter()
+        .map(|run| rebuild_spline_run(sp, &run, resolution_u, ctrl_sample))
+        .collect()
+}
+
+fn extract_kept_runs(keep: &[bool], cyclic: bool) -> Vec<Vec<usize>> {
+    let n = keep.len();
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    if cyclic && keep[0] && keep[n - 1] {
+        let start = keep.iter().position(|&k| !k).map_or(0, |z| (z + 1) % n);
+        let mut cur = Vec::new();
+        for step in 0..n {
+            let idx = (start + step) % n;
+            if keep[idx] {
+                cur.push(idx);
+            } else if !cur.is_empty() {
+                runs.push(std::mem::take(&mut cur));
+            }
+        }
+        if !cur.is_empty() {
+            runs.push(cur);
+        }
+    } else {
+        let mut cur = Vec::new();
+        for (idx, &k) in keep.iter().enumerate() {
+            if k {
+                cur.push(idx);
+            } else if !cur.is_empty() {
+                runs.push(std::mem::take(&mut cur));
+            }
+        }
+        if !cur.is_empty() {
+            runs.push(cur);
+        }
+    }
+    runs
+}
+
+fn rebuild_spline_run(
+    sp: &crate::EvaluatedSpline,
+    run: &[usize],
+    resolution_u: u32,
+    ctrl_sample: impl Fn(usize) -> usize,
+) -> crate::EvaluatedSpline {
+    let mut out = if let Some(handles) = &sp.bezier_handles {
+        let points = run
+            .iter()
+            .map(|&i| {
+                let s = ctrl_sample(i);
+                let [hl, hr] = handles[i];
+                bevy_blender_nodes_ir::BezierPointIr {
+                    co: sp.polyline[s].to_array(),
+                    handle_left: hl.to_array(),
+                    handle_right: hr.to_array(),
+                    radius: sp.radii.get(s).copied().unwrap_or(1.0),
+                    tilt: sp.tilts.get(s).copied().unwrap_or(0.0),
+                }
+            })
+            .collect();
+        crate::EvaluatedSpline::from_bezier_ir(&bevy_blender_nodes_ir::BezierSplineIr {
+            points,
+            cyclic: false,
+            resolution_u,
+        })
+    } else {
+        let pts = run.iter().map(|&i| sp.polyline[ctrl_sample(i)]).collect();
+        let rad = run
+            .iter()
+            .map(|&i| sp.radii.get(ctrl_sample(i)).copied().unwrap_or(1.0))
+            .collect();
+        let tlt = run
+            .iter()
+            .map(|&i| sp.tilts.get(ctrl_sample(i)).copied().unwrap_or(0.0))
+            .collect();
+        crate::EvaluatedSpline::from_polyline(pts, rad, tlt, false)
+    };
+    for ((dom, name), col) in &sp.attributes {
+        if *dom == AttrDomainIr::Curve && name != "cyclic" {
+            out.attributes.insert((*dom, name.clone()), col.clone());
+        } else if *dom == AttrDomainIr::Point {
+            out.attributes.insert((*dom, name.clone()), col.gather(run));
+        }
+    }
+    out
+}
+
+fn filter_mesh_by_point_mask<FMask>(g: &mut GeoData, mode: super::DeleteMode, mask: &FMask)
+where
+    FMask: Fn(&GeoData, usize) -> bool,
+{
+    let n = g.points.len();
+    let mut keep_v: Vec<bool> = (0..n).map(|i| !mask(g, i)).collect();
+    let mut keep_e: Vec<bool> = g
+        .points
+        .edges
+        .iter()
+        .map(|&[a, b]| keep_v[a as usize] && keep_v[b as usize])
+        .collect();
+    let keep_f: Vec<bool> = (0..g.points.face_count())
+        .map(|f| {
+            let s = g.points.face_offsets[f] as usize;
+            let e = g.points.face_offsets[f + 1] as usize;
+            g.points.face_corners[s..e]
+                .iter()
+                .all(|&v| keep_v[v as usize])
+        })
+        .collect();
+    apply_delete_mode_overrides(mode, &mut keep_v, &mut keep_e);
+    retain_mesh_elements(&mut g.points, &keep_v, &keep_e, &keep_f);
+}
+
+fn filter_mesh_by_edge_mask<FMask>(g: &mut GeoData, mode: super::DeleteMode, mask: &FMask)
+where
+    FMask: Fn(&GeoData, usize) -> bool,
+{
+    let pt = &g.points;
+    let mut keep_e: Vec<bool> = (0..pt.edges.len()).map(|i| !mask(g, i)).collect();
+    let mut edge_map = BTreeMap::new();
+    for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+        edge_map.insert((a.min(b), a.max(b)), keep_e[ei]);
+    }
+    let mut keep_v = vec![false; pt.len()];
+    for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+        if keep_e[ei] {
+            keep_v[a as usize] = true;
+            keep_v[b as usize] = true;
+        }
+    }
+    let keep_f: Vec<bool> = (0..pt.face_count())
+        .map(|f| {
+            let s = pt.face_offsets[f] as usize;
+            let e = pt.face_offsets[f + 1] as usize;
+            let c = &pt.face_corners[s..e];
+            (0..c.len()).all(|k| {
+                let va = c[k];
+                let vb = c[(k + 1) % c.len()];
+                edge_map.get(&(va.min(vb), va.max(vb))).copied().unwrap_or(true)
+            })
+        })
+        .collect();
+    apply_delete_mode_overrides(mode, &mut keep_v, &mut keep_e);
+    retain_mesh_elements(&mut g.points, &keep_v, &keep_e, &keep_f);
+}
+
+fn filter_mesh_by_face_mask<FMask>(g: &mut GeoData, mode: super::DeleteMode, mask: &FMask)
+where
+    FMask: Fn(&GeoData, usize) -> bool,
+{
+    let pt = &g.points;
+    let keep_f: Vec<bool> = (0..pt.face_count()).map(|f| !mask(g, f)).collect();
+    let mut kept_poly_edges = std::collections::BTreeSet::new();
+    let mut keep_v = vec![false; pt.len()];
+    for (f, &kf) in keep_f.iter().enumerate() {
+        if !kf {
+            continue;
+        }
+        let s = pt.face_offsets[f] as usize;
+        let e = pt.face_offsets[f + 1] as usize;
+        let c = &pt.face_corners[s..e];
+        for k in 0..c.len() {
+            let va = c[k];
+            let vb = c[(k + 1) % c.len()];
+            keep_v[va as usize] = true;
+            kept_poly_edges.insert((va.min(vb), va.max(vb)));
+        }
+    }
+    let mut keep_e: Vec<bool> = pt
+        .edges
+        .iter()
+        .map(|&[a, b]| kept_poly_edges.contains(&(a.min(b), a.max(b))))
+        .collect();
+    apply_delete_mode_overrides(mode, &mut keep_v, &mut keep_e);
+    retain_mesh_elements(&mut g.points, &keep_v, &keep_e, &keep_f);
+}
+
+fn apply_delete_mode_overrides(mode: super::DeleteMode, keep_v: &mut [bool], keep_e: &mut [bool]) {
+    match mode {
+        super::DeleteMode::All => {}
+        super::DeleteMode::EdgeFace => keep_v.fill(true),
+        super::DeleteMode::OnlyFace => {
+            keep_v.fill(true);
+            keep_e.fill(true);
+        }
+    }
+}
+
+fn retain_mesh_elements(
+    pt: &mut PointTable,
+    keep_v: &[bool],
+    keep_e: &[bool],
+    keep_f: &[bool],
+) {
+    let mut v_remap = vec![u32::MAX; pt.len()];
+    let mut new_idx = 0u32;
+    for (i, &k) in keep_v.iter().enumerate() {
+        if k {
+            v_remap[i] = new_idx;
+            new_idx += 1;
+        }
+    }
+    pt.positions = pt
+        .positions
+        .iter()
+        .zip(keep_v)
+        .filter_map(|(&p, &k)| k.then_some(p))
+        .collect();
+    pt.normals = pt
+        .normals
+        .iter()
+        .zip(keep_v)
+        .filter_map(|(&n, &k)| k.then_some(n))
+        .collect();
+    if !pt.radii.is_empty() {
+        pt.radii = pt
+            .radii
+            .iter()
+            .zip(keep_v)
+            .filter_map(|(&r, &k)| k.then_some(r))
+            .collect();
+    }
+    pt.edges = pt
+        .edges
+        .iter()
+        .zip(keep_e)
+        .filter(|(_, ke)| **ke)
+        .map(|(&[a, b], _)| [v_remap[a as usize], v_remap[b as usize]])
+        .collect();
+
+    let old_fc = pt.face_count();
+    let old_corners = std::mem::take(&mut pt.face_corners);
+    let old_offsets = std::mem::take(&mut pt.face_offsets);
+    let old_uvs = std::mem::take(&mut pt.corner_uvs);
+    let mut keep_corner = vec![false; old_corners.len()];
+    let mut new_offsets = Vec::with_capacity(old_fc + 1);
+    let mut new_corners = Vec::new();
+    let mut new_uvs = Vec::new();
+    new_offsets.push(0);
+    for (f, &kf) in keep_f.iter().enumerate().take(old_fc) {
+        if !kf {
+            continue;
+        }
+        let s = old_offsets[f] as usize;
+        let e = old_offsets[f + 1] as usize;
+        for c in s..e {
+            keep_corner[c] = true;
+            new_corners.push(v_remap[old_corners[c] as usize]);
+            if let Some(&uv) = old_uvs.get(c) {
+                new_uvs.push(uv);
+            }
+        }
+        new_offsets.push(new_corners.len() as u32);
+    }
+    if new_offsets.len() > 1 {
+        pt.face_offsets = new_offsets;
+    }
+    pt.face_corners = new_corners;
+    pt.corner_uvs = new_uvs;
+    pt.face_materials = pt
+        .face_materials
+        .iter()
+        .zip(keep_f)
+        .filter_map(|(&m, &kf)| kf.then_some(m))
+        .collect();
+    pt.face_smooth = pt
+        .face_smooth
+        .iter()
+        .zip(keep_f)
+        .filter_map(|(&sm, &kf)| kf.then_some(sm))
+        .collect();
+
+    let mut new_attrs = BTreeMap::new();
+    for ((dom, name), col) in &pt.attributes {
+        let mask = match dom {
+            AttrDomainIr::Point => keep_v,
+            AttrDomainIr::Edge => keep_e,
+            AttrDomainIr::Face => keep_f,
+            AttrDomainIr::Corner => &keep_corner,
+            AttrDomainIr::Instance | AttrDomainIr::Curve => continue,
+        };
+        new_attrs.insert((*dom, name.clone()), col.filter_keep(mask));
+    }
+    pt.attributes = new_attrs;
+    if pt.face_count() > 0 {
+        crate::primitives::recompute_vertex_normals(pt);
+    }
+}
+
+/// Clusters selected positions within `distance` matching Blender's greedy `kdtree_calc_duplicates_fast`
+/// (`-1` unresolved converted to `i as i32` for singletons and unselected elements).
+pub(crate) fn cluster_indices_by_distance(
+    positions: &[Vec3],
+    selected: &[bool],
+    distance: f32,
+) -> Vec<i32> {
+    let n = positions.len();
+    let mut target = vec![-1_i32; n];
+    let dist = distance.max(0.0);
+    if dist == 0.0 {
+        let mut exact: BTreeMap<[u32; 3], i32> = BTreeMap::new();
+        for i in 0..n {
+            if !selected.get(i).copied().unwrap_or(true) {
+                target[i] = i as i32;
+                continue;
+            }
+            let p = positions[i];
+            let norm = |f: f32| if f == 0.0 { 0.0_f32.to_bits() } else { f.to_bits() };
+            let key = [norm(p.x), norm(p.y), norm(p.z)];
+            let root = *exact.entry(key).or_insert(i as i32);
+            target[i] = root;
+        }
+        return target;
+    }
+
+    let inv_cell = 1.0 / dist;
+    let d2 = dist * dist;
+    let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
+        std::collections::HashMap::with_capacity(n);
+    for (i, &p) in positions.iter().enumerate() {
+        if !selected.get(i).copied().unwrap_or(true) {
+            target[i] = i as i32;
+            continue;
+        }
+        let cell = [
+            (p.x * inv_cell).floor() as i64,
+            (p.y * inv_cell).floor() as i64,
+            (p.z * inv_cell).floor() as i64,
+        ];
+        grid.entry(cell).or_default().push(i);
+    }
+    for i in 0..n {
+        if target[i] != -1 {
+            continue;
+        }
+        target[i] = i as i32;
+        let pi = positions[i];
+        let base = [
+            (pi.x * inv_cell).floor() as i64,
+            (pi.y * inv_cell).floor() as i64,
+            (pi.z * inv_cell).floor() as i64,
+        ];
+        for dx in -1_i64..=1 {
+            for dy in -1_i64..=1 {
+                for dz in -1_i64..=1 {
+                    let key = [base[0] + dx, base[1] + dy, base[2] + dz];
+                    if let Some(bucket) = grid.get(&key) {
+                        for &j in bucket {
+                            if j > i && target[j] == -1 && pi.distance_squared(positions[j]) <= d2
+                            {
+                                target[j] = i as i32;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    target
+}
+
+fn find_root_disjoint(parent: &mut [usize], mut x: usize) -> usize {
+    while parent[x] != x {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+    }
+    x
+}
+
+fn connected_distance_clusters(
+    positions: &[Vec3],
+    edges: &[[u32; 2]],
+    selected: &[bool],
+    distance: f32,
+) -> Vec<usize> {
+    let n = positions.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    let mut center: Vec<Vec3> = positions.to_vec();
+    let mut size: Vec<usize> = vec![1; n];
+    for &[a, b] in edges {
+        let (ia, ib) = (a as usize, b as usize);
+        if !selected.get(ia).copied().unwrap_or(false)
+            || !selected.get(ib).copied().unwrap_or(false)
+        {
+            continue;
+        }
+        let ra = find_root_disjoint(&mut parent, ia);
+        let rb = find_root_disjoint(&mut parent, ib);
+        if ra == rb {
+            continue;
+        }
+        if center[ra].distance(center[rb]) <= distance {
+            let (keep, drop) = if ra < rb { (ra, rb) } else { (rb, ra) };
+            let total = size[keep] + size[drop];
+            center[keep] =
+                (center[keep] * size[keep] as f32 + center[drop] * size[drop] as f32)
+                    / total as f32;
+            size[keep] = total;
+            parent[drop] = keep;
+        }
+    }
+    (0..n)
+        .map(|i| find_root_disjoint(&mut parent, i))
+        .collect()
+}
+
+/// Merges points sharing each key in `cluster_id_per_vert` (`MergePoints` and `MergeByDistance`).
+pub(crate) fn merge_point_table_clusters(pt: &mut PointTable, cluster_id_per_vert: &[usize]) {
+    let n = pt.len();
+    if n == 0 || cluster_id_per_vert.len() != n {
+        return;
+    }
+    let mut cid_to_new: std::collections::HashMap<usize, usize> =
+        std::collections::HashMap::with_capacity(n);
+    let mut members: Vec<Vec<usize>> = Vec::with_capacity(n);
+    let mut v_remap = vec![0usize; n];
+    for (v, &cid) in cluster_id_per_vert.iter().enumerate() {
+        let new_v = if let Some(&existing) = cid_to_new.get(&cid) {
+            existing
+        } else {
+            let idx = members.len();
+            cid_to_new.insert(cid, idx);
+            members.push(Vec::new());
+            idx
+        };
+        v_remap[v] = new_v;
+        members[new_v].push(v);
+    }
+    if members.len() == n {
+        return;
+    }
+
+    pt.positions = members
+        .iter()
+        .map(|grp| grp.iter().map(|&v| pt.positions[v]).sum::<Vec3>() / grp.len() as f32)
+        .collect();
+    pt.normals = members
+        .iter()
+        .map(|grp| {
+            let s: Vec3 = grp
+                .iter()
+                .filter_map(|&v| pt.normals.get(v).copied())
+                .sum();
+            if s.length_squared() > 1e-12 {
+                s.normalize()
+            } else {
+                Vec3::Z
+            }
+        })
+        .collect();
+    if !pt.radii.is_empty() {
+        pt.radii = members
+            .iter()
+            .map(|grp| {
+                grp.iter()
+                    .map(|&v| pt.radii.get(v).copied().unwrap_or(1.0))
+                    .sum::<f32>()
+                    / grp.len() as f32
+            })
+            .collect();
+    }
+
+    let old_attrs = std::mem::take(&mut pt.attributes);
+    for ((dom, name), col) in &old_attrs {
+        if *dom == AttrDomainIr::Point {
+            pt.attributes
+                .insert((*dom, name.clone()), average_attr_groups(col, &members));
+        }
+    }
+    if pt.is_point_cloud {
+        return;
+    }
+
+    let (new_edges, edge_groups) = remap_edges_grouped(&pt.edges, &v_remap);
+    pt.edges = new_edges;
+    for ((dom, name), col) in &old_attrs {
+        if *dom == AttrDomainIr::Edge {
+            pt.attributes
+                .insert((*dom, name.clone()), average_attr_groups(col, &edge_groups));
+        }
+    }
+
+    let (kept_faces, kept_corners) = remap_faces_dedup(pt, &v_remap);
+    for ((dom, name), col) in &old_attrs {
+        if *dom == AttrDomainIr::Face {
+            pt.attributes
+                .insert((*dom, name.clone()), col.gather(&kept_faces));
+        } else if *dom == AttrDomainIr::Corner {
+            pt.attributes
+                .insert((*dom, name.clone()), col.gather(&kept_corners));
+        }
+    }
+    if pt.face_count() > 0 {
+        crate::primitives::recompute_vertex_normals(pt);
+    }
+}
+
+fn remap_edges_grouped(edges: &[[u32; 2]], v_remap: &[usize]) -> (Vec<[u32; 2]>, Vec<Vec<usize>>) {
+    let mut new_edges = Vec::new();
+    let mut edge_groups: Vec<Vec<usize>> = Vec::new();
+    let mut seen: std::collections::HashMap<(u32, u32), usize> =
+        std::collections::HashMap::with_capacity(edges.len());
+    for (ei, &[a, b]) in edges.iter().enumerate() {
+        let na = v_remap[a as usize] as u32;
+        let nb = v_remap[b as usize] as u32;
+        if na == nb {
+            continue;
+        }
+        let key = (na.min(nb), na.max(nb));
+        if let Some(&slot) = seen.get(&key) {
+            edge_groups[slot].push(ei);
+        } else {
+            let slot = new_edges.len();
+            seen.insert(key, slot);
+            new_edges.push([na, nb]);
+            edge_groups.push(vec![ei]);
+        }
+    }
+    (new_edges, edge_groups)
+}
+
+fn remap_faces_dedup(pt: &mut PointTable, v_remap: &[usize]) -> (Vec<usize>, Vec<usize>) {
+    let old_fc = pt.face_count();
+    let old_offsets = std::mem::take(&mut pt.face_offsets);
+    let old_corners = std::mem::take(&mut pt.face_corners);
+    let old_uvs = std::mem::take(&mut pt.corner_uvs);
+    let old_mats = std::mem::take(&mut pt.face_materials);
+    let old_smooth = std::mem::take(&mut pt.face_smooth);
+
+    let mut kept_faces = Vec::new();
+    let mut kept_corners = Vec::new();
+    let mut new_offsets = Vec::with_capacity(old_fc + 1);
+    new_offsets.push(0);
+    let mut ring: Vec<(usize, u32)> = Vec::new();
+
+    for f in 0..old_fc {
+        ring.clear();
+        let s = old_offsets[f] as usize;
+        let e = old_offsets[f + 1] as usize;
+        for c in s..e {
+            let nv = v_remap[old_corners[c] as usize] as u32;
+            if ring.last().is_none_or(|&(_, prev)| prev != nv) {
+                ring.push((c, nv));
+            }
+        }
+        if ring.len() > 1 && ring.first().map(|x| x.1) == ring.last().map(|x| x.1) {
+            ring.pop();
+        }
+        if ring.len() < 3 {
+            continue;
+        }
+        kept_faces.push(f);
+        pt.face_materials.push(old_mats.get(f).copied().unwrap_or(0));
+        pt.face_smooth
+            .push(old_smooth.get(f).copied().unwrap_or(false));
+        for &(old_c, nv) in &ring {
+            kept_corners.push(old_c);
+            pt.face_corners.push(nv);
+            if let Some(&uv) = old_uvs.get(old_c) {
+                pt.corner_uvs.push(uv);
+            }
+        }
+        new_offsets.push(pt.face_corners.len() as u32);
+    }
+    if new_offsets.len() > 1 {
+        pt.face_offsets = new_offsets;
+    }
+    (kept_faces, kept_corners)
+}
+
+fn average_attr_groups(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn {
+    match col {
+        AttrColumn::Float(v) => AttrColumn::Float(
+            groups
+                .iter()
+                .map(|g| {
+                    g.iter()
+                        .filter_map(|&i| v.get(i).copied())
+                        .sum::<f32>()
+                        / g.len().max(1) as f32
+                })
+                .collect(),
+        ),
+        AttrColumn::Int(v) => AttrColumn::Int(
+            groups
+                .iter()
+                .map(|g| {
+                    (g.iter()
+                        .filter_map(|&i| v.get(i).copied())
+                        .map(|x| x as f32)
+                        .sum::<f32>()
+                        / g.len().max(1) as f32)
+                        .round() as i32
+                })
+                .collect(),
+        ),
+        AttrColumn::Bool(v) => AttrColumn::Bool(
+            groups
+                .iter()
+                .map(|g| {
+                    let trues = g
+                        .iter()
+                        .filter(|&&i| v.get(i).copied().unwrap_or(false))
+                        .count();
+                    trues * 2 >= g.len()
+                })
+                .collect(),
+        ),
+        AttrColumn::Vec3(v) => AttrColumn::Vec3(
+            groups
+                .iter()
+                .map(|g| {
+                    g.iter()
+                        .filter_map(|&i| v.get(i).copied())
+                        .sum::<Vec3>()
+                        / g.len().max(1) as f32
+                })
+                .collect(),
+        ),
+        AttrColumn::Color(v) => AttrColumn::Color(
+            groups
+                .iter()
+                .map(|g| {
+                    let denom = g.len().max(1) as f32;
+                    let mut sum = [0.0_f32; 4];
+                    for &i in g {
+                        if let Some(c) = v.get(i) {
+                            for j in 0..4 {
+                                sum[j] += c[j];
+                            }
+                        }
+                    }
+                    std::array::from_fn(|j| sum[j] / denom)
+                })
+                .collect(),
+        ),
+    }
+}

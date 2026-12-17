@@ -89,6 +89,8 @@ pub(super) fn lower(
                 FieldStatOp::StdDev
             },
         )),
+        "GeometryNodeMergePoints" => Some(lower_merge_points(node, scope, ctx, depth)),
+        "GeometryNodeMergeByDistance" => Some(lower_merge_by_distance(node, scope, ctx, depth)),
         _ => return LowerOutcome::Unhandled,
     };
     LowerOutcome::Handled(reg)
@@ -681,5 +683,47 @@ fn lower_field_stat(
         domain,
         op,
         ty,
+    })
+}
+
+fn lower_merge_points(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
+    let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+    let merge_id = eval_geo_socket_optional(node, "Merge ID", scope, ctx, depth + 1);
+    ctx.prog.push(GeoInstr::MergePoints {
+        geo,
+        selection,
+        merge_id,
+    })
+}
+
+fn lower_merge_by_distance(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
+    let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+    let distance = eval_geo_socket_in(node, "Distance", 3, scope, ctx, depth + 1);
+    let mode_str = crate::sockets::input(node, "Mode")
+        .and_then(|s| s.default_value.as_ref())
+        .and_then(SocketValue::as_str)
+        .unwrap_or_else(|| node_prop_str(node, "mode", "ALL"));
+    let mode = if mode_str.eq_ignore_ascii_case("connected") {
+        bevy_blender_nodes_core::MergeDistanceMode::Connected
+    } else {
+        bevy_blender_nodes_core::MergeDistanceMode::All
+    };
+    ctx.prog.push(GeoInstr::MergeByDistance {
+        mesh,
+        selection,
+        mode,
+        distance,
     })
 }

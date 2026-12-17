@@ -936,44 +936,15 @@ impl GeoData {
     /// Deletes elements on `domain` where `delete_mask(self, i)` is `true` (`GeometryNodeDeleteGeometry`).
     #[must_use]
     pub fn delete_geometry<FMask>(
-        mut self,
+        self,
         domain: AttrDomainIr,
-        _mode: DeleteMode,
+        mode: DeleteMode,
         delete_mask: FMask,
     ) -> Self
     where
         FMask: Fn(&Self, usize) -> bool,
     {
-        match domain {
-            AttrDomainIr::Instance => {
-                let keep: Vec<bool> = (0..self.instances.len())
-                    .map(|i| !delete_mask(&self, i))
-                    .collect();
-                self.instances = self
-                    .instances
-                    .into_iter()
-                    .zip(keep)
-                    .filter_map(|(inst, k)| k.then_some(inst))
-                    .collect();
-                self
-            }
-            AttrDomainIr::Face => self.map_inline_geometry(|mut g| {
-                let keep = (0..g.points.face_count())
-                    .map(|i| !delete_mask(&g, i))
-                    .collect::<Vec<_>>();
-                retain_faces(&mut g.points, &keep);
-                g
-            }),
-            _ => self.map_inline_geometry(|root| {
-                root.map_point_components(|mut g| {
-                    let keep = (0..g.points.len())
-                        .map(|i| !delete_mask(&g, i))
-                        .collect::<Vec<_>>();
-                    retain_points(&mut g.points, &keep);
-                    g
-                })
-            }),
-        }
+        self.filter_geometry(domain, mode, delete_mask)
     }
 
     /// Splits geometry into `(selected, inverted)` streams (`GeometryNodeSeparateGeometry`).

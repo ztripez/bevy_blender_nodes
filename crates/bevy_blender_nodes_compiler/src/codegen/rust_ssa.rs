@@ -1050,11 +1050,53 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
                 mesh.0
             ))
         }
-        GeoInstr::MergeByDistance { mesh, distance } => Some(format!(
-            "Arc::new(merge_by_distance((*reg_{}).clone(), {}))",
-            mesh.0,
-            call_scalar_as(*distance, kinds, RustValKind::Float),
-        )),
+        GeoInstr::MergePoints {
+            geo,
+            selection,
+            merge_id,
+        } => {
+            let Some(id_reg) = *merge_id else {
+                return Some(format!("Arc::clone(&reg_{})", geo.0));
+            };
+            let sel = selection.map_or_else(
+                || "true".to_string(),
+                |sr| call_field_as(sr, kinds, RustValKind::Bool, "cur", "AttrDomainIr::Point", "i"),
+            );
+            let id_expr = call_field_as(
+                id_reg,
+                kinds,
+                RustValKind::Int,
+                "cur",
+                "AttrDomainIr::Point",
+                "i",
+            );
+            Some(format!(
+                "Arc::new((*reg_{}).clone().merge_points(|cur, i| {sel}, |cur, i| {id_expr}))",
+                geo.0,
+            ))
+        }
+        GeoInstr::MergeByDistance {
+            mesh,
+            selection,
+            mode,
+            distance,
+        } => {
+            let sel = selection.map_or_else(
+                || "true".to_string(),
+                |sr| call_field_as(sr, kinds, RustValKind::Bool, "cur", "AttrDomainIr::Point", "i"),
+            );
+            let mode_tok = match mode {
+                bevy_blender_nodes_core::MergeDistanceMode::All => "MergeDistanceMode::All",
+                bevy_blender_nodes_core::MergeDistanceMode::Connected => {
+                    "MergeDistanceMode::Connected"
+                }
+            };
+            Some(format!(
+                "Arc::new((*reg_{}).clone().merge_by_distance_with_mode({mode_tok}, {}, |cur, i| {sel}))",
+                mesh.0,
+                call_scalar_as(*distance, kinds, RustValKind::Float),
+            ))
+        }
         GeoInstr::SetShadeSmooth {
             mesh,
             selection,

@@ -9,17 +9,12 @@ struct Options<'a> {
 
 impl Options<'_> {
     fn delete_geometry(&self) -> Result<(), String> {
-        let domain = node_prop_str(self.node, "domain", "POINT");
-        let mode = node_prop_str(self.node, "mode", "ALL");
-        if matches!(
-            (domain, mode),
-            ("POINT" | "INSTANCE", "ALL") | ("FACE", "ONLY_FACE")
-        ) {
-            return Ok(());
-        }
-        Err(format!(
-            "unsupported Delete Geometry domain `{domain}` and mode `{mode}`"
-        ))
+        self.property(
+            "domain",
+            "POINT",
+            &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
+        )?;
+        self.property("mode", "ALL", &["ALL", "EDGE_FACE", "ONLY_FACE"])
     }
 
     fn instances(&self) -> Result<(), String> {
@@ -180,7 +175,11 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
         }
         "GeometryNodeDeleteGeometry" => opts.delete_geometry()?,
         "GeometryNodeSeparateGeometry" => {
-            opts.property("domain", "POINT", &["POINT", "INSTANCE"])?;
+            opts.property(
+                "domain",
+                "POINT",
+                &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
+            )?;
         }
         "GeometryNodeTransform" => {
             opts.fixed("Mode", &SocketValue::Str("Components".into()))?;
@@ -209,9 +208,12 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             opts.fixed("Center", &origin)?;
         }
         "GeometryNodeMergeByDistance" => {
-            opts.property("mode", "ALL", &["ALL"])?;
-            opts.fixed("Mode", &SocketValue::Str("All".into()))?;
-            opts.fixed("Selection", &yes)?;
+            opts.property("mode", "ALL", &["ALL", "CONNECTED"])?;
+            if let Some(m) = opts.literal("Mode")?.and_then(SocketValue::as_str)
+                && !matches!(m, "All" | "Connected" | "ALL" | "CONNECTED")
+            {
+                return Err(format!("unsupported Merge by Distance `Mode` `{m}`"));
+            }
         }
         "GeometryNodeMeshCylinder" | "GeometryNodeMeshCone" => {
             output(out, &["Mesh"])?;
