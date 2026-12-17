@@ -19,6 +19,7 @@ mod inputs;
 mod lobes;
 mod math;
 mod nodes;
+mod tex;
 mod zones;
 
 use crate::sockets::{self, ShaderDriver, ShaderDrivers};
@@ -35,7 +36,7 @@ use openpbr_core::{
     expr::{
         ColorBlendMode, ColorRampStop, ColorSpaceMode, ExprGraph, ExprId, ExprNode, GeometryInput,
         GradientKind, RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp, VecBinaryOp,
-        VecTernaryOp, VecToScalarOp, VecUnaryOp, WaveKind, WaveProfile,
+        VecTernaryOp, VecToScalarOp, VecUnaryOp,
     },
     math::{bake_uv_expression_rgba8, bake_uv_height_to_normal_rgba8},
 };
@@ -1445,18 +1446,6 @@ fn lower_shader_geometry_or_attr_node(
         }
         "ShaderNodeUVMap" => Some(ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0))),
         "ShaderNodeTexCoord" => Some(inputs::texture_coordinate(node, sock_key, env, ctx)),
-        "ShaderNodeMapping" => {
-            let vec = eval_socket_in(node, "Vector", 0, env, ctx, depth + 1);
-            let loc = eval_socket_const_vec3(node, "Location", 1, [0.0; 3], env, ctx, depth + 1);
-            let rot = eval_socket_const_vec3(node, "Rotation", 2, [0.0; 3], env, ctx, depth + 1);
-            let sc = eval_socket_const_vec3(node, "Scale", 3, [1.0; 3], env, ctx, depth + 1);
-            Some(ctx.graph.push(ExprNode::UvMapping {
-                vector: vec,
-                location: loc,
-                rotation: rot,
-                scale: sc,
-            }))
-        }
         "ShaderNodeNewGeometry" => Some(inputs::geometry(node, sock_key, env, ctx)),
         _ => lower_shader_view_weight_node(node, sock_key, env, ctx, depth),
     }
@@ -1483,23 +1472,6 @@ fn lower_shader_view_weight_node(
             }
         }
         _ => None,
-    }
-}
-
-fn eval_socket_const_vec3(
-    node: &GraphNodeIr,
-    name: &str,
-    idx: usize,
-    fallback: [f32; 3],
-    env: &mut ScopeEnv<'_>,
-    ctx: &mut LowerCtx<'_>,
-    depth: usize,
-) -> [f32; 3] {
-    let id = eval_socket_in(node, name, idx, env, ctx, depth);
-    match ctx.graph.get(id) {
-        Some(&ExprNode::ConstVec3(v)) => v,
-        Some(&ExprNode::ConstFloat(v)) => [v, v, v],
-        _ => fallback,
     }
 }
 
@@ -1563,12 +1535,23 @@ fn lower_tex_image_node(
             .any(|l| l.to_node == node.name && l.to_socket == v_sock.identifier)
     {
         let vec_id = eval_socket(node, v_sock, env, ctx, depth + 1);
-        if let Some(ExprNode::UvMapping {
-            location, scale, ..
-        }) = ctx.graph.get(vec_id)
-        {
-            uv_scale = [scale[0], scale[1]];
-            uv_offset = [location[0], location[1]];
+        match ctx.graph.get(vec_id) {
+            Some(&ExprNode::UvMapping {
+                location,
+                rotation,
+                scale,
+                ..
+            }) if rotation == [0.0; 3] => {
+                uv_scale = [scale[0], scale[1]];
+                uv_offset = [location[0], location[1]];
+            }
+            Some(ExprNode::UvMapping { .. } | ExprNode::VectorMapping { .. }) => shader_error(
+                ctx,
+                env.tree,
+                node,
+                "Image Texture supports only a constant Point mapping without rotation",
+            ),
+            _ => {}
         }
     }
 
@@ -1864,133 +1847,8 @@ fn lower_shader_procedural_or_normal_node(
     } else {
         out_sock_ident
     };
-    match node.bl_idname.as_str() {
-        "ShaderNodeTexNoise" => {
-            let vector = eval_coord_or_default(node, "Vector", env, ctx, depth + 1);
-            let scale = eval_socket_in(node, "Scale", 2, env, ctx, depth + 1);
-            let detail = eval_socket_in(node, "Detail", 3, env, ctx, depth + 1);
-            let roughness = eval_socket_in(node, "Roughness", 4, env, ctx, depth + 1);
-            let lacunarity = eval_socket_in(node, "Lacunarity", 5, env, ctx, depth + 1);
-            let color_output = sock_key == "Color" || out_sock_name == "Color";
-            Some(ctx.graph.push(ExprNode::Noise3d {
-                vector,
-                scale,
-                detail,
-                roughness,
-                lacunarity,
-                color_output,
-            }))
-        }
-        "ShaderNodeTexVoronoi" => Some(lower_voronoi_distance(node, sock_key, env, ctx, depth)),
-        "ShaderNodeTexWave" => {
-            let vector = eval_coord_or_default(node, "Vector", env, ctx, depth + 1);
-            let scale = eval_socket_in(node, "Scale", 1, env, ctx, depth + 1);
-            let distortion = eval_socket_in(node, "Distortion", 2, env, ctx, depth + 1);
-            let detail = eval_socket_in(node, "Detail", 3, env, ctx, depth + 1);
-            let kind = match node
-                .properties
-                .get("wave_type")
-                .and_then(SocketValue::as_str)
-                .unwrap_or("BANDS")
-            {
-                "RINGS" => WaveKind::Rings,
-                _ => WaveKind::Bands,
-            };
-            let profile = match node
-                .properties
-                .get("wave_profile")
-                .and_then(SocketValue::as_str)
-                .unwrap_or("SIN")
-            {
-                "SAW" => WaveProfile::Saw,
-                "TRI" => WaveProfile::Triangle,
-                _ => WaveProfile::Sine,
-            };
-            Some(ctx.graph.push(ExprNode::Wave3d {
-                vector,
-                scale,
-                distortion,
-                detail,
-                kind,
-                profile,
-            }))
-        }
-        _ => lower_shader_gradient_or_checker_node(node, sock_key, env, ctx, depth),
-    }
-}
-
-fn lower_voronoi_distance(
-    node: &GraphNodeIr,
-    output: &str,
-    env: &mut ScopeEnv<'_>,
-    ctx: &mut LowerCtx<'_>,
-    depth: usize,
-) -> ExprId {
-    let supports_settings = [
-        ("feature", "F1"),
-        ("distance", "EUCLIDEAN"),
-        ("voronoi_dimensions", "3D"),
-    ]
-    .into_iter()
-    .all(|(key, value)| {
-        node.properties
-            .get(key)
-            .and_then(SocketValue::as_str)
-            .is_none_or(|s| s == value)
-    });
-    let detail = sockets::input(node, "Detail");
-    let fractal = detail.is_some_and(|s| {
-        s.default_value.as_ref().is_some_and(|v| v.as_f32() != 0.0)
-            || env.driver(node, s).is_some()
-            || env
-                .tree
-                .links
-                .iter()
-                .any(|l| l.to_node == node.name && l.to_socket == s.identifier)
-    });
-    let has_coords = sockets::input(node, "Vector").is_some_and(|s| {
-        env.tree
-            .links
-            .iter()
-            .any(|l| l.to_node == node.name && l.to_socket == s.identifier)
-    });
-    if output != "Distance" || !supports_settings || fractal || !has_coords {
-        shader_error(
-            ctx,
-            env.tree,
-            node,
-            "Voronoi requires 3D Euclidean F1 Distance, zero Detail and an explicit Vector input",
-        );
-        return ctx.graph.const_f32(0.0);
-    }
-    let vector = eval_socket_in(node, "Vector", 0, env, ctx, depth + 1);
-    let scale = eval_socket_in(node, "Scale", 2, env, ctx, depth + 1);
-    let randomness = eval_socket_in(node, "Randomness", 5, env, ctx, depth + 1);
-    let distance = ctx.graph.push(ExprNode::Voronoi3dF1 {
-        vector,
-        scale,
-        randomness,
-    });
-    if node
-        .properties
-        .get("normalize")
-        .is_some_and(SocketValue::as_bool)
-    {
-        let zero = ctx.graph.const_f32(0.0);
-        let one = ctx.graph.const_f32(1.0);
-        let r = ctx
-            .graph
-            .ternary(ScalarTernaryOp::ClampMinMax, randomness, zero, one, false);
-        let diameter = ctx.graph.binary(ScalarBinaryOp::Add, one, r, false);
-        let half_diagonal = ctx.graph.const_f32(3.0_f32.sqrt() * 0.5);
-        let maximum = ctx
-            .graph
-            .binary(ScalarBinaryOp::Multiply, diameter, half_diagonal, false);
-        ctx.graph
-            .binary(ScalarBinaryOp::Divide, distance, maximum, false)
-    } else {
-        distance
-    }
+    tex::lower(node, sock_key, env, ctx, depth)
+        .or_else(|| lower_shader_gradient_or_checker_node(node, sock_key, env, ctx, depth))
 }
 
 fn lower_shader_gradient_or_checker_node(
