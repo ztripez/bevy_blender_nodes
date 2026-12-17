@@ -137,9 +137,128 @@ fn eval_convert(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoDa
     }
 }
 
+fn eval_field_to_grid(
+    state: &mut InterpState<'_>,
+    topology: GeoReg,
+    field: GeoReg,
+    value_type: grid::GridValueType,
+) -> GeoData {
+    let topo = eval_geo_reg(state, topology);
+    let plan = grid::field_to_grid_context(&topo);
+    if plan.is_null() {
+        return GeoData::default();
+    }
+    prewarm_geo_deps(state, field);
+    let n = plan.sample_count();
+    let eval_at = |i| {
+        eval_field(
+            state,
+            field,
+            EvalContext::on(&plan.context, AttrDomainIr::Point, i),
+        )
+    };
+    match value_type {
+        grid::GridValueType::Float => {
+            let vals: Vec<f32> = (0..n).map(|i| eval_at(i).as_f32()).collect();
+            grid::field_to_grid_float(&plan, &vals)
+        }
+        grid::GridValueType::Int => {
+            let vals: Vec<i32> = (0..n).map(|i| eval_at(i).as_i32()).collect();
+            grid::field_to_grid_int(&plan, &vals)
+        }
+        grid::GridValueType::Bool => {
+            let vals: Vec<bool> = (0..n).map(|i| eval_at(i).as_bool()).collect();
+            grid::field_to_grid_bool(&plan, &vals)
+        }
+        grid::GridValueType::Vec3 => {
+            let vals: Vec<Vec3> = (0..n).map(|i| eval_at(i).as_vec3()).collect();
+            grid::field_to_grid_vec3(&plan, &vals)
+        }
+    }
+}
+
+fn eval_points_and_topo(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoData> {
+    match op {
+        VolumeOpInstr::CubeGridTopology {
+            bounds_min,
+            bounds_max,
+            resolution,
+            min_coord,
+        } => Some(grid::cube_grid_topology(
+            vector(state, *bounds_min),
+            vector(state, *bounds_max),
+            resolution.map(|r| int(state, r)),
+            min_coord.map(|r| int(state, r)),
+        )),
+        VolumeOpInstr::FieldToGrid {
+            topology,
+            field,
+            value_type,
+        } => Some(eval_field_to_grid(state, *topology, *field, *value_type)),
+        VolumeOpInstr::GridToPoints {
+            grid: g,
+            value_type,
+            attr_value,
+            attr_x,
+            attr_y,
+            attr_z,
+            attr_is_tile,
+            attr_extent,
+        } => {
+            let grid_geo = eval_geo_reg(state, *g);
+            let attrs = grid::GridToPointsAttrs {
+                value: attr_value.as_deref(),
+                x: attr_x.as_deref(),
+                y: attr_y.as_deref(),
+                z: attr_z.as_deref(),
+                is_tile: attr_is_tile.as_deref(),
+                extent: attr_extent.as_deref(),
+            };
+            Some(grid::grid_to_points(&grid_geo, *value_type, &attrs))
+        }
+        VolumeOpInstr::DistributePointsInVolume {
+            volume,
+            mode,
+            density,
+            seed,
+            spacing,
+            threshold,
+        } => {
+            let vol = eval_geo_reg(state, *volume);
+            Some(grid::distribute_points_in_volume(
+                &vol,
+                *mode,
+                float(state, *density),
+                int(state, *seed),
+                vector(state, *spacing),
+                float(state, *threshold),
+            ))
+        }
+        VolumeOpInstr::DistributePointsInGrid {
+            grid: g,
+            mode,
+            density,
+            seed,
+            spacing,
+            threshold,
+        } => {
+            let grid_geo = eval_geo_reg(state, *g);
+            Some(grid::distribute_points_in_grid(
+                &grid_geo,
+                *mode,
+                float(state, *density),
+                int(state, *seed),
+                vector(state, *spacing),
+                float(state, *threshold),
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// Evaluates a [`VolumeOpInstr`].
 pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
-    if let Some(out) = eval_convert(state, op) {
+    if let Some(out) = eval_convert(state, op).or_else(|| eval_points_and_topo(state, op)) {
         return out;
     }
     match op {
@@ -197,6 +316,11 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::MeshToSdfGrid { .. }
         | VolumeOpInstr::MeshToDensityGrid { .. }
         | VolumeOpInstr::PointsToVolume { .. }
-        | VolumeOpInstr::MeshToVolume { .. } => unreachable!("handled in eval_convert"),
+        | VolumeOpInstr::MeshToVolume { .. }
+        | VolumeOpInstr::CubeGridTopology { .. }
+        | VolumeOpInstr::FieldToGrid { .. }
+        | VolumeOpInstr::GridToPoints { .. }
+        | VolumeOpInstr::DistributePointsInVolume { .. }
+        | VolumeOpInstr::DistributePointsInGrid { .. } => unreachable!("handled in helper"),
     }
 }

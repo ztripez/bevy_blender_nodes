@@ -15,7 +15,7 @@ pub(super) use lower::lower;
 pub(super) use validate::validate;
 
 use super::GeoReg;
-use bevy_blender_nodes_core::grid::GridValueType;
+use bevy_blender_nodes_core::grid::{DistributeVolumeMode, GridValueType};
 use serde::{Deserialize, Serialize};
 
 /// Resolution mode of Volume to Mesh.
@@ -153,6 +153,75 @@ pub enum VolumeOpInstr {
         /// `Interior Band Width`.
         interior_band_width: GeoReg,
     },
+    /// `GeometryNodeCubeGridTopology`.
+    CubeGridTopology {
+        /// `Bounds Min`.
+        bounds_min: GeoReg,
+        /// `Bounds Max`.
+        bounds_max: GeoReg,
+        /// `Resolution X`, `Y` and `Z`.
+        resolution: [GeoReg; 3],
+        /// `Min X`, `Y` and `Z`.
+        min_coord: [GeoReg; 3],
+    },
+    /// `GeometryNodeFieldToGrid`.
+    FieldToGrid {
+        /// `Topology`.
+        topology: GeoReg,
+        /// Field evaluated on every active voxel and tile.
+        field: GeoReg,
+        /// Output grid value type.
+        value_type: GridValueType,
+    },
+    /// `GeometryNodeGridToPoints`.
+    GridToPoints {
+        /// `Grid`.
+        grid: GeoReg,
+        /// Requested grid value type.
+        value_type: GridValueType,
+        /// Optional output attribute for `Value`.
+        attr_value: Option<String>,
+        /// Optional output attribute for `X`.
+        attr_x: Option<String>,
+        /// Optional output attribute for `Y`.
+        attr_y: Option<String>,
+        /// Optional output attribute for `Z`.
+        attr_z: Option<String>,
+        /// Optional output attribute for `Is Tile`.
+        attr_is_tile: Option<String>,
+        /// Optional output attribute for `Extent`.
+        attr_extent: Option<String>,
+    },
+    /// `GeometryNodeDistributePointsInVolume`.
+    DistributePointsInVolume {
+        /// `Volume`.
+        volume: GeoReg,
+        /// `Mode`.
+        mode: DistributeVolumeMode,
+        /// `Density`.
+        density: GeoReg,
+        /// `Seed`.
+        seed: GeoReg,
+        /// `Spacing`.
+        spacing: GeoReg,
+        /// `Threshold`.
+        threshold: GeoReg,
+    },
+    /// `GeometryNodeDistributePointsInGrid`.
+    DistributePointsInGrid {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Mode`.
+        mode: DistributeVolumeMode,
+        /// `Density`.
+        density: GeoReg,
+        /// `Seed`.
+        seed: GeoReg,
+        /// `Spacing`.
+        spacing: GeoReg,
+        /// `Threshold`.
+        threshold: GeoReg,
+    },
 }
 
 impl VolumeOpInstr {
@@ -167,6 +236,11 @@ impl VolumeOpInstr {
                 | Self::MeshToDensityGrid { .. }
                 | Self::PointsToVolume { .. }
                 | Self::MeshToVolume { .. }
+                | Self::CubeGridTopology { .. }
+                | Self::FieldToGrid { .. }
+                | Self::GridToPoints { .. }
+                | Self::DistributePointsInVolume { .. }
+                | Self::DistributePointsInGrid { .. }
         )
     }
 
@@ -192,6 +266,8 @@ impl VolumeOpInstr {
                 | Self::PointsToSdfGrid { .. }
                 | Self::MeshToSdfGrid { .. }
                 | Self::MeshToDensityGrid { .. }
+                | Self::CubeGridTopology { .. }
+                | Self::FieldToGrid { .. }
         )
     }
 
@@ -199,7 +275,11 @@ impl VolumeOpInstr {
     #[must_use]
     pub fn grid_operands(&self) -> Vec<GeoReg> {
         match self {
-            Self::GridToMesh { grid, .. } | Self::StoreNamedGrid { grid, .. } => vec![*grid],
+            Self::GridToMesh { grid, .. }
+            | Self::StoreNamedGrid { grid, .. }
+            | Self::GridToPoints { grid, .. }
+            | Self::DistributePointsInGrid { grid, .. } => vec![*grid],
+            Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
     }
@@ -261,6 +341,32 @@ impl VolumeOpInstr {
                 interior_band_width,
                 ..
             } => vec![*mesh, *density, *setting, *interior_band_width],
+            Self::CubeGridTopology {
+                bounds_min,
+                bounds_max,
+                resolution: [rx, ry, rz],
+                min_coord: [mx, my, mz],
+            } => vec![*bounds_min, *bounds_max, *rx, *ry, *rz, *mx, *my, *mz],
+            Self::FieldToGrid {
+                topology, field, ..
+            } => vec![*topology, *field],
+            Self::GridToPoints { grid, .. } => vec![*grid],
+            Self::DistributePointsInVolume {
+                volume,
+                density,
+                seed,
+                spacing,
+                threshold,
+                ..
+            } => vec![*volume, *density, *seed, *spacing, *threshold],
+            Self::DistributePointsInGrid {
+                grid,
+                density,
+                seed,
+                spacing,
+                threshold,
+                ..
+            } => vec![*grid, *density, *seed, *spacing, *threshold],
         }
     }
 }
