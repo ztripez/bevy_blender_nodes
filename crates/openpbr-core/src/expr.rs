@@ -276,6 +276,116 @@ pub enum ColorBlendMode {
     Value,
 }
 
+/// Transform mode for [`ExprNode::VectorMapping`] (`ShaderNodeMapping.vector_type`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VectorMappingType {
+    /// Transform point `R * (v * s) + loc`.
+    Point,
+    /// Inverse texture transform `(R^T * (v - loc)) / s`.
+    Texture,
+    /// Transform direction without translation `R * (v * s)`.
+    Vector,
+    /// Transform normal `normalize(R * (v / s))`.
+    Normal,
+}
+
+/// Noise fractal family for [`ExprNode::BlenderNoise`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BlenderNoiseType {
+    /// Standard fractional Brownian motion.
+    Fbm,
+    /// Multiplicative multifractal.
+    Multifractal,
+    /// Ridged multifractal.
+    RidgedMultifractal,
+    /// Hybrid additive/multiplicative multifractal.
+    HybridMultifractal,
+    /// Heterogeneous terrain.
+    HeteroTerrain,
+}
+
+/// Bands axis direction for [`ExprNode::BlenderWave`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WaveBandsDir {
+    /// Bands along X.
+    X,
+    /// Bands along Y.
+    Y,
+    /// Bands along Z.
+    Z,
+    /// Bands along X+Y+Z diagonal.
+    Diagonal,
+}
+
+/// Rings axis direction for [`ExprNode::BlenderWave`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WaveRingsDir {
+    /// Concentric around X axis.
+    X,
+    /// Concentric around Y axis.
+    Y,
+    /// Concentric around Z axis.
+    Z,
+    /// Spherical concentric around origin.
+    Spherical,
+}
+
+/// Voronoi feature selector for [`ExprNode::BlenderVoronoi`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VoronoiFeature {
+    /// Nearest cell center (`F1`).
+    F1,
+    /// Second-nearest cell center (`F2`).
+    F2,
+    /// Smoothly blended `F1`.
+    SmoothF1,
+    /// Distance to nearest Voronoi cell boundary.
+    DistanceToEdge,
+    /// Half distance between closest cell center and its nearest neighbor.
+    NSphereRadius,
+}
+
+/// Distance metric for [`ExprNode::BlenderVoronoi`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VoronoiMetric {
+    /// L2 Euclidean distance.
+    Euclidean,
+    /// L1 Manhattan distance.
+    Manhattan,
+    /// L-infinity Chebychev distance.
+    Chebychev,
+    /// Minkowski Lp distance with arbitrary exponent.
+    Minkowski,
+}
+
+/// Output socket selector for [`ExprNode::BlenderVoronoi`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VoronoiOutput {
+    /// Scalar distance (`x` broadcast).
+    Distance,
+    /// Per-cell random RGB color.
+    Color,
+    /// Cell feature site position (`xyz`, 0 for 1D).
+    Position,
+    /// 1D/4D feature W coordinate (`x` broadcast).
+    W,
+    /// Inscribed sphere radius (`x` broadcast).
+    Radius,
+}
+
+/// Texture coordinate projection mode (`ShaderNodeTexImage` / `ShaderNodeTexEnvironment`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TexProjectionKind {
+    /// Cylindrical tube mapping (`TexImage` `TUBE`).
+    Tube,
+    /// Spherical UV mapping (`TexImage` `SPHERE`).
+    Sphere,
+    /// Equirectangular panorama direction-to-UV (`TexEnvironment` `EQUIRECTANGULAR`).
+    Equirectangular,
+    /// Mirror ball direction-to-UV (`TexEnvironment` `MIRROR_BALL`).
+    MirrorBall,
+}
+
 impl ColorBlendMode {
     /// Resolve a Blender Mix or Mix RGB `blend_type` identifier.
     pub fn from_blender_str(token: &str) -> Option<Self> {
@@ -762,6 +872,111 @@ pub enum ExprNode {
         /// UV phase offset `[ou, ov]`.
         uv_offset: [f32; 2],
     },
+    /// General Cycles `ShaderNodeMapping` transform with dynamic inputs and `vector_type`.
+    VectorMapping {
+        /// Input coordinate vector.
+        vector: ExprId,
+        /// Translation vector.
+        location: ExprId,
+        /// Extrinsic XYZ Euler rotation vector (radians).
+        rotation: ExprId,
+        /// Non-uniform scale vector.
+        scale: ExprId,
+        /// Transform mode.
+        kind: VectorMappingType,
+    },
+    /// Cycles-exact `ShaderNodeTexNoise` (1D-4D, Jenkins hash, all 5 fractal modes).
+    BlenderNoise {
+        /// Input vector coordinate.
+        vector: ExprId,
+        /// Input 1D/4D `W` coordinate.
+        w: ExprId,
+        /// Frequency scale.
+        scale: ExprId,
+        /// Fractal detail `[0, 15]`.
+        detail: ExprId,
+        /// Octave roughness `>= 0`.
+        roughness: ExprId,
+        /// Octave frequency multiplier.
+        lacunarity: ExprId,
+        /// Terrain fractal offset.
+        offset: ExprId,
+        /// Terrain fractal gain.
+        gain: ExprId,
+        /// Domain warp distortion amount.
+        distortion: ExprId,
+        /// Dimensions (`1`, `2`, `3`, or `4`).
+        dimensions: u8,
+        /// Noise fractal type.
+        noise_type: BlenderNoiseType,
+        /// Normalize fBm output to `[0, 1]`.
+        normalize: bool,
+        /// Output RGB vector instead of scalar `Fac`.
+        output_color: bool,
+    },
+    /// Cycles-exact `ShaderNodeTexWave` (bands/rings directions, detail scale/roughness, phase offset).
+    BlenderWave {
+        /// Input coordinate vector.
+        vector: ExprId,
+        /// Frequency scale.
+        scale: ExprId,
+        /// Distortion amplitude.
+        distortion: ExprId,
+        /// Distortion noise detail.
+        detail: ExprId,
+        /// Distortion noise frequency scale.
+        detail_scale: ExprId,
+        /// Distortion noise roughness.
+        detail_roughness: ExprId,
+        /// Wave phase offset in radians.
+        phase_offset: ExprId,
+        /// Bands vs rings wave kind.
+        kind: WaveKind,
+        /// Bands axis direction.
+        bands_dir: WaveBandsDir,
+        /// Rings axis direction.
+        rings_dir: WaveRingsDir,
+        /// Wave waveform profile.
+        profile: WaveProfile,
+    },
+    /// Cycles-exact `ShaderNodeTexVoronoi` (1D-4D, all features/metrics/outputs, fractal & normalize).
+    BlenderVoronoi {
+        /// Input coordinate vector.
+        vector: ExprId,
+        /// Input 1D/4D `W` coordinate.
+        w: ExprId,
+        /// Feature grid frequency scale.
+        scale: ExprId,
+        /// Fractal octaves `[0, 15]`.
+        detail: ExprId,
+        /// Fractal roughness `[0, 1]`.
+        roughness: ExprId,
+        /// Fractal lacunarity.
+        lacunarity: ExprId,
+        /// Smooth F1 blend smoothness.
+        smoothness: ExprId,
+        /// Minkowski distance exponent.
+        exponent: ExprId,
+        /// Cell jitter `[0, 1]`.
+        randomness: ExprId,
+        /// Dimensions (`1`, `2`, `3`, or `4`).
+        dimensions: u8,
+        /// Feature selector.
+        feature: VoronoiFeature,
+        /// Distance metric.
+        metric: VoronoiMetric,
+        /// Normalize distance/color to `[0, 1]`.
+        normalize: bool,
+        /// Selected output socket.
+        output: VoronoiOutput,
+    },
+    /// Projects a 3D/direction coordinate into 2D UV `[u, v, 0.0]`.
+    TexProjection {
+        /// Input 3D coordinate or direction vector.
+        coord: ExprId,
+        /// Projection mapping kind.
+        kind: TexProjectionKind,
+    },
 }
 
 /// Dependency footprint of an [`ExprGraph`] subgraph, used by compilers to classify
@@ -1053,6 +1268,7 @@ impl ExprNode {
             | Self::ColorRamp { factor: input, .. }
             | Self::Gradient3d { vector: input, .. }
             | Self::SeparateColor { color: input, .. }
+            | Self::TexProjection { coord: input, .. }
             | Self::ExtractComponent { vec: input, .. } => vec![*input],
             Self::ScalarBinary { lhs, rhs, .. }
             | Self::VecBinary { lhs, rhs, .. }
@@ -1165,6 +1381,75 @@ impl ExprNode {
                 steps,
                 ..
             } => vec![*value, *from_min, *from_max, *to_min, *to_max, *steps],
+            Self::VectorMapping {
+                vector,
+                location,
+                rotation,
+                scale,
+                ..
+            } => vec![*vector, *location, *rotation, *scale],
+            Self::BlenderWave {
+                vector,
+                scale,
+                distortion,
+                detail,
+                detail_scale,
+                detail_roughness,
+                phase_offset,
+                ..
+            } => vec![
+                *vector,
+                *scale,
+                *distortion,
+                *detail,
+                *detail_scale,
+                *detail_roughness,
+                *phase_offset,
+            ],
+            Self::BlenderNoise {
+                vector,
+                w,
+                scale,
+                detail,
+                roughness,
+                lacunarity,
+                offset,
+                gain,
+                distortion,
+                ..
+            } => vec![
+                *vector,
+                *w,
+                *scale,
+                *detail,
+                *roughness,
+                *lacunarity,
+                *offset,
+                *gain,
+                *distortion,
+            ],
+            Self::BlenderVoronoi {
+                vector,
+                w,
+                scale,
+                detail,
+                roughness,
+                lacunarity,
+                smoothness,
+                exponent,
+                randomness,
+                ..
+            } => vec![
+                *vector,
+                *w,
+                *scale,
+                *detail,
+                *roughness,
+                *lacunarity,
+                *smoothness,
+                *exponent,
+                *randomness,
+            ],
             _ => Vec::new(),
         }
     }
@@ -1310,19 +1595,19 @@ pub fn eval_scalar_ternary(op: ScalarTernaryOp, a: f32, b: f32, c: f32) -> f32 {
             }
         }
         ScalarTernaryOp::SmoothMin => {
-            if c > 0.0 {
-                let h = (c - (a - b).abs()).max(0.0) / c;
-                a.min(b) - h * h * c * 0.25
-            } else {
+            if c == 0.0 {
                 a.min(b)
+            } else {
+                let h = (c - (a - b).abs()).max(0.0) / c;
+                a.min(b) - h * h * h * c * (1.0 / 6.0)
             }
         }
         ScalarTernaryOp::SmoothMax => {
-            if c > 0.0 {
-                let h = (c - (a - b).abs()).max(0.0) / c;
-                a.max(b) + h * h * c * 0.25
-            } else {
+            if c == 0.0 {
                 a.max(b)
+            } else {
+                let h = (c - (a - b).abs()).max(0.0) / c;
+                a.max(b) + h * h * h * c * (1.0 / 6.0)
             }
         }
         ScalarTernaryOp::Wrap => {

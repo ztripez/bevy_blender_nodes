@@ -1594,12 +1594,12 @@ fn emit_scalar_ternary_wgsl(op: ScalarTernaryOp, a: &str, b: &str, c: &str) -> S
         }
         ScalarTernaryOp::SmoothMin => {
             format!(
-                "(min({a}, {b}) - select(0.0, pow(max(0.0, ({c}) - abs(({a}) - ({b}))) / max(1e-6, {c}), 2.0) * ({c}) * 0.25, ({c}) > 0.0))"
+                "(min({a}, {b}) - select(0.0, pow(max(0.0, ({c}) - abs(({a}) - ({b}))) / max(1e-6, abs({c})), 3.0) * ({c}) / 6.0, ({c}) != 0.0))"
             )
         }
         ScalarTernaryOp::SmoothMax => {
             format!(
-                "(max({a}, {b}) + select(0.0, pow(max(0.0, ({c}) - abs(({a}) - ({b}))) / max(1e-6, {c}), 2.0) * ({c}) * 0.25, ({c}) > 0.0))"
+                "(max({a}, {b}) + select(0.0, pow(max(0.0, ({c}) - abs(({a}) - ({b}))) / max(1e-6, abs({c})), 3.0) * ({c}) / 6.0, ({c}) != 0.0))"
             )
         }
         ScalarTernaryOp::Wrap => {

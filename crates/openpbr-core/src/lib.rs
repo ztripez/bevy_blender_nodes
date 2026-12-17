@@ -6,6 +6,7 @@ pub mod expr;
 pub mod layers;
 pub mod materialx;
 pub mod math;
+pub(crate) mod procedural;
 pub mod wesl;
 
 use bevy_math::{Vec2, Vec3};

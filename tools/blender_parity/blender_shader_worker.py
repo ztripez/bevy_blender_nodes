@@ -169,7 +169,9 @@ def _selected_menu_input(node, tree):
     else:
         src_node = menu_sock.links[0].from_node
         if src_node.bl_idname == "FunctionNodeInputMenu":
-            selected = src_node.get("value")
+            selected = getattr(src_node, "value", None)
+            if selected is None:
+                selected = src_node.get("value")
             if selected is None and src_node.outputs:
                 selected = getattr(src_node.outputs[0], "default_value", None)
         elif src_node.bl_idname in {"FunctionNodeInputInt", "ShaderNodeValue"}:

@@ -1368,6 +1368,113 @@ fn eval_procedural_texture_vec3(
             let cell = ((scaled.x.floor() as i32) + (scaled.y.floor() as i32)).rem_euclid(2);
             if cell == 0 { c1 } else { c2 }
         }
+        other => eval_blender_texture_vec3(other, graph, ctx),
+    }
+}
+
+fn eval_blender_texture_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> Vec3 {
+    match node {
+        ExprNode::VectorMapping {
+            vector,
+            location,
+            rotation,
+            scale,
+            kind,
+        } => crate::procedural::eval_vector_mapping(
+            eval_expr_vec3(*vector, graph, ctx),
+            eval_expr_vec3(*location, graph, ctx),
+            eval_expr_vec3(*rotation, graph, ctx),
+            eval_expr_vec3(*scale, graph, ctx),
+            *kind,
+        ),
+        ExprNode::BlenderNoise {
+            vector,
+            w,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            offset,
+            gain,
+            distortion,
+            dimensions,
+            noise_type,
+            normalize,
+            output_color,
+        } => crate::procedural::eval_blender_noise(
+            eval_expr_vec3(*vector, graph, ctx),
+            eval_expr_vec3(*w, graph, ctx).x,
+            eval_expr_vec3(*scale, graph, ctx).x,
+            eval_expr_vec3(*detail, graph, ctx).x,
+            eval_expr_vec3(*roughness, graph, ctx).x,
+            eval_expr_vec3(*lacunarity, graph, ctx).x,
+            eval_expr_vec3(*offset, graph, ctx).x,
+            eval_expr_vec3(*gain, graph, ctx).x,
+            eval_expr_vec3(*distortion, graph, ctx).x,
+            *dimensions,
+            *noise_type,
+            *normalize,
+            *output_color,
+        ),
+        ExprNode::BlenderWave {
+            vector,
+            scale,
+            distortion,
+            detail,
+            detail_scale,
+            detail_roughness,
+            phase_offset,
+            kind,
+            bands_dir,
+            rings_dir,
+            profile,
+        } => Vec3::splat(crate::procedural::eval_blender_wave(
+            eval_expr_vec3(*vector, graph, ctx),
+            eval_expr_vec3(*scale, graph, ctx).x,
+            eval_expr_vec3(*distortion, graph, ctx).x,
+            eval_expr_vec3(*detail, graph, ctx).x,
+            eval_expr_vec3(*detail_scale, graph, ctx).x,
+            eval_expr_vec3(*detail_roughness, graph, ctx).x,
+            eval_expr_vec3(*phase_offset, graph, ctx).x,
+            *kind,
+            *bands_dir,
+            *rings_dir,
+            *profile,
+        )),
+        ExprNode::BlenderVoronoi {
+            vector,
+            w,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            smoothness,
+            exponent,
+            randomness,
+            dimensions,
+            feature,
+            metric,
+            normalize,
+            output,
+        } => crate::procedural::eval_blender_voronoi(
+            eval_expr_vec3(*vector, graph, ctx),
+            eval_expr_vec3(*w, graph, ctx).x,
+            eval_expr_vec3(*scale, graph, ctx).x,
+            eval_expr_vec3(*detail, graph, ctx).x,
+            eval_expr_vec3(*roughness, graph, ctx).x,
+            eval_expr_vec3(*lacunarity, graph, ctx).x,
+            eval_expr_vec3(*smoothness, graph, ctx).x,
+            eval_expr_vec3(*exponent, graph, ctx).x,
+            eval_expr_vec3(*randomness, graph, ctx).x,
+            *dimensions,
+            *feature,
+            *metric,
+            *normalize,
+            *output,
+        ),
+        ExprNode::TexProjection { coord, kind } => {
+            crate::procedural::eval_tex_projection(eval_expr_vec3(*coord, graph, ctx), *kind)
+        }
         _ => Vec3::ZERO,
     }
 }
