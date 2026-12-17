@@ -3,11 +3,14 @@
 
 use super::{
     AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, TreeScope, eval_geo_socket,
-    node_prop_str,
+    eval_geo_socket_in, eval_geo_socket_optional, has_incoming_link, node_prop_str,
+    unsupported_operation,
 };
 use crate::{
-    codegen::rust_ssa::{RustValKind, call_scalar_as},
-    interpreter::{EvalContext, FieldVal, InterpState, eval_scalar},
+    codegen::rust_ssa::{RustValKind, call_field_as, call_scalar_as, domain_tokens},
+    interpreter::{
+        EvalContext, FieldVal, InterpState, eval_field, eval_geo_reg, eval_scalar, prewarm_geo_deps,
+    },
     sockets,
 };
 use bevy_blender_nodes_core::{
@@ -15,11 +18,15 @@ use bevy_blender_nodes_core::{
     domain::{
         GeoData,
         mesh_ops::{
-            ConeAttrNames, mesh_circle_exact, mesh_cone_with_attrs, mesh_cube_with_attrs,
-            mesh_grid_with_attrs, mesh_ico_sphere_with_attrs, mesh_uv_sphere_with_attrs,
+            ConeAttrNames, ExtrudeAttrNames, ExtrudeMode, TriangulateNgonMode, TriangulateQuadMode,
+            dual_mesh, extrude_mesh, mesh_circle_exact, mesh_cone_with_attrs, mesh_cube_with_attrs,
+            mesh_grid_with_attrs, mesh_ico_sphere_with_attrs, mesh_uv_sphere_with_attrs, split_edges,
+            triangulate_mesh,
         },
+        mesh_topology::domain_normal,
     },
 };
+use bevy_blender_nodes_ir::AttrDomainIr;
 use serde::{Deserialize, Serialize};
 
 /// Mesh primitive and mesh editing instructions lowered outside the monolithic `GeoInstr` enum.
@@ -128,6 +135,50 @@ pub enum MeshOpInstr {
         /// Fill mode (`NONE`, `NGON`, `TRIANGLE_FAN`).
         fill_type: CircleFillType,
     },
+    /// Blender `GeometryNodeSplitEdges`.
+    SplitEdges {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// Optional `EDGE` domain boolean selection field.
+        selection: Option<GeoReg>,
+    },
+    /// Blender `GeometryNodeDualMesh`.
+    DualMesh {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// Scalar `Keep Boundaries` boolean register.
+        keep_boundaries: GeoReg,
+    },
+    /// Blender `GeometryNodeExtrudeMesh` (`VERTICES`, `EDGES`, `FACES`).
+    ExtrudeMesh {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// Extrusion domain mode.
+        mode: ExtrudeMode,
+        /// `Individual` boolean scalar register (used when `mode == Faces`).
+        individual: GeoReg,
+        /// Optional element selection field on extrusion domain.
+        selection: Option<GeoReg>,
+        /// Optional displacement vector field (defaults to element normal when `None`).
+        offset: Option<GeoReg>,
+        /// Offset scalar/field multiplier.
+        offset_scale: GeoReg,
+        /// Optional internal `Top` boolean attribute name.
+        top_attr: Option<String>,
+        /// Optional internal `Side` boolean attribute name.
+        side_attr: Option<String>,
+    },
+    /// Blender `GeometryNodeTriangulate`.
+    Triangulate {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// Optional `FACE` domain boolean selection field.
+        selection: Option<GeoReg>,
+        /// Quad split mode.
+        quad_mode: TriangulateQuadMode,
+        /// N-gon split mode.
+        ngon_mode: TriangulateNgonMode,
+    },
 }
 
 /// Mesh topology query and path field instructions lowered outside the monolithic `GeoInstr` enum.
@@ -160,7 +211,7 @@ impl MeshOpInstr {
         )
     }
 
-    /// Returns `true` if this primitive only emits triangles or quads.
+    /// Returns `true` if this operation guarantees only triangles or quads in its output.
     #[must_use]
     pub const fn is_tri_quad_only(&self) -> bool {
         matches!(
@@ -169,6 +220,7 @@ impl MeshOpInstr {
                 | Self::MeshGrid { .. }
                 | Self::MeshUvSphere { .. }
                 | Self::MeshIcoSphere { .. }
+                | Self::Triangulate { .. }
         )
     }
 
@@ -222,6 +274,28 @@ impl MeshOpInstr {
             Self::MeshCircle {
                 vertices, radius, ..
             } => vec![*vertices, *radius],
+            Self::SplitEdges { mesh, selection } | Self::Triangulate { mesh, selection, .. } => {
+                let mut v = vec![*mesh];
+                v.extend(*selection);
+                v
+            }
+            Self::DualMesh {
+                mesh,
+                keep_boundaries,
+            } => vec![*mesh, *keep_boundaries],
+            Self::ExtrudeMesh {
+                mesh,
+                individual,
+                selection,
+                offset,
+                offset_scale,
+                ..
+            } => {
+                let mut v = vec![*mesh, *individual, *offset_scale];
+                v.extend(*selection);
+                v.extend(*offset);
+                v
+            }
         }
     }
 }
@@ -308,6 +382,58 @@ fn sock_vec3(
     }
 }
 
+fn sock_bool(
+    node: &GraphNodeIr,
+    name: &str,
+    default: bool,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    if let Some(sock) = sockets::input(node, name) {
+        eval_geo_socket(node, sock, scope, ctx, depth)
+    } else {
+        ctx.prog.push(GeoInstr::ConstBool(default))
+    }
+}
+
+fn resolve_menu_str<'a>(
+    node: &'a GraphNodeIr,
+    sock_name: &str,
+    prop_key: &str,
+    default: &'a str,
+    scope: &TreeScope<'_>,
+) -> Result<&'a str, String> {
+    if let Some(sock) = sockets::input(node, sock_name) {
+        if has_incoming_link(scope.tree, &node.name, &sock.identifier) {
+            return Err(format!("linked `{sock_name}` menu input is unsupported"));
+        }
+        if let Some(s) = sock.default_value.as_ref().and_then(|v| v.as_str()) {
+            return Ok(s);
+        }
+    }
+    Ok(node_prop_str(node, prop_key, default))
+}
+
+fn parse_quad_mode(s: &str) -> Option<TriangulateQuadMode> {
+    match s.trim().to_ascii_uppercase().replace([' ', '-'], "_").as_str() {
+        "BEAUTY" => Some(TriangulateQuadMode::Beauty),
+        "FIXED" => Some(TriangulateQuadMode::Fixed),
+        "FIXED_ALTERNATE" => Some(TriangulateQuadMode::FixedAlternate),
+        "SHORTEST_DIAGONAL" | "SHORTEST" => Some(TriangulateQuadMode::ShortestDiagonal),
+        "LONGEST_DIAGONAL" | "LONGEST" => Some(TriangulateQuadMode::LongestDiagonal),
+        _ => None,
+    }
+}
+
+fn parse_ngon_mode(s: &str) -> Option<TriangulateNgonMode> {
+    match s.trim().to_ascii_uppercase().replace([' ', '-'], "_").as_str() {
+        "BEAUTY" => Some(TriangulateNgonMode::Beauty),
+        "CLIP" => Some(TriangulateNgonMode::Clip),
+        _ => None,
+    }
+}
+
 fn finish_prim_output(
     node: &GraphNodeIr,
     out_name: &str,
@@ -355,7 +481,7 @@ pub(super) fn lower(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> Option<GeoReg> {
-    let is_prim = matches!(
+    let handled = matches!(
         node.bl_idname.as_str(),
         "GeometryNodeMeshCube"
             | "GeometryNodeMeshGrid"
@@ -364,8 +490,12 @@ pub(super) fn lower(
             | "GeometryNodeMeshUVSphere"
             | "GeometryNodeMeshIcoSphere"
             | "GeometryNodeMeshCircle"
+            | "GeometryNodeSplitEdges"
+            | "GeometryNodeDualMesh"
+            | "GeometryNodeExtrudeMesh"
+            | "GeometryNodeTriangulate"
     );
-    if !is_prim {
+    if !handled {
         return None;
     }
 
@@ -491,6 +621,82 @@ pub(super) fn lower(
                 vertices,
                 radius,
                 fill_type,
+            }))
+        }
+        "GeometryNodeSplitEdges" => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            ctx.prog
+                .push(GeoInstr::MeshOp(MeshOpInstr::SplitEdges { mesh, selection }))
+        }
+        "GeometryNodeDualMesh" => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let keep_boundaries = sock_bool(node, "Keep Boundaries", false, scope, ctx, depth + 1);
+            ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::DualMesh {
+                mesh,
+                keep_boundaries,
+            }))
+        }
+        "GeometryNodeExtrudeMesh" => {
+            let mode = match node_prop_str(node, "mode", "FACES") {
+                "VERTICES" => ExtrudeMode::Vertices,
+                "EDGES" => ExtrudeMode::Edges,
+                "FACES" => ExtrudeMode::Faces,
+                other => return unsupported_operation(other, node, scope, ctx),
+            };
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            let offset = eval_geo_socket_optional(node, "Offset", scope, ctx, depth + 1);
+            let offset_scale = sock_float(node, "Offset Scale", 1.0, scope, ctx, depth + 1);
+            let individual = sock_bool(node, "Individual", true, scope, ctx, depth + 1);
+            let uid = ctx.prog.instructions.len();
+            let top_attr = opt_attr_name(scope, node, "Top", "top", uid, out_name);
+            let side_attr = opt_attr_name(scope, node, "Side", "side", uid, out_name);
+            ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::ExtrudeMesh {
+                mesh,
+                mode,
+                individual,
+                selection,
+                offset,
+                offset_scale,
+                top_attr,
+                side_attr,
+            }))
+        }
+        "GeometryNodeTriangulate" => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            let quad_str = match resolve_menu_str(
+                node,
+                "Quad Method",
+                "quad_method",
+                "Shortest Diagonal",
+                scope,
+            ) {
+                Ok(s) => s,
+                Err(msg) => return unsupported_operation(&msg, node, scope, ctx),
+            };
+            let Some(quad_mode) = parse_quad_mode(quad_str) else {
+                return unsupported_operation(quad_str, node, scope, ctx);
+            };
+            let ngon_str = match resolve_menu_str(
+                node,
+                "N-gon Method",
+                "ngon_method",
+                "Beauty",
+                scope,
+            ) {
+                Ok(s) => s,
+                Err(msg) => return unsupported_operation(&msg, node, scope, ctx),
+            };
+            let Some(ngon_mode) = parse_ngon_mode(ngon_str) else {
+                return unsupported_operation(ngon_str, node, scope, ctx);
+            };
+            ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::Triangulate {
+                mesh,
+                selection,
+                quad_mode,
+                ngon_mode,
             }))
         }
         _ => return None,
@@ -668,6 +874,90 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
             let r = eval_scalar(state, *radius).as_f32();
             mesh_circle_exact(verts, r, *fill_type)
         }
+        MeshOpInstr::SplitEdges { mesh, selection } => {
+            let base = eval_geo_reg(state, *mesh);
+            if let Some(s) = selection {
+                prewarm_geo_deps(state, *s);
+            }
+            split_edges((*base).clone(), |g, ei| {
+                selection.is_none_or(|r| {
+                    eval_field(state, r, EvalContext::on(g, AttrDomainIr::Edge, ei)).as_bool()
+                })
+            })
+        }
+        MeshOpInstr::DualMesh {
+            mesh,
+            keep_boundaries,
+        } => {
+            let base = eval_geo_reg(state, *mesh);
+            let keep = eval_scalar(state, *keep_boundaries).as_bool();
+            dual_mesh((*base).clone(), keep)
+        }
+        MeshOpInstr::ExtrudeMesh {
+            mesh,
+            mode,
+            individual,
+            selection,
+            offset,
+            offset_scale,
+            top_attr,
+            side_attr,
+        } => {
+            let base = eval_geo_reg(state, *mesh);
+            if let Some(s) = selection {
+                prewarm_geo_deps(state, *s);
+            }
+            if let Some(o) = offset {
+                prewarm_geo_deps(state, *o);
+            }
+            prewarm_geo_deps(state, *offset_scale);
+            let indiv = eval_scalar(state, *individual).as_bool();
+            let dom = match mode {
+                ExtrudeMode::Vertices => AttrDomainIr::Point,
+                ExtrudeMode::Edges => AttrDomainIr::Edge,
+                ExtrudeMode::Faces => AttrDomainIr::Face,
+            };
+            let attrs = ExtrudeAttrNames {
+                top: top_attr.clone(),
+                side: side_attr.clone(),
+            };
+            extrude_mesh(
+                (*base).clone(),
+                *mode,
+                indiv,
+                |g, idx| {
+                    selection.is_none_or(|r| {
+                        eval_field(state, r, EvalContext::on(g, dom, idx)).as_bool()
+                    })
+                },
+                |g, idx| {
+                    let base_off = offset.map_or_else(
+                        || domain_normal(&g.points, dom, idx),
+                        |r| eval_field(state, r, EvalContext::on(g, dom, idx)).as_vec3(),
+                    );
+                    let scale =
+                        eval_field(state, *offset_scale, EvalContext::on(g, dom, idx)).as_f32();
+                    base_off * scale
+                },
+                &attrs,
+            )
+        }
+        MeshOpInstr::Triangulate {
+            mesh,
+            selection,
+            quad_mode,
+            ngon_mode,
+        } => {
+            let base = eval_geo_reg(state, *mesh);
+            if let Some(s) = selection {
+                prewarm_geo_deps(state, *s);
+            }
+            triangulate_mesh((*base).clone(), *quad_mode, *ngon_mode, |g, f| {
+                selection.is_none_or(|r| {
+                    eval_field(state, r, EvalContext::on(g, AttrDomainIr::Face, f)).as_bool()
+                })
+            })
+        }
     }
 }
 
@@ -838,6 +1128,85 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             scalar(*radius, RustValKind::Float),
             fill_type_tokens(*fill_type),
         ),
+        MeshOpInstr::SplitEdges { mesh, selection } => {
+            let sel = selection.map_or_else(
+                || "|_g: &GeoData, _i: usize| true".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            format!(
+                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::split_edges((*reg_{0}).clone(), {sel}))",
+                mesh.0
+            )
+        }
+        MeshOpInstr::DualMesh {
+            mesh,
+            keep_boundaries,
+        } => format!(
+            "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::dual_mesh((*reg_{0}).clone(), {1}))",
+            mesh.0,
+            scalar(*keep_boundaries, RustValKind::Bool),
+        ),
+        MeshOpInstr::ExtrudeMesh {
+            mesh,
+            mode,
+            individual,
+            selection,
+            offset,
+            offset_scale,
+            top_attr,
+            side_attr,
+        } => {
+            let dom = match mode {
+                ExtrudeMode::Vertices => AttrDomainIr::Point,
+                ExtrudeMode::Edges => AttrDomainIr::Edge,
+                ExtrudeMode::Faces => AttrDomainIr::Face,
+            };
+            let dom_tok = domain_tokens(dom);
+            let sel = selection.map_or_else(
+                || "|_g: &GeoData, _i: usize| true".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Bool, "g", dom_tok, "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            let base_off = offset.map_or_else(
+                || format!("bevy_blender_nodes::core::domain::mesh_topology::domain_normal(&g.points, {dom_tok}, i)"),
+                |r| call_field_as(r, kinds, RustValKind::Vec3, "g", dom_tok, "i"),
+            );
+            let scale = call_field_as(*offset_scale, kinds, RustValKind::Float, "g", dom_tok, "i");
+            let off_fn = format!("|g: &GeoData, i: usize| ({base_off}) * ({scale})");
+            let indiv = scalar(*individual, RustValKind::Bool);
+            let attrs = format!(
+                "bevy_blender_nodes::core::domain::mesh_ops::ExtrudeAttrNames {{ top: {}, side: {} }}",
+                opt_owned_tokens(top_attr.as_deref()),
+                opt_owned_tokens(side_attr.as_deref()),
+            );
+            format!(
+                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::extrude_mesh((*reg_{0}).clone(), bevy_blender_nodes::core::domain::mesh_ops::ExtrudeMode::{mode:?}, {indiv}, {sel}, {off_fn}, &{attrs}))",
+                mesh.0
+            )
+        }
+        MeshOpInstr::Triangulate {
+            mesh,
+            selection,
+            quad_mode,
+            ngon_mode,
+        } => {
+            let sel = selection.map_or_else(
+                || "|_g: &GeoData, _i: usize| true".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Face", "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            format!(
+                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::triangulate_mesh((*reg_{0}).clone(), bevy_blender_nodes::core::domain::mesh_ops::TriangulateQuadMode::{quad_mode:?}, bevy_blender_nodes::core::domain::mesh_ops::TriangulateNgonMode::{ngon_mode:?}, {sel}))",
+                mesh.0
+            )
+        }
     }
 }
 

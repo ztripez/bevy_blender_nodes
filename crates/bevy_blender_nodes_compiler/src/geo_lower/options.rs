@@ -139,8 +139,8 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             }
         }
         "GeometryNodeExtrudeMesh" => {
-            opts.property("mode", "FACES", &["FACES"])?;
-            opts.fixed("Individual", &yes)?;
+            opts.property("mode", "FACES", &["VERTICES", "EDGES", "FACES"])?;
+            output(out, &["Mesh", "Top", "Side"])?;
         }
         "GeometryNodeSortElements" => {
             opts.property(

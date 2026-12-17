@@ -1291,7 +1291,6 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
             "transform_space",
             "RELATIVE",
         ),
-        ("GeometryNodeExtrudeMesh", "Mesh", "mode", "EDGES"),
         (
             "GeometryNodeDeleteGeometry",
             "Geometry",
@@ -1311,13 +1310,6 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
             .insert(prop.into(), SocketValue::Str(value.into()));
         cases.push((operation, None, value));
     }
-    let mut extrude = op("GeometryNodeExtrudeMesh", "Mesh");
-    extrude.inputs.push(sock(
-        "Individual",
-        "NodeSocketBool",
-        Some(SocketValue::Bool(false)),
-    ));
-    cases.push((extrude, None, "Individual"));
     let mut rotate = op("GeometryNodeRotateInstances", "Instances");
     rotate.inputs.push(sock(
         "Pivot Point",

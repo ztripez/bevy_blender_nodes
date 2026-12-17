@@ -1545,7 +1545,7 @@ fn emit_field_leaf_body(
                 .to_string(),
         ),
         GeoInstr::FieldNormal => Some(
-            "if dom == AttrDomainIr::Face && i < g.points.face_count() { let (s, e) = (g.points.face_offsets[i] as usize, g.points.face_offsets[i + 1] as usize); polygon_normal(&g.points.positions, &g.points.face_corners[s..e]) } else { g.points.normals.get(i).copied().unwrap_or(Vec3::Z) }"
+            "if !g.points.is_point_cloud && (!g.points.face_offsets.is_empty() || !g.points.edges.is_empty()) { bevy_blender_nodes::core::domain::mesh_topology::domain_normal(&g.points, dom, i) } else { g.points.normals.get(i).copied().unwrap_or(Vec3::Z) }"
                 .to_string(),
         ),
         GeoInstr::FieldIndex => Some("(i as i32)".to_string()),

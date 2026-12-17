@@ -291,3 +291,250 @@ fn mesh_circle_triangle_fan_matches_blender_indices() {
     assert_eq!(&geo.points.edges[4..], &[[4, 0], [4, 1], [4, 2], [4, 3]]);
     assert_eq!(&geo.points.face_corners[0..3], &[0, 1, 4]);
 }
+
+fn run_two_stage_and_codegen(name: &str, tree: GeoTreeIr) -> GeoData {
+    let mut project = ProjectIr::new(name, &tree.name);
+    project.geo_trees.insert(tree.name.clone(), tree);
+    let bundle = analyze_project(&project);
+    assert!(
+        !bundle.report.has_errors(),
+        "unexpected diagnostics on `{name}`: {:?}",
+        bundle.report.diagnostics
+    );
+    let params = default_param_map(&project);
+    let full = eval_full_geometry(&bundle, &params);
+    let boundary = eval_creation_boundary(&bundle, &params);
+    let staged = eval_dynamic_from_boundary(&bundle, &boundary, &params);
+    assert_eq!(full.points.positions, staged.points.positions);
+    assert_eq!(full.points.edges, staged.points.edges);
+    assert_eq!(full.points.face_offsets, staged.points.face_offsets);
+    assert_eq!(full.points.face_corners, staged.points.face_corners);
+
+    let generated = generate_bevy_plugin_crate(
+        &bundle,
+        "mesh_ops_probe",
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+    );
+    assert!(
+        generated.is_ok(),
+        "codegen failed for `{name}`: {:?}",
+        generated.err()
+    );
+    full
+}
+
+#[test]
+fn split_edges_cube_detaches_all_faces() {
+    // Split Edges on all edges of a 2x2x2 cube -> 6 disconnected quads = 24 verts, 24 edges, 6 faces.
+    let split = run_two_stage_and_codegen(
+        "SplitCube",
+        GeoTreeIr {
+            name: "SplitTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Cube",
+                    "GeometryNodeMeshCube",
+                    &[],
+                    vec![
+                        vec_sock("Size", [1.0, 1.0, 1.0]),
+                        int_sock("Vertices X", 2),
+                        int_sock("Vertices Y", 2),
+                        int_sock("Vertices Z", 2),
+                    ],
+                    vec![geo_sock("Mesh")],
+                ),
+                node(
+                    "Split",
+                    "GeometryNodeSplitEdges",
+                    &[],
+                    vec![geo_sock("Mesh"), bool_sock("Selection", true)],
+                    vec![geo_sock("Mesh")],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Cube", "Mesh", "Split", "Mesh", 0),
+                link("Split", "Mesh", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert_eq!(split.points.positions.len(), 24);
+    assert_eq!(split.points.edges.len(), 24);
+    assert_eq!(split.points.face_count(), 6);
+}
+
+#[test]
+fn dual_mesh_cube_becomes_octahedron() {
+    let dual = run_two_stage_and_codegen(
+        "DualCube",
+        GeoTreeIr {
+            name: "DualTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Cube",
+                    "GeometryNodeMeshCube",
+                    &[],
+                    vec![
+                        vec_sock("Size", [2.0, 2.0, 2.0]),
+                        int_sock("Vertices X", 2),
+                        int_sock("Vertices Y", 2),
+                        int_sock("Vertices Z", 2),
+                    ],
+                    vec![geo_sock("Mesh")],
+                ),
+                node(
+                    "Dual",
+                    "GeometryNodeDualMesh",
+                    &[],
+                    vec![geo_sock("Mesh"), bool_sock("Keep Boundaries", false)],
+                    vec![geo_sock("Dual Mesh")],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Cube", "Mesh", "Dual", "Mesh", 0),
+                link("Dual", "Dual Mesh", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert_eq!(dual.points.positions.len(), 6);
+    assert_eq!(dual.points.edges.len(), 12);
+    assert_eq!(dual.points.face_count(), 8);
+}
+
+#[test]
+fn extrude_mesh_region_and_edges_modes() {
+    // Extrude Mesh FACES region (`Individual = false`) on 3x3 grid: 4 faces -> 8 side faces + 4 top faces = 12 faces.
+    let extrude_region = run_two_stage_and_codegen(
+        "ExtrudeRegion",
+        GeoTreeIr {
+            name: "ExtrudeRegionTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Grid",
+                    "GeometryNodeMeshGrid",
+                    &[],
+                    vec![
+                        float_sock("Size X", 2.0),
+                        float_sock("Size Y", 2.0),
+                        int_sock("Vertices X", 3),
+                        int_sock("Vertices Y", 3),
+                    ],
+                    vec![geo_sock("Mesh")],
+                ),
+                node(
+                    "Extrude",
+                    "GeometryNodeExtrudeMesh",
+                    &[("mode", SocketValue::Str("FACES".into()))],
+                    vec![
+                        geo_sock("Mesh"),
+                        bool_sock("Selection", true),
+                        vec_sock("Offset", [0.0, 0.0, 0.0]),
+                        float_sock("Offset Scale", 1.0),
+                        bool_sock("Individual", false),
+                    ],
+                    vec![geo_sock("Mesh"), bool_sock("Top", false), bool_sock("Side", false)],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Grid", "Mesh", "Extrude", "Mesh", 0),
+                link("Extrude", "Mesh", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert_eq!(extrude_region.points.face_count(), 12);
+
+    // Extrude Mesh EDGES on a 2x2 grid: 4 edges -> 4 new side quads = 5 faces total.
+    let extrude_edges = run_two_stage_and_codegen(
+        "ExtrudeEdges",
+        GeoTreeIr {
+            name: "ExtrudeEdgesTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Grid",
+                    "GeometryNodeMeshGrid",
+                    &[],
+                    vec![
+                        float_sock("Size X", 1.0),
+                        float_sock("Size Y", 1.0),
+                        int_sock("Vertices X", 2),
+                        int_sock("Vertices Y", 2),
+                    ],
+                    vec![geo_sock("Mesh")],
+                ),
+                node(
+                    "Extrude",
+                    "GeometryNodeExtrudeMesh",
+                    &[("mode", SocketValue::Str("EDGES".into()))],
+                    vec![
+                        geo_sock("Mesh"),
+                        bool_sock("Selection", true),
+                        vec_sock("Offset", [0.0, 0.0, 1.0]),
+                        float_sock("Offset Scale", 1.0),
+                    ],
+                    vec![geo_sock("Mesh"), bool_sock("Top", false), bool_sock("Side", false)],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Grid", "Mesh", "Extrude", "Mesh", 0),
+                link("Extrude", "Mesh", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert_eq!(extrude_edges.points.positions.len(), 8);
+    assert_eq!(extrude_edges.points.face_count(), 5);
+}
+
+#[test]
+fn triangulate_ngon_beauty_and_clip() {
+    let tri = run_two_stage_and_codegen(
+        "TriangulateNgon",
+        GeoTreeIr {
+            name: "TriTree".into(),
+            interface_inputs: vec![],
+            nodes: vec![
+                node(
+                    "Circle",
+                    "GeometryNodeMeshCircle",
+                    &[("fill_type", SocketValue::Str("NGON".into()))],
+                    vec![int_sock("Vertices", 6), float_sock("Radius", 1.0)],
+                    vec![geo_sock("Mesh")],
+                ),
+                node(
+                    "Tri",
+                    "GeometryNodeTriangulate",
+                    &[],
+                    vec![
+                        geo_sock("Mesh"),
+                        bool_sock("Selection", true),
+                        sock(
+                            "Quad Method",
+                            "NodeSocketMenu",
+                            Some(SocketValue::Str("Beauty".into())),
+                        ),
+                        sock(
+                            "N-gon Method",
+                            "NodeSocketMenu",
+                            Some(SocketValue::Str("Beauty".into())),
+                        ),
+                    ],
+                    vec![geo_sock("Mesh")],
+                ),
+                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            ],
+            links: vec![
+                link("Circle", "Mesh", "Tri", "Mesh", 0),
+                link("Tri", "Mesh", "Out", "Geometry", 0),
+            ],
+        },
+    );
+    assert_eq!(tri.points.positions.len(), 6);
+    assert_eq!(tri.points.face_count(), 4);
+    assert_eq!(tri.points.edges.len(), 9);
+}

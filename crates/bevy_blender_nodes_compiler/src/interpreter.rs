@@ -16,7 +16,7 @@ use bevy_blender_nodes_core::{
     eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
     eval_integer_math, flip_faces, merge_by_distance, mesh_circle, mesh_cone, mesh_cube,
     mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
-    perlin_fbm_color_3d, polygon_normal, primitives::extrude_faces_with_offset, quat_to_euler_xyz,
+    perlin_fbm_color_3d, primitives::extrude_faces_with_offset, quat_to_euler_xyz,
     random_value_bool, random_value_float, random_value_int, random_value_vec3, rotate_rotation,
     scale_elements_faces, set_material_index, set_shade_smooth, subdivide_mesh, vector_rotate,
     white_noise_3d,
@@ -1379,7 +1379,7 @@ fn eval_geo_curve_edit_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opt
     }
 }
 
-fn prewarm_geo_deps(state: &mut InterpState<'_>, reg: GeoReg) {
+pub(crate) fn prewarm_geo_deps(state: &mut InterpState<'_>, reg: GeoReg) {
     let Some(instr) = state.prog.instructions.get(reg.0 as usize).cloned() else {
         return;
     };
@@ -1392,7 +1392,7 @@ fn prewarm_geo_deps(state: &mut InterpState<'_>, reg: GeoReg) {
     }
 }
 
-fn eval_field(state: &InterpState<'_>, reg: GeoReg, ectx: EvalContext<'_>) -> FieldVal {
+pub(crate) fn eval_field(state: &InterpState<'_>, reg: GeoReg, ectx: EvalContext<'_>) -> FieldVal {
     let Some(instr) = state.prog.instructions.get(reg.0 as usize) else {
         return FieldVal::Float(0.0);
     };
@@ -1466,15 +1466,13 @@ fn eval_field_leaf_or_query(
             Some(FieldVal::Vec3(pos))
         }
         GeoInstr::FieldNormal => {
-            let n = if ectx.domain == AttrDomainIr::Face && ectx.idx < ectx.geo.points.face_count()
+            let n = if !ectx.geo.points.is_point_cloud
+                && (!ectx.geo.points.face_offsets.is_empty() || !ectx.geo.points.edges.is_empty())
             {
-                let (s, e) = (
-                    ectx.geo.points.face_offsets[ectx.idx] as usize,
-                    ectx.geo.points.face_offsets[ectx.idx + 1] as usize,
-                );
-                polygon_normal(
-                    &ectx.geo.points.positions,
-                    &ectx.geo.points.face_corners[s..e],
+                bevy_blender_nodes_core::domain::mesh_topology::domain_normal(
+                    &ectx.geo.points,
+                    ectx.domain,
+                    ectx.idx,
                 )
             } else {
                 ectx.geo

@@ -205,6 +205,196 @@ pub(crate) fn adapt_column_all(pt: &PointTable, name: &str, target: AttrDomainIr
     }
 }
 
+/// Evaluates the Blender-exact surface/edge/vertex normal on `domain` at `idx`.
+pub fn domain_normal(pt: &PointTable, domain: AttrDomainIr, idx: usize) -> Vec3 {
+    match domain {
+        AttrDomainIr::Face if idx < pt.face_count() => {
+            let s = pt.face_offsets[idx] as usize;
+            let e = pt.face_offsets[idx + 1] as usize;
+            crate::primitives::polygon_normal(&pt.positions, &pt.face_corners[s..e])
+        }
+        AttrDomainIr::Point if idx < pt.positions.len() => {
+            if pt.face_count() == 0 {
+                let p = pt.positions[idx];
+                return if p.length_squared() > 1e-16 {
+                    p.normalize()
+                } else {
+                    Vec3::Z
+                };
+            }
+            let n = pt.normals.get(idx).copied().unwrap_or(Vec3::ZERO);
+            if n.length_squared() > 1e-16 {
+                n
+            } else {
+                let p = pt.positions[idx];
+                if p.length_squared() > 1e-16 {
+                    p.normalize()
+                } else {
+                    Vec3::Z
+                }
+            }
+        }
+        AttrDomainIr::Edge if idx < pt.edges.len() => {
+            let edge = pt.edges[idx];
+            let mut sum = Vec3::ZERO;
+            let mut count = 0usize;
+            for f in 0..pt.face_count() {
+                let s = pt.face_offsets[f] as usize;
+                let e = pt.face_offsets[f + 1] as usize;
+                let verts = &pt.face_corners[s..e];
+                if face_has_edge(verts, edge) {
+                    sum += crate::primitives::polygon_normal(&pt.positions, verts);
+                    count += 1;
+                }
+            }
+            if count > 0 && sum.length_squared() > 1e-16 {
+                sum.normalize()
+            } else {
+                let n0 = domain_normal(pt, AttrDomainIr::Point, edge[0] as usize);
+                let n1 = domain_normal(pt, AttrDomainIr::Point, edge[1] as usize);
+                (n0 + n1).normalize_or_zero()
+            }
+        }
+        AttrDomainIr::Corner => face_of_corner(pt, idx)
+            .map_or(Vec3::Z, |f| domain_normal(pt, AttrDomainIr::Face, f)),
+        _ => Vec3::Z,
+    }
+}
+
+/// Computes per-corner edge index into `pt.edges` matching `[v_c, v_next]`.
+pub(crate) fn corner_edges_from_table(pt: &PointTable) -> Vec<u32> {
+    let mut edge_map = std::collections::HashMap::with_capacity(pt.edges.len());
+    for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+        edge_map.insert([a.min(b), a.max(b)], ei as u32);
+    }
+    let mut out = vec![0_u32; pt.face_corners.len()];
+    for f in 0..pt.face_count() {
+        let s = pt.face_offsets[f] as usize;
+        let e = pt.face_offsets[f + 1] as usize;
+        let len = e - s;
+        for k in 0..len {
+            let va = pt.face_corners[s + k];
+            let vb = pt.face_corners[s + (k + 1) % len];
+            if let Some(&ei) = edge_map.get(&[va.min(vb), va.max(vb)]) {
+                out[s + k] = ei;
+            }
+        }
+    }
+    out
+}
+
+/// Gathers `src_indices` from an attribute column.
+pub(crate) fn gather_column(col: &AttrColumn, src_indices: &[usize]) -> AttrColumn {
+    match col {
+        AttrColumn::Float(v) => {
+            AttrColumn::Float(src_indices.iter().map(|&i| v.get(i).copied().unwrap_or(0.0)).collect())
+        }
+        AttrColumn::Int(v) => {
+            AttrColumn::Int(src_indices.iter().map(|&i| v.get(i).copied().unwrap_or(0)).collect())
+        }
+        AttrColumn::Bool(v) => {
+            AttrColumn::Bool(src_indices.iter().map(|&i| v.get(i).copied().unwrap_or(false)).collect())
+        }
+        AttrColumn::Vec3(v) => AttrColumn::Vec3(
+            src_indices
+                .iter()
+                .map(|&i| v.get(i).copied().unwrap_or(Vec3::ZERO))
+                .collect(),
+        ),
+        AttrColumn::Color(v) => AttrColumn::Color(
+            src_indices
+                .iter()
+                .map(|&i| v.get(i).copied().unwrap_or([0.0; 4]))
+                .collect(),
+        ),
+    }
+}
+
+/// Mixes groups of source element indices using Blender's `DefaultPropagationMixer` rules
+/// (mean for numeric/vector/color, rounded mean for integers, logical OR for booleans).
+pub(crate) fn mix_column(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn {
+    match col {
+        AttrColumn::Float(v) => AttrColumn::Float(
+            groups
+                .iter()
+                .map(|g| {
+                    if g.is_empty() {
+                        0.0
+                    } else {
+                        g.iter().map(|&i| v.get(i).copied().unwrap_or(0.0)).sum::<f32>()
+                            / g.len() as f32
+                    }
+                })
+                .collect(),
+        ),
+        AttrColumn::Int(v) => AttrColumn::Int(
+            groups
+                .iter()
+                .map(|g| {
+                    if g.is_empty() {
+                        0
+                    } else {
+                        let sum: f64 = g.iter().map(|&i| f64::from(v.get(i).copied().unwrap_or(0))).sum();
+                        (sum / g.len() as f64).round() as i32
+                    }
+                })
+                .collect(),
+        ),
+        AttrColumn::Bool(v) => AttrColumn::Bool(
+            groups
+                .iter()
+                .map(|g| g.iter().any(|&i| v.get(i).copied().unwrap_or(false)))
+                .collect(),
+        ),
+        AttrColumn::Vec3(v) => AttrColumn::Vec3(
+            groups
+                .iter()
+                .map(|g| {
+                    if g.is_empty() {
+                        Vec3::ZERO
+                    } else {
+                        g.iter()
+                            .map(|&i| v.get(i).copied().unwrap_or(Vec3::ZERO))
+                            .sum::<Vec3>()
+                            / g.len() as f32
+                    }
+                })
+                .collect(),
+        ),
+        AttrColumn::Color(v) => AttrColumn::Color(
+            groups
+                .iter()
+                .map(|g| {
+                    if g.is_empty() {
+                        [0.0; 4]
+                    } else {
+                        let mut acc = [0.0_f32; 4];
+                        for &i in g {
+                            let c = v.get(i).copied().unwrap_or([0.0; 4]);
+                            for k in 0..4 {
+                                acc[k] += c[k];
+                            }
+                        }
+                        let n = g.len() as f32;
+                        [acc[0] / n, acc[1] / n, acc[2] / n, acc[3] / n]
+                    }
+                })
+                .collect(),
+        ),
+    }
+}
+
+/// Returns a zero/default-filled `AttrColumn` matching `col`'s variant of length `len`.
+pub(crate) fn default_column_like(col: &AttrColumn, len: usize) -> AttrColumn {
+    match col {
+        AttrColumn::Float(_) => AttrColumn::Float(vec![0.0; len]),
+        AttrColumn::Int(_) => AttrColumn::Int(vec![0; len]),
+        AttrColumn::Bool(_) => AttrColumn::Bool(vec![false; len]),
+        AttrColumn::Vec3(_) => AttrColumn::Vec3(vec![Vec3::ZERO; len]),
+        AttrColumn::Color(_) => AttrColumn::Color(vec![[0.0; 4]; len]),
+    }
+}
+
 /// Placeholder helper to compute Newell polygon normal for callers in this module.
 #[allow(dead_code)]
 pub(crate) fn newell_normal(positions: &[Vec3], corners: &[u32]) -> Vec3 {
