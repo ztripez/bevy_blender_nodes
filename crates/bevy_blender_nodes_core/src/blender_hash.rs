@@ -51,6 +51,13 @@ const fn bjmack(mut a: u32, mut b: u32, mut c: u32) -> (u32, u32, u32) {
     (a, b, c)
 }
 
+/// Exact port of Blender `noise::hash(uint kx)`.
+#[inline]
+pub const fn hash_uint(kx: u32) -> u32 {
+    let init = 0xdead_beef_u32.wrapping_add(1 << 2).wrapping_add(13);
+    bjfinal(init.wrapping_add(kx), init, init)
+}
+
 /// Exact port of Blender `noise::hash(uint kx, uint ky)`.
 #[inline]
 pub const fn hash_uint2(kx: u32, ky: u32) -> u32 {

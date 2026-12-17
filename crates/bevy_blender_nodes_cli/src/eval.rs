@@ -96,6 +96,14 @@ fn serialize_attrs(attrs: &BTreeMap<(AttrDomainIr, String), AttrColumn>) -> Vec<
                 ("FLOAT_VECTOR", serde_json::json!(arr))
             }
             AttrColumn::Color(v) => ("FLOAT_COLOR", serde_json::json!(v)),
+            AttrColumn::Quat(v) => {
+                let arr: Vec<[f32; 4]> = v.iter().map(|q| [q.w, q.x, q.y, q.z]).collect();
+                ("QUATERNION", serde_json::json!(arr))
+            }
+            AttrColumn::Mat4(v) => {
+                let arr: Vec<[f32; 16]> = v.iter().map(bevy_math::Mat4::to_cols_array).collect();
+                ("FLOAT4X4", serde_json::json!(arr))
+            }
         };
         out.push(AttrOutput {
             domain: domain_str(*domain),

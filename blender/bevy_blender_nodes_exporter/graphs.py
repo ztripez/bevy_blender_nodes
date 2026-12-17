@@ -26,6 +26,16 @@ def default_value(value):
         return value
     if isinstance(value, bpy.types.ID):
         return value.name
+    if hasattr(value, "col") and len(value.col) == 4:
+        try:
+            return [float(v) for col in value.col for v in col]
+        except (ValueError, TypeError):
+            return None
+    if hasattr(value, "__len__") and len(value) == 2:
+        try:
+            return [float(value[0]), float(value[1]), 0.0]
+        except (ValueError, TypeError):
+            return None
     if hasattr(value, "__len__") and len(value) in {3, 4}:
         try:
             return [float(v) for v in value]
@@ -39,6 +49,7 @@ def socket_type(item):
     for prefix, kind in (("Float", "Float"), ("Int", "Int"), ("Bool", "Bool"),
                          ("Vector", "Vec3"), ("Rotation", "Rotation"), ("Color", "Color"),
                          ("Object", "Object"), ("Collection", "Collection"), ("Material", "Material"),
+                         ("Image", "Image"), ("Matrix", "Matrix"),
                          ("String", "String"), ("Menu", "Menu")):
         if item.socket_type.startswith("NodeSocket" + prefix):
             return kind
@@ -71,8 +82,10 @@ def tree_inputs(tree, modifier=None):
             continue
         kind = socket_type(item)
         value = default_value(interface_value(item, modifier))
-        if value is None and kind in {"Object", "Material", "Collection", "String"}:
+        if value is None and kind in {"Object", "Material", "Collection", "Image", "String"}:
             value = ""
+        if value is None and kind == "Matrix":
+            value = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
         if value is None:
             raise ValueError(f"{tree.name}.{item.name}: cannot serialize {kind} socket default")
         result.append({
@@ -144,6 +157,9 @@ def node_record(node):
         for sock in node.inputs:
             if sock.identifier == "Path" and isinstance(getattr(sock, "default_value", None), str):
                 props["bbn_resolved_path"] = bpy.path.abspath(sock.default_value)
+    if node.bl_idname == "FunctionNodeInputIntVector":
+        vec = list(getattr(node, "vector", (0, 0, 0)))
+        props["vector"] = [float(vec[0]), float(vec[1]), float(vec[2]) if len(vec) > 2 else 0.0]
     if getattr(node, "image", None):
         props["image_name"] = node.image.name
         props["colorspace"] = node.image.colorspace_settings.name

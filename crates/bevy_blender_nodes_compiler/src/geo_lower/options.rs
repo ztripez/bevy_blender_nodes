@@ -167,7 +167,14 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             opts.property("domain", "POINT", &["POINT", "INSTANCE"])?;
         }
         "GeometryNodeTransform" => {
-            opts.fixed("Mode", &SocketValue::Str("Components".into()))?;
+            if let Some(value) = opts.literal("Mode")?
+                && !matches!(
+                    value.as_str().map(str::to_ascii_lowercase).as_deref(),
+                    Some("components" | "matrix")
+                )
+            {
+                return Err(format!("`Mode` value {value:?} is unsupported"));
+            }
         }
         "GeometryNodeSeparateComponents" => {
             output(out, &["Mesh", "Point Cloud", "Curve", "Instances"])?;

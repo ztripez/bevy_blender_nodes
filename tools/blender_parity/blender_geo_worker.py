@@ -212,13 +212,19 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         exp_attr = expected_mesh.attributes.get(name)
         target_type = dtype
         if exp_attr is not None and exp_attr.domain == domain:
-            if exp_attr.data_type in {"FLOAT2", "FLOAT_VECTOR", "FLOAT_COLOR", "BYTE_COLOR", "FLOAT", "INT", "BOOLEAN"}:
+            if exp_attr.data_type in {"FLOAT2", "FLOAT_VECTOR", "FLOAT_COLOR", "BYTE_COLOR", "FLOAT", "INT", "BOOLEAN", "QUATERNION", "FLOAT4X4"}:
                 target_type = exp_attr.data_type
         if name in mesh.attributes:
             continue
         battr = mesh.attributes.new(name=name, type=target_type, domain=domain)
         if target_type in {"FLOAT", "INT", "BOOLEAN"}:
             battr.data.foreach_set("value", values)
+        elif target_type == "QUATERNION":
+            flat = [c for v in values for c in (v[:4] if isinstance(v, list) else (1.0, 0.0, 0.0, 0.0))]
+            battr.data.foreach_set("value", flat)
+        elif target_type == "FLOAT4X4":
+            flat = [c for v in values for c in (v[:16] if isinstance(v, list) else (1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,1.0))]
+            battr.data.foreach_set("value", flat)
         elif target_type == "FLOAT2":
             flat = [c for v in values for c in (v[:2] if isinstance(v, list) else (v, 0.0))]
             battr.data.foreach_set("vector", flat)

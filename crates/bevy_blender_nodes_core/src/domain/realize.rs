@@ -103,6 +103,8 @@ impl GeoData {
                     AttrValue::Bool(v) => AttrColumn::Bool(vec![v; count]),
                     AttrValue::Vec3(v) => AttrColumn::Vec3(vec![v; count]),
                     AttrValue::Color(v) => AttrColumn::Color(vec![v; count]),
+                    AttrValue::Quat(v) => AttrColumn::Quat(vec![v; count]),
+                    AttrValue::Mat4(v) => AttrColumn::Mat4(vec![v; count]),
                 };
                 table
                     .attributes

@@ -619,6 +619,7 @@ impl DynamicVal {
                 let (x, y, z) = q.to_euler(EulerRot::XYZ);
                 AttrValue::Vec3(Vec3::new(x, y, z))
             }
+            Self::Matrix(m) => AttrValue::Mat4(*m),
             _ => AttrValue::Float(self.as_f32()),
         }
     }
@@ -632,6 +633,8 @@ impl DynamicVal {
             AttrValue::Bool(b) => Self::Bool(b),
             AttrValue::Vec3(vec) => Self::Vec3(vec),
             AttrValue::Color(c) => Self::Color(c),
+            AttrValue::Quat(q) => Self::Rotation(q),
+            AttrValue::Mat4(m) => Self::Matrix(m),
         }
     }
 }
