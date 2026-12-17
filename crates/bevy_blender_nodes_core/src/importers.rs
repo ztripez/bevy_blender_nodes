@@ -79,6 +79,7 @@ pub fn parse_csv(text: &str, delimiter: char) -> GeoData {
         is_point_cloud: true,
         positions: vec![Vec3::ZERO; n],
         normals: vec![Vec3::Z; n],
+        radii: vec![0.05; n],
         ..PointTable::default()
     };
     let mut float_cols: BTreeMap<String, Vec<f32>> = BTreeMap::new();
@@ -511,7 +512,7 @@ pub fn parse_obj(text: &str) -> Vec<ObjObject> {
     let mut materials: BTreeMap<String, u16> = BTreeMap::new();
     let mut cur_mat = 0u16;
     let mut smooth = false;
-    let mut start_object = |name: &str, objects: &mut Vec<(String, ObjBuilder)>| {
+    let start_object = |name: &str, objects: &mut Vec<(String, ObjBuilder)>| {
         let mut b = ObjBuilder::default();
         b.mesh.face_offsets.push(0);
         objects.push((name.to_string(), b));

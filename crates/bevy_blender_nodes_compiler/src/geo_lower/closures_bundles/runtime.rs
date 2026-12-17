@@ -4,6 +4,7 @@ use super::CbInstr;
 use crate::geo_lower::{GeoInstr, GeoReg, zones_vol};
 use crate::interpreter::{EvalContext, FieldVal, InterpState};
 use bevy_blender_nodes_core::domain::GeoData;
+use bevy_blender_nodes_core::importers;
 use bevy_blender_nodes_core::volume::{
     self, DynType, DynamicVal, GeoBundle, GeoBundleEntry, GeoList,
 };
@@ -31,6 +32,7 @@ impl CbInstr {
                 | Self::BundleRemove { .. }
                 | Self::NestedBundlePaths { .. }
                 | Self::GeoGetBundle { .. }
+                | Self::ImportText { .. }
         )
     }
 }
@@ -285,6 +287,11 @@ fn compute_cached_bundle(state: &mut InterpState<'_>, cb: &CbInstr) -> DynamicVa
                 items: paths.into_iter().map(DynamicVal::String).collect(),
             }))
         }
+        CbInstr::ImportText { path, blend_dir } => {
+            let p = read_path(state, *path);
+            let full = importers::resolve_path(&p, blend_dir);
+            DynamicVal::String(importers::import_text(&full))
+        }
         CbInstr::GeoGetBundle { geo } => {
             let g = crate::interpreter::eval_geo_reg(state, *geo);
             DynamicVal::Bundle(
@@ -446,6 +453,16 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, cb: &CbInstr) -> Option<GeoD
             let p = read_path(state, *path);
             Some((*b.get_path(&p).unwrap_or_default().as_geo()).clone())
         }
+        CbInstr::ImportGeo {
+            kind,
+            path,
+            delimiter,
+            blend_dir,
+        } => {
+            let p = read_path(state, *path);
+            let delim = delimiter.map(|d| read_path(state, d));
+            Some(run_import(*kind, &p, delim.as_deref(), blend_dir))
+        }
         CbInstr::GeoStripBundle { geo, remove } => {
             let mut g = (*crate::interpreter::eval_geo_reg(state, *geo)).clone();
             let strip = remove.is_some_and(|r| crate::interpreter::eval_scalar(state, r).as_bool());
@@ -479,4 +496,22 @@ pub(crate) fn is_list_reg(state: &InterpState<'_>, reg: GeoReg) -> bool {
             )
         )
     )
+}
+
+/// Reads an import file of `kind` (shared by the interpreter and generated code).
+#[must_use]
+pub(crate) fn run_import(
+    kind: super::imports::ImportKind,
+    path: &str,
+    delimiter: Option<&str>,
+    blend_dir: &str,
+) -> GeoData {
+    use super::imports::ImportKind;
+    let full = importers::resolve_path(path, blend_dir);
+    match kind {
+        ImportKind::Csv => importers::import_csv(&full, delimiter.unwrap_or(",")),
+        ImportKind::Obj => importers::import_obj(&full),
+        ImportKind::Ply => importers::import_ply(&full),
+        ImportKind::Stl => importers::import_stl(&full),
+    }
 }

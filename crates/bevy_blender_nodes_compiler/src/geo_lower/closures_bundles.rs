@@ -10,6 +10,7 @@
 
 mod bundles;
 mod emit;
+mod imports;
 mod lists;
 mod runtime;
 
@@ -207,6 +208,24 @@ pub enum CbInstr {
         /// Bundle to attach.
         bundle: GeoReg,
     },
+    /// `GeometryNodeImportCSV/OBJ/PLY/STL`.
+    ImportGeo {
+        /// File format.
+        kind: imports::ImportKind,
+        /// File path string register.
+        path: GeoReg,
+        /// CSV delimiter register.
+        delimiter: Option<GeoReg>,
+        /// Directory `//` paths are relative to.
+        blend_dir: String,
+    },
+    /// `GeometryNodeImportText`.
+    ImportText {
+        /// File path string register.
+        path: GeoReg,
+        /// Directory `//` paths are relative to.
+        blend_dir: String,
+    },
     /// `GeometryNodeTagFilter`.
     TagFilter {
         /// Filter string (comma separated tags).
@@ -226,13 +245,20 @@ impl CbInstr {
                 | Self::BundleItemGeo { .. }
                 | Self::GeoStripBundle { .. }
                 | Self::GeoSetBundle { .. }
+                | Self::ImportGeo { .. }
         )
     }
 
     /// Returns `true` when this instruction anchors the CPU creation stage.
     #[must_use]
     pub const fn is_creation_anchor(&self) -> bool {
-        matches!(self, Self::ClosureListRun { .. } | Self::FieldToList { .. })
+        matches!(
+            self,
+            Self::ClosureListRun { .. }
+                | Self::FieldToList { .. }
+                | Self::ImportGeo { .. }
+                | Self::ImportText { .. }
+        )
     }
 
     /// Returns `true` when the value is a [`bevy_blender_nodes_core::volume::DynamicVal`] rather
@@ -255,6 +281,7 @@ impl CbInstr {
                 | Self::BundleRemove { .. }
                 | Self::NestedBundlePaths { .. }
                 | Self::GeoGetBundle { .. }
+                | Self::ImportText { .. }
         )
     }
 
@@ -321,6 +348,14 @@ impl CbInstr {
             }
             Self::GeoSetBundle { geo, bundle } => vec![*geo, *bundle],
             Self::TagFilter { filter, tags } => vec![*filter, *tags],
+            Self::ImportGeo {
+                path, delimiter, ..
+            } => {
+                let mut regs = vec![*path];
+                regs.extend(delimiter.iter().copied());
+                regs
+            }
+            Self::ImportText { path, .. } => vec![*path],
         }
     }
 
@@ -406,7 +441,8 @@ pub(super) fn intercept_node(
         "GeometryNodeClosureToList" => {
             Some(lists::lower_closure_to_list(node, out_ident, scope, ctx, depth))
         }
-        _ => lists::intercept_list_node(node, out_ident, scope, ctx, depth)
+        _ => imports::intercept_import_node(node, scope, ctx, depth)
+            .or_else(|| lists::intercept_list_node(node, out_ident, scope, ctx, depth))
             .or_else(|| bundles::intercept_bundle_node(node, out_ident, scope, ctx, depth)),
     }
 }

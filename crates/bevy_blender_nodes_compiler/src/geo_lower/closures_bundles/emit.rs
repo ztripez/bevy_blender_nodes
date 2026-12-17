@@ -19,7 +19,8 @@ pub(crate) fn infer_kind(cb: &CbInstr) -> RustValKind {
         CbInstr::ListGetGeo { .. }
         | CbInstr::BundleItemGeo { .. }
         | CbInstr::GeoStripBundle { .. }
-        | CbInstr::GeoSetBundle { .. } => RustValKind::Geo,
+        | CbInstr::GeoSetBundle { .. }
+        | CbInstr::ImportGeo { .. } => RustValKind::Geo,
         CbInstr::BundleExists { .. } | CbInstr::TagFilter { .. } => RustValKind::Bool,
         CbInstr::ListLength { .. } => RustValKind::Int,
         CbInstr::ListGetItem { ty, .. } | CbInstr::BundleItem { ty, .. } => match ty {
@@ -254,6 +255,10 @@ fn rust_bundle_expr(kinds: &[RustValKind], out_kind: RustValKind, cb: &CbInstr) 
                 "{{ {body} paths.sort(); DynamicVal::List(Arc::new(GeoList {{ elem_type: DynType::String, items: paths.into_iter().map(DynamicVal::String).collect() }})) }}"
             ))
         }
+        CbInstr::ImportText { path, blend_dir } => dynv(&format!(
+            "DynamicVal::String(bevy_blender_nodes::core::importers::import_text(&bevy_blender_nodes::core::importers::resolve_path(&{}, {blend_dir:?})))",
+            path_of(*path)
+        )),
         CbInstr::GeoGetBundle { geo } => dynv(&format!(
             "DynamicVal::Bundle(reg_{}.bundle.clone().unwrap_or_default())",
             geo.0
@@ -287,6 +292,34 @@ pub(crate) fn emit_rust_geo_instr(
                 out,
                 "        let reg_{id}: Arc<GeoData> = ({l}).as_list().get_item({ix}).as_geo();"
             );
+        }
+        CbInstr::ImportGeo {
+            kind,
+            path,
+            delimiter,
+            blend_dir,
+        } => {
+            let p = format!("({}).as_string()", dyn_arg_scalar(*path, kinds));
+            let d = delimiter.map_or_else(
+                || "None".to_string(),
+                |r| format!("Some(({}).as_string().as_str())", dyn_arg_scalar(r, kinds)),
+            );
+            let fname = match kind {
+                super::imports::ImportKind::Csv => "import_csv",
+                super::imports::ImportKind::Obj => "import_obj",
+                super::imports::ImportKind::Ply => "import_ply",
+                super::imports::ImportKind::Stl => "import_stl",
+            };
+            let call = if *kind == super::imports::ImportKind::Csv {
+                format!(
+                    "bevy_blender_nodes::core::importers::import_csv(&bevy_blender_nodes::core::importers::resolve_path(&{p}, {blend_dir:?}), {d}.unwrap_or(\",\"))"
+                )
+            } else {
+                format!(
+                    "bevy_blender_nodes::core::importers::{fname}(&bevy_blender_nodes::core::importers::resolve_path(&{p}, {blend_dir:?}))"
+                )
+            };
+            let _ = writeln!(out, "        let reg_{id}: Arc<GeoData> = Arc::new({call});");
         }
         CbInstr::BundleItemGeo { bundle, path } => {
             let b = format!("({}).as_bundle()", dyn_arg_scalar(*bundle, kinds));
