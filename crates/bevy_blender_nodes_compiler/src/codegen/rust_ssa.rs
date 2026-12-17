@@ -22,17 +22,18 @@ use std::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RustValKind {
+pub(crate) enum RustValKind {
     Geo,
     Float,
     Int,
     Bool,
     Vec3,
     Quat,
+    Dyn,
 }
 
 impl RustValKind {
-    const fn rust_type_str(self) -> &'static str {
+    pub(crate) const fn rust_type_str(self) -> &'static str {
         match self {
             Self::Geo => "Arc<GeoData>",
             Self::Float => "f32",
@@ -40,10 +41,11 @@ impl RustValKind {
             Self::Bool => "bool",
             Self::Vec3 => "Vec3",
             Self::Quat => "Quat",
+            Self::Dyn => "DynamicVal",
         }
     }
 
-    const fn default_expr_str(self) -> &'static str {
+    pub(crate) const fn default_expr_str(self) -> &'static str {
         match self {
             Self::Geo => "Arc::new(GeoData::default())",
             Self::Float => "0.0_f32",
@@ -51,6 +53,7 @@ impl RustValKind {
             Self::Bool => "false",
             Self::Vec3 => "Vec3::ZERO",
             Self::Quat => "Quat::IDENTITY",
+            Self::Dyn => "DynamicVal::Empty",
         }
     }
 }
@@ -165,6 +168,7 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
                     .get(value_field.0 as usize)
                     .copied()
                     .unwrap_or(RustValKind::Float),
+                GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::infer_rust_kind(zv, &kinds),
                 _ => RustValKind::Float,
             }
         };
@@ -173,24 +177,36 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
     kinds
 }
 
-fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
+pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
     if actual == target {
         return expr.to_string();
     }
     match target {
+        RustValKind::Dyn => match actual {
+            RustValKind::Float => format!("DynamicVal::Float({expr})"),
+            RustValKind::Int => format!("DynamicVal::Int({expr})"),
+            RustValKind::Bool => format!("DynamicVal::Bool({expr})"),
+            RustValKind::Vec3 => format!("DynamicVal::Vec3({expr})"),
+            RustValKind::Quat => format!("DynamicVal::Rotation({expr})"),
+            RustValKind::Geo => format!("DynamicVal::Geometry({expr})"),
+            RustValKind::Dyn => expr.to_string(),
+        },
         RustValKind::Float => match actual {
+            RustValKind::Dyn => format!("({expr}).as_f32()"),
             RustValKind::Int => format!("(({expr}) as f32)"),
             RustValKind::Bool => format!("(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})"),
             RustValKind::Vec3 | RustValKind::Quat => format!("({expr}).x"),
             _ => expr.to_string(),
         },
         RustValKind::Int => match actual {
+            RustValKind::Dyn => format!("({expr}).as_i32()"),
             RustValKind::Float => format!("(({expr}) as i32)"),
             RustValKind::Bool => format!("i32::from({expr})"),
             RustValKind::Vec3 | RustValKind::Quat => format!("(({expr}).x as i32)"),
             _ => expr.to_string(),
         },
         RustValKind::Bool => match actual {
+            RustValKind::Dyn => format!("({expr}).as_bool()"),
             RustValKind::Float => format!("(({expr}) > 0.0_f32)"),
             RustValKind::Int => format!("(({expr}) != 0)"),
             RustValKind::Vec3 => format!("(({expr}).length_squared() > 0.0_f32)"),
@@ -198,6 +214,7 @@ fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
             _ => expr.to_string(),
         },
         RustValKind::Vec3 => match actual {
+            RustValKind::Dyn => format!("({expr}).as_vec3()"),
             RustValKind::Float => format!("Vec3::splat({expr})"),
             RustValKind::Int => format!("Vec3::splat(({expr}) as f32)"),
             RustValKind::Bool => {
@@ -207,10 +224,14 @@ fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
             _ => expr.to_string(),
         },
         RustValKind::Quat => match actual {
+            RustValKind::Dyn => format!("({expr}).as_quat()"),
             RustValKind::Vec3 => format!("euler_xyz_to_quat({expr})"),
             _ => "Quat::IDENTITY".to_string(),
         },
-        RustValKind::Geo => expr.to_string(),
+        RustValKind::Geo => match actual {
+            RustValKind::Dyn => format!("({expr}).as_geo()"),
+            _ => expr.to_string(),
+        },
     }
 }
 
@@ -290,7 +311,7 @@ pub fn emit_evaluate_dynamic_body(bundle: &CompiledAssetBundle) -> String {
     out
 }
 
-fn emit_ssa_region(
+pub(crate) fn emit_ssa_region(
     out: &mut String,
     bundle: &CompiledAssetBundle,
     kinds: &[RustValKind],
@@ -298,20 +319,9 @@ fn emit_ssa_region(
     prebound: &BTreeSet<GeoReg>,
     has_dynamic_struct: bool,
 ) {
-    // Identify registers owned inside a RepeatZone loop body so they are emitted inside the loop:
-    let mut repeat_owned = BTreeSet::new();
-    for &r in region_regs {
-        if let Some(GeoInstr::RepeatZone {
-            body_start,
-            body_out_geo,
-            ..
-        }) = bundle.geo_ssa.instructions.get(r.0 as usize)
-        {
-            for idx in body_start.0..=body_out_geo.0 {
-                repeat_owned.insert(GeoReg(idx));
-            }
-        }
-    }
+    // Identify registers owned inside zone loop bodies so they are emitted inside their loop:
+    let repeat_owned =
+        crate::geo_lower::zones_vol::collect_owned_body_regs(&bundle.geo_ssa, region_regs.iter().copied());
 
     for &r in region_regs {
         if prebound.contains(&r) || repeat_owned.contains(&r) {
@@ -339,7 +349,7 @@ fn emit_single_ssa_instr(
     }
 }
 
-fn call_field_as(
+pub(crate) fn call_field_as(
     reg: GeoReg,
     kinds: &[RustValKind],
     target: RustValKind,
@@ -351,11 +361,11 @@ fn call_field_as(
     coerce_expr(&raw, kinds[reg.0 as usize], target)
 }
 
-fn call_scalar_as(reg: GeoReg, kinds: &[RustValKind], target: RustValKind) -> String {
+pub(crate) fn call_scalar_as(reg: GeoReg, kinds: &[RustValKind], target: RustValKind) -> String {
     call_field_as(reg, kinds, target, "&empty_geo", "AttrDomainIr::Point", "0")
 }
 
-fn domain_tokens(d: AttrDomainIr) -> &'static str {
+pub(crate) fn domain_tokens(d: AttrDomainIr) -> &'static str {
     match d {
         AttrDomainIr::Point => "AttrDomainIr::Point",
         AttrDomainIr::Edge => "AttrDomainIr::Edge",
@@ -375,6 +385,10 @@ fn emit_geo_instr_rust(
     has_dynamic: bool,
 ) {
     let id = r.0;
+    if let GeoInstr::ZonesVol(zv) = instr {
+        crate::geo_lower::zones_vol::emit_rust_geo_instr(out, bundle, kinds, r, zv, has_dynamic);
+        return;
+    }
     if let GeoInstr::RepeatZone {
         iterations,
         init_geo,
@@ -1401,6 +1415,20 @@ fn emit_field_instr_rust(
     let id = r.0;
     let ty = kind.rust_type_str();
 
+    if let GeoInstr::ZonesVol(zv) = instr
+        && crate::geo_lower::zones_vol::emit_rust_field_instr(
+            out,
+            bundle,
+            kinds,
+            r,
+            kind,
+            zv,
+            has_dynamic,
+        )
+    {
+        return;
+    }
+
     // O(N) precomputed reductions (so per-point field reads stay O(1)):
     if let GeoInstr::AttributeStatistic {
         geo,
@@ -2214,6 +2242,7 @@ fn emit_field_wave_or_switch_body(
             );
             format!("white_noise_3d({pos}).0")
         }
+        GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::rust_field_expr(kinds, out_kind, zv),
         GeoInstr::SwitchValue {
             cond,
             if_false,

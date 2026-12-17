@@ -515,6 +515,10 @@ pub fn extrude_faces_with_offset(
     if orig_fc == 0 {
         return (geo, Vec::new(), Vec::new());
     }
+    let orig_vc = pt.positions.len();
+    let mut vert_src: Vec<usize> = (0..orig_vc).collect();
+    let mut face_src = Vec::new();
+    let mut corner_src = Vec::new();
     let mut new_offsets = vec![0u32];
     let mut new_corners = Vec::new();
     let mut new_uvs = Vec::new();
@@ -522,6 +526,7 @@ pub fn extrude_faces_with_offset(
     let mut new_smooth = Vec::new();
     let mut top_mask = Vec::new();
     let mut side_mask = Vec::new();
+    let mut sides = ExtrudeSideBuf::default();
 
     for f in 0..orig_fc {
         let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
@@ -537,50 +542,54 @@ pub fn extrude_faces_with_offset(
             new_offsets.push(new_corners.len() as u32);
             for k in 0..corners.len() {
                 new_uvs.push(pt.corner_uvs.get(s + k).copied().unwrap_or([0.0, 0.0]));
+                corner_src.push(s + k);
             }
             new_mats.push(mat);
             new_smooth.push(sm);
             top_mask.push(false);
             side_mask.push(false);
+            face_src.push(f);
             continue;
         }
         let base_new = pt.positions.len() as u32;
         let displacement = offset(f, n);
         for &c in &corners {
             pt.positions.push(pt.positions[c as usize] + displacement);
+            vert_src.push(c as usize);
         }
         for k in 0..corners.len() {
             new_corners.push(base_new + k as u32);
             new_uvs.push(pt.corner_uvs.get(s + k).copied().unwrap_or([0.0, 0.0]));
+            corner_src.push(s + k);
         }
         new_offsets.push(new_corners.len() as u32);
         new_mats.push(mat);
         new_smooth.push(sm);
         top_mask.push(true);
         side_mask.push(false);
-
-        for k in 0..corners.len() {
-            let kn = (k + 1) % corners.len();
-            new_corners.extend_from_slice(&[
-                corners[k],
-                corners[kn],
-                base_new + kn as u32,
-                base_new + k as u32,
-            ]);
-            new_offsets.push(new_corners.len() as u32);
-            new_uvs.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-            new_mats.push(mat);
-            new_smooth.push(sm);
-            top_mask.push(false);
-            side_mask.push(true);
-        }
+        face_src.push(f);
+        sides.push_face(pt, &corners, s, base_new, f);
     }
+    sides.append_into(
+        &mut new_corners,
+        &mut new_offsets,
+        &mut new_uvs,
+        &mut corner_src,
+        &mut new_mats,
+        &mut new_smooth,
+        &mut top_mask,
+        &mut side_mask,
+        &mut face_src,
+    );
 
+    let old_edge_count = pt.edges.len();
     pt.face_offsets = new_offsets;
     pt.face_corners = new_corners;
     pt.corner_uvs = new_uvs;
     pt.face_materials = new_mats;
     pt.face_smooth = new_smooth;
+    complete_edges(pt);
+    propagate_extrude_attributes(pt, &vert_src, &face_src, &corner_src, old_edge_count);
     recompute_vertex_normals(pt);
     let geo = geo
         .store_attribute_on(
@@ -594,6 +603,103 @@ pub fn extrude_faces_with_offset(
             AttrColumn::Bool(side_mask.clone()),
         );
     (geo, top_mask, side_mask)
+}
+
+fn propagate_extrude_attributes(
+    pt: &mut PointTable,
+    vert_src: &[usize],
+    face_src: &[usize],
+    corner_src: &[usize],
+    old_edge_count: usize,
+) {
+    let new_edge_count = pt.edges.len();
+    for ((dom, _), col) in &mut pt.attributes {
+        match dom {
+            AttrDomainIr::Point => *col = col.gather(vert_src),
+            AttrDomainIr::Face => *col = col.gather(face_src),
+            AttrDomainIr::Corner => *col = col.gather(corner_src),
+            AttrDomainIr::Edge => {
+                if new_edge_count > old_edge_count {
+                    let zeros = col.zeros_like(new_edge_count - old_edge_count);
+                    col.extend_from(&zeros, new_edge_count - old_edge_count);
+                } else {
+                    let keep_idx: Vec<usize> = (0..new_edge_count).collect();
+                    *col = col.gather(&keep_idx);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Default)]
+struct ExtrudeSideBuf {
+    offsets_rel: Vec<u32>,
+    corners: Vec<u32>,
+    uvs: Vec<[f32; 2]>,
+    corner_src: Vec<usize>,
+    mats: Vec<u16>,
+    smooth: Vec<bool>,
+    face_src: Vec<usize>,
+}
+
+impl ExtrudeSideBuf {
+    fn push_face(
+        &mut self,
+        pt: &PointTable,
+        corners: &[u32],
+        s: usize,
+        base_new: u32,
+        f: usize,
+    ) {
+        let mat = pt.face_materials.get(f).copied().unwrap_or(0);
+        let sm = pt.face_smooth.get(f).copied().unwrap_or(false);
+        for k in 0..corners.len() {
+            let kn = (k + 1) % corners.len();
+            let uv_k = pt.corner_uvs.get(s + k).copied().unwrap_or([0.0, 0.0]);
+            let uv_kn = pt.corner_uvs.get(s + kn).copied().unwrap_or([0.0, 0.0]);
+            self.corners.extend_from_slice(&[
+                corners[k],
+                corners[kn],
+                base_new + kn as u32,
+                base_new + k as u32,
+            ]);
+            self.offsets_rel.push(4u32);
+            self.uvs.extend_from_slice(&[uv_k, uv_kn, uv_kn, uv_k]);
+            self.corner_src
+                .extend_from_slice(&[s + k, s + kn, s + kn, s + k]);
+            self.mats.push(mat);
+            self.smooth.push(sm);
+            self.face_src.push(f);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_into(
+        self,
+        new_corners: &mut Vec<u32>,
+        new_offsets: &mut Vec<u32>,
+        new_uvs: &mut Vec<[f32; 2]>,
+        corner_src: &mut Vec<usize>,
+        new_mats: &mut Vec<u16>,
+        new_smooth: &mut Vec<bool>,
+        top_mask: &mut Vec<bool>,
+        side_mask: &mut Vec<bool>,
+        face_src: &mut Vec<usize>,
+    ) {
+        new_corners.extend_from_slice(&self.corners);
+        for len in &self.offsets_rel {
+            let prev = new_offsets.last().copied().unwrap_or(0);
+            new_offsets.push(prev + len);
+        }
+        new_uvs.extend_from_slice(&self.uvs);
+        corner_src.extend_from_slice(&self.corner_src);
+        new_mats.extend_from_slice(&self.mats);
+        new_smooth.extend_from_slice(&self.smooth);
+        top_mask.resize(top_mask.len() + self.offsets_rel.len(), false);
+        side_mask.resize(side_mask.len() + self.offsets_rel.len(), true);
+        face_src.extend_from_slice(&self.face_src);
+    }
 }
 
 /// Scales selected polygon faces around their centroids (`GeometryNodeScaleElements`).

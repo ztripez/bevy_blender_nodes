@@ -258,14 +258,27 @@ impl GeoData {
             }
         }
         let mut splines = Vec::new();
+        let mut bundles: Vec<&crate::volume::GeoBundle> = Vec::new();
         for input in inputs {
             result.instances.extend_from_slice(&input.instances);
             if let Some(curve) = &input.curves {
                 splines.extend_from_slice(&curve.splines);
             }
+            for (name, grid) in &input.named_grids {
+                result
+                    .named_grids
+                    .entry(name.clone())
+                    .or_insert_with(|| Arc::clone(grid));
+            }
+            if let Some(bundle) = &input.bundle {
+                bundles.push(bundle.as_ref());
+            }
         }
         if !splines.is_empty() {
             result.curves = Some(Arc::new(EvaluatedCurve { splines }));
+        }
+        if !bundles.is_empty() {
+            result.bundle = Some(Arc::new(crate::volume::GeoBundle::join(&bundles)));
         }
         result
     }

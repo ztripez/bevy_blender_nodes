@@ -34,7 +34,7 @@ use std::{
 };
 
 #[derive(Debug, Clone, Copy)]
-enum FieldVal {
+pub(crate) enum FieldVal {
     Float(f32),
     Int(i32),
     Bool(bool),
@@ -43,7 +43,7 @@ enum FieldVal {
 }
 
 impl FieldVal {
-    fn as_f32(self) -> f32 {
+    pub(crate) fn as_f32(self) -> f32 {
         match self {
             Self::Float(v) => v,
             Self::Int(i) => i as f32,
@@ -59,7 +59,7 @@ impl FieldVal {
         }
     }
 
-    fn as_i32(self) -> i32 {
+    pub(crate) fn as_i32(self) -> i32 {
         match self {
             Self::Float(v) => v as i32,
             Self::Int(i) => i,
@@ -69,7 +69,7 @@ impl FieldVal {
         }
     }
 
-    fn as_bool(self) -> bool {
+    pub(crate) fn as_bool(self) -> bool {
         match self {
             Self::Float(v) => v > 0.0,
             Self::Int(i) => i != 0,
@@ -79,7 +79,7 @@ impl FieldVal {
         }
     }
 
-    fn as_vec3(self) -> Vec3 {
+    pub(crate) fn as_vec3(self) -> Vec3 {
         match self {
             Self::Float(v) => Vec3::splat(v),
             Self::Int(i) => Vec3::splat(i as f32),
@@ -89,7 +89,7 @@ impl FieldVal {
         }
     }
 
-    fn as_quat(self) -> Quat {
+    pub(crate) fn as_quat(self) -> Quat {
         match self {
             Self::Quat(q) => q,
             Self::Vec3(e) => euler_xyz_to_quat(e),
@@ -99,14 +99,14 @@ impl FieldVal {
 }
 
 #[derive(Clone, Copy)]
-struct EvalContext<'a> {
-    geo: &'a GeoData,
-    domain: AttrDomainIr,
-    idx: usize,
+pub(crate) struct EvalContext<'a> {
+    pub(crate) geo: &'a GeoData,
+    pub(crate) domain: AttrDomainIr,
+    pub(crate) idx: usize,
 }
 
 impl<'a> EvalContext<'a> {
-    const fn empty(empty_geo: &'a GeoData) -> Self {
+    pub(crate) const fn empty(empty_geo: &'a GeoData) -> Self {
         Self {
             geo: empty_geo,
             domain: AttrDomainIr::Point,
@@ -114,22 +114,23 @@ impl<'a> EvalContext<'a> {
         }
     }
 
-    const fn on(geo: &'a GeoData, domain: AttrDomainIr, idx: usize) -> Self {
+    pub(crate) const fn on(geo: &'a GeoData, domain: AttrDomainIr, idx: usize) -> Self {
         Self { geo, domain, idx }
     }
 }
 
-struct InterpState<'a> {
+pub(crate) struct InterpState<'a> {
     project: &'a ProjectIr,
-    prog: &'a GeoSsaProgram,
+    pub(crate) prog: &'a GeoSsaProgram,
     params: &'a BTreeMap<String, f32>,
     vectors: BTreeMap<String, [f32; 3]>,
     input_geo: GeoData,
-    empty_geo: GeoData,
+    pub(crate) empty_geo: GeoData,
     curves: BTreeMap<String, Arc<EvaluatedCurve>>,
-    geo_cache: BTreeMap<GeoReg, Arc<GeoData>>,
+    pub(crate) geo_cache: BTreeMap<GeoReg, Arc<GeoData>>,
     repeat_geo: BTreeMap<u32, Arc<GeoData>>,
     repeat_iter: BTreeMap<u32, i32>,
+    pub(crate) zones_vol: crate::geo_lower::zones_vol::InterpExt,
 }
 
 impl<'a> InterpState<'a> {
@@ -158,6 +159,7 @@ impl<'a> InterpState<'a> {
             geo_cache: BTreeMap::new(),
             repeat_geo: BTreeMap::new(),
             repeat_iter: BTreeMap::new(),
+            zones_vol: crate::geo_lower::zones_vol::InterpExt::default(),
         }
     }
 }
@@ -217,7 +219,7 @@ pub fn eval_geometry_with_inputs(
     (*eval_geo_reg(&mut state, bundle.geo_ssa.final_output)).clone()
 }
 
-fn eval_geo_reg(state: &mut InterpState<'_>, reg: GeoReg) -> Arc<GeoData> {
+pub(crate) fn eval_geo_reg(state: &mut InterpState<'_>, reg: GeoReg) -> Arc<GeoData> {
     if let Some(cached) = state.geo_cache.get(&reg) {
         return Arc::clone(cached);
     }
@@ -240,7 +242,7 @@ fn eval_geo_reg(state: &mut InterpState<'_>, reg: GeoReg) -> Arc<GeoData> {
     arc
 }
 
-fn eval_scalar(state: &mut InterpState<'_>, reg: GeoReg) -> FieldVal {
+pub(crate) fn eval_scalar(state: &mut InterpState<'_>, reg: GeoReg) -> FieldVal {
     prewarm_geo_deps(state, reg);
     let empty = state.empty_geo.clone();
     eval_field(state, reg, EvalContext::empty(&empty))
@@ -349,6 +351,7 @@ fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
             }
             Some((*cur).clone())
         }
+        GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::eval_geo(state, zv),
         _ => None,
     }
 }
@@ -1373,10 +1376,14 @@ fn eval_geo_curve_edit_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opt
     }
 }
 
-fn prewarm_geo_deps(state: &mut InterpState<'_>, reg: GeoReg) {
+pub(crate) fn prewarm_geo_deps(state: &mut InterpState<'_>, reg: GeoReg) {
     let Some(instr) = state.prog.instructions.get(reg.0 as usize).cloned() else {
         return;
     };
+    if let GeoInstr::ZonesVol(zv) = &instr {
+        crate::geo_lower::zones_vol::prewarm_dyn(state, reg, zv);
+        return;
+    }
     if instr.produces_geometry() {
         let _ = eval_geo_reg(state, reg);
         return;
@@ -1386,10 +1393,15 @@ fn prewarm_geo_deps(state: &mut InterpState<'_>, reg: GeoReg) {
     }
 }
 
-fn eval_field(state: &InterpState<'_>, reg: GeoReg, ectx: EvalContext<'_>) -> FieldVal {
+pub(crate) fn eval_field(state: &InterpState<'_>, reg: GeoReg, ectx: EvalContext<'_>) -> FieldVal {
     let Some(instr) = state.prog.instructions.get(reg.0 as usize) else {
         return FieldVal::Float(0.0);
     };
+    if let GeoInstr::ZonesVol(zv) = instr
+        && let Some(v) = crate::geo_lower::zones_vol::eval_field_val(state, zv, ectx)
+    {
+        return v;
+    }
     if let Some(v) = eval_field_leaf_or_query(state, instr, ectx) {
         return v;
     }
