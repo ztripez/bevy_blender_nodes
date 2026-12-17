@@ -881,6 +881,21 @@ fn emit_blender_tex_wgsl(
                 *noise_type as u32
             );
         }
+        other => emit_blender_wave_voronoi_wgsl(out, var, other, var_prefix, resolver),
+    }
+}
+
+fn emit_blender_wave_voronoi_wgsl(
+    out: &mut String,
+    var: &str,
+    node: &ExprNode,
+    var_prefix: &str,
+    resolver: &dyn WeslBindingResolver,
+) {
+    let vref = |id: ExprId| format!("{var_prefix}{}", id.0);
+    let sref = |id: ExprId| format!("{var_prefix}{}.x", id.0);
+
+    match node {
         ExprNode::BlenderWave {
             vector,
             scale,
