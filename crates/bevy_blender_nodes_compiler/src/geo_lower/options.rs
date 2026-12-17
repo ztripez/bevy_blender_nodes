@@ -228,7 +228,9 @@ impl Options<'_> {
     /// Nodes whose kernel covers a subset of their data types or modes.
     fn value_modes(&self, out: &str) -> Result<(), String> {
         match self.node.bl_idname.as_str() {
-            "GeometryNodeAttributeStatistic" => self.property("data_type", "FLOAT", &["FLOAT"]),
+            "GeometryNodeAttributeStatistic" => {
+                self.property("data_type", "FLOAT", &["FLOAT", "FLOAT_VECTOR"])
+            }
             "GeometryNodeFieldOnDomain" => self.property(
                 "data_type",
                 "FLOAT",

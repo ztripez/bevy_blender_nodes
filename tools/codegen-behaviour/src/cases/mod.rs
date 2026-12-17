@@ -5,6 +5,7 @@ use bevy_blender_nodes_ir::{
     NodeSocketIr, ProjectIr, SocketValue,
 };
 
+mod statistics;
 mod strings;
 mod textures;
 mod zones;
@@ -18,6 +19,7 @@ pub struct Case {
 /// Every fixture, in the order the build script generates them.
 pub fn all() -> Vec<Case> {
     let mut cases = zones::all();
+    cases.extend(statistics::all());
     cases.extend(strings::all());
     cases.extend(textures::all());
     cases

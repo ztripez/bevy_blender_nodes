@@ -3730,13 +3730,25 @@ fn lower_spatial_or_stat_query_node(
                 "Variance" => StatisticKind::Variance,
                 _ => StatisticKind::Mean,
             };
-            Some(ctx.prog.push(GeoInstr::AttributeStatistic {
+            let scalar = |attribute| GeoInstr::AttributeStatistic {
                 geo,
                 domain,
                 selection,
                 attribute,
                 stat,
-            }))
+            };
+            if node_prop_str(node, "data_type", "FLOAT") != "FLOAT_VECTOR" {
+                return Some(ctx.prog.push(scalar(attribute)));
+            }
+            // Blender reduces each component of a vector on its own.
+            let [x, y, z] = [0, 1, 2].map(|component| {
+                let value = ctx.prog.push(GeoInstr::SeparateXyz {
+                    vec: attribute,
+                    component,
+                });
+                ctx.prog.push(scalar(value))
+            });
+            Some(ctx.prog.push(GeoInstr::CombineXyz { x, y, z }))
         }
         _ => None,
     }

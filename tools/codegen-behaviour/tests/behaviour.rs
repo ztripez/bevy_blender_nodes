@@ -89,3 +89,16 @@ fn checker_outputs_its_colors() {
         "{color:?}"
     );
 }
+
+#[test]
+fn attribute_statistic_reduces_each_component() {
+    let geo = both("vector_statistic");
+    let largest = geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "largest".to_string()));
+    assert!(
+        matches!(largest, Some(AttrColumn::Vec3(v)) if v.first() == Some(&Vec3::new(3., 1., 0.))),
+        "{largest:?}"
+    );
+}

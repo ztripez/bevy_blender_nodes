@@ -88,7 +88,6 @@ GEO_PARTIAL: dict[str, str] = {
         "FunctionNodeFindInString", "FunctionNodeStringLength", "FunctionNodeMatchString",
     ), "Constant folding only (attribute names, comparisons, string queries); not usable as a runtime string value."),
     "GeometryNodeAttributeDomainSize": "Supports `MESH`, `POINTCLOUD`, `CURVE`, `INSTANCES`; no `GREASEPENCIL` (`Layer Count`) or `VOLUME`.",
-    "GeometryNodeAttributeStatistic": "`FLOAT` data type only (`FLOAT_VECTOR` rejected).",
     "GeometryNodeBlurAttribute": "Face corner domain passes through unblurred; curves blur points only; colors drop alpha.",
     "GeometryNodeBoundBox": "Realized geometry and editable instances. Driven packed meshes cannot be converted to boxes.",
     "GeometryNodeCaptureAttribute": "Colors are stored without alpha.",
