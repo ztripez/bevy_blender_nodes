@@ -234,7 +234,7 @@ impl Options<'_> {
             "GeometryNodeProximity" => {
                 self.property("target_element", "FACES", &["POINTS", "EDGES", "FACES"])
             }
-            "GeometryNodeSampleNearestSurface" => self.property(
+            "GeometryNodeSampleNearestSurface" | "GeometryNodeSampleUVSurface" => self.property(
                 "data_type",
                 "FLOAT",
                 &[
@@ -249,6 +249,29 @@ impl Options<'_> {
                     "FLOAT4X4",
                 ],
             ),
+            "GeometryNodeRaycast" => {
+                self.property(
+                    "data_type",
+                    "FLOAT",
+                    &[
+                        "FLOAT",
+                        "INT",
+                        "BOOLEAN",
+                        "FLOAT_VECTOR",
+                        "FLOAT_COLOR",
+                        "BYTE_COLOR",
+                        "FLOAT2",
+                        "QUATERNION",
+                        "FLOAT4X4",
+                    ],
+                )?;
+                if let Some(m) = self.literal("Interpolation")?.and_then(SocketValue::as_str)
+                    && !matches!(m.to_ascii_uppercase().as_str(), "INTERPOLATED" | "NEAREST")
+                {
+                    return Err(format!("unsupported Raycast `Interpolation` `{m}`"));
+                }
+                self.property("mapping", "INTERPOLATED", &["INTERPOLATED", "NEAREST"])
+            }
             _ => Ok(()),
         }
     }

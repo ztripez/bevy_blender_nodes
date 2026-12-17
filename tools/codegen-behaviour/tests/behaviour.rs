@@ -248,3 +248,22 @@ fn proximity_and_sample_surface_agree() {
         "sample surface valid: {svalid:?}"
     );
 }
+
+#[test]
+fn raycast_and_sample_uv_agree() {
+    let geo = both("raycast_and_sample_uv");
+    assert_eq!(
+        geo.points
+            .attributes
+            .get(&(Domain::Point, "hit".to_string())),
+        Some(&AttrColumn::Bool(vec![
+            true, true, false, true, true, false
+        ]))
+    );
+    assert_eq!(
+        geo.points
+            .attributes
+            .get(&(Domain::Point, "uvok".to_string())),
+        Some(&AttrColumn::Bool(vec![true; 6]))
+    );
+}
