@@ -7,6 +7,7 @@ use bevy_blender_nodes_ir::{
 
 mod curves;
 mod instances;
+mod spatial;
 mod statistics;
 mod strings;
 mod textures;
@@ -26,6 +27,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(textures::all());
     cases.extend(curves::all());
     cases.extend(instances::all());
+    cases.extend(spatial::all());
     cases
 }
 

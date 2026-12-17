@@ -231,6 +231,24 @@ impl Options<'_> {
             }
             "GeometryNodeCurveSpiral" => self.literal("Reverse").map(drop),
             "GeometryNodeCurveToMesh" => self.literal("Fill Caps").map(drop),
+            "GeometryNodeProximity" => {
+                self.property("target_element", "FACES", &["POINTS", "EDGES", "FACES"])
+            }
+            "GeometryNodeSampleNearestSurface" => self.property(
+                "data_type",
+                "FLOAT",
+                &[
+                    "FLOAT",
+                    "INT",
+                    "BOOLEAN",
+                    "FLOAT_VECTOR",
+                    "FLOAT_COLOR",
+                    "BYTE_COLOR",
+                    "FLOAT2",
+                    "QUATERNION",
+                    "FLOAT4X4",
+                ],
+            ),
             _ => Ok(()),
         }
     }

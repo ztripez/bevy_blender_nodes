@@ -17,6 +17,7 @@ mod mesh_fields;
 pub mod mesh_ops;
 mod options;
 pub(crate) mod scene_time;
+pub(crate) mod spatial_queries;
 mod strings;
 mod textures;
 pub(crate) mod zones_vol;
@@ -1869,6 +1870,8 @@ pub enum GeoInstr {
     InstanceNode(instance_nodes::InstanceNodeInstr),
     /// Mesh topology queries and shortest-path field nodes.
     MeshTopo(mesh_ops::MeshTopoInstr),
+    /// Spatial proximity, raycast, and surface-sampling field queries.
+    SpatialQuery(spatial_queries::SpatialQueryInstr),
 }
 
 /// Complete lowered Geometry Nodes SSA program for a [`ProjectIr`].
@@ -2802,6 +2805,7 @@ impl GeoInstr {
             Self::CurveNode(op) => op.operand_regs(),
             Self::InstanceNode(op) => op.operand_regs(),
             Self::MeshTopo(op) => op.operand_regs(),
+            Self::SpatialQuery(op) => op.operand_regs(),
             _ => matrices_utils::operand_regs(self),
         }
     }
@@ -3535,6 +3539,9 @@ fn lower_attribute_or_query_node(
         fields_attrs::lower(node, out_name, scope, ctx, depth)
     {
         return res;
+    }
+    if let Some(reg) = spatial_queries::lower(node, out_name, scope, ctx, depth) {
+        return Some(reg);
     }
     match node.bl_idname.as_str() {
         "GeometryNodeInputSceneTime" => Some(scene_time::lower(node, out_name, scope, ctx)),

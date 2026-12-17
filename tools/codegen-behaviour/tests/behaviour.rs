@@ -212,3 +212,26 @@ fn random_booleans_match_blender() {
         .collect();
     assert_eq!(picked, [1, 2, 8]);
 }
+
+#[test]
+fn proximity_and_sample_surface_agree() {
+    let geo = both("proximity_and_sample_surface");
+    let valid = geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "pvalid".to_string()));
+    assert_eq!(
+        valid,
+        Some(&AttrColumn::Bool(vec![true; 6])),
+        "proximity valid: {valid:?}"
+    );
+    let svalid = geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "svalid".to_string()));
+    assert_eq!(
+        svalid,
+        Some(&AttrColumn::Bool(vec![true; 6])),
+        "sample surface valid: {svalid:?}"
+    );
+}

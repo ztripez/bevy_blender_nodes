@@ -119,6 +119,7 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
             .unwrap_or(RustValKind::Float),
         GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::infer_rust_kind(zv, kinds),
         GeoInstr::MeshTopo(op) => op.val_kind(),
+        GeoInstr::SpatialQuery(op) => op.val_kind(),
         GeoInstr::CurveNode(op) => op.val_kind(),
         GeoInstr::InstanceNode(op) => op.val_kind(),
         _ => fixed_scalar_kind(instr)
@@ -2161,6 +2162,9 @@ fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<St
             Some(format!("bevy_blender_nodes::core::domain::MeshField::{field:?}.read(&g.points,dom,i,|f|{t}).{conv}()"))
         }
         GeoInstr::MeshTopo(op) => Some(crate::geo_lower::mesh_ops::emit_mesh_topo_body(kinds, op)),
+        GeoInstr::SpatialQuery(op) => Some(
+            crate::geo_lower::spatial_queries::emit_spatial_query_body(kinds, op),
+        ),
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::emit_field_body(kinds, op),
         GeoInstr::InstanceNode(op) => {
             crate::geo_lower::instance_nodes::emit_field_body(kinds, op)
