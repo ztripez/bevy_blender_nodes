@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added the Magic, Brick and Gabor textures, and White Noise in shader trees. Noise, Voronoi, Wave and Mapping now support every dimension, type and setting in both shader and Geometry Nodes, evaluated like Blender `5.2`. Geometry Noise and Wave values change, because the previous ones did not match Blender. Image Texture now reports an error for a Mapping it cannot apply.
 - Added Duplicate Elements with field-driven Selection, Amount and Duplicate Index. Copies carry named attributes. ID and Random Value use the geometry's integer ID when one exists.
 - Added Separate Components, Points to Vertices and component-aware field evaluation. A mesh of loose vertices and a point cloud can travel through one graph without losing their identities.
 - Added Sort Elements and a per-asset Scene Time input with subframe precision and exported frame rate.

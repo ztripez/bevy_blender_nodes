@@ -74,7 +74,7 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 GEO_MISSING_NOTES: dict[str, str] = {}
 
 SHADER_MISSING_NOTES: dict[str, str] = {
-    "ShaderNodeTexWhiteNoise": "Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`.",
+    "ShaderNodeTexEnvironment": "Image bindings sample the mesh UV only, so a lookup by direction cannot be expressed in the material model.",
 }
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
@@ -151,11 +151,8 @@ GEO_PARTIAL: dict[str, str] = {
     "ShaderNodeGamma": "RGB channels only.",
     "ShaderNodeMix": "All 19 RGB blend modes. Geometry colors do not carry alpha.",
     "ShaderNodeMixRGB": "All 19 RGB modes. Geometry colors do not carry alpha.",
+    "ShaderNodeTexBrick": "Geometry colors carry no alpha.",
     "ShaderNodeTexChecker": "Geometry colors carry no alpha.",
-    "ShaderNodeTexNoise": "3D `FBM` with `Normalize` and zero `Distortion` only; other settings rejected.",
-    "ShaderNodeTexVoronoi": "3D Euclidean `F1` `Distance` output with zero `Detail` only; other settings and outputs rejected.",
-    "ShaderNodeTexWave": "`BANDS`/`RINGS` and `SIN`/`SAW`/`TRI` only; ignores direction, `Detail Scale`, `Detail Roughness`, `Phase Offset`.",
-    "ShaderNodeTexWhiteNoise": "3D scalar hash only (ignores 1D/2D/4D `noise_dimensions`, `W` input, and `Color` output).",
     "ShaderNodeValToRGB": "`Color` output only (`Alpha` ignored); `B_SPLINE`/`CARDINAL` approximated as `Ease`; RGB interpolation only.",
 }
 
@@ -190,7 +187,6 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeHoldout": "Rendered as zero opacity; no film holdout.",
     "ShaderNodeLayerWeight": "Ignores custom `Normal` input socket.",
     "ShaderNodeLightPath": "Bevy shades camera rays only: `Is Camera Ray` is 1, `Ray Length` is the camera distance, other outputs are 0 (warned).",
-    "ShaderNodeMapping": "Non-constant `Location`/`Rotation`/`Scale` silently use defaults; `vector_type` ignored (`POINT` only).",
     "ShaderNodeMixShader": "Blends surface parameters rather than closures.",
     "ShaderNodeNewGeometry": "`Position`, `Normal`, `True Normal` (same smoothed normal), radial `Tangent`, `Incoming` and `Backfacing`; `Parametric`, `Pointiness` and `Random Per Island` are errors.",
     "ShaderNodeNormalMap": "`space=TANGENT` on active UV map only (rejects non-tangent space or named UV map; ignores `convention`/`base`).",
@@ -202,10 +198,8 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeTexChecker": "An unlinked `Vector` uses object position, not Generated coordinates.",
     "ShaderNodeTexCoord": "`Object` reference ignored; `Camera` follows Cycles; `Window` reads zero (warned); `Normal` is world space.",
     "ShaderNodeTexGradient": "An unlinked `Vector` uses object position, not Generated coordinates.",
-    "ShaderNodeTexImage": "Only reads `uv_scale`/`uv_offset` from a directly linked `ShaderNodeMapping` (ignores rotation & arbitrary vector expressions, `projection`, `interpolation`).",
-    "ShaderNodeTexNoise": "3D FBM only (`noise_dimensions`, `noise_type`, `Offset`, `Gain`, `Distortion`, `normalize` ignored); pattern does not match Cycles; unlinked `Vector` uses object position, not Generated coordinates.",
-    "ShaderNodeTexVoronoi": "Requires 3D Euclidean F1 `Distance`, zero `Detail` and a linked `Vector`; other features/metrics/dimensions/outputs rejected.",
-    "ShaderNodeTexWave": "`BANDS` are always diagonal and `RINGS` spherical (direction ignored); ignores `Detail Scale`, `Detail Roughness`, `Phase Offset`; unlinked `Vector` uses object position, not Generated coordinates.",
+    "ShaderNodeTexImage": "Samples the mesh UV. A linked `Mapping` must be a constant `POINT` mapping without rotation (else an error); other vector expressions, `projection` and `interpolation` are ignored.",
+    "ShaderNodeTexNoise": "Differs from Cycles by up to about 0.02 at very high `Detail` with high `Distortion` (likely float precision, unconfirmed).",
     "ShaderNodeUVMap": "Always reads `Uv0` (ignores `uv_map` name).",
     "ShaderNodeValToRGB": "`Color` output only (`Alpha` ignored); `B_SPLINE`/`CARDINAL` approximated as `Ease`; RGB interpolation only.",
     "ShaderNodeVectorDisplacement": "`TANGENT` space assumes non-mirrored UVs.",
@@ -435,8 +429,10 @@ def extract_compiler_handlers() -> tuple[set[str], set[str]]:
 
     # Validation guards alone do not implement a node.
     modules = [p for p in (comp_src / "geo_lower").rglob("*.rs") if p.name != "options.rs"]
-    geo = scan([comp_src / "geo_lower.rs", *modules])
-    shader = scan([comp_src / "shader_lower.rs", *(comp_src / "shader_lower").rglob("*.rs")])
+    # Texture nodes are recognised by the shared settings parser used by both lowerings.
+    textures = comp_src / "textures.rs"
+    geo = scan([comp_src / "geo_lower.rs", textures, *modules])
+    shader = scan([comp_src / "shader_lower.rs", textures, *(comp_src / "shader_lower").rglob("*.rs")])
     return geo, shader
 
 
