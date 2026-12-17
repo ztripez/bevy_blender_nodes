@@ -71,6 +71,8 @@ mod shader_textures;
 mod shader_zones;
 #[path = "cases/socket_identity.rs"]
 mod socket_identity;
+#[path = "cases/spatial_queries.rs"]
+mod spatial_queries;
 #[path = "cases/time_sort.rs"]
 mod time_sort;
 #[path = "cases/unsupported_inputs.rs"]

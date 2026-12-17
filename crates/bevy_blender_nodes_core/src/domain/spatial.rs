@@ -1,8 +1,12 @@
 //! Spatial queries and triangle-level geometric sampling on [`GeoData`].
 
-use super::{AttrDomainIr, GeoData, PointTable};
-use bevy_math::{Vec2, Vec3};
+mod bvh;
+
+use super::{AttrDomainIr, GeoData, PointTable, mesh_topology::eval_epoch};
+use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec4};
+use bvh::{Aabb, Bvh};
 use serde::{Deserialize, Serialize};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 /// Target element domain for `GeometryNodeProximity`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +43,108 @@ pub enum RaycastOutput {
     HitDistance,
     /// Sampled target attribute evaluated on the hit triangle.
     Attribute(super::fields_ops::FieldValueType),
+}
+
+/// Output of [`GeoData::proximity`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ProximityResult {
+    /// Closest point on the target geometry (or `Vec3::ZERO` when invalid).
+    pub position: Vec3,
+    /// Euclidean distance to the closest point (or `0.0` when invalid).
+    pub distance: f32,
+    /// Whether the sampled group contained at least one element.
+    pub is_valid: bool,
+}
+
+/// Barycentric interpolation for mesh surface sampling (`SampleNearestSurface`, `Raycast`, `SampleUVSurface`).
+pub trait BaryMix: Sized {
+    /// Default zero/identity value returned when a sample misses or is invalid.
+    fn default_val() -> Self;
+    /// Interpolates three triangle corner values using barycentric weights `(w.x, w.y, w.z)`.
+    fn mix3(w: Vec3, a: Self, b: Self, c: Self) -> Self;
+}
+
+impl BaryMix for f32 {
+    fn default_val() -> Self {
+        0.0
+    }
+
+    fn mix3(w: Vec3, a: Self, b: Self, c: Self) -> Self {
+        w.x * a + w.y * b + w.z * c
+    }
+}
+
+impl BaryMix for i32 {
+    fn default_val() -> Self {
+        0
+    }
+
+    fn mix3(w: Vec3, a: Self, b: Self, c: Self) -> Self {
+        (f64::from(w.x) * f64::from(a)
+            + f64::from(w.y) * f64::from(b)
+            + f64::from(w.z) * f64::from(c))
+        .round() as Self
+    }
+}
+
+impl BaryMix for bool {
+    fn default_val() -> Self {
+        false
+    }
+
+    fn mix3(w: Vec3, a: Self, b: Self, c: Self) -> Self {
+        let sum = w.x * f32::from(u8::from(a))
+            + w.y * f32::from(u8::from(b))
+            + w.z * f32::from(u8::from(c));
+        sum >= 0.5
+    }
+}
+
+impl BaryMix for Vec3 {
+    fn default_val() -> Self {
+        Self::ZERO
+    }
+
+    fn mix3(w: Vec3, a: Self, b: Self, c: Self) -> Self {
+        a * w.x + b * w.y + c * w.z
+    }
+}
+
+impl BaryMix for Quat {
+    fn default_val() -> Self {
+        Self::IDENTITY
+    }
+
+    fn mix3(w: Vec3, a: Self, b: Self, c: Self) -> Self {
+        let qa = Vec4::from(a);
+        let qb = Vec4::from(b);
+        let qc = Vec4::from(c);
+        let sb = if qb.dot(qa) < 0.0 { -1.0 } else { 1.0 };
+        let sc = if qc.dot(qa) < 0.0 { -1.0 } else { 1.0 };
+        let acc = qa * w.x + qb * (w.y * sb) + qc * (w.z * sc);
+        if acc.length_squared() > 1e-24 {
+            Self::from_vec4(acc.normalize())
+        } else {
+            Self::IDENTITY
+        }
+    }
+}
+
+impl BaryMix for Mat4 {
+    fn default_val() -> Self {
+        Self::IDENTITY
+    }
+
+    fn mix3(w: Vec3, a: Self, b: Self, c: Self) -> Self {
+        let ca = a.to_cols_array();
+        let cb = b.to_cols_array();
+        let cc = c.to_cols_array();
+        let mut out = [0.0_f32; 16];
+        for i in 0..16 {
+            out[i] = w.x * ca[i] + w.y * cb[i] + w.z * cc[i];
+        }
+        Self::from_cols_array(&out)
+    }
 }
 
 /// Triangulates every polygon in `pt` into corner-index triples `( [c0, c1, c2], face_index )`.
@@ -197,6 +303,429 @@ impl GeoData {
             AttrDomainIr::Curve | AttrDomainIr::Instance => 0,
         }
     }
+
+    /// Evaluates `GeometryNodeProximity` on this target geometry.
+    pub fn proximity(
+        &self,
+        target: ProximityTarget,
+        cache_key: u64,
+        query: Vec3,
+        sample_group_id: i32,
+        has_group_id: bool,
+        group_id_fn: impl Fn(&Self, AttrDomainIr, usize) -> i32,
+    ) -> ProximityResult {
+        let index = self.cached_proximity_index(target, cache_key, has_group_id, &group_id_fn);
+        let Some(group) = index.groups.get(&sample_group_id) else {
+            return ProximityResult::default();
+        };
+        query_proximity_group(group, query)
+    }
+
+    /// Finds the closest surface triangle corners and barycentric weights for `GeometryNodeSampleNearestSurface`.
+    pub fn sample_nearest_surface_tri(
+        &self,
+        cache_key: u64,
+        query: Vec3,
+        sample_group_id: i32,
+        has_group_id: bool,
+        group_id_fn: impl Fn(&Self, AttrDomainIr, usize) -> i32,
+    ) -> Option<([usize; 3], Vec3)> {
+        if self.mesh_points().is_none_or(|m| m.face_count() == 0) {
+            return None;
+        }
+        let index = self.cached_proximity_index(
+            ProximityTarget::Faces,
+            cache_key,
+            has_group_id,
+            &group_id_fn,
+        );
+        let group = index.groups.get(&sample_group_id)?;
+        let ProximityItems::Faces(tris) = &group.items else {
+            return None;
+        };
+        let (_, tri_idx, bary) = nearest_in_tris(&group.bvh, tris, query)?;
+        Some((tris[tri_idx].corners, bary))
+    }
+
+    /// Evaluates `GeometryNodeSampleNearestSurface` (`Value` output).
+    pub fn sample_nearest_surface<T: BaryMix>(
+        &self,
+        cache_key: u64,
+        query: Vec3,
+        sample_group_id: i32,
+        has_group_id: bool,
+        group_id_fn: impl Fn(&Self, AttrDomainIr, usize) -> i32,
+        val_fn: impl Fn(usize) -> T,
+    ) -> T {
+        let Some(([c0, c1, c2], bary)) = self.sample_nearest_surface_tri(
+            cache_key,
+            query,
+            sample_group_id,
+            has_group_id,
+            group_id_fn,
+        ) else {
+            return T::default_val();
+        };
+        T::mix3(bary, val_fn(c0), val_fn(c1), val_fn(c2))
+    }
+
+    /// Evaluates `GeometryNodeSampleNearestSurface` (`Is Valid` output).
+    pub fn sample_nearest_surface_valid(
+        &self,
+        cache_key: u64,
+        query: Vec3,
+        sample_group_id: i32,
+        has_group_id: bool,
+        group_id_fn: impl Fn(&Self, AttrDomainIr, usize) -> i32,
+    ) -> bool {
+        self.sample_nearest_surface_tri(
+            cache_key,
+            query,
+            sample_group_id,
+            has_group_id,
+            group_id_fn,
+        )
+        .is_some()
+    }
+
+    fn cached_proximity_index(
+        &self,
+        target: ProximityTarget,
+        cache_key: u64,
+        has_group_id: bool,
+        group_id_fn: &impl Fn(&Self, AttrDomainIr, usize) -> i32,
+    ) -> Arc<GroupedSpatialIndex> {
+        let epoch = eval_epoch();
+        let key = SpatialCacheKey::from_geo(self, target_tag(target), cache_key);
+        let hit = SPATIAL_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            if cache.epoch != epoch {
+                cache.epoch = epoch;
+                cache.proximity.clear();
+            }
+            cache.proximity.get(&key).cloned()
+        });
+        if let Some(found) = hit {
+            return found;
+        }
+        let built = Arc::new(build_proximity_index(
+            self,
+            target,
+            has_group_id,
+            group_id_fn,
+        ));
+        SPATIAL_CACHE.with(|cell| {
+            cell.borrow_mut().proximity.insert(key, Arc::clone(&built));
+        });
+        built
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SpatialCacheKey {
+    cache_key: u64,
+    target_tag: u8,
+    pt_ptr: usize,
+    pos_ptr: usize,
+    cloud_ptr: usize,
+    nv: usize,
+    ne: usize,
+    nf: usize,
+    nc: usize,
+}
+
+impl SpatialCacheKey {
+    fn from_geo(geo: &GeoData, target_tag: u8, cache_key: u64) -> Self {
+        Self {
+            cache_key,
+            target_tag,
+            pt_ptr: std::ptr::from_ref::<PointTable>(&geo.points).addr(),
+            pos_ptr: geo.points.positions.as_ptr().addr(),
+            cloud_ptr: geo
+                .point_cloud
+                .as_deref()
+                .map_or(0, |c| std::ptr::from_ref::<PointTable>(c).addr()),
+            nv: geo.points.positions.len(),
+            ne: geo.points.edges.len(),
+            nf: geo.points.face_count(),
+            nc: geo.points.face_corners.len(),
+        }
+    }
+}
+
+const fn target_tag(target: ProximityTarget) -> u8 {
+    match target {
+        ProximityTarget::Points => 0,
+        ProximityTarget::Edges => 1,
+        ProximityTarget::Faces => 2,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TriRecord {
+    pts: [Vec3; 3],
+    corners: [usize; 3],
+    #[allow(dead_code)]
+    face_idx: usize,
+}
+
+enum ProximityItems {
+    Points(Vec<Vec3>),
+    Edges(Vec<[Vec3; 2]>),
+    Faces(Vec<TriRecord>),
+}
+
+struct ProximityGroup {
+    bvh: Bvh,
+    items: ProximityItems,
+}
+
+struct GroupedSpatialIndex {
+    groups: HashMap<i32, ProximityGroup>,
+}
+
+#[derive(Default)]
+struct SpatialCache {
+    epoch: u64,
+    proximity: HashMap<SpatialCacheKey, Arc<GroupedSpatialIndex>>,
+}
+
+thread_local! {
+    static SPATIAL_CACHE: RefCell<SpatialCache> = RefCell::new(SpatialCache::default());
+}
+
+fn build_proximity_index(
+    geo: &GeoData,
+    target: ProximityTarget,
+    has_group_id: bool,
+    group_id_fn: &impl Fn(&GeoData, AttrDomainIr, usize) -> i32,
+) -> GroupedSpatialIndex {
+    match target {
+        ProximityTarget::Points => build_points_index(geo, has_group_id, group_id_fn),
+        ProximityTarget::Edges => build_edges_index(geo, has_group_id, group_id_fn),
+        ProximityTarget::Faces => build_faces_index(geo, has_group_id, group_id_fn),
+    }
+}
+
+fn build_points_index(
+    geo: &GeoData,
+    has_group_id: bool,
+    group_id_fn: &impl Fn(&GeoData, AttrDomainIr, usize) -> i32,
+) -> GroupedSpatialIndex {
+    let mut by_group: HashMap<i32, Vec<Vec3>> = HashMap::new();
+    if let Some(mesh) = geo.mesh_points() {
+        for (i, &p) in mesh.positions.iter().enumerate() {
+            let gid = if has_group_id {
+                group_id_fn(geo, AttrDomainIr::Point, i)
+            } else {
+                0
+            };
+            by_group.entry(gid).or_default().push(p);
+        }
+    }
+    if let Some(cloud) = geo.cloud_points() {
+        let cloud_wrapper = (has_group_id && !geo.points.is_point_cloud).then(|| GeoData {
+            points: cloud.clone(),
+            ..GeoData::default()
+        });
+        let ctx_geo = cloud_wrapper.as_ref().unwrap_or(geo);
+        for (i, &p) in cloud.positions.iter().enumerate() {
+            let gid = if has_group_id {
+                group_id_fn(ctx_geo, AttrDomainIr::Point, i)
+            } else {
+                0
+            };
+            by_group.entry(gid).or_default().push(p);
+        }
+    }
+    let groups = by_group
+        .into_iter()
+        .map(|(gid, pts)| {
+            let aabbs: Vec<Aabb> = pts.iter().map(|&p| Aabb { min: p, max: p }).collect();
+            let bvh = Bvh::build(&aabbs);
+            (
+                gid,
+                ProximityGroup {
+                    bvh,
+                    items: ProximityItems::Points(pts),
+                },
+            )
+        })
+        .collect();
+    GroupedSpatialIndex { groups }
+}
+
+fn build_edges_index(
+    geo: &GeoData,
+    has_group_id: bool,
+    group_id_fn: &impl Fn(&GeoData, AttrDomainIr, usize) -> i32,
+) -> GroupedSpatialIndex {
+    let Some(mesh) = geo.mesh_points() else {
+        return GroupedSpatialIndex {
+            groups: HashMap::new(),
+        };
+    };
+    let mut by_group: HashMap<i32, Vec<[Vec3; 2]>> = HashMap::new();
+    for (ei, &[a, b]) in mesh.edges.iter().enumerate() {
+        let (Some(&pa), Some(&pb)) = (
+            mesh.positions.get(a as usize),
+            mesh.positions.get(b as usize),
+        ) else {
+            continue;
+        };
+        let gid = if has_group_id {
+            group_id_fn(geo, AttrDomainIr::Edge, ei)
+        } else {
+            0
+        };
+        by_group.entry(gid).or_default().push([pa, pb]);
+    }
+    let groups = by_group
+        .into_iter()
+        .map(|(gid, edges)| {
+            let aabbs: Vec<Aabb> = edges.iter().map(|e| Aabb::from_points(e)).collect();
+            let bvh = Bvh::build(&aabbs);
+            (
+                gid,
+                ProximityGroup {
+                    bvh,
+                    items: ProximityItems::Edges(edges),
+                },
+            )
+        })
+        .collect();
+    GroupedSpatialIndex { groups }
+}
+
+fn build_faces_index(
+    geo: &GeoData,
+    has_group_id: bool,
+    group_id_fn: &impl Fn(&GeoData, AttrDomainIr, usize) -> i32,
+) -> GroupedSpatialIndex {
+    let Some(mesh) = geo.mesh_points() else {
+        return GroupedSpatialIndex {
+            groups: HashMap::new(),
+        };
+    };
+    let face_groups: Vec<i32> = if has_group_id {
+        (0..mesh.face_count())
+            .map(|f| group_id_fn(geo, AttrDomainIr::Face, f))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut by_group: HashMap<i32, Vec<TriRecord>> = HashMap::new();
+    for (corners, face_idx) in mesh_corner_tris(mesh) {
+        let a = mesh.positions[mesh.face_corners[corners[0]] as usize];
+        let b = mesh.positions[mesh.face_corners[corners[1]] as usize];
+        let c = mesh.positions[mesh.face_corners[corners[2]] as usize];
+        let gid = face_groups.get(face_idx).copied().unwrap_or(0);
+        by_group.entry(gid).or_default().push(TriRecord {
+            pts: [a, b, c],
+            corners,
+            face_idx,
+        });
+    }
+    let groups = by_group
+        .into_iter()
+        .map(|(gid, tris)| {
+            let aabbs: Vec<Aabb> = tris.iter().map(|t| Aabb::from_points(&t.pts)).collect();
+            let bvh = Bvh::build(&aabbs);
+            (
+                gid,
+                ProximityGroup {
+                    bvh,
+                    items: ProximityItems::Faces(tris),
+                },
+            )
+        })
+        .collect();
+    GroupedSpatialIndex { groups }
+}
+
+fn query_proximity_group(group: &ProximityGroup, query: Vec3) -> ProximityResult {
+    match &group.items {
+        ProximityItems::Points(pts) => {
+            if pts.is_empty() {
+                return ProximityResult::default();
+            }
+            let mut best_pos = Vec3::ZERO;
+            let mut best_d2 = f32::MAX;
+            group.bvh.nearest(query, |item, cur_best| {
+                let p = pts[item as usize];
+                let d2 = p.distance_squared(query);
+                if d2 < cur_best {
+                    best_d2 = d2;
+                    best_pos = p;
+                    d2
+                } else {
+                    cur_best
+                }
+            });
+            ProximityResult {
+                position: best_pos,
+                distance: best_d2.sqrt(),
+                is_valid: true,
+            }
+        }
+        ProximityItems::Edges(edges) => {
+            if edges.is_empty() {
+                return ProximityResult::default();
+            }
+            let mut best_pos = Vec3::ZERO;
+            let mut best_d2 = f32::MAX;
+            group.bvh.nearest(query, |item, cur_best| {
+                let [a, b] = edges[item as usize];
+                let cp = closest_point_on_segment(query, a, b);
+                let d2 = cp.distance_squared(query);
+                if d2 < cur_best {
+                    best_d2 = d2;
+                    best_pos = cp;
+                    d2
+                } else {
+                    cur_best
+                }
+            });
+            ProximityResult {
+                position: best_pos,
+                distance: best_d2.sqrt(),
+                is_valid: true,
+            }
+        }
+        ProximityItems::Faces(tris) => {
+            let Some((best_pos, _, _)) = nearest_in_tris(&group.bvh, tris, query) else {
+                return ProximityResult::default();
+            };
+            ProximityResult {
+                position: best_pos,
+                distance: best_pos.distance(query),
+                is_valid: true,
+            }
+        }
+    }
+}
+
+fn nearest_in_tris(bvh: &Bvh, tris: &[TriRecord], query: Vec3) -> Option<(Vec3, usize, Vec3)> {
+    if tris.is_empty() {
+        return None;
+    }
+    let mut best_pos = Vec3::ZERO;
+    let mut best_idx = 0_usize;
+    let mut best_bary = Vec3::X;
+    bvh.nearest(query, |item, cur_best| {
+        let t = &tris[item as usize];
+        let (cp, bary) = closest_point_on_triangle(query, t.pts[0], t.pts[1], t.pts[2]);
+        let d2 = cp.distance_squared(query);
+        if d2 < cur_best {
+            best_pos = cp;
+            best_idx = item as usize;
+            best_bary = bary;
+            d2
+        } else {
+            cur_best
+        }
+    });
+    Some((best_pos, best_idx, best_bary))
 }
 
 fn nearest_point_index(pt: &PointTable, query: Vec3) -> i32 {

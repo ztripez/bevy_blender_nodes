@@ -26,10 +26,11 @@ pub use curves::ops::{
 };
 pub use curves::{CurveSample, EvaluatedCurve, EvaluatedSpline};
 pub use domain::{
-    AccumulateMode, AttrColumn, AttrValue, AttributeFilterSpec, AttributeStats, CollectionEdits,
-    DeleteMode, FieldStatOp, FieldValueType, GeoData, GeometryComponent, InstanceSource,
-    MergeDistanceMode, PlacedInstance, PointTable, ProximityOutput, ProximityTarget, RaycastOutput,
-    RenameAttrMode, TransferDomainIds, TransferPatternMode,
+    AccumulateMode, AttrColumn, AttrValue, AttributeFilterSpec, AttributeStats, BaryMix,
+    CollectionEdits, DeleteMode, FieldStatOp, FieldValueType, GeoData, GeometryComponent,
+    InstanceSource, MergeDistanceMode, PlacedInstance, PointTable, ProximityOutput,
+    ProximityResult, ProximityTarget, RaycastOutput, RenameAttrMode, TransferDomainIds,
+    TransferPatternMode,
 };
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,

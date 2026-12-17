@@ -34,7 +34,7 @@ pub use fields_ops::{
     AccumulateMode, AttributeFilterSpec, FieldStatOp, FieldValueType, MergeDistanceMode,
     RenameAttrMode, TransferDomainIds, TransferPatternMode,
 };
-pub use spatial::{ProximityOutput, ProximityTarget, RaycastOutput};
+pub use spatial::{BaryMix, ProximityOutput, ProximityResult, ProximityTarget, RaycastOutput};
 
 /// Dynamic value read from or written to a named geometry attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

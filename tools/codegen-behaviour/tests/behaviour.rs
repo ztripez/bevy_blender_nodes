@@ -225,3 +225,26 @@ fn a_named_grid_round_trips_to_a_mesh() {
     let geo = both("named_grid_sphere");
     assert!(geo.points.face_count() > 0);
 }
+
+#[test]
+fn proximity_and_sample_surface_agree() {
+    let geo = both("proximity_and_sample_surface");
+    let valid = geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "pvalid".to_string()));
+    assert_eq!(
+        valid,
+        Some(&AttrColumn::Bool(vec![true; 6])),
+        "proximity valid: {valid:?}"
+    );
+    let svalid = geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "svalid".to_string()));
+    assert_eq!(
+        svalid,
+        Some(&AttrColumn::Bool(vec![true; 6])),
+        "sample surface valid: {svalid:?}"
+    );
+}
