@@ -56,6 +56,34 @@ pub struct ProximityResult {
     pub is_valid: bool,
 }
 
+/// Interpolation mode for `GeometryNodeRaycast`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RaycastInterp {
+    /// Barycentric interpolation across the hit triangle corners.
+    Interpolated,
+    /// Attribute evaluated at the nearest corner of the hit triangle.
+    Nearest,
+}
+
+/// Output of [`GeoData::raycast_surface`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RaycastHit {
+    /// Whether the ray hit a surface triangle.
+    pub is_hit: bool,
+    /// Surface hit position (or `Vec3::ZERO` on miss).
+    pub position: Vec3,
+    /// Unflipped geometric triangle normal (or `Vec3::ZERO` on miss).
+    pub normal: Vec3,
+    /// Distance along the normalized ray (or `ray_length` on miss when target has faces).
+    pub distance: f32,
+    /// Corner indices of the hit triangle.
+    pub tri_corners: [usize; 3],
+    /// Barycentric weights of the hit position on `tri_corners`.
+    pub bary: Vec3,
+    /// Nearest corner index among `tri_corners` to `position`.
+    pub nearest_corner: usize,
+}
+
 /// Barycentric interpolation for mesh surface sampling (`SampleNearestSurface`, `Raycast`, `SampleUVSurface`).
 pub trait BaryMix: Sized {
     /// Default zero/identity value returned when a sample misses or is invalid.
@@ -262,7 +290,6 @@ pub fn barycentric_in_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 }
 
 /// Computes 2D barycentric coordinates `(u, v, w)` for `p` in triangle `(a, b, c)` and signed double-area.
-#[allow(dead_code)] // Used by SampleUVSurface in Tier 2A.
 pub(crate) fn barycentric_2d(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> Option<Vec3> {
     let v0 = b - a;
     let v1 = c - a;
@@ -388,6 +415,135 @@ impl GeoData {
         .is_some()
     }
 
+    /// Evaluates `GeometryNodeRaycast` against the target mesh's triangulated surface.
+    pub fn raycast_surface(
+        &self,
+        cache_key: u64,
+        origin: Vec3,
+        dir: Vec3,
+        ray_length: f32,
+    ) -> RaycastHit {
+        let Some(mesh) = self.mesh_points() else {
+            return RaycastHit::default();
+        };
+        if mesh.face_count() == 0 {
+            return RaycastHit::default();
+        }
+        let len_sq = dir.length_squared();
+        if len_sq <= 1e-24 || !len_sq.is_finite() || ray_length < 0.0 {
+            return RaycastHit {
+                distance: ray_length,
+                ..RaycastHit::default()
+            };
+        }
+        let ndir = dir / len_sq.sqrt();
+        let index =
+            self.cached_proximity_index(ProximityTarget::Faces, cache_key, false, &|_, _, _| 0);
+        let Some(group) = index.groups.get(&0) else {
+            return RaycastHit {
+                distance: ray_length,
+                ..RaycastHit::default()
+            };
+        };
+        let ProximityItems::Faces(tris) = &group.items else {
+            return RaycastHit::default();
+        };
+        raycast_tris(&group.bvh, tris, origin, ndir, ray_length)
+    }
+
+    /// Evaluates `GeometryNodeRaycast` (`Attribute` output).
+    pub fn raycast_attribute<T: BaryMix>(
+        &self,
+        cache_key: u64,
+        origin: Vec3,
+        dir: Vec3,
+        ray_length: f32,
+        interp: RaycastInterp,
+        val_fn: impl Fn(usize) -> T,
+    ) -> T {
+        let hit = self.raycast_surface(cache_key, origin, dir, ray_length);
+        if !hit.is_hit {
+            return T::default_val();
+        }
+        match interp {
+            RaycastInterp::Interpolated => T::mix3(
+                hit.bary,
+                val_fn(hit.tri_corners[0]),
+                val_fn(hit.tri_corners[1]),
+                val_fn(hit.tri_corners[2]),
+            ),
+            RaycastInterp::Nearest => val_fn(hit.nearest_corner),
+        }
+    }
+
+    /// Finds the unique UV triangle corners and barycentric weights for `GeometryNodeSampleUVSurface`.
+    pub fn sample_uv_surface_tri(
+        &self,
+        cache_key: u64,
+        sample_uv: Vec2,
+        uv_fn: impl Fn(usize) -> Vec2,
+    ) -> Option<([usize; 3], Vec3)> {
+        if self.mesh_points().is_none_or(|m| m.face_count() == 0) {
+            return None;
+        }
+        let sampler = self.cached_uv_sampler(cache_key, &uv_fn);
+        query_uv_sampler(&sampler, sample_uv)
+    }
+
+    /// Evaluates `GeometryNodeSampleUVSurface` (`Value` output).
+    pub fn sample_uv_surface<T: BaryMix>(
+        &self,
+        cache_key: u64,
+        sample_uv: Vec2,
+        uv_fn: impl Fn(usize) -> Vec2,
+        val_fn: impl Fn(usize) -> T,
+    ) -> T {
+        let Some(([c0, c1, c2], bary)) = self.sample_uv_surface_tri(cache_key, sample_uv, uv_fn)
+        else {
+            return T::default_val();
+        };
+        T::mix3(bary, val_fn(c0), val_fn(c1), val_fn(c2))
+    }
+
+    /// Evaluates `GeometryNodeSampleUVSurface` (`Is Valid` output).
+    pub fn sample_uv_surface_valid(
+        &self,
+        cache_key: u64,
+        sample_uv: Vec2,
+        uv_fn: impl Fn(usize) -> Vec2,
+    ) -> bool {
+        self.sample_uv_surface_tri(cache_key, sample_uv, uv_fn)
+            .is_some()
+    }
+
+    fn cached_uv_sampler(
+        &self,
+        cache_key: u64,
+        uv_fn: &impl Fn(usize) -> Vec2,
+    ) -> Arc<UvSamplerIndex> {
+        let epoch = eval_epoch();
+        let key = SpatialCacheKey::from_geo(self, 3, cache_key);
+        let hit = SPATIAL_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            if cache.epoch != epoch {
+                cache.epoch = epoch;
+                cache.proximity.clear();
+                cache.uv_samplers.clear();
+            }
+            cache.uv_samplers.get(&key).cloned()
+        });
+        if let Some(found) = hit {
+            return found;
+        }
+        let built = Arc::new(build_uv_sampler(self, uv_fn));
+        SPATIAL_CACHE.with(|cell| {
+            cell.borrow_mut()
+                .uv_samplers
+                .insert(key, Arc::clone(&built));
+        });
+        built
+    }
+
     fn cached_proximity_index(
         &self,
         target: ProximityTarget,
@@ -402,6 +558,7 @@ impl GeoData {
             if cache.epoch != epoch {
                 cache.epoch = epoch;
                 cache.proximity.clear();
+                cache.uv_samplers.clear();
             }
             cache.proximity.get(&key).cloned()
         });
@@ -488,6 +645,17 @@ struct GroupedSpatialIndex {
 struct SpatialCache {
     epoch: u64,
     proximity: HashMap<SpatialCacheKey, Arc<GroupedSpatialIndex>>,
+    uv_samplers: HashMap<SpatialCacheKey, Arc<UvSamplerIndex>>,
+}
+
+struct UvTriRecord {
+    uvs: [Vec2; 3],
+    corners: [usize; 3],
+}
+
+struct UvSamplerIndex {
+    bvh: Bvh,
+    tris: Vec<UvTriRecord>,
 }
 
 thread_local! {
@@ -726,6 +894,151 @@ fn nearest_in_tris(bvh: &Bvh, tris: &[TriRecord], query: Vec3) -> Option<(Vec3, 
         }
     });
     Some((best_pos, best_idx, best_bary))
+}
+
+fn raycast_tris(
+    bvh: &Bvh,
+    tris: &[TriRecord],
+    origin: Vec3,
+    ndir: Vec3,
+    ray_length: f32,
+) -> RaycastHit {
+    let mut best_tri: Option<(usize, f32, Vec3)> = None;
+    bvh.raycast(origin, ndir, ray_length, |item, max_t| {
+        let t = &tris[item as usize];
+        let (hit_t, bary) = intersect_ray_tri(origin, ndir, t.pts[0], t.pts[1], t.pts[2], max_t)?;
+        best_tri = Some((item as usize, hit_t, bary));
+        Some(hit_t)
+    });
+    let Some((tri_idx, dist, bary)) = best_tri else {
+        return RaycastHit {
+            distance: ray_length,
+            ..RaycastHit::default()
+        };
+    };
+    let tri = &tris[tri_idx];
+    let hit_pos = origin + ndir * dist;
+    let normal = (tri.pts[1] - tri.pts[0])
+        .cross(tri.pts[2] - tri.pts[0])
+        .normalize_or_zero();
+    let d0 = hit_pos.distance_squared(tri.pts[0]);
+    let d1 = hit_pos.distance_squared(tri.pts[1]);
+    let d2 = hit_pos.distance_squared(tri.pts[2]);
+    let nearest_corner = if d0 <= d1 && d0 <= d2 {
+        tri.corners[0]
+    } else if d1 <= d2 {
+        tri.corners[1]
+    } else {
+        tri.corners[2]
+    };
+    RaycastHit {
+        is_hit: true,
+        position: hit_pos,
+        normal,
+        distance: dist,
+        tri_corners: tri.corners,
+        bary,
+        nearest_corner,
+    }
+}
+
+fn intersect_ray_tri(
+    origin: Vec3,
+    dir: Vec3,
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    max_t: f32,
+) -> Option<(f32, Vec3)> {
+    let e1 = b - a;
+    let e2 = c - a;
+    let pvec = dir.cross(e2);
+    let det = e1.dot(pvec);
+    if det.abs() <= 1e-12 {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    let tvec = origin - a;
+    let u = tvec.dot(pvec) * inv_det;
+    let eps = -1e-6;
+    if u < eps || u > 1.0 + 1e-6 {
+        return None;
+    }
+    let qvec = tvec.cross(e1);
+    let v = dir.dot(qvec) * inv_det;
+    if v < eps || u + v > 1.0 + 1e-6 {
+        return None;
+    }
+    let t = e2.dot(qvec) * inv_det;
+    if t < 0.0 || t > max_t {
+        return None;
+    }
+    Some((t, Vec3::new(1.0 - u - v, u, v)))
+}
+
+fn build_uv_sampler(geo: &GeoData, uv_fn: &impl Fn(usize) -> Vec2) -> UvSamplerIndex {
+    let Some(mesh) = geo.mesh_points() else {
+        return UvSamplerIndex {
+            bvh: Bvh::default(),
+            tris: Vec::new(),
+        };
+    };
+    let corner_uvs: Vec<Vec2> = (0..mesh.face_corners.len()).map(uv_fn).collect();
+    let corner_tris = mesh_corner_tris(mesh);
+    let mut tris = Vec::with_capacity(corner_tris.len());
+    let mut aabbs = Vec::with_capacity(corner_tris.len());
+    for (corners, _) in corner_tris {
+        let uvs = [
+            corner_uvs[corners[0]],
+            corner_uvs[corners[1]],
+            corner_uvs[corners[2]],
+        ];
+        let min_uv = uvs[0].min(uvs[1]).min(uvs[2]);
+        let max_uv = uvs[0].max(uvs[1]).max(uvs[2]);
+        aabbs.push(Aabb {
+            min: Vec3::new(min_uv.x, min_uv.y, -0.5),
+            max: Vec3::new(max_uv.x, max_uv.y, 0.5),
+        });
+        tris.push(UvTriRecord { uvs, corners });
+    }
+    let bvh = Bvh::build(&aabbs);
+    UvSamplerIndex { bvh, tris }
+}
+
+fn query_uv_sampler(sampler: &UvSamplerIndex, sample_uv: Vec2) -> Option<([usize; 3], Vec3)> {
+    const BOUND_EPS: f32 = 1e-4;
+    const INTERIOR_EPS: f32 = 1e-5;
+    let query = Aabb {
+        min: Vec3::new(sample_uv.x - BOUND_EPS, sample_uv.y - BOUND_EPS, -1.0),
+        max: Vec3::new(sample_uv.x + BOUND_EPS, sample_uv.y + BOUND_EPS, 1.0),
+    };
+    let mut interior_hits = 0_usize;
+    let mut best_interior: Option<([usize; 3], Vec3)> = None;
+    let mut best_boundary: Option<(f32, [usize; 3], Vec3)> = None;
+    sampler.bvh.query_aabb(query, |item| {
+        let tri = &sampler.tris[item as usize];
+        let Some(bary) = barycentric_2d(sample_uv, tri.uvs[0], tri.uvs[1], tri.uvs[2]) else {
+            return;
+        };
+        let min_b = bary.x.min(bary.y).min(bary.z);
+        if min_b > INTERIOR_EPS {
+            interior_hits += 1;
+            if interior_hits == 1 {
+                best_interior = Some((tri.corners, bary));
+            }
+        } else if min_b >= -BOUND_EPS
+            && best_boundary.is_none_or(|(prev_min, _, _)| min_b > prev_min)
+        {
+            best_boundary = Some((min_b, tri.corners, bary));
+        }
+    });
+    if interior_hits > 1 {
+        return None;
+    }
+    if let Some(hit) = best_interior {
+        return Some(hit);
+    }
+    best_boundary.map(|(_, corners, bary)| (corners, bary))
 }
 
 fn nearest_point_index(pt: &PointTable, query: Vec3) -> i32 {

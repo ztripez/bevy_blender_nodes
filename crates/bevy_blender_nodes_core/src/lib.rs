@@ -28,8 +28,8 @@ pub use domain::{
     AccumulateMode, AttrColumn, AttrValue, AttributeFilterSpec, AttributeStats, BaryMix,
     CollectionEdits, DeleteMode, FieldStatOp, FieldValueType, GeoData, GeometryComponent,
     InstanceSource, MergeDistanceMode, PlacedInstance, PointTable, ProximityOutput,
-    ProximityResult, ProximityTarget, RaycastOutput, RenameAttrMode, TransferDomainIds,
-    TransferPatternMode,
+    ProximityResult, ProximityTarget, RaycastHit, RaycastInterp, RaycastOutput, RenameAttrMode,
+    TransferDomainIds, TransferPatternMode,
 };
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,

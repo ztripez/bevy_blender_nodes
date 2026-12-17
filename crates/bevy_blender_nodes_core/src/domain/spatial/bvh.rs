@@ -44,6 +44,16 @@ impl Aabb {
         p.distance_squared(clamped)
     }
 
+    #[inline]
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        self.min.x <= other.max.x
+            && self.max.x >= other.min.x
+            && self.min.y <= other.max.y
+            && self.max.y >= other.min.y
+            && self.min.z <= other.max.z
+            && self.max.z >= other.min.z
+    }
+
     /// Slab ray-AABB test returning the nearest entry `t` in `[0, max_t]`, or `None`.
     pub(crate) fn intersect_ray(self, origin: Vec3, dir: Vec3, max_t: f32) -> Option<f32> {
         let mut t_min = 0.0_f32;
@@ -197,6 +207,31 @@ impl Bvh {
                 (Some(a), None) => stack.push((left, a)),
                 (None, Some(b)) => stack.push((right, b)),
                 (None, None) => {}
+            }
+        }
+    }
+
+    pub(crate) fn query_aabb(&self, query: Aabb, mut visit: impl FnMut(u32)) {
+        if self.nodes.is_empty() || !self.nodes[0].aabb.overlaps(&query) {
+            return;
+        }
+        let mut stack = Vec::with_capacity(64);
+        stack.push(0_u32);
+        while let Some(node_idx) = stack.pop() {
+            let node = self.nodes[node_idx as usize];
+            if node.count > 0 {
+                let start = node.first as usize;
+                let end = start + node.count as usize;
+                for &item in &self.indices[start..end] {
+                    visit(item);
+                }
+                continue;
+            }
+            if self.nodes[node.first as usize].aabb.overlaps(&query) {
+                stack.push(node.first);
+            }
+            if self.nodes[node.second as usize].aabb.overlaps(&query) {
+                stack.push(node.second);
             }
         }
     }

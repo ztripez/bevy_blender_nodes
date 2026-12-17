@@ -4,7 +4,7 @@ use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::SocketValue;
 
 pub(super) fn all() -> Vec<Case> {
-    vec![proximity_and_sample_surface()]
+    vec![proximity_and_sample_surface(), raycast_and_sample_uv()]
 }
 
 fn proximity_and_sample_surface() -> Case {
@@ -73,6 +73,101 @@ fn proximity_and_sample_surface() -> Case {
             ("surf.Geometry", "svalid.Geometry"),
             ("SampleSurf.Is Valid", "svalid.Value"),
             ("svalid.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+fn raycast_and_sample_uv() -> Case {
+    case(
+        "raycast_and_sample_uv",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Grid",
+                "GeometryNodeMeshGrid",
+                &[],
+                vec![
+                    value("Size X", SocketValue::Float(4.0)),
+                    value("Size Y", SocketValue::Float(4.0)),
+                    value("Vertices X", SocketValue::Int(2)),
+                    value("Vertices Y", SocketValue::Int(2)),
+                ],
+                vec![sock("Mesh", "Geometry"), sock("UV Map", "Vector")],
+            ),
+            node(
+                "Pos",
+                "GeometryNodeInputPosition",
+                &[],
+                vec![],
+                vec![sock("Position", "Vector")],
+            ),
+            node(
+                "Orig",
+                "ShaderNodeVectorMath",
+                &[("operation", "ADD")],
+                vec![
+                    sock("Vector", "Vector"),
+                    value("Vector_001", SocketValue::Vec3([0.0, 0.0, 3.0])),
+                ],
+                vec![sock("Vector", "Vector")],
+            ),
+            node(
+                "Ray",
+                "GeometryNodeRaycast",
+                &[("data_type", "FLOAT_VECTOR")],
+                vec![
+                    sock("Target Geometry", "Geometry"),
+                    sock("Attribute", "Vector"),
+                    value("Interpolation", SocketValue::Str("INTERPOLATED".into())),
+                    sock("Source Position", "Vector"),
+                    value("Ray Direction", SocketValue::Vec3([0.0, 0.0, -1.0])),
+                    value("Ray Length", SocketValue::Float(10.0)),
+                ],
+                vec![
+                    sock("Is Hit", "Bool"),
+                    sock("Hit Position", "Vector"),
+                    sock("Hit Normal", "Vector"),
+                    sock("Hit Distance", "Float"),
+                    sock("Attribute", "Vector"),
+                ],
+            ),
+            node(
+                "SampleUV",
+                "GeometryNodeSampleUVSurface",
+                &[("data_type", "FLOAT_VECTOR")],
+                vec![
+                    sock("Mesh", "Geometry"),
+                    sock("Value", "Vector"),
+                    sock("Source UV Map", "Vector"),
+                    value("Sample UV", SocketValue::Vec3([0.5, 0.5, 0.0])),
+                ],
+                vec![sock("Value", "Vector"), sock("Is Valid", "Bool")],
+            ),
+            store("hit", "POINT", "BOOLEAN", "Bool"),
+            store("hdist", "POINT", "FLOAT", "Float"),
+            store("hattr", "POINT", "FLOAT_VECTOR", "Vector"),
+            store("uvok", "POINT", "BOOLEAN", "Bool"),
+            store("uvval", "POINT", "FLOAT_VECTOR", "Vector"),
+        ],
+        &[
+            ("Pos.Position", "Orig.Vector"),
+            ("Grid.Mesh", "Ray.Target Geometry"),
+            ("Pos.Position", "Ray.Attribute"),
+            ("Orig.Vector", "Ray.Source Position"),
+            ("Grid.Mesh", "SampleUV.Mesh"),
+            ("Pos.Position", "SampleUV.Value"),
+            ("Grid.UV Map", "SampleUV.Source UV Map"),
+            ("In.Geometry", "hit.Geometry"),
+            ("Ray.Is Hit", "hit.Value"),
+            ("hit.Geometry", "hdist.Geometry"),
+            ("Ray.Hit Distance", "hdist.Value"),
+            ("hdist.Geometry", "hattr.Geometry"),
+            ("Ray.Attribute", "hattr.Value"),
+            ("hattr.Geometry", "uvok.Geometry"),
+            ("SampleUV.Is Valid", "uvok.Value"),
+            ("uvok.Geometry", "uvval.Geometry"),
+            ("SampleUV.Value", "uvval.Value"),
+            ("uvval.Geometry", "Out.Geometry"),
         ],
     )
 }

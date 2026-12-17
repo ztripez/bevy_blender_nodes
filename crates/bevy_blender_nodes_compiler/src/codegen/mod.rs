@@ -542,7 +542,8 @@ use bevy_blender_nodes::{
         AccumulateMode, AlignAxis, AlignPivot, AttrColumn, AttrValue, AttributeFilterSpec, BlenderMathOp,
         BlenderVecMathOp, BooleanMathOp, CircleFillType, CompareOp, CoordSpace, DeleteMode,
         EvaluatedCurve, FieldStatOp, GeoData, IntegerMathOp, MergeDistanceMode, PointTable,
-        ProximityTarget, RenameAttrMode, TransferDomainIds, TransferPatternMode, VectorRotateMode, align_euler_to_vector,
+        ProximityTarget, RaycastInterp, RenameAttrMode, TransferDomainIds, TransferPatternMode,
+        VectorRotateMode, align_euler_to_vector,
         align_rotation_to_vector, axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix,
         combine_transform, curve_to_mesh, curve_to_points, distribute_points_on_faces,
         euler_xyz_to_quat, eval_blender_math, eval_blender_vec_math, eval_boolean_math,
@@ -567,7 +568,7 @@ use bevy_blender_nodes::{
         textures,
     },
 };
-use bevy_math::{Mat4, Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use std::{
     collections::BTreeMap,
     sync::{Arc, OnceLock},
