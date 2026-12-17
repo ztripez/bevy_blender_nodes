@@ -183,11 +183,11 @@ def _selected_menu_input(node, tree):
     return None
 
 
-def _resolve_surface_target(root_tree, start_socket, temp_groups: list):
+def _resolve_surface_target(root_tree, start_socket, temp_groups: list, initial_stack: list | None = None):
     """Unwrap Reroute / Group / constant MenuSwitch nodes to `(tree, socket, node, stack)`."""
     cur_tree = root_tree
     sock = start_socket
-    stack: list = []  # (parent_tree, group_node, sub_tree)
+    stack: list = list(initial_stack) if initial_stack else []
     visited: set[tuple[int, int]] = set()
     for _ in range(256):
         key = (cur_tree.as_pointer(), sock.as_pointer())
@@ -219,11 +219,13 @@ def _resolve_surface_target(root_tree, start_socket, temp_groups: list):
             parent_tree, outer_group, _ = stack.pop()
             in_sock = _input_by_identifier(outer_group, sock.identifier)
             if in_sock is None or not in_sock.is_linked:
+                if in_sock is not None and in_sock.type == "SHADER":
+                    return (parent_tree, in_sock, outer_group, stack)
                 return None
             cur_tree = parent_tree
             sock = in_sock.links[0].from_socket
             continue
-        if node.bl_idname == "GeometryNodeMenuSwitch":
+        if node.bl_idname == "GeometryNodeMenuSwitch" and sock.identifier == "Output":
             sel = _selected_menu_input(node, cur_tree)
             if sel is None:
                 return None
@@ -312,23 +314,7 @@ def bake_surface_channels(mat) -> dict | None:
                 tree.nodes.remove(n)
         copy_out.target = "ALL"
         copy_out.is_active_output = True
-
-        resolved = _resolve_surface_target(tree, copy_out.inputs["Surface"].links[0].from_socket, temp_groups)
-        if resolved is None:
-            return None
-        inner_tree, inner_source, inner_node, group_stack = resolved
-        implicit = inner_source.type in {"VALUE", "RGBA", "VECTOR", "BOOLEAN", "INT"}
-        kind = inner_node.bl_idname
-        if not implicit and kind not in {
-            "ShaderNodeBsdfPrincipled",
-            "ShaderNodeEmission",
-            "ShaderNodeBsdfDiffuse",
-            "ShaderNodeBsdfAnisotropic",
-            "ShaderNodeBsdfGlass",
-            "ShaderNodeBsdfRefraction",
-            "ShaderNodeBsdfTranslucent",
-        }:
-            return None
+        root_surface_sock = copy_out.inputs["Surface"].links[0].from_socket
 
         # Create isolated swatch scene so world/lighting/existing objects cannot interfere.
         temp_scene = bpy.data.scenes.new("_ShaderParityBake")
@@ -399,90 +385,287 @@ def bake_surface_channels(mat) -> dict | None:
         for link in list(emit.inputs["Color"].links):
             tree.links.remove(link)
 
-        combine = inner_tree.nodes.new("ShaderNodeCombineXYZ")
-        # If inner_source was an unlinked MenuSwitch branch input, capture its constant color.
-        if implicit and inner_source.is_output is False:
-            col_const = inner_tree.nodes.new("ShaderNodeRGB")
-            val = getattr(inner_source, "default_value", 0.0)
-            if isinstance(val, (float, int)):
-                col_const.outputs[0].default_value = (float(val), float(val), float(val), 1.0)
-            else:
-                seq = list(val)
-                col_const.outputs[0].default_value = (
-                    float(seq[0]) if len(seq) > 0 else 0.0,
-                    float(seq[1]) if len(seq) > 1 else 0.0,
-                    float(seq[2]) if len(seq) > 2 else 0.0,
-                    1.0,
-                )
-            inner_source = col_const.outputs[0]
+        TIER1_BSDFS = {
+            "ShaderNodeBsdfPrincipled",
+            "ShaderNodeEmission",
+            "ShaderNodeBsdfDiffuse",
+            "ShaderNodeBsdfGlossy",
+            "ShaderNodeBsdfAnisotropic",
+            "ShaderNodeBsdfMetallic",
+            "ShaderNodeBsdfGlass",
+            "ShaderNodeBsdfRefraction",
+            "ShaderNodeBsdfTransparent",
+            "ShaderNodeBsdfTranslucent",
+            "ShaderNodeBsdfSheen",
+            "ShaderNodeSubsurfaceScattering",
+            "ShaderNodeBsdfToon",
+            "ShaderNodeHoldout",
+            "ShaderNodeEeveeSpecular",
+            "ShaderNodeMixShader",
+            "ShaderNodeAddShader",
+        }
 
-        def route_to_root(sock):
-            _route_color_socket_to_emit(inner_tree, sock, group_stack, tree, emit, None)
+        OPENPBR_NEUTRAL = {
+            "base_color": [0.8, 0.8, 0.8],
+            "roughness": 0.3,
+            "metallic": 0.0,
+            "coat_weight": 0.0,
+            "alpha": 1.0,
+            "transmission_color": [1.0, 1.0, 1.0],
+            "transmission_weight": 0.0,
+            "subsurface_weight": 0.0,
+            "specular_ior": 1.5,
+            "anisotropy": 0.0,
+            "emission_color": [1.0, 1.0, 1.0],
+            "emission_luminance": 0.0,
+        }
 
-        def connect_inner(source_sock, dest_sock):
-            connect_socket(inner_tree, source_sock, dest_sock)
+        def default_sample() -> dict:
+            return {}
 
-        # Sample the original color socket and pack scalar parameters in triples.
-        # No lit RGB comparison is implied by these input-channel probes.
-        samples = [{} for _ in PROBES_UV]
-        scalars = []
-        if implicit or kind == "ShaderNodeEmission":
-            color_field = "emission_color"
-            if implicit:
-                route_to_root(inner_source)
-            else:
-                if inner_node.inputs["Color"].is_linked:
-                    route_to_root(inner_node.inputs["Color"].links[0].from_socket)
+        def black_sample() -> dict:
+            return {
+                "base_color": [0.0, 0.0, 0.0],
+                "specular_ior": 1.0,
+                "roughness": 0.0,
+                "metallic": 0.0,
+                "coat_weight": 0.0,
+                "alpha": 1.0,
+                "transmission_color": [1.0, 1.0, 1.0],
+                "transmission_weight": 0.0,
+                "subsurface_weight": 0.0,
+                "anisotropy": 0.0,
+                "emission_color": [1.0, 1.0, 1.0],
+                "emission_luminance": 0.0,
+            }
+
+        def eval_surface(cur_tree, start_sock, initial_stack: list, depth: int = 0) -> list[dict] | None:
+            if depth > 64:
+                return None
+            resolved = _resolve_surface_target(cur_tree, start_sock, temp_groups, initial_stack)
+            if resolved is None:
+                return None
+            inner_tree, inner_source, inner_node, group_stack = resolved
+            if inner_source.type == "SHADER" and inner_source.is_output is False:
+                return [black_sample() for _ in PROBES_UV]
+            implicit = inner_source.type in {"VALUE", "RGBA", "VECTOR", "BOOLEAN", "INT"}
+            kind = inner_node.bl_idname
+            if not implicit and kind not in TIER1_BSDFS:
+                return None
+
+            def route_to_root(sock):
+                _route_color_socket_to_emit(inner_tree, sock, group_stack, tree, emit, None)
+
+            def bake_socket_rgb(in_sock) -> list[list[float]]:
+                if in_sock.is_linked:
+                    route_to_root(in_sock.links[0].from_socket)
                 else:
                     rgb = inner_tree.nodes.new("ShaderNodeRGB")
-                    c = inner_node.inputs["Color"].default_value
-                    rgb.outputs[0].default_value = (c[0], c[1], c[2], 1.0)
+                    c = getattr(in_sock, "default_value", (0.0, 0.0, 0.0, 1.0))
+                    seq = list(c) if hasattr(c, "__len__") else [float(c)] * 3
+                    rgb.outputs[0].default_value = (seq[0], seq[1], seq[2], 1.0)
                     route_to_root(rgb.outputs[0])
-                scalars.append(("Strength", "emission_luminance"))
-            for sample in samples:
-                sample.update(base_color=[0.0] * 3, specular_ior=1.0, emission_luminance=1.0)
-        else:
-            color_field = "base_color"
-            color_sock_name = "Base Color" if kind == "ShaderNodeBsdfPrincipled" else "Color"
-            if inner_node.inputs[color_sock_name].is_linked:
-                route_to_root(inner_node.inputs[color_sock_name].links[0].from_socket)
-            else:
-                rgb = inner_tree.nodes.new("ShaderNodeRGB")
-                c = inner_node.inputs[color_sock_name].default_value
-                rgb.outputs[0].default_value = (c[0], c[1], c[2], 1.0)
-                route_to_root(rgb.outputs[0])
+                return sample_image()
+
+            def bake_scalars(sock_names: list[tuple[str, str]], samples_out: list[dict]):
+                present = [(s, f) for s, f in sock_names if s in inner_node.inputs]
+                combine = inner_tree.nodes.new("ShaderNodeCombineXYZ")
+                for start in range(0, len(present), 3):
+                    triple = present[start:start + 3]
+                    for idx, (sname, _) in enumerate(triple):
+                        connect_socket(inner_tree, inner_node.inputs[sname], combine.inputs[idx])
+                    route_to_root(combine.outputs[0])
+                    for sample, rgb in zip(samples_out, sample_image()):
+                        for idx, (_, field) in enumerate(triple):
+                            sample[field] = rgb[idx]
+
+            if not implicit and kind == "ShaderNodeMixShader":
+                combine = inner_tree.nodes.new("ShaderNodeCombineXYZ")
+                connect_socket(inner_tree, inner_node.inputs[0], combine.inputs[0])
+                route_to_root(combine.outputs[0])
+                facs = [min(1.0, max(0.0, rgb[0])) for rgb in sample_image()]
+                s1_in = inner_node.inputs[1]
+                s2_in = inner_node.inputs[2] if len(inner_node.inputs) > 2 else inner_node.inputs[1]
+                sa = eval_surface(inner_tree, s1_in.links[0].from_socket, group_stack, depth + 1) if s1_in.is_linked else [black_sample() for _ in PROBES_UV]
+                sb = eval_surface(inner_tree, s2_in.links[0].from_socket, group_stack, depth + 1) if s2_in.is_linked else [black_sample() for _ in PROBES_UV]
+                if sa is None or sb is None:
+                    return None
+                blended = []
+                for a, b, t in zip(sa, sb, facs):
+                    m = {}
+                    for k in set(a) | set(b):
+                        va = a.get(k, OPENPBR_NEUTRAL[k])
+                        vb = b.get(k, OPENPBR_NEUTRAL[k])
+                        if isinstance(va, list):
+                            m[k] = [va[i] * (1.0 - t) + vb[i] * t for i in range(len(va))]
+                        else:
+                            m[k] = va * (1.0 - t) + vb * t
+                    blended.append(m)
+                return blended
+
+            if not implicit and kind == "ShaderNodeAddShader":
+                s1_in = inner_node.inputs[0]
+                s2_in = inner_node.inputs[1] if len(inner_node.inputs) > 1 else inner_node.inputs[0]
+                has_a = s1_in.is_linked
+                has_b = s2_in.is_linked
+                if not has_a and not has_b:
+                    return [black_sample() for _ in PROBES_UV]
+                if has_a and not has_b:
+                    return eval_surface(inner_tree, s1_in.links[0].from_socket, group_stack, depth + 1)
+                if has_b and not has_a:
+                    return eval_surface(inner_tree, s2_in.links[0].from_socket, group_stack, depth + 1)
+                sa = eval_surface(inner_tree, s1_in.links[0].from_socket, group_stack, depth + 1)
+                sb = eval_surface(inner_tree, s2_in.links[0].from_socket, group_stack, depth + 1)
+                if sa is None or sb is None:
+                    return None
+                added = []
+                for a, b in zip(sa, sb):
+                    m = {k: a.get(k, OPENPBR_NEUTRAL[k]) for k in set(a) | set(b)}
+                    ca = a.get("base_color", OPENPBR_NEUTRAL["base_color"])
+                    cb = b.get("base_color", OPENPBR_NEUTRAL["base_color"])
+                    m["base_color"] = [ca[i] + cb[i] for i in range(3)]
+                    for k in ("metallic", "coat_weight", "subsurface_weight", "transmission_weight", "alpha"):
+                        if k in a or k in b:
+                            m[k] = min(1.0, max(0.0, a.get(k, OPENPBR_NEUTRAL[k]) + b.get(k, OPENPBR_NEUTRAL[k])))
+                    ea = a.get("emission_color", OPENPBR_NEUTRAL["emission_color"])
+                    la = a.get("emission_luminance", OPENPBR_NEUTRAL["emission_luminance"])
+                    eb = b.get("emission_color", OPENPBR_NEUTRAL["emission_color"])
+                    lb = b.get("emission_luminance", OPENPBR_NEUTRAL["emission_luminance"])
+                    m["emission_color"] = [ea[i] * la + eb[i] * lb for i in range(3)]
+                    m["emission_luminance"] = 1.0
+                    added.append(m)
+                return added
+
+            samples = [default_sample() for _ in PROBES_UV]
+            if implicit:
+                if inner_source.is_output is False:
+                    col_const = inner_tree.nodes.new("ShaderNodeRGB")
+                    val = getattr(inner_source, "default_value", 0.0)
+                    if isinstance(val, (float, int)):
+                        col_const.outputs[0].default_value = (float(val), float(val), float(val), 1.0)
+                    else:
+                        seq = list(val)
+                        col_const.outputs[0].default_value = (
+                            float(seq[0]) if len(seq) > 0 else 0.0,
+                            float(seq[1]) if len(seq) > 1 else 0.0,
+                            float(seq[2]) if len(seq) > 2 else 0.0,
+                            1.0,
+                        )
+                    inner_source = col_const.outputs[0]
+                route_to_root(inner_source)
+                for sample, rgb in zip(samples, sample_image()):
+                    sample.update(base_color=[0.0] * 3, specular_ior=1.0, emission_luminance=1.0, emission_color=rgb)
+                return samples
+
+            if kind == "ShaderNodeHoldout":
+                return [{**black_sample(), "alpha": 0.0, "emission_color": [0.0, 0.0, 0.0]} for _ in PROBES_UV]
+
+            if kind == "ShaderNodeEmission":
+                for sample, rgb in zip(samples, bake_socket_rgb(inner_node.inputs["Color"])):
+                    sample.update(base_color=[0.0] * 3, specular_ior=1.0, emission_color=rgb)
+                bake_scalars([("Strength", "emission_luminance")], samples)
+                return samples
 
             if kind == "ShaderNodeBsdfPrincipled":
-                scalars.extend([("Roughness", "roughness"), ("Metallic", "metallic"),
-                                ("Coat Weight", "coat_weight"), ("Alpha", "alpha"),
-                                ("Emission Strength", "emission_luminance")])
-            else:
-                if "Roughness" in inner_node.inputs:
-                    scalars.append(("Roughness", "roughness"))
-                if kind in {"ShaderNodeBsdfGlass", "ShaderNodeBsdfRefraction"}:
-                    color_field = "transmission_color"
-                    scalars.append(("IOR", "specular_ior"))
-                    for sample in samples:
-                        sample["transmission_weight"] = 1.0
-                elif kind == "ShaderNodeBsdfAnisotropic":
-                    scalars.append(("Anisotropy", "anisotropy"))
-                    for sample in samples:
-                        sample["metallic"] = 1.0
-                else:
-                    for sample in samples:
-                        sample["specular_ior"] = 1.0
-                        sample["subsurface_weight"] = float(kind == "ShaderNodeBsdfTranslucent")
+                for sample, rgb in zip(samples, bake_socket_rgb(inner_node.inputs["Base Color"])):
+                    sample["base_color"] = rgb
+                bake_scalars([
+                    ("Roughness", "roughness"),
+                    ("Metallic", "metallic"),
+                    ("Coat Weight", "coat_weight"),
+                    ("Alpha", "alpha"),
+                    ("Emission Strength", "emission_luminance"),
+                    ("IOR", "specular_ior"),
+                    ("Anisotropic", "anisotropy"),
+                    ("Subsurface Weight", "subsurface_weight"),
+                    ("Transmission Weight", "transmission_weight"),
+                ], samples)
+                return samples
 
-        for sample, rgb in zip(samples, sample_image()):
-            sample[color_field] = rgb
-        for start in range(0, len(scalars), 3):
-            triple = scalars[start:start + 3]
-            for idx, (name, _) in enumerate(triple):
-                connect_inner(inner_node.inputs[name], combine.inputs[idx])
-            route_to_root(combine.outputs[0])
-            for sample, rgb in zip(samples, sample_image()):
-                for idx, (_, field) in enumerate(triple):
-                    sample[field] = rgb[idx]
+            if kind == "ShaderNodeBsdfMetallic":
+                for s in samples:
+                    s["metallic"] = 1.0
+                ftype = getattr(inner_node, "fresnel_type", "F82")
+                if ftype == "PHYSICAL_CONDUCTOR":
+                    ns = bake_socket_rgb(inner_node.inputs["IOR"])
+                    ks = bake_socket_rgb(inner_node.inputs["Extinction"])
+                    for sample, n_rgb, k_rgb in zip(samples, ns, ks):
+                        sample["base_color"] = [
+                            (((n_rgb[i] - 1.0) ** 2) + k_rgb[i] ** 2) / max(1e-12, ((n_rgb[i] + 1.0) ** 2) + k_rgb[i] ** 2)
+                            for i in range(3)
+                        ]
+                else:
+                    for sample, rgb in zip(samples, bake_socket_rgb(inner_node.inputs["Base Color"])):
+                        sample["base_color"] = rgb
+                bake_scalars([("Roughness", "roughness"), ("Anisotropy", "anisotropy")], samples)
+                return samples
+
+            if kind == "ShaderNodeBsdfTransparent":
+                for sample, rgb in zip(samples, bake_socket_rgb(inner_node.inputs["Color"])):
+                    sample.update(
+                        base_color=rgb,
+                        transmission_color=rgb,
+                        transmission_weight=1.0,
+                        roughness=0.0,
+                        alpha=0.0,
+                        specular_ior=1.0,
+                    )
+                return samples
+
+            if kind == "ShaderNodeBsdfSheen":
+                for sample in samples:
+                    sample.update(base_color=[0.0, 0.0, 0.0], specular_ior=1.0)
+                return samples
+
+            if kind == "ShaderNodeEeveeSpecular":
+                for sample, rgb in zip(samples, bake_socket_rgb(inner_node.inputs["Base Color"])):
+                    sample["base_color"] = rgb
+                bake_scalars([("Roughness", "roughness"), ("Clear Coat", "coat_weight")], samples)
+                tr_combine = inner_tree.nodes.new("ShaderNodeCombineXYZ")
+                connect_socket(inner_tree, inner_node.inputs["Transparency"], tr_combine.inputs[0])
+                route_to_root(tr_combine.outputs[0])
+                for sample, rgb in zip(samples, sample_image()):
+                    sample["alpha"] = min(1.0, max(0.0, 1.0 - rgb[0]))
+                em_sock = inner_node.inputs["Emissive Color"]
+                em_rgbs = bake_socket_rgb(em_sock)
+                for sample, rgb in zip(samples, em_rgbs):
+                    sample["emission_color"] = rgb
+                    if em_sock.is_linked or any(v != 0.0 for v in rgb):
+                        sample["emission_luminance"] = 1.0
+                return samples
+
+            # Diffuse, Glossy, Anisotropic, Glass, Refraction, Translucent, SubsurfaceScattering, Toon
+            rgbs = bake_socket_rgb(inner_node.inputs["Color"])
+            sc: list[tuple[str, str]] = []
+            if "Roughness" in inner_node.inputs:
+                sc.append(("Roughness", "roughness"))
+            elif "Size" in inner_node.inputs:
+                sc.append(("Size", "roughness"))
+            if kind in {"ShaderNodeBsdfGlass", "ShaderNodeBsdfRefraction"}:
+                sc.append(("IOR", "specular_ior"))
+                for sample, rgb in zip(samples, rgbs):
+                    sample.update(base_color=[1.0, 1.0, 1.0], transmission_color=rgb, transmission_weight=1.0)
+            elif kind in {"ShaderNodeBsdfGlossy", "ShaderNodeBsdfAnisotropic"}:
+                sc.append(("Anisotropy", "anisotropy"))
+                for sample, rgb in zip(samples, rgbs):
+                    sample.update(base_color=rgb, metallic=1.0)
+            elif kind == "ShaderNodeSubsurfaceScattering":
+                for sample, rgb in zip(samples, rgbs):
+                    sample.update(base_color=rgb, subsurface_weight=1.0)
+            else:
+                for sample, rgb in zip(samples, rgbs):
+                    sample.update(
+                        base_color=rgb,
+                        specular_ior=1.0,
+                        subsurface_weight=float(kind == "ShaderNodeBsdfTranslucent"),
+                    )
+            if sc:
+                bake_scalars(sc, samples)
+            return samples
+
+        samples = eval_surface(tree, root_surface_sock, [])
+        if samples is None:
+            return None
 
         return {
             "probes": [

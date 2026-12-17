@@ -791,6 +791,12 @@ pub fn eval_expr_vec3(id: ExprId, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> 
             GeometryInput::BakedAmbientOcclusion => Vec3::splat(ctx.baked_ao.clamp(0.0, 1.0)),
         },
         ExprNode::GeneratedPosition => ctx.generated_position.unwrap_or(ctx.object_position),
+        ExprNode::TexCoordReflection => {
+            let n = unit_or_z(ctx.world_normal);
+            let v = Vec3::Z;
+            2.0 * n.dot(v) * n - v
+        }
+        ExprNode::TexCoordWindow => Vec3::ZERO,
         ExprNode::ScalarUnary {
             op,
             input,
@@ -872,7 +878,12 @@ pub fn eval_vector_ternary(op: VecTernaryOp, a: Vec3, b: Vec3, c: Vec3) -> Vec3 
         }
         VecTernaryOp::Wrap => {
             let range = b - c;
-            Vec3::select(range.cmpeq(Vec3::ZERO), c, a - vector_snap(a - c, range))
+            let safe_range = Vec3::select(range.cmpeq(Vec3::ZERO), Vec3::ONE, range);
+            Vec3::select(
+                range.cmpeq(Vec3::ZERO),
+                c,
+                a - range * ((a - c) / safe_range).floor(),
+            )
         }
         VecTernaryOp::Faceforward => {
             if b.dot(c) < 0.0 {

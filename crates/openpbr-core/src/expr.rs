@@ -576,6 +576,10 @@ pub enum ExprNode {
     },
     /// Normalized local bounding-box surface coordinates (`ShaderNodeTexCoord.Generated`).
     GeneratedPosition,
+    /// Incoming view reflection vector around the world shading normal (`ShaderNodeTexCoord.Reflection`).
+    TexCoordReflection,
+    /// Viewport NDC window coordinates (`ShaderNodeTexCoord.Window`).
+    TexCoordWindow,
     /// Combines three channels from RGB/HSV/HSL into linear RGB (`ShaderNodeCombineColor`).
     CombineColor {
         /// Input color space.
@@ -999,7 +1003,9 @@ impl ExprGraph {
                 deps.uses_spatial_or_view_geometry = true;
                 self.collect_deps(*blend, deps, visited);
             }
-            ExprNode::GeneratedPosition => {
+            ExprNode::GeneratedPosition
+            | ExprNode::TexCoordReflection
+            | ExprNode::TexCoordWindow => {
                 deps.uses_spatial_or_view_geometry = true;
             }
             ExprNode::BumpNormal { .. } | ExprNode::TangentNormalMap { .. } => {
@@ -1034,7 +1040,9 @@ impl ExprNode {
             | Self::Attribute(_)
             | Self::Texture(_)
             | Self::Geometry(_)
-            | Self::GeneratedPosition => Vec::new(),
+            | Self::GeneratedPosition
+            | Self::TexCoordReflection
+            | Self::TexCoordWindow => Vec::new(),
             Self::ScalarUnary { input, .. }
             | Self::VecUnary { input, .. }
             | Self::SplatVec3(input)
@@ -1318,11 +1326,11 @@ pub fn eval_scalar_ternary(op: ScalarTernaryOp, a: f32, b: f32, c: f32) -> f32 {
             }
         }
         ScalarTernaryOp::Wrap => {
-            let range = c - b;
-            if range.abs() < 1e-12 {
-                b
+            let range = b - c;
+            if range == 0.0 {
+                c
             } else {
-                a - (range * ((a - b) / range).floor())
+                a - (range * ((a - c) / range).floor())
             }
         }
         ScalarTernaryOp::ClampMinMax => {

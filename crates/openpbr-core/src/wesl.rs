@@ -386,6 +386,15 @@ pub trait WeslBindingResolver {
     fn resolve_ndotv(&self) -> String {
         "clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0)".to_string()
     }
+
+    /// Resolves Blender-space view direction pointing toward the viewer.
+    fn resolve_view_dir(&self) -> String {
+        if self.resolve_ndotv().contains("pbr_input") {
+            "normalize(vec3<f32>(pbr_input.V.x, -pbr_input.V.z, pbr_input.V.y))".to_string()
+        } else {
+            "vec3<f32>(0.0, 0.0, 1.0)".to_string()
+        }
+    }
 }
 
 fn collect_reachable(graph: &ExprGraph, root: ExprId, set: &mut BTreeSet<ExprId>) {
@@ -482,6 +491,19 @@ pub fn emit_expr_ssa_bindings(
             ExprNode::GeneratedPosition => {
                 let expr = resolver.resolve_geometry(GeometryInput::ObjectPosition);
                 let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
+            }
+            ExprNode::TexCoordReflection => {
+                let n = resolver.resolve_geometry(GeometryInput::WorldNormal);
+                let v = resolver.resolve_view_dir();
+                let _ = writeln!(out, "    let {var}_n = {n};");
+                let _ = writeln!(out, "    let {var}_v = {v};");
+                let _ = writeln!(
+                    out,
+                    "    let {var}: vec3<f32> = 2.0 * dot({var}_n, {var}_v) * {var}_n - {var}_v;"
+                );
+            }
+            ExprNode::TexCoordWindow => {
+                let _ = writeln!(out, "    let {var}: vec3<f32> = vec3<f32>(0.0);");
             }
             ExprNode::BumpNormal {
                 base_normal,
@@ -595,8 +617,10 @@ pub fn emit_vec_ternary_wgsl(op: VecTernaryOp, a: &str, b: &str, c: &str) -> Str
         }
         VecTernaryOp::Wrap => {
             let range = format!("({b} - {c})");
-            let snapped = emit_vec_binary_wgsl(VecBinaryOp::Snap, &format!("({a} - {c})"), &range);
-            format!("select({a} - {snapped}, {c}, {range} == vec3<f32>(0.0))")
+            let safe_range = format!("select({range}, vec3<f32>(1.0), {range} == vec3<f32>(0.0))");
+            format!(
+                "select(({a}) - ({range}) * floor((({a}) - ({c})) / {safe_range}), {c}, {range} == vec3<f32>(0.0))"
+            )
         }
         VecTernaryOp::Faceforward => format!("faceForward({a}, {b}, {c})"),
         VecTernaryOp::Refract => {
@@ -1580,7 +1604,7 @@ fn emit_scalar_ternary_wgsl(op: ScalarTernaryOp, a: &str, b: &str, c: &str) -> S
         }
         ScalarTernaryOp::Wrap => {
             format!(
-                "select({b}, ({a}) - (({c}) - ({b})) * floor((({a}) - ({b})) / (({c}) - ({b}))), abs(({c}) - ({b})) > 1e-12)"
+                "select({c}, ({a}) - (({b}) - ({c})) * floor((({a}) - ({c})) / select(({b}) - ({c}), 1.0, (({b}) - ({c})) == 0.0)), (({b}) - ({c})) != 0.0)"
             )
         }
         ScalarTernaryOp::ClampMinMax | ScalarTernaryOp::ClampRange => {
