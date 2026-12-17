@@ -6,7 +6,7 @@ mod edits;
 use super::{
     Arc, AttrColumn, AttrDomainIr as Domain, AttrValue, EvaluatedCurve, GeoData, PointTable, Vec3,
 };
-use crate::{EvaluatedSpline, hash_uint2};
+use crate::{EvaluatedSpline, curves::ops::CurveType, hash_uint2};
 
 impl GeoData {
     /// Edits splines in their original field context, including inline instance references.
@@ -35,13 +35,25 @@ impl GeoData {
         match domain {
             Domain::Curve => self.spline_at(domain, i).map_or(Vec3::ZERO, |s| {
                 (0..s.control_point_count)
-                    .map(|j| s.polyline[s.control_sample(j)])
+                    .map(|j| {
+                        if s.curve_type == CurveType::Nurbs {
+                            s.control_positions.get(j).copied().unwrap_or(Vec3::ZERO)
+                        } else {
+                            s.polyline[s.control_sample(j)]
+                        }
+                    })
                     .sum::<Vec3>()
                     / s.control_point_count.max(1) as f32
             }),
-            Domain::Point if self.points.is_empty() && self.curves.is_some() => self
-                .control_at(i)
-                .map_or(Vec3::ZERO, |(s, j)| s.polyline[s.control_sample(j)]),
+            Domain::Point if self.points.is_empty() && self.curves.is_some() => {
+                self.control_at(i).map_or(Vec3::ZERO, |(s, j)| {
+                    if s.curve_type == CurveType::Nurbs {
+                        s.control_positions.get(j).copied().unwrap_or(Vec3::ZERO)
+                    } else {
+                        s.polyline[s.control_sample(j)]
+                    }
+                })
+            }
             _ => self.points.domain_position(domain, i),
         }
     }
@@ -51,13 +63,25 @@ impl GeoData {
         match domain {
             Domain::Curve => self.spline_at(domain, i).map_or(1., |s| {
                 (0..s.control_point_count)
-                    .map(|j| s.radii[s.control_sample(j)])
+                    .map(|j| {
+                        if s.curve_type == CurveType::Nurbs {
+                            s.control_radii.get(j).copied().unwrap_or(1.0)
+                        } else {
+                            s.radii[s.control_sample(j)]
+                        }
+                    })
                     .sum::<f32>()
                     / s.control_point_count.max(1) as f32
             }),
-            Domain::Point if self.points.is_empty() && self.curves.is_some() => self
-                .control_at(i)
-                .map_or(1., |(s, j)| s.radii[s.control_sample(j)]),
+            Domain::Point if self.points.is_empty() && self.curves.is_some() => {
+                self.control_at(i).map_or(1., |(s, j)| {
+                    if s.curve_type == CurveType::Nurbs {
+                        s.control_radii.get(j).copied().unwrap_or(1.0)
+                    } else {
+                        s.radii[s.control_sample(j)]
+                    }
+                })
+            }
             Domain::Point if self.points.is_point_cloud => {
                 if let Some(column) = self
                     .points
@@ -84,7 +108,7 @@ impl GeoData {
         self.domain_len(domain)
     }
 
-    fn control_at(&self, i: usize) -> Option<(&EvaluatedSpline, usize)> {
+    pub(crate) fn control_at(&self, i: usize) -> Option<(&EvaluatedSpline, usize)> {
         self.indexed_control(i)
             .map(|(_, spline, point)| (spline, point))
     }
@@ -290,7 +314,12 @@ impl EvaluatedSpline {
         }
     }
 
-    pub(super) fn control_sample(&self, point: usize) -> usize {
+    pub(crate) fn control_sample(&self, point: usize) -> usize {
+        if self.curve_type != CurveType::Nurbs
+            && let Some(&offset) = self.eval_offsets.get(point)
+        {
+            return offset.min(self.polyline.len().saturating_sub(1));
+        }
         let segments = self
             .control_point_count
             .saturating_sub(usize::from(!self.cyclic))
@@ -310,7 +339,13 @@ impl EvaluatedSpline {
                 .attributes
                 .contains_key(&(Domain::Point, name.to_owned()))
         {
-            let tilt = |i| self.tilts[self.control_sample(i)];
+            let tilt = |i| {
+                if self.curve_type == CurveType::Nurbs {
+                    self.control_tilts.get(i).copied().unwrap_or(0.0)
+                } else {
+                    self.tilts[self.control_sample(i)]
+                }
+            };
             return Some(AttrValue::Float(point.map_or_else(
                 || {
                     (0..self.control_point_count).map(tilt).sum::<f32>()

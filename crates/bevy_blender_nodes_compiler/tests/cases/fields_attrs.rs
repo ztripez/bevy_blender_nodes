@@ -622,12 +622,17 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
             .clone()
             .delete_geometry(Domain::Curve, DeleteMode::All, |_, c| c == 0);
     assert_eq!(del_curve.domain_len(Domain::Curve), 1);
-    let del_ctrl = two_splines.delete_geometry(Domain::Point, DeleteMode::All, |_, i| i == 1);
-    assert!(!del_ctrl.curves.as_ref().is_none_or(|c| c.splines[0].cyclic));
-    assert_eq!(
-        del_ctrl.curves.as_ref().map(|c| c.control_point_count()),
-        Some(5)
-    );
+    // Blender 5.3 keeps the spline whole and cyclic, and ignores the mesh delete mode.
+    for mode in [DeleteMode::All, DeleteMode::OnlyFace] {
+        let del_ctrl = two_splines
+            .clone()
+            .delete_geometry(Domain::Point, mode, |_, i| i == 1);
+        assert!(del_ctrl.curves.as_ref().is_some_and(|c| c.splines[0].cyclic));
+        assert_eq!(
+            del_ctrl.curves.as_ref().map(|c| c.control_point_count()),
+            Some(5)
+        );
+    }
 
     // 2. Compiled dual-backend tests for MergePoints, MergeByDistance(Connected + Selection), DeleteGeometry(EDGE), SeparateGeometry(FACE).
     let mut project = line_grid_project("Tier1CMergeDelete");

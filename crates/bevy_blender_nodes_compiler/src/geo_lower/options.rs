@@ -118,6 +118,12 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
         "GeometryNodeOffsetPointInCurve" => output(out, &["Point Index", "Is Valid Offset"])?,
         "GeometryNodeSplineLength" => output(out, &["Length", "Point Count"])?,
         "GeometryNodeRepeatOutput" => {}
+        // Rotation and matrix sampling have no runtime interpolation yet.
+        "GeometryNodeSampleCurve" if out == "Value" => opts.property(
+            "data_type",
+            "FLOAT",
+            &["FLOAT", "INT", "BOOLEAN", "FLOAT_VECTOR", "FLOAT_COLOR"],
+        )?,
         "GeometryNodeCaptureAttribute" => {
             let valid = node
                 .outputs

@@ -2105,16 +2105,10 @@ impl GeoData {
                 }
                 g
             }),
-            AttrDomainIr::Point => self.map_inline_geometry(|mut root| {
-                if mode == super::DeleteMode::All
-                    && let Some(curve) = root.curves.take()
-                {
-                    let snap = Self::from_curves(Arc::clone(&curve));
-                    let keep_ctrl: Vec<bool> = (0..curve.control_point_count())
-                        .map(|i| !delete_mask(&snap, i))
-                        .collect();
-                    root.curves = filter_curve_controls(&curve.splines, &keep_ctrl);
-                }
+            AttrDomainIr::Point => self.map_inline_geometry(|root| {
+                // Curves ignore the mesh-only delete mode: Blender removes the points and
+                // keeps each curve that still has any.
+                let root = crate::curves::ops::delete_curve_points(root, &delete_mask);
                 root.map_point_components(|mut g| {
                     if g.points.is_point_cloud {
                         if mode == super::DeleteMode::All {
@@ -2250,123 +2244,6 @@ fn filter_cloud_points(pt: &mut PointTable, keep: &[bool]) {
         }
     }
     pt.attributes = new_attrs;
-}
-
-fn filter_curve_controls(
-    splines: &[crate::EvaluatedSpline],
-    keep_ctrl: &[bool],
-) -> Option<Arc<super::EvaluatedCurve>> {
-    let mut out = Vec::new();
-    let mut offset = 0usize;
-    for sp in splines {
-        let count = sp.control_point_count;
-        let slice = &keep_ctrl[offset..(offset + count).min(keep_ctrl.len())];
-        offset += count;
-        out.extend(split_spline_by_keep_mask(sp, slice));
-    }
-    (!out.is_empty()).then(|| Arc::new(super::EvaluatedCurve { splines: out }))
-}
-
-fn split_spline_by_keep_mask(sp: &crate::EvaluatedSpline, keep: &[bool]) -> Vec<crate::EvaluatedSpline> {
-    let n = sp.control_point_count;
-    if n == 0 || keep.len() < n {
-        return Vec::new();
-    }
-    if keep.iter().all(|&k| k) {
-        return vec![sp.clone()];
-    }
-    let runs = extract_kept_runs(keep, sp.cyclic);
-    if runs.is_empty() {
-        return Vec::new();
-    }
-    let segments = n.saturating_sub(usize::from(!sp.cyclic)).max(1);
-    let poly_last = sp.polyline.len().saturating_sub(1);
-    let resolution_u = (poly_last / segments).max(1) as u32;
-    let ctrl_sample = |i: usize| i * poly_last / segments;
-    runs.into_iter()
-        .map(|run| rebuild_spline_run(sp, &run, resolution_u, ctrl_sample))
-        .collect()
-}
-
-fn extract_kept_runs(keep: &[bool], cyclic: bool) -> Vec<Vec<usize>> {
-    let n = keep.len();
-    let mut runs: Vec<Vec<usize>> = Vec::new();
-    if cyclic && keep[0] && keep[n - 1] {
-        let start = keep.iter().position(|&k| !k).map_or(0, |z| (z + 1) % n);
-        let mut cur = Vec::new();
-        for step in 0..n {
-            let idx = (start + step) % n;
-            if keep[idx] {
-                cur.push(idx);
-            } else if !cur.is_empty() {
-                runs.push(std::mem::take(&mut cur));
-            }
-        }
-        if !cur.is_empty() {
-            runs.push(cur);
-        }
-    } else {
-        let mut cur = Vec::new();
-        for (idx, &k) in keep.iter().enumerate() {
-            if k {
-                cur.push(idx);
-            } else if !cur.is_empty() {
-                runs.push(std::mem::take(&mut cur));
-            }
-        }
-        if !cur.is_empty() {
-            runs.push(cur);
-        }
-    }
-    runs
-}
-
-fn rebuild_spline_run(
-    sp: &crate::EvaluatedSpline,
-    run: &[usize],
-    resolution_u: u32,
-    ctrl_sample: impl Fn(usize) -> usize,
-) -> crate::EvaluatedSpline {
-    let mut out = if let Some(handles) = &sp.bezier_handles {
-        let points = run
-            .iter()
-            .map(|&i| {
-                let s = ctrl_sample(i);
-                let [hl, hr] = handles[i];
-                bevy_blender_nodes_ir::BezierPointIr {
-                    co: sp.polyline[s].to_array(),
-                    handle_left: hl.to_array(),
-                    handle_right: hr.to_array(),
-                    radius: sp.radii.get(s).copied().unwrap_or(1.0),
-                    tilt: sp.tilts.get(s).copied().unwrap_or(0.0),
-                }
-            })
-            .collect();
-        crate::EvaluatedSpline::from_bezier_ir(&bevy_blender_nodes_ir::BezierSplineIr {
-            points,
-            cyclic: false,
-            resolution_u,
-        })
-    } else {
-        let pts = run.iter().map(|&i| sp.polyline[ctrl_sample(i)]).collect();
-        let rad = run
-            .iter()
-            .map(|&i| sp.radii.get(ctrl_sample(i)).copied().unwrap_or(1.0))
-            .collect();
-        let tlt = run
-            .iter()
-            .map(|&i| sp.tilts.get(ctrl_sample(i)).copied().unwrap_or(0.0))
-            .collect();
-        crate::EvaluatedSpline::from_polyline(pts, rad, tlt, false)
-    };
-    for ((dom, name), col) in &sp.attributes {
-        if *dom == AttrDomainIr::Curve && name != "cyclic" {
-            out.attributes.insert((*dom, name.clone()), col.clone());
-        } else if *dom == AttrDomainIr::Point {
-            out.attributes.insert((*dom, name.clone()), col.gather(run));
-        }
-    }
-    out
 }
 
 fn filter_mesh_by_point_mask<FMask>(g: &mut GeoData, mode: super::DeleteMode, mask: &FMask)

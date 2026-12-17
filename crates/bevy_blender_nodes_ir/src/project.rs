@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 pub const BLENDER_NODES_IR_VERSION: u32 = 2;
 
 /// Control point of a 3D cubic Bézier spline in authoring Z-up meters.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BezierPointIr {
     /// Knot position `[x, y, z]`.
     pub co: [f32; 3],
@@ -22,6 +22,12 @@ pub struct BezierPointIr {
     pub handle_left: [f32; 3],
     /// Outgoing cubic handle `[x, y, z]`.
     pub handle_right: [f32; 3],
+    /// Left Bézier handle type (`FREE`, `AUTO`, `VECTOR`, `ALIGN`).
+    #[serde(default)]
+    pub handle_left_type: Option<String>,
+    /// Right Bézier handle type (`FREE`, `AUTO`, `VECTOR`, `ALIGN`).
+    #[serde(default)]
+    pub handle_right_type: Option<String>,
     /// Control-point radius multiplier (default `1.0`).
     #[serde(default = "default_one")]
     pub radius: f32,
@@ -34,13 +40,25 @@ const fn default_one() -> f32 {
     1.0
 }
 
-/// One cubic Bézier or polyline spline inside a [`CurveObjectIr`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// One cubic Bézier, NURBS, or polyline spline inside a [`CurveObjectIr`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BezierSplineIr {
+    /// Blender spline type (`BEZIER`, `POLY`, `NURBS`, `CATMULL_ROM`).
+    #[serde(default)]
+    pub spline_type: Option<String>,
     /// Segment subdivision resolution (`resolution_u`).
     pub resolution_u: u32,
     /// Whether the spline forms a closed loop.
     pub cyclic: bool,
+    /// NURBS spline order (`order_u`).
+    #[serde(default)]
+    pub order_u: Option<u32>,
+    /// NURBS knot mode (`NORMAL`, `ENDPOINT`, `BEZIER`, `ENDPOINT_BEZIER`).
+    #[serde(default)]
+    pub knots_mode: Option<String>,
+    /// Per-control-point NURBS rational weights.
+    #[serde(default)]
+    pub weights: Vec<f32>,
     /// Ordered control points.
     pub points: Vec<BezierPointIr>,
 }

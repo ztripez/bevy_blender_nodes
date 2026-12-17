@@ -6,6 +6,7 @@ mod arc_star;
 mod collections;
 mod compare;
 mod curve_fields;
+mod curve_ops;
 mod duplicate;
 mod fields_attrs;
 mod matrices_utils;
@@ -19,8 +20,9 @@ pub(crate) mod zones_vol;
 use crate::sockets;
 use bevy_blender_nodes_core::{
     AccumulateMode, AlignAxis, AlignPivot, AttributeFilterSpec, BlenderMathOp, BlenderVecMathOp,
-    BooleanMathOp, CircleFillType, CompareOp, DeleteMode, FieldStatOp, FieldValueType,
-    GeometryComponent, IntegerMathOp, RenameAttrMode, TransferPatternMode, VectorRotateMode,
+    BooleanMathOp, CircleFillType, CompareOp, CurveType, DeleteMode, FieldStatOp, FieldValueType,
+    FillMode, FillRule, FilletMode, GeometryComponent, IntegerMathOp, QuadMode, RenameAttrMode,
+    TransferPatternMode, VectorRotateMode,
 };
 use bevy_blender_nodes_ir::{
     AttrDomainIr, ColorRampIr, CompilerDiagnostic, CurveMapIr, DiagnosticSeverity, DriverExprIr,
@@ -797,7 +799,7 @@ pub enum GeoInstr {
         /// Ordered candidate geometry branches.
         branches: Vec<GeoReg>,
     },
-    /// `GeometryNodeSampleCurve` (`Position`, `Tangent`, or `Normal`, `Factor` or `Length`).
+    /// `GeometryNodeSampleCurve` (`Position`, `Tangent`, `Normal`, or `Radius`).
     SampleCurve {
         /// Target curve geometry.
         curves: GeoReg,
@@ -805,10 +807,30 @@ pub enum GeoInstr {
         param: GeoReg,
         /// `true` for `LENGTH` mode; `false` for `FACTOR` mode.
         use_length: bool,
+        /// Parameterize across the total length of all splines.
+        #[serde(default)]
+        use_all_curves: bool,
         /// Spline index inside the curve object.
         curve_index: GeoReg,
         /// Selected output socket.
         output: SampleCurveOutput,
+    },
+    /// `GeometryNodeSampleCurve` evaluating an arbitrary `Value` field on the curve points.
+    SampleCurveValue {
+        /// Target curve geometry.
+        curves: GeoReg,
+        /// Value field evaluated on `curves`'s `Point` domain.
+        value_field: GeoReg,
+        /// Normalized factor or arc-length parameter.
+        param: GeoReg,
+        /// `true` for `LENGTH` mode; `false` for `FACTOR` mode.
+        use_length: bool,
+        /// Parameterize across the total length of all splines.
+        use_all_curves: bool,
+        /// Spline index inside the curve object.
+        curve_index: GeoReg,
+        /// Storage type of the sampled field (`Float`, `Int`, `Bool`, `Vec3`).
+        ty: AttrStorageType,
     },
     /// `GeometryNodeCurveLength` total arc-length scalar.
     CurveLength {
@@ -1235,12 +1257,41 @@ pub enum GeoInstr {
         /// End point.
         end: GeoReg,
     },
+    /// `GeometryNodeCurvePrimitiveLine` (`DIRECTION` mode).
+    CurveLineDirection {
+        /// Start point.
+        start: GeoReg,
+        /// Line direction vector.
+        direction: GeoReg,
+        /// Line length in meters.
+        length: GeoReg,
+    },
     /// `GeometryNodeCurvePrimitiveCircle`.
     CurveCircle {
         /// Segment resolution.
         resolution: GeoReg,
         /// Circle radius.
         radius: GeoReg,
+    },
+    /// `GeometryNodeCurvePrimitiveCircle` (`POINTS` mode `Curve` output).
+    CurveCirclePoints {
+        /// Segment resolution.
+        resolution: GeoReg,
+        /// First circle point.
+        p1: GeoReg,
+        /// Second circle point.
+        p2: GeoReg,
+        /// Third circle point.
+        p3: GeoReg,
+    },
+    /// `GeometryNodeCurvePrimitiveCircle` (`POINTS` mode `Center` output).
+    CurveCircleCenter {
+        /// First circle point.
+        p1: GeoReg,
+        /// Second circle point.
+        p2: GeoReg,
+        /// Third circle point.
+        p3: GeoReg,
     },
     /// `GeometryNodeCurveStar` with an optional anonymous outer-point selection.
     CurveStar {
@@ -1281,6 +1332,19 @@ pub enum GeoInstr {
         width: GeoReg,
         /// Rectangle height along Y.
         height: GeoReg,
+    },
+    /// `GeometryNodeCurvePrimitiveQuadrilateral` (non-rectangle modes).
+    CurveQuadrilateralMode {
+        /// Quadrilateral shape mode.
+        mode: QuadMode,
+        /// First parameter (scalar or point).
+        a: GeoReg,
+        /// Second parameter (scalar or point).
+        b: GeoReg,
+        /// Third parameter (scalar or point).
+        c: GeoReg,
+        /// Fourth parameter (scalar or point).
+        d: GeoReg,
     },
     /// `GeometryNodeCurveSpiral`.
     CurveSpiral {
@@ -1362,6 +1426,55 @@ pub enum GeoInstr {
         /// Optional selection field, defaulting to all elements.
         #[serde(default)]
         selection: Option<GeoReg>,
+    },
+    /// `GeometryNodeCurveSplineType`.
+    SetSplineType {
+        /// Input curves.
+        curves: GeoReg,
+        /// Optional `Curve`-domain selection field.
+        selection: Option<GeoReg>,
+        /// Destination curve type (`Poly`, `CatmullRom`, `Bezier`, `Nurbs`).
+        spline_type: CurveType,
+    },
+    /// `GeometryNodeSubdivideCurve`.
+    SubdivideCurve {
+        /// Input curves.
+        curves: GeoReg,
+        /// `Point`-domain integer subdivision cuts per segment.
+        cuts: GeoReg,
+    },
+    /// `GeometryNodeFilletCurve`.
+    FilletCurve {
+        /// Input curves.
+        curves: GeoReg,
+        /// Corner rounding mode (`Bezier` or `Poly`).
+        mode: FilletMode,
+        /// `Point`-domain corner fillet radius.
+        radius: GeoReg,
+        /// Scalar boolean clamping adjacent fillet radii to edge length.
+        limit_radius: GeoReg,
+        /// `Point`-domain arc segment count in `Poly` mode.
+        count: GeoReg,
+    },
+    /// `GeometryNodeFillCurve`.
+    FillCurve {
+        /// Input curves projected to the XY plane.
+        curves: GeoReg,
+        /// `Curve`-domain integer grouping key.
+        group_id: GeoReg,
+        /// Output polygon mode (`Triangles` or `Ngons`).
+        mode: FillMode,
+        /// Winding fill rule (`EvenOdd` or `NonZero`).
+        fill_rule: FillRule,
+    },
+    /// `GeometryNodePointsToCurves`.
+    PointsToCurves {
+        /// Input point cloud.
+        points: GeoReg,
+        /// `Point`-domain curve group ID.
+        group_id: GeoReg,
+        /// `Point`-domain sort weight within each curve group.
+        weight: GeoReg,
     },
     /// `GeometryNodeSetCurveRadius`.
     SetCurveRadius {
@@ -1881,16 +1994,24 @@ impl GeoInstr {
                 | Self::ScaleInstances { .. }
                 | Self::RealizeInstances { .. }
                 | Self::CurveLine { .. }
+                | Self::CurveLineDirection { .. }
                 | Self::CurveCircle { .. }
+                | Self::CurveCirclePoints { .. }
                 | Self::CurveStar { .. }
                 | Self::CurveArc { .. }
                 | Self::CurveQuadrilateral { .. }
+                | Self::CurveQuadrilateralMode { .. }
                 | Self::CurveSpiral { .. }
                 | Self::CurveQuadraticBezier { .. }
                 | Self::CurveBezierSegment { .. }
                 | Self::ResampleCurve { .. }
                 | Self::TrimCurve { .. }
                 | Self::ReverseCurve { .. }
+                | Self::SetSplineType { .. }
+                | Self::SubdivideCurve { .. }
+                | Self::FilletCurve { .. }
+                | Self::FillCurve { .. }
+                | Self::PointsToCurves { .. }
                 | Self::SetCurveRadius { .. }
                 | Self::SetCurveTilt { .. }
                 | Self::SetSplineCyclic { .. }
@@ -1930,6 +2051,7 @@ impl GeoInstr {
             Self::RandomValue { .. }
                 | Self::SortElements { .. }
                 | Self::SampleCurve { .. }
+                | Self::SampleCurveValue { .. }
                 | Self::CurveLength { .. }
                 | Self::DuplicateElements { .. }
                 | Self::StoreNamedAttribute { .. }
@@ -1946,16 +2068,24 @@ impl GeoInstr {
                 | Self::DistributePointsOnFaces { .. }
                 | Self::RealizeInstances { .. }
                 | Self::CurveLine { .. }
+                | Self::CurveLineDirection { .. }
                 | Self::CurveCircle { .. }
+                | Self::CurveCirclePoints { .. }
                 | Self::CurveStar { .. }
                 | Self::CurveArc { .. }
                 | Self::CurveQuadrilateral { .. }
+                | Self::CurveQuadrilateralMode { .. }
                 | Self::CurveSpiral { .. }
                 | Self::CurveQuadraticBezier { .. }
                 | Self::CurveBezierSegment { .. }
                 | Self::ResampleCurve { .. }
                 | Self::TrimCurve { .. }
                 | Self::ReverseCurve { .. }
+                | Self::SetSplineType { .. }
+                | Self::SubdivideCurve { .. }
+                | Self::FilletCurve { .. }
+                | Self::FillCurve { .. }
+                | Self::PointsToCurves { .. }
                 | Self::SetCurveRadius { .. }
                 | Self::SetCurveTilt { .. }
                 | Self::SetSplineCyclic { .. }
@@ -2178,6 +2308,13 @@ impl GeoInstr {
                 curve_index,
                 ..
             } => vec![*curves, *param, *curve_index],
+            Self::SampleCurveValue {
+                curves,
+                value_field,
+                param,
+                curve_index,
+                ..
+            } => vec![*curves, *value_field, *param, *curve_index],
             _ => self.query_and_attr_operand_regs(),
         }
     }
@@ -2429,7 +2566,19 @@ impl GeoInstr {
     fn curve_operand_regs(&self) -> Vec<GeoReg> {
         match self {
             Self::CurveLine { start, end } => vec![*start, *end],
+            Self::CurveLineDirection {
+                start,
+                direction,
+                length,
+            } => vec![*start, *direction, *length],
             Self::CurveCircle { resolution, radius } => vec![*resolution, *radius],
+            Self::CurveCirclePoints {
+                resolution,
+                p1,
+                p2,
+                p3,
+            } => vec![*resolution, *p1, *p2, *p3],
+            Self::CurveCircleCenter { p1, p2, p3 } => vec![*p1, *p2, *p3],
             Self::CurveStar {
                 points,
                 inner,
@@ -2456,6 +2605,7 @@ impl GeoInstr {
                 ..
             } => vec![*resolution, *a, *b, *c],
             Self::CurveQuadrilateral { width, height } => vec![*width, *height],
+            Self::CurveQuadrilateralMode { a, b, c, d, .. } => vec![*a, *b, *c, *d],
             Self::CurveSpiral {
                 resolution,
                 rotations,
@@ -2506,11 +2656,30 @@ impl GeoInstr {
                 deps.extend(selection);
                 deps
             }
-            Self::ReverseCurve { curves, selection } => {
+            Self::ReverseCurve { curves, selection }
+            | Self::SetSplineType {
+                curves, selection, ..
+            } => {
                 let mut deps = vec![*curves];
                 deps.extend(selection);
                 deps
             }
+            Self::SubdivideCurve { curves, cuts } => vec![*curves, *cuts],
+            Self::FilletCurve {
+                curves,
+                radius,
+                limit_radius,
+                count,
+                ..
+            } => vec![*curves, *radius, *limit_radius, *count],
+            Self::FillCurve {
+                curves, group_id, ..
+            } => vec![*curves, *group_id],
+            Self::PointsToCurves {
+                points,
+                group_id,
+                weight,
+            } => vec![*points, *group_id, *weight],
             Self::SetCurveRadius {
                 curves,
                 selection,
@@ -3173,6 +3342,8 @@ pub(super) fn eval_geo_node_out(
     } else if let Some(r) = curve_fields::lower(node, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = mesh_ops::lower(node, out_ident, out_name, scope, ctx, depth) {
+        r
+    } else if let Some(r) = curve_ops::lower(node, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = lower_attribute_or_query_node(node, out_name, scope, ctx, depth) {
         r
@@ -4161,6 +4332,7 @@ fn lower_curve_edit_or_sweep_node(
                 curves,
                 param,
                 use_length,
+                use_all_curves: false,
                 curve_index,
                 output,
             }))
