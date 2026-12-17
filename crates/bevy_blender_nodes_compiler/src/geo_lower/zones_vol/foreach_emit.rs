@@ -59,6 +59,11 @@ impl<'a> ForeachRun<'a> {
     }
 }
 
+/// `mut` for an emitted accumulator that has at least one slot to write.
+const fn mut_keyword(slots: usize) -> &'static str {
+    if slots == 0 { "" } else { "mut " }
+}
+
 /// Emits `val_{id}`, the list of zone outputs, and the `reg_{id}` closure returning it.
 pub(super) fn emit(
     out: &mut String,
@@ -72,7 +77,8 @@ pub(super) fn emit(
     let _ = writeln!(out, "        let val_{id}: DynamicVal = {{");
     let _ = writeln!(
         out,
-        "            let mut gen_accum: Vec<Vec<GeoData>> = vec![Vec::new(); {}];",
+        "            let {}gen_accum: Vec<Vec<GeoData>> = vec![Vec::new(); {}];",
+        mut_keyword(run.gen_groups.len()),
         run.gen_groups.len()
     );
     let _ = writeln!(
@@ -86,7 +92,8 @@ pub(super) fn emit(
     );
     let _ = writeln!(
         out,
-        "                let mut main_cols = vec![vec![DynamicVal::Empty; len]; {}];",
+        "                let {}main_cols = vec![vec![DynamicVal::Empty; len]; {}];",
+        mut_keyword(run.main_items.len()),
         run.main_items.len()
     );
     let _ = writeln!(out, "                for e in 0..len {{");
