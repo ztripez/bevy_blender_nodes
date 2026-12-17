@@ -98,6 +98,7 @@ mod tests {
     use bevy_math::Vec3;
 
     #[test]
+    #[allow(clippy::float_cmp)] // Copied UVs must match bit for bit.
     fn selected_quad_preserves_domain_values_and_blender_tie_order() {
         let mut mesh = GeoData {
             points: PointTable {

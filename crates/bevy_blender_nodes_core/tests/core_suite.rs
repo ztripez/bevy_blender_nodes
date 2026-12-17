@@ -1,5 +1,7 @@
 //! Integration tests for `bevy_blender_nodes_core`: curves, mesh ops, multi-domain attributes,
 //! point distribution, PCG32 hashing, and Z-up/Y-up affine conjugation.
+// The expected values are exactly representable, so bit equality is intended.
+#![allow(clippy::float_cmp)]
 
 use bevy_blender_nodes_core::{
     AttrColumn, CoordSpace, EvaluatedCurve, blender_mat4_to_bevy_trs,

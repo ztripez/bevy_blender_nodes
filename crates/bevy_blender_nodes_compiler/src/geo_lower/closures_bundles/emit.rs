@@ -176,16 +176,14 @@ fn rust_bundle_expr(kinds: &[RustValKind], out_kind: RustValKind, cb: &CbInstr) 
     let bundle_of = |r: GeoReg| format!("({}).as_bundle()", dyn_arg(r, kinds));
     match cb {
         CbInstr::CombineBundle { names, regs, .. } => {
-            let inserts: String = names
-                .iter()
-                .zip(regs)
-                .map(|(n, &r)| {
-                    format!(
-                        "b.entries.insert({n:?}.to_string(), volume::GeoBundleEntry {{ value: {} }});",
-                        dyn_arg(r, kinds)
-                    )
-                })
-                .collect();
+            let mut inserts = String::new();
+            for (n, &r) in names.iter().zip(regs) {
+                let _ = write!(
+                    inserts,
+                    "b.entries.insert({n:?}.to_string(), volume::GeoBundleEntry {{ value: {} }});",
+                    dyn_arg(r, kinds)
+                );
+            }
             dynv(&format!(
                 "{{ let mut b = GeoBundle::default(); {inserts} DynamicVal::Bundle(Arc::new(b)) }}"
             ))

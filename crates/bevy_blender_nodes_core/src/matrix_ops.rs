@@ -317,6 +317,8 @@ fn jacobi_svd_step_2x2(
     let cl = c1 * c2 - s1 * s2;
     let sl = s1 * c2 + c1 * s2;
 
+    // Rows `p` and `q` rotate together, so a single iterator does not fit.
+    #[allow(clippy::needless_range_loop)]
     for col in 0..3 {
         let ap = a[p][col];
         let aq = a[q][col];

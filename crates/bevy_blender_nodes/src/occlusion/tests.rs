@@ -1,3 +1,5 @@
+// The expected values are exactly representable, so bit equality is intended.
+#![allow(clippy::float_cmp)]
 use super::*;
 use bevy::{
     asset::RenderAssetUsages,

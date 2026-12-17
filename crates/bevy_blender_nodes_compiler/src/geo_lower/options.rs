@@ -140,13 +140,6 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             opts.property("mode", "FACES", &["VERTICES", "EDGES", "FACES"])?;
             output(out, &["Mesh", "Top", "Side"])?;
         }
-        "GeometryNodeSortElements" => {
-            opts.property(
-                "domain",
-                "POINT",
-                &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
-            )?;
-        }
         "GeometryNodeDuplicateElements" => {
             opts.property(
                 "domain",
@@ -170,7 +163,7 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             }
         }
         "GeometryNodeDeleteGeometry" => opts.delete_geometry()?,
-        "GeometryNodeSeparateGeometry" => {
+        "GeometryNodeSeparateGeometry" | "GeometryNodeSortElements" => {
             opts.property(
                 "domain",
                 "POINT",

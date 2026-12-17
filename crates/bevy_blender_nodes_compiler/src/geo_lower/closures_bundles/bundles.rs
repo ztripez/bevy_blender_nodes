@@ -128,7 +128,7 @@ pub(super) fn intercept_bundle_node(
                 },
             ))
         }
-        "NodeGetBundleItem" => lower_get_item(node, out_ident, scope, ctx, depth),
+        "NodeGetBundleItem" => Some(lower_get_item(node, out_ident, scope, ctx, depth)),
         "NodeGetNestedBundlePaths" => {
             let bundle = eval_geo_socket_in(node, "Bundle", 0, scope, ctx, depth + 1);
             let mode = match menu_key(node, "Mode").as_str() {
@@ -196,11 +196,11 @@ fn lower_get_item(
     scope: &mut TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
-) -> Option<GeoReg> {
+) -> GeoReg {
     let bundle = eval_geo_socket_in(node, "Bundle", 0, scope, ctx, depth + 1);
     let path = eval_geo_socket_in(node, "Path", 1, scope, ctx, depth + 1);
     match out_ident {
-        "Exists" => Some(push_cb(ctx, CbInstr::BundleExists { bundle, path })),
+        "Exists" => push_cb(ctx, CbInstr::BundleExists { bundle, path }),
         "Bundle" => {
             let remove = if has_incoming_link(scope.tree, &node.name, "Remove") {
                 Some(eval_geo_socket_in(node, "Remove", 2, scope, ctx, depth + 1))
@@ -214,16 +214,16 @@ fn lower_get_item(
                 default_remove.then(|| ctx.prog.push(GeoInstr::ConstBool(true)))
             };
             let Some(remove) = remove else {
-                return Some(bundle);
+                return bundle;
             };
-            Some(push_cb(
+            push_cb(
                 ctx,
                 CbInstr::BundleRemove {
                     bundle,
                     path,
                     remove,
                 },
-            ))
+            )
         }
         _ => {
             let ty = dyn_type_from_enum(node_prop_str(node, "socket_type", "FLOAT"));
@@ -240,7 +240,7 @@ fn lower_get_item(
             } else {
                 ty
             };
-            Some(push_cb(ctx, item_instr(bundle, path, ty)))
+            push_cb(ctx, item_instr(bundle, path, ty))
         }
     }
 }

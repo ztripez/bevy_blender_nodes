@@ -1,4 +1,6 @@
 //! Mesh inputs must be evaluated on their source domain before interpolation.
+// The expected values are exactly representable, so bit equality is intended.
+#![allow(clippy::float_cmp)]
 use bevy_blender_nodes_core::{domain::MeshField as M, mesh_cube, mesh_grid};
 use bevy_blender_nodes_ir::AttrDomainIr::{Corner, Edge, Face, Point};
 use bevy_math::Vec3;

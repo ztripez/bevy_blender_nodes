@@ -26,6 +26,7 @@ impl GeoData {
 
     /// Convert selected outer instances, without realizing their children. Preserve typed
     /// instance attributes on the resulting point domain, including the original IDs.
+    #[must_use]
     pub fn instances_to_points(&self, field: impl Fn(&Self, usize) -> Option<(Vec3, f32)>) -> Self {
         let mut points = PointTable {
             is_point_cloud: true,

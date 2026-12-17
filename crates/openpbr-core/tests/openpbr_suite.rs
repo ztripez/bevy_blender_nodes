@@ -1,5 +1,7 @@
 //! Integration tests for `openpbr-core` MaterialX 1.39 import, layer compositing,
 //! compile-time UV baking, and WESL code generation.
+// Exact values: these inputs are copied or evaluated on lattice points.
+#![allow(clippy::float_cmp)]
 
 use bevy_math::{Vec2, Vec3};
 use openpbr_core::{

@@ -2367,6 +2367,8 @@ fn run_foreach_zone_interp(
     let out_main_geo = volume::foreach_map_components(src_geo, domain, |comp| {
         let len = comp.attribute_domain_len(domain);
         let mut main_cols = vec![vec![DynamicVal::Empty; len]; main_items.len()];
+        // `e` indexes every main output column at once.
+        #[allow(clippy::needless_range_loop)]
         for e in 0..len {
             let selected = selection.is_none_or(|sr| {
                 crate::interpreter::eval_field(state, sr, EvalContext::on(&comp, domain, e))

@@ -2019,10 +2019,10 @@ fn convert_poly_catmull_or_nurbs_to_bezier(sp: &EvaluatedSpline) -> EvaluatedSpl
     let mut handles = vec![[Vec3::ZERO, Vec3::ZERO]; n];
     if sp.curve_type == CurveType::CatmullRom {
         types = vec![[HandleType::Align, HandleType::Align]; n];
-        for i in 0..n {
+        for (i, handle) in handles.iter_mut().enumerate() {
             let p = sp.control_positions[i];
             if n <= 1 {
-                handles[i] = [p, p];
+                *handle = [p, p];
                 continue;
             }
             let prev = if i > 0 {
@@ -2040,7 +2040,7 @@ fn convert_poly_catmull_or_nurbs_to_bezier(sp: &EvaluatedSpline) -> EvaluatedSpl
                 p
             };
             let d = (next - prev) / 6.0;
-            handles[i] = [p - d, p + d];
+            *handle = [p - d, p + d];
         }
     } else {
         calculate_auto_handles(sp.cyclic, &types, &out.control_positions, &mut handles);
@@ -2438,7 +2438,7 @@ fn subdivide_spline(sp: &EvaluatedSpline, cuts_slice: &[i32]) -> EvaluatedSpline
     let mut w_rows = Vec::new();
     let mut new_nurbs_w = Vec::new();
     let src_nw = sp.nurbs_weights.as_deref();
-    for i in 0..n {
+    for (i, &c) in cuts.iter().enumerate().take(n) {
         let j = (i + 1) % n;
         let p_i = sp.control_positions[i];
         out.control_positions.push(p_i);
@@ -2446,7 +2446,6 @@ fn subdivide_spline(sp: &EvaluatedSpline, cuts_slice: &[i32]) -> EvaluatedSpline
         if let Some(nw) = src_nw {
             new_nurbs_w.push(nw.get(i).copied().unwrap_or(1.0));
         }
-        let c = cuts[i];
         if c == 0 {
             continue;
         }
@@ -2533,7 +2532,7 @@ fn compute_fillet_corners(
     if n < 3 {
         return corners;
     }
-    for i in 0..n {
+    for (i, corner) in corners.iter_mut().enumerate().take(n) {
         if !sp.cyclic && (i == 0 || i + 1 == n) {
             continue;
         }
@@ -2561,7 +2560,7 @@ fn compute_fillet_corners(
         if tan_half <= 1e-5 {
             continue;
         }
-        corners[i] = FilletCorner {
+        *corner = FilletCorner {
             active: true,
             u,
             v,

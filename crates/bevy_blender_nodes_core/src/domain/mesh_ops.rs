@@ -2367,16 +2367,15 @@ fn extrude_faces_region_component(
     for &f in &sel_faces {
         let s = g.points.face_offsets[f] as usize;
         let e = g.points.face_offsets[f + 1] as usize;
-        for c in s..e {
+        for (c, corner_edge) in updated_corner_edges.iter_mut().enumerate().take(e).skip(s) {
             if let Some(k) = new_vert_indices.get(g.points.face_corners[c] as usize) {
                 g.points.face_corners[c] = (new_v_start + k) as u32;
             }
-            let ce = updated_corner_edges[c] as usize;
+            let ce = *corner_edge as usize;
             if let Some(bk) = boundary_edges.get(ce) {
-                updated_corner_edges[c] = (boundary_e_start + bk) as u32;
+                *corner_edge = (boundary_e_start + bk) as u32;
             } else if let Some(ik) = new_inner_edges.get(ce) {
-                updated_corner_edges[c] =
-                    (boundary_e_start + boundary_edges.items.len() + ik) as u32;
+                *corner_edge = (boundary_e_start + boundary_edges.items.len() + ik) as u32;
             }
         }
     }
@@ -2710,11 +2709,11 @@ fn triangulate_component(
     let mut corner_src = Vec::with_capacity(g.points.face_corners.len() * 2);
     let mut added_edges = 0usize;
 
-    for f in 0..nf {
+    for (f, &selected) in sel.iter().enumerate().take(nf) {
         let s = g.points.face_offsets[f] as usize;
         let e = g.points.face_offsets[f + 1] as usize;
         let len = e - s;
-        if !sel[f] || len <= 3 {
+        if !selected || len <= 3 {
             new_face_corners.extend_from_slice(&g.points.face_corners[s..e]);
             new_face_offsets.push(new_face_corners.len() as u32);
             face_src.push(f);
@@ -3638,23 +3637,26 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
     opts.vert_sharp = next_vert_sharp;
 }
 
+/// For each vertex, the `(face, corner-in-face)` pairs that reference it.
+fn vertex_face_corners(pt: &PointTable) -> Vec<Vec<(usize, usize)>> {
+    let mut vert_corners = vec![Vec::new(); pt.positions.len()];
+    for f in 0..pt.face_count() {
+        let s = pt.face_offsets[f] as usize;
+        let e = pt.face_offsets[f + 1] as usize;
+        for (k, &v) in pt.face_corners[s..e].iter().enumerate() {
+            if let Some(corners) = vert_corners.get_mut(v as usize) {
+                corners.push((f, k));
+            }
+        }
+    }
+    vert_corners
+}
+
 fn apply_catmull_clark_limit_surface(pt: &mut PointTable, opts: &SubdivStepOpts) {
     let nv = pt.positions.len();
     let corner_edges = corner_edges_from_table(pt);
     let edge_faces = build_edge_to_face_map(pt, &corner_edges);
-    let mut vert_corners: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nv];
-    let nf = pt.face_count();
-    for f in 0..nf {
-        let s = pt.face_offsets[f] as usize;
-        let e = pt.face_offsets[f + 1] as usize;
-        let len = e - s;
-        for k in 0..len {
-            let v = pt.face_corners[s + k] as usize;
-            if v < nv {
-                vert_corners[v].push((f, k));
-            }
-        }
-    }
+    let vert_corners = vertex_face_corners(pt);
 
     let mut limit_pos = pt.positions.clone();
     for vi in 0..nv {
@@ -3992,11 +3994,11 @@ pub fn delete_mesh_domain(
     match domain {
         AttrDomainIr::Point => {
             let del_v = |vi: usize| del.get(vi).copied().unwrap_or(false);
-            for f in 0..nf {
+            for (f, keep) in keep_face.iter_mut().enumerate().take(nf) {
                 let s = pt.face_offsets[f] as usize;
                 let e = pt.face_offsets[f + 1] as usize;
                 if pt.face_corners[s..e].iter().any(|&v| del_v(v as usize)) {
-                    keep_face[f] = false;
+                    *keep = false;
                 }
             }
             if mode != DeleteMode::OnlyFace {
@@ -4014,11 +4016,11 @@ pub fn delete_mesh_domain(
         }
         AttrDomainIr::Edge => {
             let del_e = |ei: usize| del.get(ei).copied().unwrap_or(false);
-            for f in 0..nf {
+            for (f, keep) in keep_face.iter_mut().enumerate().take(nf) {
                 let s = pt.face_offsets[f] as usize;
                 let e = pt.face_offsets[f + 1] as usize;
                 if corner_edges[s..e].iter().any(|&ei| del_e(ei as usize)) {
-                    keep_face[f] = false;
+                    *keep = false;
                 }
             }
             if mode != DeleteMode::OnlyFace {
@@ -4052,8 +4054,8 @@ pub fn delete_mesh_domain(
             }
             if mode == DeleteMode::All {
                 let mut vert_survives_face_or_loose = vec![false; nv];
-                for f in 0..nf {
-                    if keep_face[f] {
+                for (f, &kept) in keep_face.iter().enumerate().take(nf) {
+                    if kept {
                         let s = pt.face_offsets[f] as usize;
                         let e = pt.face_offsets[f + 1] as usize;
                         for &v in &pt.face_corners[s..e] {

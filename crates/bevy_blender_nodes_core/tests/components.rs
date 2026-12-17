@@ -1,4 +1,6 @@
 //! Mesh and point cloud components must stay independent until explicitly converted.
+// The expected values are exactly representable, so bit equality is intended.
+#![allow(clippy::float_cmp)]
 
 use bevy_blender_nodes_core::{
     AttrColumn, AttrValue, EvaluatedCurve, GeoData, GeometryComponent, mesh_grid, mesh_line,

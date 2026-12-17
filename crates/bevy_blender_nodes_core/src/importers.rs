@@ -517,7 +517,6 @@ impl ObjBuilder {
 pub fn parse_obj(text: &str) -> Vec<ObjObject> {
     let mut positions: Vec<Vec3> = Vec::new();
     let mut uvs: Vec<[f32; 2]> = Vec::new();
-    let mut normals = 0usize;
     let mut objects: Vec<(String, ObjBuilder)> = Vec::new();
     let mut materials: BTreeMap<String, u16> = BTreeMap::new();
     let mut cur_mat = 0u16;
@@ -544,7 +543,6 @@ pub fn parse_obj(text: &str) -> Vec<ObjObject> {
                     c.get(1).copied().unwrap_or(0.0),
                 ]);
             }
-            Some("vn") => normals += 1,
             Some("o" | "g") => {
                 let name = line
                     .split_once(char::is_whitespace)
@@ -563,7 +561,9 @@ pub fn parse_obj(text: &str) -> Vec<ObjObject> {
                 if objects.is_empty() {
                     start_object("", &mut objects);
                 }
-                let b = &mut objects.last_mut().expect("object just created").1;
+                let Some((_, b)) = objects.last_mut() else {
+                    continue;
+                };
                 let mut corners = Vec::new();
                 let mut corner_uvs = Vec::new();
                 for tok in it {
@@ -586,7 +586,7 @@ pub fn parse_obj(text: &str) -> Vec<ObjObject> {
                     .face_offsets
                     .push(u32::try_from(b.mesh.face_corners.len()).unwrap_or(u32::MAX));
                 b.mesh.face_materials.push(cur_mat);
-                b.mesh.face_smooth.push(smooth || normals > 0 && smooth);
+                b.mesh.face_smooth.push(smooth);
             }
             _ => {}
         }

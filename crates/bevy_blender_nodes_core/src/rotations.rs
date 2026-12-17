@@ -45,6 +45,8 @@ pub fn axes_to_rotation(
     primary: Vec3,
     secondary: Vec3,
 ) -> Quat {
+    // Blender compares these components exactly.
+    #[allow(clippy::float_cmp)]
     fn perpendicular(v: Vec3) -> Vec3 {
         if v.x != -v.y {
             Vec3::new(-v.y, v.x, 0.)

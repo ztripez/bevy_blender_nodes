@@ -79,12 +79,12 @@ impl MeshField {
         match (domain, target) {
             (Domain::Point, Domain::Edge) => {
                 for v in mesh.edges[index] {
-                    add(v as usize)
+                    add(v as usize);
                 }
             }
             (Domain::Point, Domain::Face) => {
                 for &v in mesh.face_vertices(index) {
-                    add(v as usize)
+                    add(v as usize);
                 }
             }
             (Domain::Point, Domain::Corner) => add(mesh.face_corners[index] as usize),
@@ -101,7 +101,7 @@ impl MeshField {
             }
             (Domain::Face, Domain::Edge) => {
                 for i in mesh.edge_faces(mesh.edges[index]) {
-                    add(i)
+                    add(i);
                 }
             }
             (Domain::Edge, Domain::Point) => {
@@ -134,6 +134,8 @@ impl MeshField {
         match last {
             AttrValue::Int(_) => AttrValue::Int(avg.x.round() as i32),
             AttrValue::Float(_) => AttrValue::Float(avg.x),
+            // `sum` and `count` hold small whole numbers, so equality is exact.
+            #[allow(clippy::float_cmp)]
             AttrValue::Bool(_) => {
                 AttrValue::Bool(if domain == Domain::Face || target == Domain::Point {
                     sum.x > 0.
