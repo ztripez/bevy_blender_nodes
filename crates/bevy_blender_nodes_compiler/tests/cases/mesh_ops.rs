@@ -1188,3 +1188,167 @@ fn set_mesh_normal_sharpness_and_free_custom_normals() {
         Some(&AttrColumn::Vec3(vec![Vec3::Y; 4]))
     );
 }
+
+#[test]
+fn shortest_edge_paths_selection_and_curves() {
+    let mut project = ProjectIr::new("EdgePathsTest", "Main");
+    let tree = GeoTreeIr {
+        name: "Main".into(),
+        interface_inputs: vec![],
+        nodes: vec![
+            node(
+                "Grid",
+                "GeometryNodeMeshGrid",
+                &[],
+                vec![
+                    float_sock("Size X", 2.0),
+                    float_sock("Size Y", 2.0),
+                    int_sock("Vertices X", 3),
+                    int_sock("Vertices Y", 3),
+                ],
+                vec![geo_sock("Mesh")],
+            ),
+            node(
+                "Idx",
+                "GeometryNodeInputIndex",
+                &[],
+                vec![],
+                vec![int_sock("Index", 0)],
+            ),
+            node(
+                "IsEnd",
+                "FunctionNodeCompare",
+                &[
+                    ("data_type", SocketValue::Str("INT".into())),
+                    ("operation", SocketValue::Str("EQUAL".into())),
+                ],
+                vec![int_sock("A", 0), int_sock("B", 8)],
+                vec![bool_sock("Result", false)],
+            ),
+            node(
+                "IsStart",
+                "FunctionNodeCompare",
+                &[
+                    ("data_type", SocketValue::Str("INT".into())),
+                    ("operation", SocketValue::Str("EQUAL".into())),
+                ],
+                vec![int_sock("A", 0), int_sock("B", 0)],
+                vec![bool_sock("Result", false)],
+            ),
+            node(
+                "Paths",
+                "GeometryNodeInputShortestEdgePaths",
+                &[],
+                vec![bool_sock("End Vertex", false), float_sock("Edge Cost", 1.0)],
+                vec![int_sock("Next Vertex Index", 0), float_sock("Total Cost", 0.0)],
+            ),
+            node(
+                "PathSel",
+                "GeometryNodeEdgePathsToSelection",
+                &[],
+                vec![
+                    bool_sock("Start Vertices", true),
+                    int_sock("Next Vertex Index", -1),
+                ],
+                vec![bool_sock("Selection", false)],
+            ),
+            node(
+                "StoreCost",
+                "GeometryNodeStoreNamedAttribute",
+                &[
+                    ("domain", SocketValue::Str("POINT".into())),
+                    ("data_type", SocketValue::Str("FLOAT".into())),
+                ],
+                vec![
+                    geo_sock("Geometry"),
+                    bool_sock("Selection", true),
+                    str_sock("Name", "path_cost"),
+                    float_sock("Value", 0.0),
+                ],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "StoreEdgeSel",
+                "GeometryNodeStoreNamedAttribute",
+                &[
+                    ("domain", SocketValue::Str("EDGE".into())),
+                    ("data_type", SocketValue::Str("BOOLEAN".into())),
+                ],
+                vec![
+                    geo_sock("Geometry"),
+                    bool_sock("Selection", true),
+                    str_sock("Name", "path_edge"),
+                    bool_sock("Value", false),
+                ],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "ToCurves",
+                "GeometryNodeEdgePathsToCurves",
+                &[],
+                vec![
+                    geo_sock("Mesh"),
+                    bool_sock("Start Vertices", true),
+                    int_sock("Next Vertex Index", -1),
+                ],
+                vec![geo_sock("Curves")],
+            ),
+            node(
+                "Join",
+                "GeometryNodeJoinGeometry",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![geo_sock("Geometry")],
+            ),
+            node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+        ],
+        links: vec![
+            link("Idx", "Index", "IsEnd", "A", 0),
+            link("Idx", "Index", "IsStart", "A", 0),
+            link("IsEnd", "Result", "Paths", "End Vertex", 0),
+            link("IsStart", "Result", "PathSel", "Start Vertices", 0),
+            link("Paths", "Next Vertex Index", "PathSel", "Next Vertex Index", 0),
+            link("Grid", "Mesh", "StoreCost", "Geometry", 0),
+            link("Paths", "Total Cost", "StoreCost", "Value", 0),
+            link("StoreCost", "Geometry", "StoreEdgeSel", "Geometry", 0),
+            link("PathSel", "Selection", "StoreEdgeSel", "Value", 0),
+            link("StoreEdgeSel", "Geometry", "ToCurves", "Mesh", 0),
+            link("IsStart", "Result", "ToCurves", "Start Vertices", 0),
+            link("Paths", "Next Vertex Index", "ToCurves", "Next Vertex Index", 0),
+            link("StoreEdgeSel", "Geometry", "Join", "Geometry", 0),
+            link("ToCurves", "Curves", "Join", "Geometry", 1),
+            link("Join", "Geometry", "Out", "Geometry", 0),
+        ],
+    };
+    project.geo_trees.insert("Main".into(), tree);
+    let bundle = analyze_project(&project);
+    assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
+    let generated = generate_bevy_plugin_crate(&bundle, "edge_paths_test", Path::new("../.."))
+        .expect("codegen should succeed");
+    assert!(generated.lib_rs.contains("shortest_edge_paths("));
+    assert!(generated.lib_rs.contains("edge_paths_to_selection("));
+    assert!(generated.lib_rs.contains("edge_paths_to_curves("));
+
+    let out = eval_full_geometry(&bundle, &std::collections::BTreeMap::new());
+    let Some(AttrColumn::Float(costs)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Point, "path_cost".into()))
+    else {
+        panic!("missing path_cost");
+    };
+    // 3x3 grid: vertex 0 to vertex 8 is Manhattan distance 4.
+    assert!((costs[0] - 4.0).abs() < 1e-5, "costs={costs:?}");
+    assert!((costs[8] - 0.0).abs() < 1e-5, "costs={costs:?}");
+    let Some(AttrColumn::Bool(edges)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Edge, "path_edge".into()))
+    else {
+        panic!("missing path_edge");
+    };
+    assert_eq!(edges.iter().filter(|&&b| b).count(), 4);
+    let curves = out.curves.expect("expected curve from edge path");
+    assert_eq!(curves.splines.len(), 1);
+    assert_eq!(curves.splines[0].control_point_count, 5);
+}
