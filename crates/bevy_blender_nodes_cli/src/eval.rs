@@ -10,8 +10,9 @@ use bevy_blender_nodes_core::{AttrColumn, GeoData, PointTable};
 use bevy_blender_nodes_ir::{AttrDomainIr, DiagnosticSeverity, ProjectIr};
 use bevy_math::{Vec2, Vec3};
 use openpbr_core::{
-    SurfaceSampleCtx,
-    math::{eval_input_f32, eval_input_vec3},
+    Input, SurfaceSampleCtx,
+    expr::ExprId,
+    math::{eval_expr_vec3, eval_input_f32, eval_input_vec3},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -253,6 +254,8 @@ struct ShaderProbeRequest {
 struct ShaderProbePoint {
     uv: [f32; 2],
     object_position: [f32; 3],
+    #[serde(default)]
+    generated_position: Option<[f32; 3]>,
     world_position: [f32; 3],
     world_normal: [f32; 3],
     #[serde(default)]
@@ -261,6 +264,8 @@ struct ShaderProbePoint {
     backfacing: bool,
     #[serde(default)]
     baked_ao: Option<f32>,
+    #[serde(default)]
+    object_random: f32,
     #[serde(default)]
     vec_attributes: BTreeMap<String, [f32; 3]>,
 }
@@ -323,17 +328,41 @@ pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> a
 
     let mut materials = Vec::with_capacity(bundle.materials.len());
     for mat in &bundle.materials {
+        let baked_map: BTreeMap<&str, ExprId> = mat
+            .baked_textures
+            .iter()
+            .map(|b| (b.slot_name.as_str(), b.source_expr))
+            .collect();
+        let eval_vec3 = |port: &Input<[f32; 3]>, ctx: &SurfaceSampleCtx| -> [f32; 3] {
+            if let Input::Texture(tex) = port
+                && let Some(&expr) = baked_map.get(tex.slot_name.as_str())
+            {
+                return eval_expr_vec3(expr, &mat.expressions, ctx).to_array();
+            }
+            eval_input_vec3(port, &mat.expressions, ctx).to_array()
+        };
+        let eval_f32 = |port: &Input<f32>, ctx: &SurfaceSampleCtx| -> f32 {
+            if let Input::Texture(tex) = port
+                && let Some(&expr) = baked_map.get(tex.slot_name.as_str())
+            {
+                return eval_expr_vec3(expr, &mat.expressions, ctx).x;
+            }
+            eval_input_f32(port, &mat.expressions, ctx)
+        };
+
         let mut samples = Vec::with_capacity(req.probes.len());
         for probe in &req.probes {
             let mut ctx = SurfaceSampleCtx {
                 uv: Vec2::from_array(probe.uv),
                 object_position: Vec3::from_array(probe.object_position),
+                generated_position: probe.generated_position.map(Vec3::from_array),
                 world_position: Vec3::from_array(probe.world_position),
                 world_normal: Vec3::from_array(probe.world_normal),
                 up_vector: Vec3::Z,
                 ndotv: probe.ndotv.unwrap_or(1.0),
                 backfacing: probe.backfacing,
                 baked_ao: probe.baked_ao.unwrap_or(1.0),
+                object_random: probe.object_random,
                 params: params.clone(),
                 ..SurfaceSampleCtx::default()
             };
@@ -341,22 +370,20 @@ pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> a
                 ctx.vec_attributes.insert(k.clone(), Vec3::from_array(*v));
             }
             let surf = &mat.surface;
-            let exprs = &mat.expressions;
             samples.push(EvalShaderSample {
-                base_color: eval_input_vec3(&surf.base_color, exprs, &ctx).to_array(),
-                roughness: eval_input_f32(&surf.specular_roughness, exprs, &ctx),
-                metallic: eval_input_f32(&surf.base_metalness, exprs, &ctx),
-                coat_weight: eval_input_f32(&surf.coat_weight, exprs, &ctx),
-                alpha: eval_input_f32(&surf.geometry_opacity, exprs, &ctx),
-                transmission_color: eval_input_vec3(&surf.transmission_color, exprs, &ctx)
-                    .to_array(),
-                transmission_weight: eval_input_f32(&surf.transmission_weight, exprs, &ctx),
-                subsurface_weight: eval_input_f32(&surf.subsurface_weight, exprs, &ctx),
-                specular_ior: eval_input_f32(&surf.specular_ior, exprs, &ctx),
-                anisotropy: eval_input_f32(&surf.specular_roughness_anisotropy, exprs, &ctx),
-                emission_color: eval_input_vec3(&surf.emission_color, exprs, &ctx).to_array(),
-                emission_luminance: eval_input_f32(&surf.emission_luminance, exprs, &ctx),
-                base_height: eval_input_f32(&surf.base_height, exprs, &ctx),
+                base_color: eval_vec3(&surf.base_color, &ctx),
+                roughness: eval_f32(&surf.specular_roughness, &ctx),
+                metallic: eval_f32(&surf.base_metalness, &ctx),
+                coat_weight: eval_f32(&surf.coat_weight, &ctx),
+                alpha: eval_f32(&surf.geometry_opacity, &ctx),
+                transmission_color: eval_vec3(&surf.transmission_color, &ctx),
+                transmission_weight: eval_f32(&surf.transmission_weight, &ctx),
+                subsurface_weight: eval_f32(&surf.subsurface_weight, &ctx),
+                specular_ior: eval_f32(&surf.specular_ior, &ctx),
+                anisotropy: eval_f32(&surf.specular_roughness_anisotropy, &ctx),
+                emission_color: eval_vec3(&surf.emission_color, &ctx),
+                emission_luminance: eval_f32(&surf.emission_luminance, &ctx),
+                base_height: eval_f32(&surf.base_height, &ctx),
             });
         }
         materials.push(EvalMaterialOutput {
