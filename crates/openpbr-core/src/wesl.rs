@@ -843,6 +843,13 @@ fn emit_blender_tex_wgsl(
                 *kind as u32
             );
         }
+        ExprNode::Blackbody { temperature } => {
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = openpbr_blackbody({}.x);",
+                vref(*temperature)
+            );
+        }
         ExprNode::TexProjection { coord, kind } => {
             let _ = writeln!(
                 out,

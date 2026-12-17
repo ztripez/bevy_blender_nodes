@@ -14,7 +14,10 @@
 
 #[path = "shader_lower/bsdf.rs"]
 mod bsdf;
+mod cie;
 mod lobes;
+mod math;
+mod nodes;
 
 use crate::sockets::{self, ShaderDriver, ShaderDrivers};
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
@@ -1012,6 +1015,8 @@ fn eval_node_output(
     } else if let Some(id) =
         lower_shader_procedural_or_normal_node(node, out_sock_ident, out_sock_name, env, ctx, depth)
     {
+        id
+    } else if let Some(id) = nodes::lower(node, out_sock_ident, env, ctx, depth) {
         id
     } else {
         ctx.diagnostics.push(CompilerDiagnostic {

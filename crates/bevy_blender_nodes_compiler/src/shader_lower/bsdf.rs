@@ -382,7 +382,8 @@ fn mix_vec3_port(
     }
     let ea = input_vec3_to_expr(a, graph);
     let eb = input_vec3_to_expr(b, graph);
-    let mixed = graph.mix_vec3(t, ea, eb, ColorBlendMode::Mix, true);
+    // `clamp_01` clamps the result, which would cut HDR colors and negative normal axes.
+    let mixed = graph.mix_vec3(t, ea, eb, ColorBlendMode::Mix, false);
     simplify_vec3_input(mixed, graph)
 }
 

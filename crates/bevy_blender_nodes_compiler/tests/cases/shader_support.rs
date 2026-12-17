@@ -27,6 +27,10 @@ pub fn color(name: &str, value: [f32; 3]) -> NodeSocketIr {
     )
 }
 
+pub fn vector(name: &str, value: [f32; 3]) -> NodeSocketIr {
+    sock(name, "NodeSocketVector", Some(SocketValue::Vec3(value)))
+}
+
 pub fn out(name: &str, bl_idname: &str) -> NodeSocketIr {
     sock(name, bl_idname, None)
 }

@@ -1,13 +1,10 @@
 //! Lobe data that needs more than a direct socket-to-port copy.
 
-use super::{LowerCtx, ScopeEnv, assign_openpbr_port, eval_socket};
+use super::{LowerCtx, ScopeEnv, assign_openpbr_port, eval_socket, math::Math};
 use bevy_blender_nodes_ir::{CompilerDiagnostic, DiagnosticSeverity, GraphNodeIr, NodeSocketIr};
 use openpbr_core::{
     Input, OpenPbrSurface,
-    expr::{
-        ExprGraph, ExprId, ExprNode, GeometryInput, ScalarBinaryOp, ScalarUnaryOp, VecBinaryOp,
-        VecToScalarOp, VecUnaryOp,
-    },
+    expr::{ExprGraph, ExprId, ExprNode, GeometryInput},
 };
 
 /// Whether an input is unconnected and left at zero.
@@ -83,55 +80,9 @@ pub(super) fn mix_tangent(
         ea,
         eb,
         openpbr_core::expr::ColorBlendMode::Mix,
-        true,
+        false,
     );
     Input::Expression(mixed)
-}
-
-/// Rotates `vector` around the unit `axis` by `angle` radians (Rodrigues' formula).
-pub(super) fn rotate_around_axis(
-    vector: ExprId,
-    axis: ExprId,
-    angle: ExprId,
-    graph: &mut ExprGraph,
-) -> ExprId {
-    let cos = graph.unary(ScalarUnaryOp::Cos, angle, false);
-    let sin = graph.unary(ScalarUnaryOp::Sin, angle, false);
-    let one = graph.const_f32(1.0);
-    let rest = graph.binary(ScalarBinaryOp::Subtract, one, cos, false);
-    let along = graph.push(ExprNode::VecToScalar {
-        op: VecToScalarOp::Dot,
-        lhs: axis,
-        rhs: vector,
-    });
-    let along_scale = graph.binary(ScalarBinaryOp::Multiply, along, rest, false);
-    let turned = graph.push(ExprNode::VecBinary {
-        op: VecBinaryOp::Cross,
-        lhs: axis,
-        rhs: vector,
-    });
-    let a = graph.push(ExprNode::VecScale {
-        vec: vector,
-        scale: cos,
-    });
-    let b = graph.push(ExprNode::VecScale {
-        vec: turned,
-        scale: sin,
-    });
-    let c = graph.push(ExprNode::VecScale {
-        vec: axis,
-        scale: along_scale,
-    });
-    let ab = graph.push(ExprNode::VecBinary {
-        op: VecBinaryOp::Add,
-        lhs: a,
-        rhs: b,
-    });
-    graph.push(ExprNode::VecBinary {
-        op: VecBinaryOp::Add,
-        lhs: ab,
-        rhs: c,
-    })
 }
 
 /// Turns the anisotropy tangent around the normal; Blender's rotation is in full turns.
@@ -144,13 +95,11 @@ pub(super) fn rotate_tangent(surface: &mut OpenPbrSurface, turns: ExprId, graph:
     } else {
         graph.push(ExprNode::Geometry(GeometryInput::WorldNormal))
     };
-    let normal = graph.push(ExprNode::VecUnary {
-        op: VecUnaryOp::Normalize,
-        input: normal,
-    });
-    let tau = graph.const_f32(std::f32::consts::TAU);
-    let angle = graph.binary(ScalarBinaryOp::Multiply, turns, tau, false);
-    let rotated = rotate_around_axis(tangent, normal, angle, graph);
+    let mut math = Math(graph);
+    let normal = math.normalize(normal);
+    let tau = math.k(std::f32::consts::TAU);
+    let angle = math.mul(turns, tau);
+    let rotated = math.rotate(tangent, normal, angle);
     assign_openpbr_port(surface, "geometry_tangent", rotated, graph);
 }
 

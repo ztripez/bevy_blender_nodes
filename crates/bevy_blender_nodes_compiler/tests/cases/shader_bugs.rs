@@ -256,3 +256,39 @@ fn subsurface_scattering_distances_are_diagnosed() {
     let plain = surface_node("ShaderNodeBsdfPrincipled", vec![float("Metallic", 0.0)]);
     assert!(warnings(&plain).is_empty(), "{:?}", plain.diagnostics);
 }
+
+#[test]
+fn mixed_closures_keep_values_outside_zero_to_one() {
+    let emit = |name: &str, value: [f32; 3]| {
+        node(
+            name,
+            "ShaderNodeEmission",
+            &[],
+            vec![color("Color", value), float("Strength", 1.0)],
+            vec![shader_out()],
+        )
+    };
+    let mix = node(
+        "Mix",
+        "ShaderNodeMixShader",
+        &[],
+        vec![
+            float("Fac", 0.5),
+            super::sock("Shader", "NodeSocketShader", None),
+            super::sock("Shader_001", "NodeSocketShader", None),
+        ],
+        vec![out("Shader", "NodeSocketShader")],
+    );
+    let lowered = lower(
+        vec![emit("A", [4.0, 0.0, 0.0]), emit("B", [0.0, 2.0, 0.0]), mix],
+        vec![
+            super::link("A", "BSDF", "Mix", "Shader", 0),
+            super::link("B", "BSDF", "Mix", "Shader_001", 0),
+            super::link("Mix", "Shader", "Output", "Surface", 0),
+        ],
+    );
+    close(
+        sample(&lowered, &SurfaceSampleCtx::standard_test()),
+        Vec3::new(2.0, 1.0, 0.0),
+    );
+}

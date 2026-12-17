@@ -1482,6 +1482,9 @@ fn eval_blender_voronoi_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
             *normalize,
             *output,
         ),
+        ExprNode::Blackbody { temperature } => {
+            crate::blackbody::blackbody_rec709(eval_expr_vec3(*temperature, graph, ctx).x)
+        }
         ExprNode::TexProjection { coord, kind } => {
             crate::procedural::eval_tex_projection(eval_expr_vec3(*coord, graph, ctx), *kind)
         }

@@ -972,6 +972,11 @@ pub enum ExprNode {
         /// Selected output socket.
         output: VoronoiOutput,
     },
+    /// `ShaderNodeBlackbody` color for a temperature in kelvin.
+    Blackbody {
+        /// Temperature operand.
+        temperature: ExprId,
+    },
     /// Projects a 3D/direction coordinate into 2D UV `[u, v, 0.0]`.
     TexProjection {
         /// Input 3D coordinate or direction vector.
@@ -1272,6 +1277,7 @@ impl ExprNode {
             | Self::Gradient3d { vector: input, .. }
             | Self::SeparateColor { color: input, .. }
             | Self::TexProjection { coord: input, .. }
+            | Self::Blackbody { temperature: input }
             | Self::ExtractComponent { vec: input, .. } => vec![*input],
             Self::ScalarBinary { lhs, rhs, .. }
             | Self::VecBinary { lhs, rhs, .. }
