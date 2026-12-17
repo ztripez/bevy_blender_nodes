@@ -41,6 +41,8 @@ mod domain_size;
 mod duplicate;
 #[path = "cases/guides.rs"]
 mod guides;
+#[path = "cases/matrices_utils.rs"]
+mod matrices_utils;
 #[path = "cases/geometry_sources.rs"]
 mod geometry_sources;
 #[path = "cases/occlusion.rs"]

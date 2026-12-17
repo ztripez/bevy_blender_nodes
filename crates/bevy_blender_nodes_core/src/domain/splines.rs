@@ -334,6 +334,22 @@ impl EvaluatedSpline {
             AttrColumn::Color(values) => AttrValue::Color(std::array::from_fn(|i| {
                 values.iter().map(|c| c[i]).sum::<f32>() / n
             })),
+            AttrColumn::Quat(values) => {
+                let first = values.first().copied().unwrap_or(bevy_math::Quat::IDENTITY);
+                AttrValue::Quat(first)
+            }
+            AttrColumn::Mat4(values) => {
+                let mut sum = [0.0_f32; 16];
+                for m in values {
+                    for (dst, src) in sum.iter_mut().zip(m.to_cols_array()) {
+                        *dst += src;
+                    }
+                }
+                for dst in &mut sum {
+                    *dst /= n;
+                }
+                AttrValue::Mat4(bevy_math::Mat4::from_cols_array(&sum))
+            }
         })
     }
 
@@ -390,6 +406,15 @@ impl AttrColumn {
             Self::Color(v) => Self::Color(
                 rows.map(|(a, b, t)| std::array::from_fn(|j| mix(v[a][j], v[b][j], t)))
                     .collect(),
+            ),
+            Self::Quat(v) => Self::Quat(rows.map(|(a, b, t)| v[a].slerp(v[b], t)).collect()),
+            Self::Mat4(v) => Self::Mat4(
+                rows.map(|(a, b, t)| {
+                    let ma = v[a].to_cols_array();
+                    let mb = v[b].to_cols_array();
+                    bevy_math::Mat4::from_cols_array(&std::array::from_fn(|j| mix(ma[j], mb[j], t)))
+                })
+                .collect(),
             ),
         }
     }

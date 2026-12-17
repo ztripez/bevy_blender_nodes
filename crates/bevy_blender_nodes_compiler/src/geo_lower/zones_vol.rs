@@ -1527,6 +1527,7 @@ fn dyn_to_field(v: &DynamicVal) -> FieldVal {
         DynamicVal::Vec3(vec) => FieldVal::Vec3(*vec),
         DynamicVal::Color(c) => FieldVal::Vec3(bevy_math::Vec3::new(c[0], c[1], c[2])),
         DynamicVal::Rotation(q) => FieldVal::Quat(*q),
+        DynamicVal::Matrix(m) => FieldVal::Mat4(*m),
         DynamicVal::List(_) | DynamicVal::FieldAttrRef { .. } => FieldVal::Float(v.as_f32()),
         _ => FieldVal::Float(0.0),
     }
@@ -1539,6 +1540,7 @@ fn field_to_dyn(v: FieldVal) -> DynamicVal {
         FieldVal::Bool(b) => DynamicVal::Bool(b),
         FieldVal::Vec3(v) => DynamicVal::Vec3(v),
         FieldVal::Quat(q) => DynamicVal::Rotation(q),
+        FieldVal::Mat4(m) => DynamicVal::Matrix(m),
     }
 }
 
@@ -1552,6 +1554,7 @@ fn coerce_field_to_dyn(v: FieldVal, ty: &DynType) -> DynamicVal {
             DynamicVal::Color([vec.x, vec.y, vec.z, 1.0])
         }
         DynType::Rotation => DynamicVal::Rotation(v.as_quat()),
+        DynType::Matrix => DynamicVal::Matrix(v.as_mat4()),
         _ => field_to_dyn(v),
     }
 }
@@ -1702,6 +1705,38 @@ fn eval_store_named_attr_dyn(
                             .as_vec3()
                         } else {
                             base.attr_on_domain(domain, &attr_name, i).as_vec3()
+                        }
+                    })
+                    .collect(),
+            ),
+            AttrStorageType::Quat => AttrColumn::Quat(
+                (0..len)
+                    .map(|i| {
+                        if sel(i) {
+                            crate::interpreter::eval_field(
+                                state,
+                                value,
+                                EvalContext::on(&base, domain, i),
+                            )
+                            .as_quat()
+                        } else {
+                            base.attr_on_domain(domain, &attr_name, i).as_quat()
+                        }
+                    })
+                    .collect(),
+            ),
+            AttrStorageType::Mat4 => AttrColumn::Mat4(
+                (0..len)
+                    .map(|i| {
+                        if sel(i) {
+                            crate::interpreter::eval_field(
+                                state,
+                                value,
+                                EvalContext::on(&base, domain, i),
+                            )
+                            .as_mat4()
+                        } else {
+                            base.attr_on_domain(domain, &attr_name, i).as_mat4()
                         }
                     })
                     .collect(),
@@ -2574,6 +2609,16 @@ pub(crate) fn emit_rust_geo_instr(
                     "AttrColumn::Vec3",
                     rust_ssa::call_field_as(*value, kinds, RustValKind::Vec3, "&base", dom, "k"),
                     format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_vec3()"),
+                ),
+                AttrStorageType::Quat => (
+                    "AttrColumn::Quat",
+                    rust_ssa::call_field_as(*value, kinds, RustValKind::Quat, "&base", dom, "k"),
+                    format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_quat()"),
+                ),
+                AttrStorageType::Mat4 => (
+                    "AttrColumn::Mat4",
+                    rust_ssa::call_field_as(*value, kinds, RustValKind::Mat4, "&base", dom, "k"),
+                    format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_mat4()"),
                 ),
             };
             let _ = writeln!(out, "        let reg_{id}: Arc<GeoData> = {{");

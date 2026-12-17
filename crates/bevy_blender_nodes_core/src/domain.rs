@@ -36,6 +36,10 @@ pub enum AttrValue {
     Vec3(Vec3),
     /// Four-component linear RGBA color.
     Color([f32; 4]),
+    /// Quaternion rotation (`wxyz` stored via `Quat`).
+    Quat(Quat),
+    /// Column-major 4x4 transformation matrix.
+    Mat4(Mat4),
 }
 
 impl AttrValue {
@@ -53,6 +57,8 @@ impl AttrValue {
             }
             Self::Vec3(v) => v.x,
             Self::Color(c) => c[0],
+            Self::Quat(q) => q.x,
+            Self::Mat4(m) => m.x_axis.x,
         }
     }
 
@@ -64,6 +70,8 @@ impl AttrValue {
             Self::Bool(b) => i32::from(b),
             Self::Vec3(v) => v.x as i32,
             Self::Color(c) => c[0] as i32,
+            Self::Quat(q) => q.x as i32,
+            Self::Mat4(m) => m.x_axis.x as i32,
         }
     }
 
@@ -75,6 +83,7 @@ impl AttrValue {
             Self::Bool(b) => b,
             Self::Vec3(v) => v.length_squared() > 0.0,
             Self::Color(c) => c[0] != 0.0 || c[1] != 0.0 || c[2] != 0.0,
+            Self::Quat(_) | Self::Mat4(_) => true,
         }
     }
 
@@ -86,6 +95,26 @@ impl AttrValue {
             Self::Bool(b) => Vec3::splat(if b { 1.0 } else { 0.0 }),
             Self::Vec3(v) => v,
             Self::Color(c) => Vec3::new(c[0], c[1], c[2]),
+            Self::Quat(q) => quat_to_euler_xyz(q),
+            Self::Mat4(m) => m.w_axis.truncate(),
+        }
+    }
+
+    /// Coerces this value to a `Quat` rotation.
+    pub fn as_quat(self) -> Quat {
+        match self {
+            Self::Quat(q) => q,
+            Self::Vec3(v) => euler_xyz_to_quat(v),
+            Self::Mat4(m) => crate::matrix_ops::separate_transform(m).1,
+            _ => Quat::IDENTITY,
+        }
+    }
+
+    /// Coerces this value to a column-major `Mat4` (identity when unset).
+    pub fn as_mat4(self) -> Mat4 {
+        match self {
+            Self::Mat4(m) => m,
+            _ => Mat4::IDENTITY,
         }
     }
 }
@@ -103,6 +132,10 @@ pub enum AttrColumn {
     Vec3(Vec<Vec3>),
     /// Linear RGBA `[f32; 4]` column.
     Color(Vec<[f32; 4]>),
+    /// Quaternion rotation column.
+    Quat(Vec<Quat>),
+    /// 4x4 matrix column.
+    Mat4(Vec<Mat4>),
 }
 
 pub(crate) fn gather_indices<T: Copy + Default>(values: &[T], indices: &[usize]) -> Vec<T> {
@@ -121,6 +154,8 @@ impl AttrColumn {
             Self::Bool(v) => v.len(),
             Self::Vec3(v) => v.len(),
             Self::Color(v) => v.len(),
+            Self::Quat(v) => v.len(),
+            Self::Mat4(v) => v.len(),
         }
     }
 
@@ -137,6 +172,8 @@ impl AttrColumn {
             Self::Bool(v) => AttrValue::Bool(v.get(idx).copied().unwrap_or(false)),
             Self::Vec3(v) => AttrValue::Vec3(v.get(idx).copied().unwrap_or(Vec3::ZERO)),
             Self::Color(v) => AttrValue::Color(v.get(idx).copied().unwrap_or([0.0; 4])),
+            Self::Quat(v) => AttrValue::Quat(v.get(idx).copied().unwrap_or(Quat::IDENTITY)),
+            Self::Mat4(v) => AttrValue::Mat4(v.get(idx).copied().unwrap_or(Mat4::IDENTITY)),
         }
     }
 
@@ -147,6 +184,8 @@ impl AttrColumn {
             Self::Bool(v) => Self::Bool(gather_indices(v, indices)),
             Self::Vec3(v) => Self::Vec3(gather_indices(v, indices)),
             Self::Color(v) => Self::Color(gather_indices(v, indices)),
+            Self::Quat(v) => Self::Quat(gather_indices(v, indices)),
+            Self::Mat4(v) => Self::Mat4(gather_indices(v, indices)),
         }
     }
 
@@ -159,6 +198,8 @@ impl AttrColumn {
             Self::Bool(_) => Self::Bool(vec![false; n]),
             Self::Vec3(_) => Self::Vec3(vec![Vec3::ZERO; n]),
             Self::Color(_) => Self::Color(vec![[0.0; 4]; n]),
+            Self::Quat(_) => Self::Quat(vec![Quat::IDENTITY; n]),
+            Self::Mat4(_) => Self::Mat4(vec![Mat4::IDENTITY; n]),
         }
     }
 
@@ -171,6 +212,8 @@ impl AttrColumn {
             Self::Bool(v) => Self::Bool(filter_slice(v, keep)),
             Self::Vec3(v) => Self::Vec3(filter_slice(v, keep)),
             Self::Color(v) => Self::Color(filter_slice(v, keep)),
+            Self::Quat(v) => Self::Quat(filter_slice(v, keep)),
+            Self::Mat4(v) => Self::Mat4(filter_slice(v, keep)),
         }
     }
 
@@ -206,6 +249,16 @@ impl AttrColumn {
                             [v.x, v.y, v.z, 1.0]
                         }
                     });
+                }
+            }
+            Self::Quat(dst) => {
+                for i in 0..other_len {
+                    dst.push(other.get(i).as_quat());
+                }
+            }
+            Self::Mat4(dst) => {
+                for i in 0..other_len {
+                    dst.push(other.get(i).as_mat4());
                 }
             }
         }
@@ -840,6 +893,55 @@ impl GeoData {
         }
         for inst in &mut self.instances {
             inst.place_in(translation, rotation_euler_xyz, scale);
+        }
+        self
+    }
+
+    /// Applies an arbitrary 4x4 transform matrix (`GeometryNodeTransform` with `Mode = Matrix`).
+    #[must_use]
+    pub fn transform_geometry_mat4(mut self, matrix: Mat4) -> Self {
+        if matrix == Mat4::IDENTITY {
+            return self;
+        }
+        let m3 = bevy_math::Mat3::from_mat4(matrix);
+        let normal_mat = if m3.determinant().abs() > 1e-12 {
+            m3.inverse().transpose()
+        } else {
+            m3
+        };
+        for table in self.point_tables_mut() {
+            for p in &mut table.positions {
+                *p = matrix.transform_point3(*p);
+            }
+            if table.face_count() > 0 {
+                crate::primitives::recompute_vertex_normals(table);
+            } else {
+                for n in &mut table.normals {
+                    *n = (normal_mat * *n).normalize_or_zero();
+                }
+            }
+        }
+        if let Some(curve) = &self.curves {
+            let splines = curve
+                .splines
+                .iter()
+                .map(|sp| sp.transformed(matrix))
+                .collect();
+            self.curves = Some(Arc::new(EvaluatedCurve { splines }));
+        }
+        let (translation, mut rotation, mut scale) = crate::matrix_ops::separate_transform(matrix);
+        if m3.determinant() < 0.0 {
+            let c0 = -m3.x_axis.normalize_or_zero();
+            let c1 = m3.y_axis.normalize_or_zero();
+            let c2 = m3.z_axis.normalize_or_zero();
+            rotation = crate::matrix_ops::normalized_mat3_to_quat_safe(
+                bevy_math::Mat3::from_cols(c0, c1, c2),
+            );
+            scale.x = -scale.x;
+        }
+        let euler = quat_to_euler_xyz(rotation);
+        for inst in &mut self.instances {
+            inst.place_in(translation, euler, scale);
         }
         self
     }

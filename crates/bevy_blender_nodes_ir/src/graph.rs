@@ -34,6 +34,8 @@ pub enum ValueType {
     Color,
     /// 3D orientation (Euler/quaternion).
     Rotation,
+    /// Column-major 4x4 transformation matrix.
+    Matrix,
     /// Geometry stream (`Mesh`, `Curve`, `Points`, `Instances`).
     Geometry,
     /// Blender object reference.
@@ -42,6 +44,8 @@ pub enum ValueType {
     Collection,
     /// Blender material reference.
     Material,
+    /// Blender image reference.
+    Image,
     /// UTF-8 string value.
     String,
     /// Integer-backed menu enum socket (`NodeSocketMenu`).
@@ -62,6 +66,8 @@ pub enum SocketValue {
     Vec3([f32; 3]),
     /// Four-component `f32` color/vector literal.
     Vec4([f32; 4]),
+    /// Sixteen-component column-major `f32` 4x4 matrix literal.
+    Mat4([f32; 16]),
     /// UTF-8 string literal (or referenced datablock name).
     Str(String),
 }
@@ -81,6 +87,7 @@ impl SocketValue {
             Self::Float(f) => *f,
             Self::Vec3(v) => v[0],
             Self::Vec4(v) => v[0],
+            Self::Mat4(m) => m[0],
             Self::Str(_) => 0.0,
         }
     }
@@ -93,6 +100,7 @@ impl SocketValue {
             Self::Float(f) => *f as i32,
             Self::Vec3(v) => v[0] as i32,
             Self::Vec4(v) => v[0] as i32,
+            Self::Mat4(m) => m[0] as i32,
             Self::Str(_) => 0,
         }
     }
@@ -105,6 +113,7 @@ impl SocketValue {
             Self::Float(f) => *f != 0.0,
             Self::Vec3(v) => v[0] != 0.0 || v[1] != 0.0 || v[2] != 0.0,
             Self::Vec4(v) => v[0] != 0.0 || v[1] != 0.0 || v[2] != 0.0,
+            Self::Mat4(m) => m.iter().any(|&v| v != 0.0),
             Self::Str(s) => !s.is_empty(),
         }
     }
@@ -123,6 +132,7 @@ impl SocketValue {
             Self::Float(f) => [*f, *f, *f],
             Self::Vec3(v) => *v,
             Self::Vec4(v) => [v[0], v[1], v[2]],
+            Self::Mat4(m) => [m[12], m[13], m[14]],
             Self::Str(_) => [0.0, 0.0, 0.0],
         }
     }

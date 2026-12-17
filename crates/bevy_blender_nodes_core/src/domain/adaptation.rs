@@ -1,7 +1,7 @@
 //! Mesh attribute interpolation shared by individual field reads and Mesh to Points.
 
 use super::{AttrColumn, AttrDomainIr as Domain, AttrValue};
-use bevy_math::{Vec3, Vec4};
+use bevy_math::{Mat4, Quat, Vec3, Vec4};
 
 impl AttrColumn {
     /// Average numeric columns across neighboring elements. Mesh selection flags
@@ -53,6 +53,36 @@ impl AttrColumn {
                     .sum::<Vec4>();
                 AttrValue::Color((sum / count.max(1) as f32).to_array())
             }
+            Self::Quat(_) => {
+                let mut acc = Vec4::ZERO;
+                let mut first: Option<Vec4> = None;
+                for v in values {
+                    let q = Vec4::from(v.as_quat());
+                    let sign = first.map_or(1.0, |f| if q.dot(f) < 0.0 { -1.0 } else { 1.0 });
+                    first.get_or_insert(q);
+                    acc += q * sign;
+                }
+                let q = if acc.length_squared() > 0.0 {
+                    Quat::from_vec4(acc.normalize())
+                } else {
+                    Quat::IDENTITY
+                };
+                AttrValue::Quat(q)
+            }
+            Self::Mat4(_) => {
+                let mut sum = [0.0_f32; 16];
+                for v in values {
+                    let cols = v.as_mat4().to_cols_array();
+                    for (dst, src) in sum.iter_mut().zip(cols) {
+                        *dst += src;
+                    }
+                }
+                let inv = 1.0 / count.max(1) as f32;
+                for dst in &mut sum {
+                    *dst *= inv;
+                }
+                AttrValue::Mat4(Mat4::from_cols_array(&sum))
+            }
         }
     }
 
@@ -79,6 +109,8 @@ impl AttrColumn {
                     })
                     .collect(),
             ),
+            Self::Quat(_) => Self::Quat(values.map(AttrValue::as_quat).collect()),
+            Self::Mat4(_) => Self::Mat4(values.map(AttrValue::as_mat4).collect()),
         }
     }
 }

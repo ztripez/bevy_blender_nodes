@@ -5,6 +5,7 @@ pub mod curve_mesh;
 pub mod curves;
 pub mod domain;
 pub mod math_ops;
+pub mod matrix_ops;
 pub mod primitives;
 pub mod rotations;
 pub mod triangulate;
@@ -12,7 +13,7 @@ pub mod volume;
 pub use triangulate::QuadSplit;
 
 pub use blender_hash::{
-    hash_uint2, hash_uint2_to_unit_f32, hash_uint3, hash_uint4, perlin_3d, perlin_fbm_3d,
+    hash_uint, hash_uint2, hash_uint2_to_unit_f32, hash_uint3, hash_uint4, perlin_3d, perlin_fbm_3d,
     perlin_fbm_color_3d, random_value_bool, random_value_float, random_value_int,
     random_value_vec3, white_noise_3d,
 };
@@ -25,6 +26,15 @@ pub use domain::{
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,
     eval_blender_vec_math, eval_boolean_math, eval_compare_f32, eval_integer_math,
+};
+pub use matrix_ops::{
+    align_euler_to_vector, blackbody_temperature_to_rgb, combine_matrix, combine_transform,
+    hash_string_u32, hash_value_color, hash_value_float, hash_value_int, hash_value_mat4,
+    hash_value_quat, hash_value_string, hash_value_vec3, invert_matrix, mat3_to_euler_xyz,
+    matrix_determinant, matrix_multiply, matrix_svd, menu_tag, normalized_mat3_to_quat_safe,
+    project_point, quaternion_to_rotation, radial_tiling, rotate_euler, rotation_to_axis_angle,
+    rotation_to_quaternion_elem, separate_matrix_element, separate_transform, transform_direction,
+    transform_point, transpose_matrix,
 };
 pub use primitives::{
     CircleFillType, CoordSpace, TriangulatedMeshPart, extrude_faces, flip_faces, merge_by_distance,
