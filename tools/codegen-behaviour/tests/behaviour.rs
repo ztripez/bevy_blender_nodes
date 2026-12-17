@@ -13,8 +13,10 @@ fn both(name: &str) -> GeoData {
     let case = cases::all()
         .into_iter()
         .find(|c| c.project.asset_name == name);
-    assert!(case.is_some(), "unknown fixture {name}");
-    let project = case.map(|c| c.project).unwrap_or_else(|| unreachable!());
+    let Some(case) = case else {
+        panic!("unknown fixture {name}")
+    };
+    let project = case.project;
     let bundle = analyze_project(&project);
     let params = default_param_map(&project);
     let boundary = eval_creation_boundary(&bundle, &params);

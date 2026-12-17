@@ -2748,6 +2748,14 @@ fn emit_rust_dyn_name_store(
     let _ = writeln!(out, "        }};");
 }
 
+/// Binds a zone run's eagerly computed value to its field register.
+fn emit_zone_result_reg(out: &mut String, id: u32, ty: &str) {
+    let _ = writeln!(
+        out,
+        "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ val_{id}.clone() }};"
+    );
+}
+
 /// Emits multi-line eager [`ZonesVolInstr`] statements (`RepeatZoneRun`, `SimulationZoneRun`, etc.)
 /// into `out`, returning `true` if handled completely.
 pub(crate) fn emit_rust_field_instr(
@@ -2794,10 +2802,7 @@ pub(crate) fn emit_rust_field_instr(
                 "1.0_f32",
                 None,
             );
-            let _ = writeln!(
-                out,
-                "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ val_{id}.clone() }};"
-            );
+            emit_zone_result_reg(out, id, ty);
             true
         }
         ZonesVolInstr::SimulationZoneRun {
@@ -2845,10 +2850,7 @@ pub(crate) fn emit_rust_field_instr(
                 frame_expr,
                 Some(*fps),
             );
-            let _ = writeln!(
-                out,
-                "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ val_{id}.clone() }};"
-            );
+            emit_zone_result_reg(out, id, ty);
             true
         }
         ZonesVolInstr::Cb(cb) => super::closures_bundles::emit_rust_field_instr(

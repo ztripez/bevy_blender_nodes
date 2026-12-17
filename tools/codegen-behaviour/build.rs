@@ -23,11 +23,12 @@ fn main() -> Result<()> {
         );
         let dir = out.join(&name);
         generate_plugin(&bundle, &name, None, None)?.write_to_dir(&dir)?;
-        let lib = dir.join("src/lib.rs");
+        let path = dir.join("src/lib.rs");
+        let lib = path.to_str().context("OUT_DIR is not valid UTF-8")?;
         let pascal = to_pascal_case(&name);
         writeln!(
             modules,
-            "#[allow(warnings, clippy::all, clippy::pedantic)]\n#[path = {lib:?}]\nmod {name};"
+            "#[allow(warnings, clippy::all, clippy::pedantic, clippy::expect_used, clippy::unwrap_used)]\n#[path = {lib:?}]\nmod {name};"
         )?;
         writeln!(
             arms,
