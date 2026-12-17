@@ -1280,6 +1280,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
         GeoInstr::MeshOp(op) => Some(crate::geo_lower::mesh_ops::emit_mesh_op_expr(kinds, op)),
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::emit_geo_expr(kinds, op),
         GeoInstr::InstanceNode(op) => crate::geo_lower::instance_nodes::emit_geo_expr(kinds, op),
+        GeoInstr::VolumeOp(op) => Some(crate::geo_lower::volume_ops::emit(kinds, op)),
         _ => None,
     }
 }

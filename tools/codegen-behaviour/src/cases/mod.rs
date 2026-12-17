@@ -10,6 +10,7 @@ mod instances;
 mod statistics;
 mod strings;
 mod textures;
+mod volumes;
 mod zones;
 
 /// One fixture graph; `project.asset_name` names it and must be a Rust module name.
@@ -26,6 +27,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(textures::all());
     cases.extend(curves::all());
     cases.extend(instances::all());
+    cases.extend(volumes::all());
     cases
 }
 

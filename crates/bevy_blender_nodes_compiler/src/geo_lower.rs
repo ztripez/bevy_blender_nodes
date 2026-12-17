@@ -19,6 +19,7 @@ mod options;
 pub(crate) mod scene_time;
 mod strings;
 mod textures;
+pub(crate) mod volume_ops;
 pub(crate) mod zones_vol;
 
 use crate::sockets;
@@ -1869,6 +1870,8 @@ pub enum GeoInstr {
     InstanceNode(instance_nodes::InstanceNodeInstr),
     /// Mesh topology queries and shortest-path field nodes.
     MeshTopo(mesh_ops::MeshTopoInstr),
+    /// Volume and grid nodes.
+    VolumeOp(volume_ops::VolumeOpInstr),
 }
 
 /// Complete lowered Geometry Nodes SSA program for a [`ProjectIr`].
@@ -2015,6 +2018,7 @@ impl GeoInstr {
         ) || matches!(self, Self::MeshOp(op) if op.produces_geometry())
             || matches!(self, Self::CurveNode(op) if op.produces_geometry())
             || matches!(self, Self::InstanceNode(op) if op.produces_geometry())
+            || matches!(self, Self::VolumeOp(_))
     }
 
     /// Returns `true` when this instruction builds topology, stochastic samples, spline frames, or
@@ -2088,6 +2092,7 @@ impl GeoInstr {
         ) || matches!(self, Self::MeshOp(op) if op.is_creation_anchor())
             || matches!(self, Self::CurveNode(op) if op.produces_geometry())
             || matches!(self, Self::InstanceNode(op) if op.produces_geometry())
+            || matches!(self, Self::VolumeOp(op) if op.is_creation_anchor())
     }
 
     /// Direct SSA operand registers read by this instruction.
@@ -2801,6 +2806,7 @@ impl GeoInstr {
             Self::MeshOp(op) => op.operand_regs(),
             Self::CurveNode(op) => op.operand_regs(),
             Self::InstanceNode(op) => op.operand_regs(),
+            Self::VolumeOp(op) => op.operand_regs(),
             Self::MeshTopo(op) => op.operand_regs(),
             _ => matrices_utils::operand_regs(self),
         }
@@ -2910,6 +2916,7 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
     let final_reg = lower_tree_output(root_tree, &root_bindings, None, &mut lctx, 0);
     lctx.prog.final_output = final_reg;
     collections::validate_sources(&mut lctx);
+    volume_ops::validate(&prog, &root_tree.name, &mut diagnostics);
     (prog, diagnostics)
 }
 
@@ -3333,6 +3340,8 @@ fn lower_resolved_node(
     } else if let Some(r) = mesh_ops::lower(node, out_ident, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = curve_ops::lower(node, out_name, scope, ctx, depth) {
+        r
+    } else if let Some(r) = volume_ops::lower(node, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = lower_attribute_or_query_node(node, out_name, scope, ctx, depth) {
         r

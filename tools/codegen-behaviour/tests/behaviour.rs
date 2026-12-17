@@ -212,3 +212,16 @@ fn random_booleans_match_blender() {
         .collect();
     assert_eq!(picked, [1, 2, 8]);
 }
+
+#[test]
+fn a_volume_cube_meshes_at_a_voxel_amount() {
+    let geo = both("volume_sphere");
+    assert!(geo.points.face_count() > 0);
+    assert!(geo.named_grids.is_empty());
+}
+
+#[test]
+fn a_named_grid_round_trips_to_a_mesh() {
+    let geo = both("named_grid_sphere");
+    assert!(geo.points.face_count() > 0);
+}
