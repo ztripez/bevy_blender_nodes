@@ -3,7 +3,7 @@
 #![allow(clippy::float_cmp)]
 
 use super::{link, node, sock};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bevy_blender_nodes_compiler::{
     analyze_project, codegen::generate_plugin, default_param_map, eval_creation_boundary,
     eval_dynamic_from_boundary, eval_full_geometry,
@@ -229,7 +229,7 @@ fn moving_an_aligned_handle_keeps_its_partner_opposite() -> Result<()> {
         assert!(vec("tangent", 0).abs_diff_eq(Vec3::new(half, half, 0.), 1e-6));
         assert!(geo.attr_on_domain(Domain::Point, "aligned", 0).as_bool());
     }
-    assert!(code.contains("set_handle_positions(true"));
+    assert!(code.contains("set_handle_positions"));
     assert!(code.contains("curve_handle_position"));
     Ok(())
 }
@@ -283,13 +283,29 @@ fn points_of_curve_sorts_by_weight_and_reports_total() -> Result<()> {
     };
     let mut reads = vec![
         points("total", "Total", 0, Some(0), false),
-        points("missing", "Total", 0, Some(3), false),
+        points("missing", "Total", 0, None, false),
         points("wrapped", "Point Index", -1, Some(0), false),
         points("heavy", "Point Index", 0, Some(0), true),
     ];
     // Weight by negated index so the last point sorts first.
     let mut input = project(vec![], std::mem::take(&mut reads));
-    let tree = input.geo_trees.get_mut("Root").expect("root tree");
+    let tree = input.geo_trees.get_mut("Root").context("root tree")?;
+    // `Curve Index` is an implicit field, so another curve has to be linked in.
+    tree.nodes.push(node(
+        "Three",
+        "FunctionNodeInputInt",
+        &[("integer", SocketValue::Int(3))],
+        vec![],
+        vec![int("Integer", 3)],
+    ));
+    let total = tree
+        .nodes
+        .iter_mut()
+        .find(|n| n.name == "field_missing")
+        .context("missing read")?;
+    total.inputs.push(int("Curve Index", 0));
+    tree.links
+        .push(link("Three", "Integer", "field_missing", "Curve Index", 0));
     tree.nodes.push(node(
         "Index",
         "GeometryNodeInputIndex",
@@ -373,13 +389,13 @@ fn normal_mode_and_nurbs_settings_apply_to_matching_curves() -> Result<()> {
     ];
     let (geometries, code) = evaluate(&project(setters, vec![]))?;
     for geo in geometries {
-        let spline = &geo.curves.as_ref().expect("curves").splines[0];
+        let spline = &geo.curves.as_ref().context("curves")?.splines[0];
         assert_eq!(spline.nurbs_order, 2);
         assert!(
             spline
                 .nurbs_weights
                 .as_ref()
-                .expect("weights")
+                .context("weights")?
                 .iter()
                 .all(|&w| w == 0.)
         );

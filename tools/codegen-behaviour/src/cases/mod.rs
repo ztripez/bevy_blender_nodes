@@ -5,6 +5,7 @@ use bevy_blender_nodes_ir::{
     NodeSocketIr, ProjectIr, SocketValue,
 };
 
+mod curves;
 mod statistics;
 mod strings;
 mod textures;
@@ -22,6 +23,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(statistics::all());
     cases.extend(strings::all());
     cases.extend(textures::all());
+    cases.extend(curves::all());
     cases
 }
 
