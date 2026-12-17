@@ -70,183 +70,204 @@ fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
         let kind = if instr.produces_geometry() {
             RustValKind::Geo
         } else {
-            match instr {
-                GeoInstr::InputParam {
-                    is_int, is_bool, ..
-                } => {
-                    if *is_bool {
-                        RustValKind::Bool
-                    } else if *is_int {
-                        RustValKind::Int
-                    } else {
-                        RustValKind::Float
-                    }
-                }
-                GeoInstr::ConstInt(_)
-                | GeoInstr::CurveOfPoint { .. }
-                | GeoInstr::OffsetPointInCurve {
-                    validity: false, ..
-                }
-                | GeoInstr::SplinePointCount
-                | GeoInstr::FieldIndex
-                | GeoInstr::FieldId
-                | GeoInstr::RepeatLoopIteration { .. }
-                | GeoInstr::FloatToInt(..)
-                | GeoInstr::IntegerMath { .. }
-                | GeoInstr::SampleNearest { .. }
-                | GeoInstr::DomainSize { .. }
-                | GeoInstr::SplineParameter {
-                    kind: SplineParamKind::Index,
-                }
-                | GeoInstr::HashValue { .. } => RustValKind::Int,
-                GeoInstr::ConstBool(_)
-                | GeoInstr::FieldAttributeExists { .. }
-                | GeoInstr::CurveEndpointSelection { .. }
-                | GeoInstr::OffsetPointInCurve { validity: true, .. }
-                | GeoInstr::BooleanMath { .. }
-                | GeoInstr::CompareInt { .. }
-                | GeoInstr::CompareVector { .. }
-                | GeoInstr::CompareScalar { .. }
-                | GeoInstr::InvertMatrix {
-                    want_invertible: true,
-                    ..
-                } => RustValKind::Bool,
-                GeoInstr::SampleCurve {
-                    output: SampleCurveOutput::Radius,
-                    ..
-                }
-                | GeoInstr::ArcMeasure {
-                    output: ArcMeasurement::Radius,
-                    ..
-                }
-                | GeoInstr::RotationToQuaternion { .. }
-                | GeoInstr::RotationToAxisAngle {
-                    want_angle: true, ..
-                }
-                | GeoInstr::RadialTiling {
-                    output:
-                        RadialTilingOut::SegmentId
-                        | RadialTilingOut::SegmentWidth
-                        | RadialTilingOut::SegmentRotation,
-                    ..
-                } => RustValKind::Float,
-                GeoInstr::VectorParam { .. }
-                | GeoInstr::ArcMeasure { .. }
-                | GeoInstr::ConstVec3(_)
-                | GeoInstr::InstanceScale
-                | GeoInstr::FieldPosition
-                | GeoInstr::FieldNormal
-                | GeoInstr::MixVector { .. }
-                | GeoInstr::MixVec3 { .. }
-                | GeoInstr::Gamma { .. }
-                | GeoInstr::ColorRamp { .. }
-                | GeoInstr::VecMathVector { .. }
-                | GeoInstr::CombineXyz { .. }
-                | GeoInstr::VectorRotate { .. }
-                | GeoInstr::RotateVector { .. }
-                | GeoInstr::RotationToEuler { .. }
-                | GeoInstr::CurveCircleCenter { .. }
-                | GeoInstr::SampleCurve { .. }
-                | GeoInstr::BoundingBoxBound { .. }
-                | GeoInstr::SeparateTransform {
-                    output: SeparateTransformOut::Translation | SeparateTransformOut::Scale,
-                    ..
-                }
-                | GeoInstr::MatrixSvd {
-                    output: MatrixSvdOut::S,
-                    ..
-                }
-                | GeoInstr::TransformPoint { .. }
-                | GeoInstr::TransformDirection { .. }
-                | GeoInstr::ProjectPoint { .. }
-                | GeoInstr::AlignEulerToVector { .. }
-                | GeoInstr::RotateEuler { .. }
-                | GeoInstr::RotationToAxisAngle {
-                    want_angle: false, ..
-                }
-                | GeoInstr::Blackbody { .. }
-                | GeoInstr::RadialTiling {
-                    output: RadialTilingOut::SegmentCoordinates,
-                    ..
-                } => RustValKind::Vec3,
-                GeoInstr::AlignRotationToVector { .. }
-                | GeoInstr::AxesToRotation { .. }
-                | GeoInstr::MixRotation { .. }
-                | GeoInstr::RotateRotation { .. }
-                | GeoInstr::EulerToRotation { .. }
-                | GeoInstr::AxisAngleToRotation { .. }
-                | GeoInstr::InstanceRotation
-                | GeoInstr::InvertRotation { .. }
-                | GeoInstr::SeparateTransform {
-                    output: SeparateTransformOut::Rotation,
-                    ..
-                }
-                | GeoInstr::QuaternionToRotation { .. } => RustValKind::Quat,
-                GeoInstr::ConstMat4(_)
-                | GeoInstr::CombineMatrix(_)
-                | GeoInstr::CombineTransform { .. }
-                | GeoInstr::MatrixMultiply { .. }
-                | GeoInstr::InvertMatrix {
-                    want_invertible: false,
-                    ..
-                }
-                | GeoInstr::TransposeMatrix(_)
-                | GeoInstr::MatrixSvd {
-                    output: MatrixSvdOut::U | MatrixSvdOut::V,
-                    ..
-                } => RustValKind::Mat4,
-                GeoInstr::MeshInput { ty, .. }
-                | GeoInstr::FieldNamedAttribute { ty, .. }
-                | GeoInstr::BlurAttribute { ty, .. }
-                | GeoInstr::SampleCurveValue { ty, .. } => match ty {
-                    AttrStorageType::Float => RustValKind::Float,
-                    AttrStorageType::Int => RustValKind::Int,
-                    AttrStorageType::Bool => RustValKind::Bool,
-                    AttrStorageType::Vec3 => RustValKind::Vec3,
-                    AttrStorageType::Quat => RustValKind::Quat,
-                    AttrStorageType::Mat4 => RustValKind::Mat4,
-                },
-                GeoInstr::AccumulateField { ty, .. }
-                | GeoInstr::FieldAtIndex { ty, .. }
-                | GeoInstr::FieldOnDomain { ty, .. }
-                | GeoInstr::FieldStat { ty, .. } => rust_kind_for_field_ty(*ty),
-                GeoInstr::RandomValue { data_type, .. } => match data_type {
-                    RandomDataType::Float => RustValKind::Float,
-                    RandomDataType::Int => RustValKind::Int,
-                    RandomDataType::Bool => RustValKind::Bool,
-                    RandomDataType::Vec3 => RustValKind::Vec3,
-                },
-                GeoInstr::NoiseTexture3d { color_output, .. } => {
-                    if *color_output {
-                        RustValKind::Vec3
-                    } else {
-                        RustValKind::Float
-                    }
-                }
-                GeoInstr::SwitchValue { ty, .. } | GeoInstr::IndexSwitchValue { ty, .. } => {
-                    match ty {
-                        // Collection switches have been specialized into geometry switches.
-                        SwitchValueType::Collection | SwitchValueType::Object => RustValKind::Geo,
-                        SwitchValueType::Float => RustValKind::Float,
-                        SwitchValueType::Int => RustValKind::Int,
-                        SwitchValueType::Bool => RustValKind::Bool,
-                        SwitchValueType::Vec3 => RustValKind::Vec3,
-                        SwitchValueType::Quat => RustValKind::Quat,
-                        SwitchValueType::Mat4 => RustValKind::Mat4,
-                    }
-                }
-                GeoInstr::SampleIndex { value_field, .. } => kinds
-                    .get(value_field.0 as usize)
-                    .copied()
-                    .unwrap_or(RustValKind::Float),
-                GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::infer_rust_kind(zv, &kinds),
-                GeoInstr::MeshTopo(op) => op.val_kind(),
-                _ => RustValKind::Float,
-            }
+            infer_value_kind(instr, &kinds)
         };
         kinds.push(kind);
     }
     kinds
+}
+
+/// Kind of a non-geometry register; `kinds` holds the kinds of all earlier registers.
+fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
+    match instr {
+        GeoInstr::MeshInput { ty, .. }
+        | GeoInstr::FieldNamedAttribute { ty, .. }
+        | GeoInstr::BlurAttribute { ty, .. }
+        | GeoInstr::SampleCurveValue { ty, .. } => match ty {
+            AttrStorageType::Float => RustValKind::Float,
+            AttrStorageType::Int => RustValKind::Int,
+            AttrStorageType::Bool => RustValKind::Bool,
+            AttrStorageType::Vec3 => RustValKind::Vec3,
+            AttrStorageType::Quat => RustValKind::Quat,
+            AttrStorageType::Mat4 => RustValKind::Mat4,
+        },
+        GeoInstr::AccumulateField { ty, .. }
+        | GeoInstr::FieldAtIndex { ty, .. }
+        | GeoInstr::FieldOnDomain { ty, .. }
+        | GeoInstr::FieldStat { ty, .. } => rust_kind_for_field_ty(*ty),
+        GeoInstr::RandomValue { data_type, .. } => match data_type {
+            RandomDataType::Float => RustValKind::Float,
+            RandomDataType::Int => RustValKind::Int,
+            RandomDataType::Bool => RustValKind::Bool,
+            RandomDataType::Vec3 => RustValKind::Vec3,
+        },
+        GeoInstr::NoiseTexture3d { color_output, .. } => {
+            if *color_output {
+                RustValKind::Vec3
+            } else {
+                RustValKind::Float
+            }
+        }
+        GeoInstr::SwitchValue { ty, .. } | GeoInstr::IndexSwitchValue { ty, .. } => {
+            match ty {
+                // Collection switches have been specialized into geometry switches.
+                SwitchValueType::Collection | SwitchValueType::Object => RustValKind::Geo,
+                SwitchValueType::Float => RustValKind::Float,
+                SwitchValueType::Int => RustValKind::Int,
+                SwitchValueType::Bool => RustValKind::Bool,
+                SwitchValueType::Vec3 => RustValKind::Vec3,
+                SwitchValueType::Quat => RustValKind::Quat,
+                SwitchValueType::Mat4 => RustValKind::Mat4,
+            }
+        }
+        GeoInstr::SampleIndex { value_field, .. } => kinds
+            .get(value_field.0 as usize)
+            .copied()
+            .unwrap_or(RustValKind::Float),
+        GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::infer_rust_kind(zv, kinds),
+        GeoInstr::MeshTopo(op) => op.val_kind(),
+        _ => fixed_scalar_kind(instr)
+            .or_else(|| fixed_compound_kind(instr))
+            .unwrap_or(RustValKind::Float),
+    }
+}
+
+/// Integer, boolean and float results determined by the instruction alone.
+fn fixed_scalar_kind(instr: &GeoInstr) -> Option<RustValKind> {
+    match instr {
+        GeoInstr::InputParam {
+            is_int, is_bool, ..
+        } => {
+            if *is_bool {
+                Some(RustValKind::Bool)
+            } else if *is_int {
+                Some(RustValKind::Int)
+            } else {
+                Some(RustValKind::Float)
+            }
+        }
+        GeoInstr::ConstInt(_)
+        | GeoInstr::CurveOfPoint { .. }
+        | GeoInstr::OffsetPointInCurve {
+            validity: false, ..
+        }
+        | GeoInstr::SplinePointCount
+        | GeoInstr::FieldIndex
+        | GeoInstr::FieldId
+        | GeoInstr::RepeatLoopIteration { .. }
+        | GeoInstr::FloatToInt(..)
+        | GeoInstr::IntegerMath { .. }
+        | GeoInstr::SampleNearest { .. }
+        | GeoInstr::DomainSize { .. }
+        | GeoInstr::SplineParameter {
+            kind: SplineParamKind::Index,
+        }
+        | GeoInstr::HashValue { .. } => Some(RustValKind::Int),
+        GeoInstr::ConstBool(_)
+        | GeoInstr::FieldAttributeExists { .. }
+        | GeoInstr::CurveEndpointSelection { .. }
+        | GeoInstr::OffsetPointInCurve { validity: true, .. }
+        | GeoInstr::BooleanMath { .. }
+        | GeoInstr::CompareInt { .. }
+        | GeoInstr::CompareVector { .. }
+        | GeoInstr::CompareScalar { .. }
+        | GeoInstr::InvertMatrix {
+            want_invertible: true,
+            ..
+        } => Some(RustValKind::Bool),
+        GeoInstr::SampleCurve {
+            output: SampleCurveOutput::Radius,
+            ..
+        }
+        | GeoInstr::ArcMeasure {
+            output: ArcMeasurement::Radius,
+            ..
+        }
+        | GeoInstr::RotationToQuaternion { .. }
+        | GeoInstr::RotationToAxisAngle {
+            want_angle: true, ..
+        }
+        | GeoInstr::RadialTiling {
+            output:
+                RadialTilingOut::SegmentId
+                | RadialTilingOut::SegmentWidth
+                | RadialTilingOut::SegmentRotation,
+            ..
+        } => Some(RustValKind::Float),
+        _ => None,
+    }
+}
+
+/// Vector, rotation and matrix results determined by the instruction alone.
+fn fixed_compound_kind(instr: &GeoInstr) -> Option<RustValKind> {
+    match instr {
+        GeoInstr::VectorParam { .. }
+        | GeoInstr::ArcMeasure { .. }
+        | GeoInstr::ConstVec3(_)
+        | GeoInstr::InstanceScale
+        | GeoInstr::FieldPosition
+        | GeoInstr::FieldNormal
+        | GeoInstr::MixVector { .. }
+        | GeoInstr::MixVec3 { .. }
+        | GeoInstr::Gamma { .. }
+        | GeoInstr::ColorRamp { .. }
+        | GeoInstr::VecMathVector { .. }
+        | GeoInstr::CombineXyz { .. }
+        | GeoInstr::VectorRotate { .. }
+        | GeoInstr::RotateVector { .. }
+        | GeoInstr::RotationToEuler { .. }
+        | GeoInstr::CurveCircleCenter { .. }
+        | GeoInstr::SampleCurve { .. }
+        | GeoInstr::BoundingBoxBound { .. }
+        | GeoInstr::SeparateTransform {
+            output: SeparateTransformOut::Translation | SeparateTransformOut::Scale,
+            ..
+        }
+        | GeoInstr::MatrixSvd {
+            output: MatrixSvdOut::S,
+            ..
+        }
+        | GeoInstr::TransformPoint { .. }
+        | GeoInstr::TransformDirection { .. }
+        | GeoInstr::ProjectPoint { .. }
+        | GeoInstr::AlignEulerToVector { .. }
+        | GeoInstr::RotateEuler { .. }
+        | GeoInstr::RotationToAxisAngle {
+            want_angle: false, ..
+        }
+        | GeoInstr::Blackbody { .. }
+        | GeoInstr::RadialTiling {
+            output: RadialTilingOut::SegmentCoordinates,
+            ..
+        } => Some(RustValKind::Vec3),
+        GeoInstr::AlignRotationToVector { .. }
+        | GeoInstr::AxesToRotation { .. }
+        | GeoInstr::MixRotation { .. }
+        | GeoInstr::RotateRotation { .. }
+        | GeoInstr::EulerToRotation { .. }
+        | GeoInstr::AxisAngleToRotation { .. }
+        | GeoInstr::InstanceRotation
+        | GeoInstr::InvertRotation { .. }
+        | GeoInstr::SeparateTransform {
+            output: SeparateTransformOut::Rotation,
+            ..
+        }
+        | GeoInstr::QuaternionToRotation { .. } => Some(RustValKind::Quat),
+        GeoInstr::ConstMat4(_)
+        | GeoInstr::CombineMatrix(_)
+        | GeoInstr::CombineTransform { .. }
+        | GeoInstr::MatrixMultiply { .. }
+        | GeoInstr::InvertMatrix {
+            want_invertible: false,
+            ..
+        }
+        | GeoInstr::TransposeMatrix(_)
+        | GeoInstr::MatrixSvd {
+            output: MatrixSvdOut::U | MatrixSvdOut::V,
+            ..
+        } => Some(RustValKind::Mat4),
+        _ => None,
+    }
 }
 
 pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) -> String {
@@ -623,38 +644,8 @@ fn emit_attribute_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String
                 || "true".to_string(),
                 |sr| call_field_as(sr, kinds, RustValKind::Bool, "&base", dom, "k"),
             );
-            let (col_ctor, val_call, fallback) = match ty {
-                AttrStorageType::Float => (
-                    "AttrColumn::Float",
-                    call_field_as(*value, kinds, RustValKind::Float, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, {name:?}, k).as_f32()"),
-                ),
-                AttrStorageType::Int => (
-                    "AttrColumn::Int",
-                    call_field_as(*value, kinds, RustValKind::Int, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, {name:?}, k).as_i32()"),
-                ),
-                AttrStorageType::Bool => (
-                    "AttrColumn::Bool",
-                    call_field_as(*value, kinds, RustValKind::Bool, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, {name:?}, k).as_bool()"),
-                ),
-                AttrStorageType::Vec3 => (
-                    "AttrColumn::Vec3",
-                    call_field_as(*value, kinds, RustValKind::Vec3, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, {name:?}, k).as_vec3()"),
-                ),
-                AttrStorageType::Quat => (
-                    "AttrColumn::Quat",
-                    call_field_as(*value, kinds, RustValKind::Quat, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, {name:?}, k).as_quat()"),
-                ),
-                AttrStorageType::Mat4 => (
-                    "AttrColumn::Mat4",
-                    call_field_as(*value, kinds, RustValKind::Mat4, "&base", dom, "k"),
-                    format!("base.attr_on_domain({dom}, {name:?}, k).as_mat4()"),
-                ),
-            };
+            let (col_ctor, val_call, fallback) =
+                attribute_column_tokens(kinds, *ty, *value, name, dom);
             Some(format!(
                 "Arc::new((*reg_{g}).clone().map_components_on({dom}, |base| {{ let n = base.attribute_domain_len({dom}); let col = {col_ctor}((0..n).map(|k| if {sel_check} {{ {val_call} }} else {{ {fallback} }}).collect()); base.store_attribute_on({dom}, {name:?}, col) }}))"
             ))
@@ -725,6 +716,48 @@ fn emit_attribute_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String
             geo.0
         )),
         _ => None,
+    }
+}
+
+/// Column constructor, per-element value and untouched-element fallback for an attribute store.
+fn attribute_column_tokens(
+    kinds: &[RustValKind],
+    ty: AttrStorageType,
+    value: GeoReg,
+    name: &str,
+    dom: &str,
+) -> (&'static str, String, String) {
+    match ty {
+        AttrStorageType::Float => (
+            "AttrColumn::Float",
+            call_field_as(value, kinds, RustValKind::Float, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, {name:?}, k).as_f32()"),
+        ),
+        AttrStorageType::Int => (
+            "AttrColumn::Int",
+            call_field_as(value, kinds, RustValKind::Int, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, {name:?}, k).as_i32()"),
+        ),
+        AttrStorageType::Bool => (
+            "AttrColumn::Bool",
+            call_field_as(value, kinds, RustValKind::Bool, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, {name:?}, k).as_bool()"),
+        ),
+        AttrStorageType::Vec3 => (
+            "AttrColumn::Vec3",
+            call_field_as(value, kinds, RustValKind::Vec3, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, {name:?}, k).as_vec3()"),
+        ),
+        AttrStorageType::Quat => (
+            "AttrColumn::Quat",
+            call_field_as(value, kinds, RustValKind::Quat, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, {name:?}, k).as_quat()"),
+        ),
+        AttrStorageType::Mat4 => (
+            "AttrColumn::Mat4",
+            call_field_as(value, kinds, RustValKind::Mat4, "&base", dom, "k"),
+            format!("base.attr_on_domain({dom}, {name:?}, k).as_mat4()"),
+        ),
     }
 }
 
@@ -1153,6 +1186,13 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
                 mesh.0
             ))
         }
+        _ => emit_geo_mesh_merge_and_shading_expr(kinds, instr),
+    }
+}
+
+/// Point merging, face shading/material and generic mesh operator expressions.
+fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
         GeoInstr::MergePoints {
             geo,
             selection,
@@ -1297,6 +1337,13 @@ fn emit_geo_curve_or_instance_expr(kinds: &[RustValKind], instr: &GeoInstr) -> S
                 points.0
             )
         }
+        _ => emit_geo_point_source_expr(kinds, instr),
+    }
+}
+
+/// Expressions that create point clouds from scratch or from mesh surfaces.
+fn emit_geo_point_source_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String {
+    match instr {
         GeoInstr::PointsPrimitive {
             count,
             position,
@@ -1564,6 +1611,13 @@ fn emit_curve_primitive_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<
                 call_scalar_as(*d, kinds, RustValKind::Vec3)
             ))
         }
+        _ => emit_curve_spiral_or_bezier_expr(kinds, instr),
+    }
+}
+
+/// Spiral and Bezier curve primitive expressions.
+fn emit_curve_spiral_or_bezier_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
         GeoInstr::CurveSpiral {
             resolution,
             rotations,
@@ -1696,6 +1750,13 @@ fn emit_geo_curve_edit_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<S
                 field(*resolution, RustValKind::Int)
             ),
         ),
+        _ => emit_geo_curve_value_or_convert_expr(kinds, instr),
+    }
+}
+
+/// Per-point curve values and curve-to-mesh/points conversions.
+fn emit_geo_curve_value_or_convert_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
         GeoInstr::SetCurveRadius {
             curves,
             selection,
@@ -1848,6 +1909,13 @@ fn emit_curve_ops_tier1(kinds: &[RustValKind], instr: &GeoInstr) -> Option<Strin
                 curves.0
             ))
         }
+        _ => emit_curve_fill_or_build_expr(kinds, instr),
+    }
+}
+
+/// Curve filling and building curves from points.
+fn emit_curve_fill_or_build_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
         GeoInstr::FillCurve {
             curves,
             group_id,
@@ -2042,8 +2110,17 @@ fn emit_field_leaf_body(
             };
             Some(expr)
         }
-        GeoInstr::VectorParam { name, rust_ident, default_value: [x,y,z] } => {
-            if bundle.report.inputs.iter().any(|c| c.input.name == *name && c.primary_stage == ExecStage::CpuCreation) {
+        GeoInstr::VectorParam {
+            name,
+            rust_ident,
+            default_value: [x, y, z],
+        } => {
+            if bundle
+                .report
+                .inputs
+                .iter()
+                .any(|c| c.input.name == *name && c.primary_stage == ExecStage::CpuCreation)
+            {
                 Some(format!("self.{rust_ident}"))
             } else if has_dynamic {
                 Some(format!("dynamic.{rust_ident}"))
@@ -2059,6 +2136,13 @@ fn emit_field_leaf_body(
         GeoInstr::ConstBool(b) => Some(format!("{b}")),
         GeoInstr::ConstVec3([x, y, z]) => Some(format!("Vec3::new({x:?}, {y:?}, {z:?})")),
         GeoInstr::ConstMat4(cols) => Some(format!("Mat4::from_cols_array(&{cols:?})")),
+        _ => emit_field_element_body(kinds, instr),
+    }
+}
+
+/// Field bodies that read per-element data from the evaluated geometry.
+fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
         GeoInstr::InstanceRotation => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Quat::IDENTITY, |inst| inst.rotation_scale_zup(&ctx.collections).0) } else { Quat::IDENTITY }".into()),
         GeoInstr::InstanceScale => Some("if dom == AttrDomainIr::Instance { g.instances.get(i).map_or(Vec3::ZERO, |inst| inst.rotation_scale_zup(&ctx.collections).1) } else { Vec3::ZERO }".into()),
         GeoInstr::FieldPosition => Some(
@@ -2218,6 +2302,13 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
                 curves.0
             ))
         }
+        _ => emit_field_curve_value_query_body(kinds, instr),
+    }
+}
+
+/// Custom value sampling along curves and curve length queries.
+fn emit_field_curve_value_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
         GeoInstr::SampleCurveValue {
             curves,
             value_field,
@@ -2272,6 +2363,13 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
             "reg_{}.curves.as_ref().map_or(0.0_f32, |c| c.total_length())",
             curves.0
         )),
+        _ => emit_field_geometry_query_body(kinds, instr),
+    }
+}
+
+/// Geometry sampling, domain size and field statistics queries.
+fn emit_field_geometry_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
         GeoInstr::SampleIndex {
             target_geo,
             domain,
@@ -2605,6 +2703,13 @@ fn emit_field_mix_or_curve_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opti
                 "bevy_blender_nodes::openpbr::math::gamma_rgb({rgb}, {exponent})"
             ))
         }
+        _ => emit_field_ramp_or_curve_body(kinds, instr),
+    }
+}
+
+/// Color ramp and float curve lookups.
+fn emit_field_ramp_or_curve_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
+    match instr {
         GeoInstr::ColorRamp { factor, ramp } => {
             let fac = call_field_as(*factor, kinds, RustValKind::Float, "g", "dom", "i");
             let (stops_lit, interp_tok) = emit_ramp_literals(ramp);
@@ -2986,11 +3091,11 @@ fn emit_field_wave_or_switch_body(
                 )
             }
         }
-        _ => emit_field_matrices_and_utils(kinds, instr, out_kind),
+        _ => emit_field_matrix_body(kinds, instr, out_kind),
     }
 }
 
-fn emit_field_matrices_and_utils(
+fn emit_field_matrix_body(
     kinds: &[RustValKind],
     instr: &GeoInstr,
     out_kind: RustValKind,
@@ -3077,6 +3182,17 @@ fn emit_field_matrices_and_utils(
             call_field_as(*vector, kinds, RustValKind::Vec3, "g", "dom", "i"),
             call_field_as(*transform, kinds, RustValKind::Mat4, "g", "dom", "i"),
         ),
+        _ => emit_field_rotation_body(kinds, instr, out_kind),
+    }
+}
+
+/// Euler and quaternion rotation field bodies.
+fn emit_field_rotation_body(
+    kinds: &[RustValKind],
+    instr: &GeoInstr,
+    out_kind: RustValKind,
+) -> String {
+    match instr {
         GeoInstr::AlignEulerToVector {
             rotation,
             factor,
@@ -3124,6 +3240,17 @@ fn emit_field_matrices_and_utils(
                 call_field_as(*rotation, kinds, RustValKind::Quat, "g", "dom", "i"),
             )
         }
+        _ => emit_field_hash_or_util_body(kinds, instr, out_kind),
+    }
+}
+
+/// Hashing, blackbody and radial tiling field bodies.
+fn emit_field_hash_or_util_body(
+    kinds: &[RustValKind],
+    instr: &GeoInstr,
+    out_kind: RustValKind,
+) -> String {
+    match instr {
         GeoInstr::HashValue {
             data_type,
             value,

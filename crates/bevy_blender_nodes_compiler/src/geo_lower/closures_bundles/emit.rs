@@ -255,6 +255,15 @@ fn rust_bundle_expr(kinds: &[RustValKind], out_kind: RustValKind, cb: &CbInstr) 
                 "{{ {body} paths.sort(); DynamicVal::List(Arc::new(GeoList {{ elem_type: DynType::String, items: paths.into_iter().map(DynamicVal::String).collect() }})) }}"
             ))
         }
+        _ => rust_interop_expr(kinds, out_kind, cb),
+    }
+}
+
+/// Text import, geometry-to-bundle and tag filtering expressions.
+fn rust_interop_expr(kinds: &[RustValKind], out_kind: RustValKind, cb: &CbInstr) -> String {
+    let dynv = |raw: &str| rust_ssa::coerce_expr(raw, RustValKind::Dyn, out_kind);
+    let path_of = |r: GeoReg| format!("({}).as_string()", dyn_arg(r, kinds));
+    match cb {
         CbInstr::ImportText { path, blend_dir } => dynv(&format!(
             "DynamicVal::String(bevy_blender_nodes::core::importers::import_text(&bevy_blender_nodes::core::importers::resolve_path(&{}, {blend_dir:?})))",
             path_of(*path)

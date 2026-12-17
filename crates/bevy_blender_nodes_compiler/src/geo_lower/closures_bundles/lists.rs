@@ -8,6 +8,7 @@ use crate::geo_lower::{
     eval_geo_socket_optional, find_geo_node, node_prop_str,
 };
 use bevy_blender_nodes_core::volume::DynType;
+use bevy_blender_nodes_ir::NodeSocketIr;
 use std::collections::BTreeMap;
 
 /// Maps a Blender `socket_type` enum string (`FLOAT`, `GEOMETRY`, ...) to a [`DynType`].
@@ -213,6 +214,18 @@ pub(super) fn lower_closure_to_list(
             out_regs,
         },
     );
+    publish_list_slots(node, out_ident, &items, run, scope, ctx)
+}
+
+/// Memoizes one `ListSlot` per item socket; returns the `out_ident` slot, or `run` if absent.
+fn publish_list_slots(
+    node: &GraphNodeIr,
+    out_ident: &str,
+    items: &[NodeSocketIr],
+    run: GeoReg,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+) -> GeoReg {
     let mut requested = None;
     for (idx, item) in items.iter().enumerate() {
         let reg = push_cb(ctx, CbInstr::ListSlot { run, idx });
