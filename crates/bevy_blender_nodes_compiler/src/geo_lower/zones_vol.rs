@@ -194,6 +194,8 @@ pub enum ZonesVolInstr {
         value: GeoReg,
         index: GeoReg,
     },
+    /// Closure, list, bundle, and importer instructions (see [`super::closures_bundles`]).
+    Cb(Box<super::closures_bundles::CbInstr>),
 }
 
 impl ZonesVolInstr {
@@ -207,7 +209,7 @@ impl ZonesVolInstr {
                 | Self::StoreNamedAttributeDynName { .. }
                 | Self::ForeachInputElementGeo { .. }
                 | Self::SplitEdges { .. }
-        )
+        ) || matches!(self, Self::Cb(c) if c.produces_geometry())
     }
 
     /// Returns `true` when this instruction is a CPU creation stage anchor.
@@ -221,7 +223,7 @@ impl ZonesVolInstr {
                 | Self::SplitEdges { .. }
                 | Self::IndexOfNearestIndex { .. }
                 | Self::IndexOfNearestHasNeighbor { .. }
-        )
+        ) || matches!(self, Self::Cb(c) if c.is_creation_anchor())
     }
 
     /// Returns all upstream SSA registers read by this instruction.
@@ -336,6 +338,7 @@ impl ZonesVolInstr {
             Self::IndexOfNearestIndex { position, group_id }
             | Self::IndexOfNearestHasNeighbor { position, group_id } => vec![*position, *group_id],
             Self::FieldAtIndex { value, index, .. } => vec![*value, *index],
+            Self::Cb(c) => c.operand_regs(),
         }
     }
 
@@ -358,6 +361,7 @@ impl ZonesVolInstr {
                 body_max_reg,
                 ..
             } => Some((*body_start, *body_max_reg)),
+            Self::Cb(c) => c.zone_body_range(),
             _ => None,
         }
     }
@@ -368,10 +372,11 @@ impl ZonesVolInstr {
 pub(crate) struct LowerExt {
     next_zone_slot: u32,
     sim_stack: Vec<(u32, f32)>,
+    pub(super) cb: super::closures_bundles::CbLower,
 }
 
 impl LowerExt {
-    fn alloc_slot(&mut self) -> u32 {
+    pub(super) fn alloc_slot(&mut self) -> u32 {
         let s = self.next_zone_slot;
         self.next_zone_slot += 1;
         s
@@ -382,11 +387,11 @@ impl LowerExt {
 #[derive(Debug, Default)]
 pub(crate) struct InterpExt {
     zone_items: BTreeMap<u32, Vec<DynamicVal>>,
-    zone_iter: BTreeMap<u32, i32>,
+    pub(super) zone_iter: BTreeMap<u32, i32>,
     sim_dt: BTreeMap<u32, f32>,
     sim_frame: BTreeMap<u32, f32>,
     foreach_elem: BTreeMap<u32, Arc<GeoData>>,
-    dyn_cache: BTreeMap<GeoReg, DynamicVal>,
+    pub(super) dyn_cache: BTreeMap<GeoReg, DynamicVal>,
 }
 
 /// Collects all SSA body registers owned by any `RepeatZone`, `RepeatZoneRun`, or `SimulationZoneRun`
@@ -500,7 +505,7 @@ fn is_dyn_instr(prog: &GeoSsaProgram, r: GeoReg) -> bool {
                 | ZonesVolInstr::FormatString { .. }
                 | ZonesVolInstr::SwitchDyn { .. }
                 | ZonesVolInstr::IndexSwitchDyn { .. }
-        )
+        ) || matches!(zv.as_ref(), ZonesVolInstr::Cb(cb) if cb.is_cached_dyn())
     )
 }
 
@@ -617,7 +622,9 @@ pub(super) fn intercept_node(
                 },
             ))))
         }
-        _ => intercept_string_or_switch(node, scope, ctx, depth),
+        _ => intercept_string_or_switch(node, scope, ctx, depth).or_else(|| {
+            super::closures_bundles::intercept_node(node, out_ident, scope, ctx, depth)
+        }),
     }
 }
 
@@ -767,7 +774,7 @@ fn intercept_index_switch(
     ))))
 }
 
-fn find_paired_input<'a>(
+pub(super) fn find_paired_input<'a>(
     tree: &'a GeoTreeIr,
     input_idname: &str,
     zone_out: &GraphNodeIr,
@@ -785,7 +792,7 @@ fn find_paired_input<'a>(
 
 /// Computes nodes inside `(zone_in .. zone_out)` reachable forward from `zone_in`, optionally
 /// including upstream nodes feeding into that region that transitively depend on `SceneTime`.
-fn collect_zone_body_nodes(
+pub(super) fn collect_zone_body_nodes(
     tree: &GeoTreeIr,
     zone_in_name: &str,
     zone_out_name: &str,
@@ -869,7 +876,7 @@ fn collect_zone_body_nodes(
 
 /// Pre-lowers every link crossing from outside `in_body` into `in_body` (or `zone_out`) in outer
 /// `scope` BEFORE emitting zone body instructions, then builds `body_scope` inheriting outer memos.
-fn prepare_zone_body_scope<'a>(
+pub(super) fn prepare_zone_body_scope<'a>(
     in_body: &BTreeSet<String>,
     zone_in_name: &str,
     zone_out_name: &str,
@@ -1502,6 +1509,7 @@ pub(crate) fn prewarm_dyn(state: &mut InterpState<'_>, reg: GeoReg, zv: &ZonesVo
                 prewarm_dyn(state, *zone_run, &run_zv);
             }
         }
+        ZonesVolInstr::Cb(cb) => super::closures_bundles::prewarm(state, reg, cb),
         ZonesVolInstr::RepeatZoneRun { .. }
         | ZonesVolInstr::SimulationZoneRun { .. }
         | ZonesVolInstr::ForeachZoneRun { .. } => {
@@ -1533,7 +1541,7 @@ fn dyn_to_field(v: &DynamicVal) -> FieldVal {
     }
 }
 
-fn field_to_dyn(v: FieldVal) -> DynamicVal {
+pub(super) fn field_to_dyn(v: FieldVal) -> DynamicVal {
     match v {
         FieldVal::Float(f) => DynamicVal::Float(f),
         FieldVal::Int(i) => DynamicVal::Int(i),
@@ -1544,7 +1552,7 @@ fn field_to_dyn(v: FieldVal) -> DynamicVal {
     }
 }
 
-fn coerce_field_to_dyn(v: FieldVal, ty: &DynType) -> DynamicVal {
+pub(super) fn coerce_field_to_dyn(v: FieldVal, ty: &DynType) -> DynamicVal {
     match ty {
         DynType::Int | DynType::Menu => DynamicVal::Int(v.as_i32()),
         DynType::Bool => DynamicVal::Bool(v.as_bool()),
@@ -1614,6 +1622,7 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &ZonesVolInstr) -> Op
             *value,
             *ty,
         )),
+        ZonesVolInstr::Cb(cb) => super::closures_bundles::eval_geo(state, cb),
         _ => None,
     }
 }
@@ -1915,6 +1924,7 @@ pub(crate) fn eval_field_val(
             let chosen = if b { *if_true } else { *if_false };
             Some(crate::interpreter::eval_field(state, chosen, ectx))
         }
+        ZonesVolInstr::Cb(cb) => super::closures_bundles::eval_field_val(state, cb, ectx),
         ZonesVolInstr::IndexSwitchDyn { index, branches } => {
             if branches.is_empty() {
                 return Some(FieldVal::Float(0.0));
@@ -1969,7 +1979,7 @@ fn eval_dyn_readonly(
     }
 }
 
-fn eval_dyn_reg_readonly(
+pub(super) fn eval_dyn_reg_readonly(
     state: &InterpState<'_>,
     reg: GeoReg,
     ectx: EvalContext<'_>,
@@ -1983,6 +1993,11 @@ fn eval_dyn_reg_readonly(
             ZonesVolInstr::ValueToString { .. }
             | ZonesVolInstr::StringJoin { .. }
             | ZonesVolInstr::FormatString { .. } => return eval_dyn_readonly(state, zv, ectx),
+            ZonesVolInstr::Cb(cb) => {
+                if let Some(v) = super::closures_bundles::eval_dyn_readonly(state, reg, cb, ectx) {
+                    return v;
+                }
+            }
             ZonesVolInstr::RepeatZoneRun { .. } | ZonesVolInstr::SimulationZoneRun { .. } => {
                 return state
                     .zones_vol
@@ -2096,7 +2111,7 @@ fn capture_zone_field_items(
     }
 }
 
-fn clear_zone_caches(state: &mut InterpState<'_>, start: GeoReg, max: GeoReg) {
+pub(super) fn clear_zone_caches(state: &mut InterpState<'_>, start: GeoReg, max: GeoReg) {
     if start.0 <= max.0 {
         for idx in start.0..=max.0 {
             let r = GeoReg(idx);
@@ -2106,7 +2121,7 @@ fn clear_zone_caches(state: &mut InterpState<'_>, start: GeoReg, max: GeoReg) {
     }
 }
 
-fn eval_dyn_mut(
+pub(super) fn eval_dyn_mut(
     state: &mut InterpState<'_>,
     reg: GeoReg,
     ectx: EvalContext<'_>,
@@ -2175,6 +2190,11 @@ fn eval_dyn_mut(
             } => {
                 let val = eval_dyn_mut(state, *zone_run, ectx).list_item(*item_idx);
                 return val.resolve_in_context(ectx.geo, ectx.domain, ectx.idx, attr_name);
+            }
+            ZonesVolInstr::Cb(cb) => {
+                if let Some(v) = super::closures_bundles::eval_dyn_mut(state, reg, cb, ectx) {
+                    return v;
+                }
             }
             ZonesVolInstr::RepeatZoneRun { .. }
             | ZonesVolInstr::SimulationZoneRun { .. }
@@ -2268,7 +2288,7 @@ fn eval_zone_run_mut(state: &mut InterpState<'_>, reg: GeoReg, zv: &ZonesVolInst
     out
 }
 
-fn coerce_dyn_to_field(resolved: &DynamicVal, dyn_type: &DynType) -> FieldVal {
+pub(super) fn coerce_dyn_to_field(resolved: &DynamicVal, dyn_type: &DynType) -> FieldVal {
     match dyn_type {
         DynType::Int => FieldVal::Int(resolved.as_i32()),
         DynType::Bool => FieldVal::Bool(resolved.as_bool()),
@@ -2504,7 +2524,7 @@ fn run_sim_zone_interp(
     }))
 }
 
-fn coerce_dyn_result(v: DynamicVal, ty: &DynType) -> DynamicVal {
+pub(super) fn coerce_dyn_result(v: DynamicVal, ty: &DynType) -> DynamicVal {
     match ty {
         DynType::Geometry => DynamicVal::Geometry(v.as_geo()),
         DynType::Float => DynamicVal::Float(v.as_f32()),
@@ -2529,6 +2549,7 @@ pub(crate) fn infer_rust_kind(zv: &ZonesVolInstr, kinds: &[RustValKind]) -> Rust
         ZonesVolInstr::ZoneInputGeo { .. }
         | ZonesVolInstr::ZoneExtractGeo { .. }
         | ZonesVolInstr::StoreNamedAttributeDynName { .. } => RustValKind::Geo,
+        ZonesVolInstr::Cb(cb) => super::closures_bundles::infer_kind(cb),
         ZonesVolInstr::ZoneIteration { .. } => RustValKind::Int,
         ZonesVolInstr::SimDeltaTime { .. } | ZonesVolInstr::SimSceneFrame { .. } => {
             RustValKind::Float
@@ -2646,6 +2667,7 @@ pub(crate) fn emit_rust_geo_instr(
             let _ = writeln!(out, "            Arc::new(out_geo)");
             let _ = writeln!(out, "        }};");
         }
+        ZonesVolInstr::Cb(cb) => super::closures_bundles::emit_rust_geo_instr(out, kinds, r, cb),
         _ => {
             let _ = has_dynamic;
             let _ = bundle;
@@ -2751,6 +2773,15 @@ pub(crate) fn emit_rust_field_instr(
             );
             true
         }
+        ZonesVolInstr::Cb(cb) => super::closures_bundles::emit_rust_field_instr(
+            out,
+            bundle,
+            kinds,
+            r,
+            kind,
+            cb,
+            has_dynamic,
+        ),
         _ => false,
     }
 }
@@ -2977,6 +3008,7 @@ pub(crate) fn rust_field_expr(
         | ZonesVolInstr::ValueToString { .. }
         | ZonesVolInstr::StringJoin { .. }
         | ZonesVolInstr::FormatString { .. } => rust_string_expr(kinds, out_kind, zv),
+        ZonesVolInstr::Cb(cb) => super::closures_bundles::rust_field_expr(kinds, out_kind, cb),
         ZonesVolInstr::ZoneIteration { slot } => {
             rust_ssa::coerce_expr(&format!("zone_{slot}_iter"), RustValKind::Int, out_kind)
         }

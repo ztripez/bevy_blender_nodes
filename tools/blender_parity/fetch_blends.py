@@ -68,6 +68,27 @@ def list_blend_entries(blender_src: Path, suite: str, pattern: str | None) -> li
     return entries
 
 
+def list_data_entries(blender_src: Path, suite: str) -> list[dict[str, str]]:
+    """List auxiliary importer data files (`data_files/` CSV/OBJ/PLY/STL) next to geometry-node fixtures."""
+    if suite not in {"geo", "all"}:
+        return []
+    res = subprocess.run(
+        ["git", "-C", str(blender_src), "ls-tree", "-r", "HEAD", "--", GEO_PREFIX],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    entries: list[dict[str, str]] = []
+    for line in res.stdout.splitlines():
+        if not line.strip():
+            continue
+        meta, rel_path = line.split("\t", 1)
+        if rel_path.endswith(".blend") or "/data_files/" not in rel_path:
+            continue
+        entries.append({"suite": "geo", "test_id": "", "repo_path": rel_path, "blob_sha": meta.split()[2]})
+    return entries
+
+
 def read_git_blobs(blender_src: Path, shas: list[str]) -> dict[str, bytes]:
     """Read multiple git blobs in one `git cat-file --batch` invocation."""
     if not shas:
@@ -145,11 +166,12 @@ def fetch_fixtures(
     entries = list_blend_entries(blender_src, suite, pattern)
     if not entries:
         return []
+    data_entries = list_data_entries(blender_src, suite)
 
-    blobs = read_git_blobs(blender_src, [e["blob_sha"] for e in entries])
+    blobs = read_git_blobs(blender_src, [e["blob_sha"] for e in [*entries, *data_entries]])
     pending: list[tuple[dict[str, str], str, int, Path]] = []
 
-    for entry in entries:
+    for entry in [*entries, *data_entries]:
         dest = cache_dir / entry["repo_path"]
         entry["local_path"] = str(dest)
         raw = blobs[entry["blob_sha"]]
