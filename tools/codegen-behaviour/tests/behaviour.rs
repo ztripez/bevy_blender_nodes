@@ -267,3 +267,16 @@ fn raycast_and_sample_uv_agree() {
         Some(&AttrColumn::Bool(vec![true; 6]))
     );
 }
+
+#[test]
+fn convex_hull_and_normals_agree() {
+    let geo = both("convex_hull_and_normals");
+    assert_eq!(geo.points.face_count(), 1);
+    assert_eq!(geo.points.positions.len(), 4);
+    assert_eq!(
+        geo.points
+            .attributes
+            .get(&(Domain::Point, "out_n".to_string())),
+        Some(&AttrColumn::Vec3(vec![Vec3::Z; 4]))
+    );
+}

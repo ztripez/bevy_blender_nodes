@@ -4,7 +4,11 @@ use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::SocketValue;
 
 pub(super) fn all() -> Vec<Case> {
-    vec![proximity_and_sample_surface(), raycast_and_sample_uv()]
+    vec![
+        proximity_and_sample_surface(),
+        raycast_and_sample_uv(),
+        convex_hull_and_normals(),
+    ]
 }
 
 fn proximity_and_sample_surface() -> Case {
@@ -168,6 +172,60 @@ fn raycast_and_sample_uv() -> Case {
             ("uvok.Geometry", "uvval.Geometry"),
             ("SampleUV.Value", "uvval.Value"),
             ("uvval.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+fn convex_hull_and_normals() -> Case {
+    case(
+        "convex_hull_and_normals",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Hull",
+                "GeometryNodeConvexHull",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Convex Hull", "Geometry")],
+            ),
+            node(
+                "Sharp",
+                "GeometryNodeSetMeshNormal",
+                &[("mode", "SHARPNESS")],
+                vec![
+                    sock("Mesh", "Geometry"),
+                    value("Remove Custom", SocketValue::Bool(true)),
+                    value("Edge Sharpness", SocketValue::Bool(true)),
+                    value("Face Sharpness", SocketValue::Bool(false)),
+                ],
+                vec![sock("Mesh", "Geometry")],
+            ),
+            node(
+                "Free",
+                "GeometryNodeSetMeshNormal",
+                &[("mode", "FREE"), ("domain", "POINT")],
+                vec![
+                    sock("Mesh", "Geometry"),
+                    value("Custom Normal", SocketValue::Vec3([0.0, 0.0, 1.0])),
+                ],
+                vec![sock("Mesh", "Geometry")],
+            ),
+            node(
+                "N",
+                "GeometryNodeInputNormal",
+                &[],
+                vec![],
+                vec![sock("Normal", "Vector")],
+            ),
+            store("out_n", "POINT", "FLOAT_VECTOR", "Vector"),
+        ],
+        &[
+            ("In.Geometry", "Hull.Geometry"),
+            ("Hull.Convex Hull", "Sharp.Mesh"),
+            ("Sharp.Mesh", "Free.Mesh"),
+            ("Free.Mesh", "out_n.Geometry"),
+            ("N.Normal", "out_n.Value"),
+            ("out_n.Geometry", "Out.Geometry"),
         ],
     )
 }
