@@ -103,7 +103,6 @@ fn output(actual: &str, supported: &[&str]) -> Result<(), String> {
 
 pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Result<(), String> {
     let opts = Options { node, tree };
-    let yes = SocketValue::Bool(true);
     let origin = SocketValue::Vec3([0.0; 3]);
     match node.bl_idname.as_str() {
         "GeometryNodeMaterialSelection" => {
@@ -132,8 +131,8 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             }
         }
         "GeometryNodeExtrudeMesh" => {
-            opts.property("mode", "FACES", &["FACES"])?;
-            opts.fixed("Individual", &yes)?;
+            opts.property("mode", "FACES", &["VERTICES", "EDGES", "FACES"])?;
+            output(out, &["Mesh", "Top", "Side"])?;
         }
         "GeometryNodeSortElements" => {
             opts.property(
@@ -214,14 +213,13 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             }
         }
         "GeometryNodeMeshCylinder" | "GeometryNodeMeshCone" => {
-            output(out, &["Mesh"])?;
-            opts.property("fill_type", "NGON", &["NGON"])?;
-            opts.fixed("Fill Segments", &SocketValue::Int(1))?;
+            output(out, &["Mesh", "Top", "Side", "Bottom", "UV Map"])?;
+            opts.property("fill_type", "NGON", &["NONE", "NGON", "TRIANGLE_FAN"])?;
         }
         "GeometryNodeMeshCube"
         | "GeometryNodeMeshGrid"
         | "GeometryNodeMeshUVSphere"
-        | "GeometryNodeMeshIcoSphere" => output(out, &["Mesh"])?,
+        | "GeometryNodeMeshIcoSphere" => output(out, &["Mesh", "UV Map"])?,
         "GeometryNodeDistributePointsOnFaces" => {
             opts.property("distribute_method", "RANDOM", &["RANDOM", "POISSON"])?;
             if node_prop_str(node, "distribute_method", "RANDOM") == "POISSON" {

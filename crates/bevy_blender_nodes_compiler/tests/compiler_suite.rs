@@ -47,6 +47,8 @@ mod guides;
 mod matrices_utils;
 #[path = "cases/geometry_sources.rs"]
 mod geometry_sources;
+#[path = "cases/mesh_ops.rs"]
+mod mesh_ops;
 #[path = "cases/occlusion.rs"]
 mod occlusion;
 #[path = "cases/resample.rs"]
@@ -1285,32 +1287,19 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
             vec![sock(out, "NodeSocketGeometry", None)],
         )
     };
-    let mut cases = vec![
-        (op("GeometryNodeObjectInfo", "Location"), None, "Location"),
-        (op("GeometryNodeMeshGrid", "UV Map"), None, "UV Map"),
-    ];
-    for (id, out, prop, value) in [
-        (
-            "GeometryNodeObjectInfo",
-            "Geometry",
-            "transform_space",
-            "RELATIVE",
-        ),
-        ("GeometryNodeExtrudeMesh", "Mesh", "mode", "EDGES"),
-    ] {
+    let mut cases = vec![(op("GeometryNodeObjectInfo", "Location"), None, "Location")];
+    for (id, out, prop, value) in [(
+        "GeometryNodeObjectInfo",
+        "Geometry",
+        "transform_space",
+        "RELATIVE",
+    )] {
         let mut operation = op(id, out);
         operation
             .properties
             .insert(prop.into(), SocketValue::Str(value.into()));
         cases.push((operation, None, value));
     }
-    let mut extrude = op("GeometryNodeExtrudeMesh", "Mesh");
-    extrude.inputs.push(sock(
-        "Individual",
-        "NodeSocketBool",
-        Some(SocketValue::Bool(false)),
-    ));
-    cases.push((extrude, None, "Individual"));
     let mut rotate = op("GeometryNodeRotateInstances", "Instances");
     rotate.inputs.push(sock(
         "Pivot Point",

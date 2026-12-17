@@ -21,7 +21,7 @@ use bevy_blender_nodes_core::{
     hash_value_mat4, hash_value_quat, hash_value_string, hash_value_vec3, invert_matrix,
     matrix_determinant, matrix_multiply, matrix_svd, mesh_circle, mesh_cone,
     mesh_cube, mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
-    perlin_fbm_color_3d, polygon_normal, primitives::extrude_faces_with_offset, project_point,
+    perlin_fbm_color_3d, primitives::extrude_faces_with_offset, project_point,
     quat_to_euler_xyz, quaternion_to_rotation, radial_tiling, random_value_bool,
     random_value_float, random_value_int, random_value_vec3, rotate_euler, rotate_rotation,
     rotation_to_axis_angle, rotation_to_quaternion_elem, scale_elements_faces,
@@ -189,6 +189,7 @@ pub fn eval_creation_boundary(
     bundle: &CompiledAssetBundle,
     params: &BTreeMap<String, f32>,
 ) -> BTreeMap<GeoReg, Arc<GeoData>> {
+    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
     let mut state = InterpState::new(&bundle.project, &bundle.geo_ssa, params);
     let mut out = BTreeMap::new();
     for &b_reg in &bundle.boundary_geo_regs {
@@ -205,6 +206,7 @@ pub fn eval_dynamic_from_boundary(
     boundary: &BTreeMap<GeoReg, Arc<GeoData>>,
     params: &BTreeMap<String, f32>,
 ) -> GeoData {
+    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
     let mut state = InterpState::new(&bundle.project, &bundle.geo_ssa, params);
     for (&k, v) in boundary {
         state.geo_cache.insert(k, Arc::clone(v));
@@ -215,6 +217,7 @@ pub fn eval_dynamic_from_boundary(
 /// Evaluates the complete Geometry Nodes graph (`geo_ssa.final_output`, including any tail
 /// `SetPosition`) directly on the CPU for parity testing.
 pub fn eval_full_geometry(bundle: &CompiledAssetBundle, params: &BTreeMap<String, f32>) -> GeoData {
+    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
     let mut state = InterpState::new(&bundle.project, &bundle.geo_ssa, params);
     (*eval_geo_reg(&mut state, bundle.geo_ssa.final_output)).clone()
 }
@@ -224,6 +227,7 @@ pub fn eval_geometry_with_inputs(
     bundle: &CompiledAssetBundle,
     inputs: &BTreeMap<String, bevy_blender_nodes_ir::SocketValue>,
 ) -> GeoData {
+    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
     let params = inputs
         .iter()
         .map(|(k, v)| (k.clone(), v.as_f32()))
@@ -362,6 +366,7 @@ fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
             let iters = eval_scalar(state, *iterations).as_i32().clamp(0, 1024);
             let mut cur = eval_geo_reg(state, *init_geo);
             for step in 0..iters {
+                bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
                 state.repeat_geo.insert(*slot, Arc::clone(&cur));
                 state.repeat_iter.insert(*slot, step);
                 for idx in body_start.0..=body_out_geo.0 {
@@ -914,6 +919,7 @@ fn eval_geo_mesh_ops_only(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
                 .collect();
             Some(base.triangulate_quads(*method, |f| mask[f]))
         }
+        GeoInstr::MeshOp(op) => Some(crate::geo_lower::mesh_ops::eval_mesh_op(state, op)),
         _ => eval_geo_mesh_face_attr_ops(state, instr),
     }
 }
@@ -1667,15 +1673,13 @@ fn eval_field_leaf_or_query(
             Some(FieldVal::Vec3(pos))
         }
         GeoInstr::FieldNormal => {
-            let n = if ectx.domain == AttrDomainIr::Face && ectx.idx < ectx.geo.points.face_count()
+            let n = if !ectx.geo.points.is_point_cloud
+                && (!ectx.geo.points.face_offsets.is_empty() || !ectx.geo.points.edges.is_empty())
             {
-                let (s, e) = (
-                    ectx.geo.points.face_offsets[ectx.idx] as usize,
-                    ectx.geo.points.face_offsets[ectx.idx + 1] as usize,
-                );
-                polygon_normal(
-                    &ectx.geo.points.positions,
-                    &ectx.geo.points.face_corners[s..e],
+                bevy_blender_nodes_core::domain::mesh_topology::domain_normal(
+                    &ectx.geo.points,
+                    ectx.domain,
+                    ectx.idx,
                 )
             } else {
                 ectx.geo
@@ -1708,6 +1712,7 @@ fn eval_field_leaf_or_query(
                 AttrStorageType::Mat4 => FieldVal::Mat4(av.as_mat4()),
             })
         }
+        GeoInstr::MeshTopo(op) => Some(crate::geo_lower::mesh_ops::eval_mesh_topo(state, op, ectx)),
         GeoInstr::FieldId => Some(FieldVal::Int(ectx.geo.element_id(ectx.domain, ectx.idx))),
         GeoInstr::FieldRadius => Some(FieldVal::Float(
             ectx.geo.domain_radius(ectx.domain, ectx.idx),
