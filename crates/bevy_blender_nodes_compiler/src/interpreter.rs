@@ -627,7 +627,7 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
             let base = (*eval_geo_reg(state, *geo)).clone();
             Some(base.set_position_with_fields(|g, i| {
                 let context = EvalContext::on(g, AttrDomainIr::Point, i);
-                let current = g.points.positions[i];
+                let current = g.domain_position(AttrDomainIr::Point, i);
                 if selection.is_some_and(|r| !eval_field(state, r, context).as_bool()) {
                     return current;
                 }

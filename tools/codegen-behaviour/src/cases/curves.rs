@@ -4,7 +4,7 @@ use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
-    vec![curve_handles(), curve_nurbs(), interpolate()]
+    vec![curve_handles(), curve_nurbs(), interpolate(), offset_only()]
 }
 
 fn vector(ident: &str, x: f32, y: f32) -> bevy_blender_nodes_ir::NodeSocketIr {
@@ -38,6 +38,40 @@ fn setter(
 ) -> GraphNodeIr {
     inputs.insert(0, sock(socket, "Geometry"));
     node(name, kind, props, inputs, vec![sock(socket, "Geometry")])
+}
+
+/// Set Position with only an offset and a selection, on a curve.
+fn offset_only() -> Case {
+    case(
+        "curve_offset",
+        two_quads(vec![]),
+        vec![
+            bezier(),
+            node(
+                "Set",
+                "GeometryNodeSetPosition",
+                &[],
+                vec![
+                    sock("Geometry", "Geometry"),
+                    value("Selection", SocketValue::Bool(false)),
+                    vector("Offset", 0., 1.),
+                ],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            node(
+                "Lift",
+                "GeometryNodeSetPosition",
+                &[],
+                vec![sock("Geometry", "Geometry"), vector("Offset", 0., 1.)],
+                vec![sock("Geometry", "Geometry")],
+            ),
+        ],
+        &[
+            ("Source.Curve", "Set.Geometry"),
+            ("Set.Geometry", "Lift.Geometry"),
+            ("Lift.Geometry", "Out.Geometry"),
+        ],
+    )
 }
 
 /// One child curve per input point, blended from a single Bezier guide.

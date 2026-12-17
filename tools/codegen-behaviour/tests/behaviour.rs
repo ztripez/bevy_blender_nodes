@@ -181,3 +181,10 @@ fn geo_roots() -> Vec<Vec3> {
         .map(|[x, y]| Vec3::new(x, y, 0.))
         .to_vec()
 }
+
+#[test]
+fn set_position_offsets_curves_without_a_position_input() {
+    let geo = both("curve_offset");
+    let start = geo.domain_position(Domain::Point, 0);
+    assert!(start.abs_diff_eq(Vec3::Y, 1e-6), "{start}");
+}

@@ -866,13 +866,13 @@ fn emit_geo_mesh_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String>
             let field = |r, ty| call_field_as(r, kinds, ty, "g", "AttrDomainIr::Point", "k");
             let sel = selection.map_or_else(|| "true".to_string(), |r| field(r, RustValKind::Bool));
             let pos = position.map_or_else(
-                || "g.points.positions[k]".to_string(),
+                || "g.domain_position(AttrDomainIr::Point, k)".to_string(),
                 |r| field(r, RustValKind::Vec3),
             );
             let off =
                 offset.map_or_else(|| "Vec3::ZERO".to_string(), |r| field(r, RustValKind::Vec3));
             Some(format!(
-                "Arc::new((*reg_{}).clone().set_position_with_fields(|g, k| if {sel} {{ ({pos}) + ({off}) }} else {{ g.points.positions[k] }}))",
+                "Arc::new((*reg_{}).clone().set_position_with_fields(|g, k| if {sel} {{ ({pos}) + ({off}) }} else {{ g.domain_position(AttrDomainIr::Point, k) }}))",
                 geo.0
             ))
         }
