@@ -294,14 +294,8 @@ fn validate_attribute_layout(
     });
 }
 
-/// Lowers and analyzes a complete [`ProjectIr`], partitioning Geometry Nodes, F-Curve drivers,
-/// and OpenPBR materials across the 4 execution stages by pure dataflow.
-pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
-    let (geo_ssa, mut diagnostics) = lower_geometry_project(project);
-    let mut resolved = project.clone();
-    let clock = crate::geo_lower::scene_time::frame_input(project);
-
-    // 1. Identify pure creation parameters by checking all topology/stochastic creation anchors:
+/// Parameters feeding any topology or stochastic creation anchor reachable from the output.
+fn collect_creation_params(geo_ssa: &GeoSsaProgram) -> BTreeSet<String> {
     let full_reachable = geo_ssa.reachable_from(geo_ssa.final_output);
     let mut creation_params = BTreeSet::new();
     for &r in &full_reachable {
@@ -311,6 +305,18 @@ pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
             creation_params.extend(geo_ssa.param_dependencies(r));
         }
     }
+    creation_params
+}
+
+/// Lowers and analyzes a complete [`ProjectIr`], partitioning Geometry Nodes, F-Curve drivers,
+/// and OpenPBR materials across the 4 execution stages by pure dataflow.
+pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
+    let (geo_ssa, mut diagnostics) = lower_geometry_project(project);
+    let mut resolved = project.clone();
+    let clock = crate::geo_lower::scene_time::frame_input(project);
+
+    // 1. Identify pure creation parameters by checking all topology/stochastic creation anchors:
+    let creation_params = collect_creation_params(&geo_ssa);
 
     // 2. Check if the root output is a hoistable tail `SetPosition` (`ExecStage::GpuVertex`):
     let (cpu_final_output, hoisted_vertex_offset) =

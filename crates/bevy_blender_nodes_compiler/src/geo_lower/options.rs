@@ -47,6 +47,103 @@ impl Options<'_> {
         Ok(())
     }
 
+    fn mesh_and_domain_modes(&self, out: &str) -> Result<(), String> {
+        let origin = SocketValue::Vec3([0.0; 3]);
+        match self.node.bl_idname.as_str() {
+            "GeometryNodeExtrudeMesh" => {
+                self.property("mode", "FACES", &["VERTICES", "EDGES", "FACES"])?;
+                output(out, &["Mesh", "Top", "Side"])?;
+            }
+            "GeometryNodeDuplicateElements" => {
+                self.property(
+                    "domain",
+                    "POINT",
+                    &["POINT", "EDGE", "FACE", "SPLINE", "CURVE", "INSTANCE"],
+                )?;
+                output(out, &["Geometry", "Duplicate Index"])?;
+            }
+            "GeometryNodeRemoveAttribute" | "GeometryNodeRemoveNamedAttribute" => {
+                let mode = self
+                    .literal("Pattern Mode")?
+                    .and_then(SocketValue::as_str)
+                    .unwrap_or("Exact");
+                let name = super::strings::input(self.tree, self.node, "Name")?;
+                if mode.eq_ignore_ascii_case("wildcard") {
+                    if name.matches('*').count() > 1 {
+                        return Err("Remove Named Attribute allows only one wildcard".into());
+                    }
+                } else if !mode.eq_ignore_ascii_case("exact") {
+                    return Err(format!("unsupported attribute pattern mode `{mode}`"));
+                }
+            }
+            "GeometryNodeDeleteGeometry" => self.delete_geometry()?,
+            "GeometryNodeSeparateGeometry" | "GeometryNodeSortElements" => {
+                self.property(
+                    "domain",
+                    "POINT",
+                    &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
+                )?;
+            }
+            "GeometryNodeTransform" => {
+                if let Some(value) = self.literal("Mode")?
+                    && !matches!(
+                        value.as_str().map(str::to_ascii_lowercase).as_deref(),
+                        Some("components" | "matrix")
+                    )
+                {
+                    return Err(format!("`Mode` value {value:?} is unsupported"));
+                }
+            }
+            "GeometryNodeSeparateComponents" => {
+                output(out, &["Mesh", "Point Cloud", "Curve", "Instances"])?;
+            }
+            "GeometryNodeMeshToPoints" => {
+                self.property(
+                    "mode",
+                    "VERTICES",
+                    &["VERTICES", "EDGES", "FACES", "CORNERS"],
+                )?;
+            }
+            "GeometryNodeInputNamedAttribute" => {
+                output(out, &["Attribute", "Exists"])?;
+            }
+            "GeometryNodeTransferAttributes" => {
+                output(out, &["Target"])?;
+            }
+            "GeometryNodeSetShadeSmooth" => self.property("domain", "FACE", &["FACE"])?,
+            "GeometryNodeScaleElements" => {
+                self.property("domain", "FACE", &["FACE"])?;
+                self.property("scale_mode", "UNIFORM", &["UNIFORM"])?;
+                self.fixed("Scale Mode", &SocketValue::Str("Uniform".into()))?;
+                self.fixed("Center", &origin)?;
+            }
+            "GeometryNodeMergeByDistance" => {
+                self.property("mode", "ALL", &["ALL", "CONNECTED"])?;
+                if let Some(m) = self.literal("Mode")?.and_then(SocketValue::as_str)
+                    && !matches!(m, "All" | "Connected" | "ALL" | "CONNECTED")
+                {
+                    return Err(format!("unsupported Merge by Distance `Mode` `{m}`"));
+                }
+            }
+            "GeometryNodeMeshCylinder" | "GeometryNodeMeshCone" => {
+                output(out, &["Mesh", "Top", "Side", "Bottom", "UV Map"])?;
+                self.property("fill_type", "NGON", &["NONE", "NGON", "TRIANGLE_FAN"])?;
+            }
+            "GeometryNodeMeshCube"
+            | "GeometryNodeMeshGrid"
+            | "GeometryNodeMeshUVSphere"
+            | "GeometryNodeMeshIcoSphere" => output(out, &["Mesh", "UV Map"])?,
+            "GeometryNodeDistributePointsOnFaces" => {
+                self.property("distribute_method", "RANDOM", &["RANDOM", "POISSON"])?;
+                if node_prop_str(self.node, "distribute_method", "RANDOM") == "POISSON" {
+                    self.fixed("Density Factor", &SocketValue::Float(1.0))?;
+                }
+            }
+            _ => self.instances()?,
+        }
+        Ok(())
+    }
+
     fn object_info(&self, out: &str) -> Result<(), String> {
         output(out, &["Geometry"])?;
         self.property("transform_space", "ORIGINAL", &["ORIGINAL", "RELATIVE"])?;
@@ -103,7 +200,6 @@ fn output(actual: &str, supported: &[&str]) -> Result<(), String> {
 
 pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Result<(), String> {
     let opts = Options { node, tree };
-    let origin = SocketValue::Vec3([0.0; 3]);
     match node.bl_idname.as_str() {
         "GeometryNodeMaterialSelection" => {
             opts.literal("Material")?;
@@ -136,96 +232,7 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
                 output(out, &["Geometry", "Selection", "Attribute"])?;
             }
         }
-        "GeometryNodeExtrudeMesh" => {
-            opts.property("mode", "FACES", &["VERTICES", "EDGES", "FACES"])?;
-            output(out, &["Mesh", "Top", "Side"])?;
-        }
-        "GeometryNodeDuplicateElements" => {
-            opts.property(
-                "domain",
-                "POINT",
-                &["POINT", "EDGE", "FACE", "SPLINE", "CURVE", "INSTANCE"],
-            )?;
-            output(out, &["Geometry", "Duplicate Index"])?;
-        }
-        "GeometryNodeRemoveAttribute" | "GeometryNodeRemoveNamedAttribute" => {
-            let mode = opts
-                .literal("Pattern Mode")?
-                .and_then(SocketValue::as_str)
-                .unwrap_or("Exact");
-            let name = super::strings::input(tree, node, "Name")?;
-            if mode.eq_ignore_ascii_case("wildcard") {
-                if name.matches('*').count() > 1 {
-                    return Err("Remove Named Attribute allows only one wildcard".into());
-                }
-            } else if !mode.eq_ignore_ascii_case("exact") {
-                return Err(format!("unsupported attribute pattern mode `{mode}`"));
-            }
-        }
-        "GeometryNodeDeleteGeometry" => opts.delete_geometry()?,
-        "GeometryNodeSeparateGeometry" | "GeometryNodeSortElements" => {
-            opts.property(
-                "domain",
-                "POINT",
-                &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
-            )?;
-        }
-        "GeometryNodeTransform" => {
-            if let Some(value) = opts.literal("Mode")?
-                && !matches!(
-                    value.as_str().map(str::to_ascii_lowercase).as_deref(),
-                    Some("components" | "matrix")
-                )
-            {
-                return Err(format!("`Mode` value {value:?} is unsupported"));
-            }
-        }
-        "GeometryNodeSeparateComponents" => {
-            output(out, &["Mesh", "Point Cloud", "Curve", "Instances"])?;
-        }
-        "GeometryNodeMeshToPoints" => {
-            opts.property(
-                "mode",
-                "VERTICES",
-                &["VERTICES", "EDGES", "FACES", "CORNERS"],
-            )?;
-        }
-        "GeometryNodeInputNamedAttribute" => {
-            output(out, &["Attribute", "Exists"])?;
-        }
-        "GeometryNodeTransferAttributes" => {
-            output(out, &["Target"])?;
-        }
-        "GeometryNodeSetShadeSmooth" => opts.property("domain", "FACE", &["FACE"])?,
-        "GeometryNodeScaleElements" => {
-            opts.property("domain", "FACE", &["FACE"])?;
-            opts.property("scale_mode", "UNIFORM", &["UNIFORM"])?;
-            opts.fixed("Scale Mode", &SocketValue::Str("Uniform".into()))?;
-            opts.fixed("Center", &origin)?;
-        }
-        "GeometryNodeMergeByDistance" => {
-            opts.property("mode", "ALL", &["ALL", "CONNECTED"])?;
-            if let Some(m) = opts.literal("Mode")?.and_then(SocketValue::as_str)
-                && !matches!(m, "All" | "Connected" | "ALL" | "CONNECTED")
-            {
-                return Err(format!("unsupported Merge by Distance `Mode` `{m}`"));
-            }
-        }
-        "GeometryNodeMeshCylinder" | "GeometryNodeMeshCone" => {
-            output(out, &["Mesh", "Top", "Side", "Bottom", "UV Map"])?;
-            opts.property("fill_type", "NGON", &["NONE", "NGON", "TRIANGLE_FAN"])?;
-        }
-        "GeometryNodeMeshCube"
-        | "GeometryNodeMeshGrid"
-        | "GeometryNodeMeshUVSphere"
-        | "GeometryNodeMeshIcoSphere" => output(out, &["Mesh", "UV Map"])?,
-        "GeometryNodeDistributePointsOnFaces" => {
-            opts.property("distribute_method", "RANDOM", &["RANDOM", "POISSON"])?;
-            if node_prop_str(node, "distribute_method", "RANDOM") == "POISSON" {
-                opts.fixed("Density Factor", &SocketValue::Float(1.0))?;
-            }
-        }
-        _ => opts.instances()?,
+        _ => opts.mesh_and_domain_modes(out)?,
     }
     Ok(())
 }

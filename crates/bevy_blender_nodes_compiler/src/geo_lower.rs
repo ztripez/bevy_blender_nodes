@@ -2178,6 +2178,12 @@ impl GeoInstr {
             Self::Gamma { color, gamma } => vec![*color, *gamma],
             Self::ColorRamp { factor, .. } => vec![*factor],
             Self::FloatCurve { factor, value, .. } => vec![*factor, *value],
+            _ => self.rotation_and_random_operand_regs(),
+        }
+    }
+
+    fn rotation_and_random_operand_regs(&self) -> Vec<GeoReg> {
+        match self {
             Self::VecMathVector { a, b, c, scale, .. }
             | Self::VecMathValue { a, b, c, scale, .. } => vec![*a, *b, *c, *scale],
             Self::CombineXyz { x, y, z } => vec![*x, *y, *z],
@@ -2629,6 +2635,12 @@ impl GeoInstr {
                 end,
                 ..
             } => vec![*resolution, *start, *start_handle, *end_handle, *end],
+            _ => self.curve_edit_operand_regs(),
+        }
+    }
+
+    fn curve_edit_operand_regs(&self) -> Vec<GeoReg> {
+        match self {
             Self::ResampleCurve {
                 curves,
                 selection,
@@ -2767,6 +2779,12 @@ impl GeoInstr {
                 offset,
                 ..
             } => vec![*count, *start_location, *offset],
+            _ => self.mesh_modifier_operand_regs(),
+        }
+    }
+
+    fn mesh_modifier_operand_regs(&self) -> Vec<GeoReg> {
+        match self {
             Self::ExtrudeMeshFaces {
                 mesh,
                 selection,
@@ -3315,8 +3333,24 @@ pub(super) fn eval_geo_node_out(
         | "GeometryNodeInputSceneTime" => out_ident,
         _ => output.name.as_str(),
     };
+    let reg = lower_resolved_node(node, out_ident, out_name, scope, ctx, depth);
+
+    scope.resolving.remove(&memo_key);
+    scope.memo.insert(memo_key, reg);
+    reg
+}
+
+/// Validates a found node and dispatches it to the lowering family that owns it.
+fn lower_resolved_node(
+    node: &GraphNodeIr,
+    out_ident: &str,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
     let validation = options::validate(node, scope.tree, out_name);
-    let reg = if let Err(message) = validation {
+    if let Err(message) = validation {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
             tree: scope.tree.name.clone(),
@@ -3373,11 +3407,7 @@ pub(super) fn eval_geo_node_out(
             ),
         });
         ctx.prog.push(GeoInstr::ConstFloat(0.0))
-    };
-
-    scope.resolving.remove(&memo_key);
-    scope.memo.insert(memo_key, reg);
-    reg
+    }
 }
 
 fn lower_group_or_io_node(
@@ -4123,6 +4153,18 @@ fn lower_mesh_material_or_filter_node(
                 inverted,
             }))
         }
+        _ => lower_join_or_bounds_node(node, out_name, scope, ctx, depth),
+    }
+}
+
+fn lower_join_or_bounds_node(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    match node.bl_idname.as_str() {
         "GeometryNodeJoinGeometry" | "GeometryNodeGeometryToInstance" => {
             let mut incoming: Vec<_> = scope
                 .tree
@@ -4405,6 +4447,18 @@ fn lower_curve_trim_or_sweep_node(
             };
             Some(ctx.prog.push(edit))
         }
+        _ => lower_curve_conversion_node(node, out_name, scope, ctx, depth),
+    }
+}
+
+fn lower_curve_conversion_node(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    match node.bl_idname.as_str() {
         "GeometryNodeCurveToMesh" => {
             let curves = eval_geo_socket_in(node, "Curve", 0, scope, ctx, depth + 1);
             let profile_curve =
@@ -4538,40 +4592,51 @@ fn lower_instance_or_point_node(
                 radius,
             }))
         }
-        "GeometryNodeDistributePointsOnFaces" => match out_name {
-            "Normal" => Some(ctx.prog.push(GeoInstr::FieldNamedAttribute {
-                name: "normal".to_string(),
-                domain: Some(AttrDomainIr::Point),
-                ty: AttrStorageType::Vec3,
-            })),
-            "Rotation" => Some(ctx.prog.push(GeoInstr::FieldNamedAttribute {
-                name: "rotation".to_string(),
-                domain: Some(AttrDomainIr::Point),
-                ty: AttrStorageType::Vec3,
-            })),
-            _ => {
-                let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
-                let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-                let poisson_disk = node_prop_str(node, "distribute_method", "RANDOM") == "POISSON";
-                let density = if poisson_disk && sockets::input(node, "Density Max").is_some() {
-                    eval_geo_socket_in(node, "Density Max", 3, scope, ctx, depth + 1)
-                } else {
-                    eval_geo_socket_in(node, "Density", 4, scope, ctx, depth + 1)
-                };
-                let distance_min =
-                    eval_geo_socket_in(node, "Distance Min", 2, scope, ctx, depth + 1);
-                let seed = eval_geo_socket_in(node, "Seed", 6, scope, ctx, depth + 1);
-                Some(ctx.prog.push(GeoInstr::DistributePointsOnFaces {
-                    mesh,
-                    selection,
-                    density,
-                    distance_min,
-                    seed,
-                    poisson_disk,
-                }))
-            }
-        },
+        "GeometryNodeDistributePointsOnFaces" => {
+            Some(lower_distribute_points(node, out_name, scope, ctx, depth))
+        }
         _ => lower_instance_transform_node(node, scope, ctx, depth),
+    }
+}
+
+fn lower_distribute_points(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    match out_name {
+        "Normal" => ctx.prog.push(GeoInstr::FieldNamedAttribute {
+            name: "normal".to_string(),
+            domain: Some(AttrDomainIr::Point),
+            ty: AttrStorageType::Vec3,
+        }),
+        "Rotation" => ctx.prog.push(GeoInstr::FieldNamedAttribute {
+            name: "rotation".to_string(),
+            domain: Some(AttrDomainIr::Point),
+            ty: AttrStorageType::Vec3,
+        }),
+        _ => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            let poisson_disk = node_prop_str(node, "distribute_method", "RANDOM") == "POISSON";
+            let density = if poisson_disk && sockets::input(node, "Density Max").is_some() {
+                eval_geo_socket_in(node, "Density Max", 3, scope, ctx, depth + 1)
+            } else {
+                eval_geo_socket_in(node, "Density", 4, scope, ctx, depth + 1)
+            };
+            let distance_min = eval_geo_socket_in(node, "Distance Min", 2, scope, ctx, depth + 1);
+            let seed = eval_geo_socket_in(node, "Seed", 6, scope, ctx, depth + 1);
+            ctx.prog.push(GeoInstr::DistributePointsOnFaces {
+                mesh,
+                selection,
+                density,
+                distance_min,
+                seed,
+                poisson_disk,
+            })
+        }
     }
 }
 
@@ -4737,26 +4802,7 @@ fn lower_math_or_rotation_node(
     depth: usize,
 ) -> Option<GeoReg> {
     match node.bl_idname.as_str() {
-        "GeometryNodeMenuSwitch" => {
-            match sockets::selected_menu_item(node, &scope.tree.nodes, &scope.tree.links) {
-                Ok(item) => {
-                    if out_name == "Output" {
-                        Some(eval_geo_socket(node, item, scope, ctx, depth + 1))
-                    } else if node.dynamic_items.iter().any(|i| i.identifier == out_name) {
-                        Some(
-                            ctx.prog
-                                .push(GeoInstr::ConstBool(item.identifier == out_name)),
-                        )
-                    } else {
-                        unsupported_operation(out_name, node, scope, ctx)
-                    }
-                }
-                Err(message) => {
-                    matrices_utils::lower_dynamic_menu_switch(node, out_name, scope, ctx, depth)
-                        .or_else(|| unsupported_operation(message, node, scope, ctx))
-                }
-            }
-        }
+        "GeometryNodeMenuSwitch" => lower_menu_switch(node, out_name, scope, ctx, depth),
         "ShaderNodeMath" => {
             let op_str = node_prop_str(node, "operation", "ADD");
             let Some(op) = BlenderMathOp::from_blender_str(op_str) else {
@@ -4786,30 +4832,7 @@ fn lower_math_or_rotation_node(
             let b = eval_geo_idx(node, 1, scope, ctx, depth + 1);
             Some(ctx.prog.push(GeoInstr::BooleanMath { op, a, b }))
         }
-        "FunctionNodeIntegerMath" => {
-            let op_str = node_prop_str(node, "operation", "ADD");
-            let a = eval_geo_idx(node, 0, scope, ctx, depth + 1);
-            let b = eval_geo_idx(node, 1, scope, ctx, depth + 1);
-            let c = eval_geo_idx(node, 2, scope, ctx, depth + 1);
-            if op_str == "MULTIPLY_ADD" {
-                // Both backends already implement wrapping integer multiply and add.
-                let product = ctx.prog.push(GeoInstr::IntegerMath {
-                    op: IntegerMathOp::Multiply,
-                    a,
-                    b,
-                    c,
-                });
-                return Some(ctx.prog.push(GeoInstr::IntegerMath {
-                    op: IntegerMathOp::Add,
-                    a: product,
-                    b: c,
-                    c,
-                }));
-            }
-            let op = IntegerMathOp::from_blender_str(op_str)
-                .or_else(|| unsupported_operation(op_str, node, scope, ctx))?;
-            Some(ctx.prog.push(GeoInstr::IntegerMath { op, a, b, c }))
-        }
+        "FunctionNodeIntegerMath" => lower_integer_math(node, scope, ctx, depth),
         "FunctionNodeFloatToInt" => {
             let rule = match node_prop_str(node, "rounding_mode", "ROUND") {
                 "ROUND" => IntegerRounding::Round,
@@ -4847,6 +4870,63 @@ fn lower_math_or_rotation_node(
         _ => lower_mix_or_ramp_node(node, scope, ctx, depth)
             .or_else(|| lower_vector_and_rotation_node(node, out_name, scope, ctx, depth)),
     }
+}
+
+fn lower_menu_switch(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    match sockets::selected_menu_item(node, &scope.tree.nodes, &scope.tree.links) {
+        Ok(item) => {
+            if out_name == "Output" {
+                Some(eval_geo_socket(node, item, scope, ctx, depth + 1))
+            } else if node.dynamic_items.iter().any(|i| i.identifier == out_name) {
+                Some(
+                    ctx.prog
+                        .push(GeoInstr::ConstBool(item.identifier == out_name)),
+                )
+            } else {
+                unsupported_operation(out_name, node, scope, ctx)
+            }
+        }
+        Err(message) => {
+            matrices_utils::lower_dynamic_menu_switch(node, out_name, scope, ctx, depth)
+                .or_else(|| unsupported_operation(message, node, scope, ctx))
+        }
+    }
+}
+
+fn lower_integer_math(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    let op_str = node_prop_str(node, "operation", "ADD");
+    let a = eval_geo_idx(node, 0, scope, ctx, depth + 1);
+    let b = eval_geo_idx(node, 1, scope, ctx, depth + 1);
+    let c = eval_geo_idx(node, 2, scope, ctx, depth + 1);
+    if op_str == "MULTIPLY_ADD" {
+        // Both backends already implement wrapping integer multiply and add.
+        let product = ctx.prog.push(GeoInstr::IntegerMath {
+            op: IntegerMathOp::Multiply,
+            a,
+            b,
+            c,
+        });
+        return Some(ctx.prog.push(GeoInstr::IntegerMath {
+            op: IntegerMathOp::Add,
+            a: product,
+            b: c,
+            c,
+        }));
+    }
+    let op = IntegerMathOp::from_blender_str(op_str)
+        .or_else(|| unsupported_operation(op_str, node, scope, ctx))?;
+    Some(ctx.prog.push(GeoInstr::IntegerMath { op, a, b, c }))
 }
 
 pub(super) fn unsupported_operation<T>(
