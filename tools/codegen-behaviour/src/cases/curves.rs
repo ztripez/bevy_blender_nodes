@@ -4,7 +4,7 @@ use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
-    vec![curve_handles(), curve_nurbs()]
+    vec![curve_handles(), curve_nurbs(), interpolate()]
 }
 
 fn vector(ident: &str, x: f32, y: f32) -> bevy_blender_nodes_ir::NodeSocketIr {
@@ -38,6 +38,40 @@ fn setter(
 ) -> GraphNodeIr {
     inputs.insert(0, sock(socket, "Geometry"));
     node(name, kind, props, inputs, vec![sock(socket, "Geometry")])
+}
+
+/// One child curve per input point, blended from a single Bezier guide.
+fn interpolate() -> Case {
+    case(
+        "interpolate_curves",
+        two_quads(vec![]),
+        vec![
+            bezier(),
+            node(
+                "Interpolate",
+                "GeometryNodeInterpolateCurves",
+                &[],
+                vec![
+                    sock("Guide Curves", "Geometry"),
+                    sock("Points", "Geometry"),
+                    value("Max Neighbors", SocketValue::Int(4)),
+                ],
+                vec![
+                    sock("Curves", "Geometry"),
+                    sock("Closest Index", "Int"),
+                    sock("Closest Weight", "Float"),
+                ],
+            ),
+            store("weight", "CURVE", "FLOAT", "Float"),
+        ],
+        &[
+            ("Source.Curve", "Interpolate.Guide Curves"),
+            ("In.Geometry", "Interpolate.Points"),
+            ("Interpolate.Curves", "weight.Geometry"),
+            ("Interpolate.Closest Weight", "weight.Value"),
+            ("weight.Geometry", "Out.Geometry"),
+        ],
+    )
 }
 
 fn curve_handles() -> Case {

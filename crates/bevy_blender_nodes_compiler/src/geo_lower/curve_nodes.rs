@@ -2,10 +2,10 @@
 //! Lowering, interpretation and Rust emission stay together here.
 
 use super::{
-    GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, TreeScope, eval_geo_socket_in,
+    AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, TreeScope, eval_geo_socket_in,
     eval_geo_socket_optional, has_incoming_link, node_prop_str,
 };
-use crate::codegen::rust_ssa::{RustValKind, call_field_as};
+use crate::codegen::rust_ssa::{RustValKind, call_field_as, call_scalar_as};
 use crate::interpreter::{
     EvalContext, FieldVal, InterpState, eval_field, eval_geo_reg, prewarm_geo_deps,
 };
@@ -72,6 +72,21 @@ pub enum CurveNodeInstr {
         /// Per-point weight.
         weight: GeoReg,
     },
+    /// `GeometryNodeInterpolateCurves`.
+    Interpolate {
+        /// Guide curves.
+        guides: GeoReg,
+        /// Root points of the child curves.
+        points: GeoReg,
+        /// `Guide Up` and `Guide Group ID` per guide curve.
+        guide: [Option<GeoReg>; 2],
+        /// `Point Up` and `Point Group ID` per point.
+        point: [Option<GeoReg>; 2],
+        /// Guides blended per child.
+        max_neighbors: GeoReg,
+        /// Curve attributes recording the closest guide and its weight.
+        outputs: [String; 2],
+    },
     /// `GeometryNodeCurveHandleTypeSelection`.
     HandleTypeSelection {
         /// Handle sides to test.
@@ -111,7 +126,8 @@ impl CurveNodeInstr {
             | Self::SetHandlePositions { curves, .. }
             | Self::SetNormal { curves, .. }
             | Self::SetNurbsOrder { curves, .. }
-            | Self::SetNurbsWeight { curves, .. } => Some(*curves),
+            | Self::SetNurbsWeight { curves, .. }
+            | Self::Interpolate { guides: curves, .. } => Some(*curves),
             _ => None,
         }
     }
@@ -124,6 +140,17 @@ impl CurveNodeInstr {
     pub(super) fn operand_regs(&self) -> Vec<GeoReg> {
         let mut regs: Vec<GeoReg> = self.geometry_input().into_iter().collect();
         match self {
+            Self::Interpolate {
+                points,
+                guide,
+                point,
+                max_neighbors,
+                ..
+            } => {
+                regs.push(*points);
+                regs.extend(guide.iter().chain(point).flatten());
+                regs.push(*max_neighbors);
+            }
             Self::SetHandleType { selection, .. } => regs.extend(*selection),
             Self::SetHandlePositions {
                 selection,
@@ -244,6 +271,45 @@ impl Lowering<'_, '_, '_> {
         }
     }
 
+    fn interpolate(&mut self, output: &str) -> GeoReg {
+        let existing = self.scope.node_primary_geo.get(&self.node.name).copied();
+        let curves = existing.unwrap_or_else(|| {
+            // A NUL prefix cannot collide with a Blender-authored name.
+            let next = self.ctx.prog.instructions.len();
+            let instr = CurveNodeInstr::Interpolate {
+                guides: self.input("Guide Curves", 0),
+                points: self.input("Points", 3),
+                guide: [self.optional("Guide Up"), self.optional("Guide Group ID")],
+                point: [self.optional("Point Up"), self.optional("Point Group ID")],
+                max_neighbors: self.input("Max Neighbors", 6),
+                outputs: [
+                    format!("\0closest_index_{next}"),
+                    format!("\0closest_weight_{next}"),
+                ],
+            };
+            let register = self.ctx.prog.push(GeoInstr::CurveNode(instr));
+            self.scope
+                .node_primary_geo
+                .insert(self.node.name.clone(), register);
+            register
+        });
+        let GeoInstr::CurveNode(CurveNodeInstr::Interpolate { outputs, .. }) =
+            &self.ctx.prog.instructions[curves.0 as usize]
+        else {
+            return curves;
+        };
+        let (name, ty) = match output {
+            "Closest Index" => (outputs[0].clone(), AttrStorageType::Int),
+            "Closest Weight" => (outputs[1].clone(), AttrStorageType::Float),
+            _ => return curves,
+        };
+        self.ctx.prog.push(GeoInstr::FieldNamedAttribute {
+            name,
+            domain: None,
+            ty,
+        })
+    }
+
     fn setter(&mut self) -> Option<CurveNodeInstr> {
         Some(match self.node.bl_idname.as_str() {
             "GeometryNodeCurveSetHandles" => CurveNodeInstr::SetHandleType {
@@ -326,6 +392,9 @@ pub(super) fn lower(
         ctx,
         depth,
     };
+    if node.bl_idname == "GeometryNodeInterpolateCurves" {
+        return Some(lowering.interpolate(output));
+    }
     let instr = lowering.setter().or_else(|| lowering.field(output))?;
     Some(ctx.prog.push(GeoInstr::CurveNode(instr)))
 }
@@ -346,6 +415,30 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &CurveNodeInstr) -> O
     };
     let point = AttrDomainIr::Point;
     let curve = AttrDomainIr::Curve;
+    if let CurveNodeInstr::Interpolate {
+        points,
+        guide,
+        point: child,
+        max_neighbors,
+        outputs: [index_name, weight_name],
+        ..
+    } = instr
+    {
+        let points = state.geo_cache.get(points)?;
+        let read = |[up, group]: [Option<GeoReg>; 2], g: &GeoData, domain, i| {
+            (
+                up.map_or(bevy_math::Vec3::ZERO, |r| at(r, g, domain, i).as_vec3()),
+                group.map_or(0, |r| at(r, g, domain, i).as_i32()),
+            )
+        };
+        return Some(base.interpolate_curves(
+            points,
+            |g, i| read(*guide, g, curve, i),
+            |g, i| read(*child, g, point, i),
+            at(*max_neighbors, &base, point, 0).as_i32(),
+            [index_name, weight_name],
+        ));
+    }
     Some(match *instr {
         CurveNodeInstr::SetHandleType {
             selection,
@@ -435,6 +528,33 @@ fn sides_tokens(sides: HandleSides) -> String {
 /// Rust expression building the geometry of a setter.
 pub(crate) fn emit_geo_expr(kinds: &[RustValKind], instr: &CurveNodeInstr) -> Option<String> {
     let input = instr.geometry_input()?.0;
+    if let CurveNodeInstr::Interpolate {
+        points,
+        guide,
+        point,
+        max_neighbors,
+        outputs: [index_name, weight_name],
+        ..
+    } = instr
+    {
+        let read = |[up, group]: [Option<GeoReg>; 2], domain: &str| {
+            let at = |r, kind| call_field_as(r, kinds, kind, "g", domain, "k");
+            format!(
+                "|g, k| ({}, {})",
+                up.map_or_else(|| "Vec3::ZERO".to_owned(), |r| at(r, RustValKind::Vec3)),
+                group.map_or_else(|| "0".to_owned(), |r| at(r, RustValKind::Int))
+            )
+        };
+        return Some(format!(
+            "Arc::new(reg_{input}.interpolate_curves(&reg_{}, {}, {}, {}, [{:?}, {:?}]))",
+            points.0,
+            read(*guide, "AttrDomainIr::Curve"),
+            read(*point, "AttrDomainIr::Point"),
+            call_scalar_as(*max_neighbors, kinds, RustValKind::Int),
+            index_name,
+            weight_name
+        ));
+    }
     let point = |r, kind| call_field_as(r, kinds, kind, "g", "AttrDomainIr::Point", "k");
     let curve = |r, kind| call_field_as(r, kinds, kind, "g", "AttrDomainIr::Curve", "k");
     let point_selection = |selection: Option<GeoReg>| {
