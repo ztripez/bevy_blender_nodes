@@ -8,6 +8,7 @@ pub(super) fn all() -> Vec<Case> {
         proximity_and_sample_surface(),
         raycast_and_sample_uv(),
         convex_hull_and_normals(),
+        edge_paths_and_curves(),
     ]
 }
 
@@ -226,6 +227,93 @@ fn convex_hull_and_normals() -> Case {
             ("Free.Mesh", "out_n.Geometry"),
             ("N.Normal", "out_n.Value"),
             ("out_n.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+fn edge_paths_and_curves() -> Case {
+    case(
+        "edge_paths_and_curves",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Idx",
+                "GeometryNodeInputIndex",
+                &[],
+                vec![],
+                vec![sock("Index", "Int")],
+            ),
+            node(
+                "IsEnd",
+                "FunctionNodeCompare",
+                &[("data_type", "INT"), ("operation", "EQUAL")],
+                vec![sock("A", "Int"), value("B", SocketValue::Int(5))],
+                vec![sock("Result", "Bool")],
+            ),
+            node(
+                "IsStart",
+                "FunctionNodeCompare",
+                &[("data_type", "INT"), ("operation", "EQUAL")],
+                vec![sock("A", "Int"), value("B", SocketValue::Int(0))],
+                vec![sock("Result", "Bool")],
+            ),
+            node(
+                "Paths",
+                "GeometryNodeInputShortestEdgePaths",
+                &[],
+                vec![
+                    sock("End Vertex", "Bool"),
+                    value("Edge Cost", SocketValue::Float(1.0)),
+                ],
+                vec![
+                    sock("Next Vertex Index", "Int"),
+                    sock("Total Cost", "Float"),
+                ],
+            ),
+            node(
+                "PathSel",
+                "GeometryNodeEdgePathsToSelection",
+                &[],
+                vec![sock("Start Vertices", "Bool"), sock("Next Vertex Index", "Int")],
+                vec![sock("Selection", "Bool")],
+            ),
+            node(
+                "ToCurves",
+                "GeometryNodeEdgePathsToCurves",
+                &[],
+                vec![
+                    sock("Mesh", "Geometry"),
+                    sock("Start Vertices", "Bool"),
+                    sock("Next Vertex Index", "Int"),
+                ],
+                vec![sock("Curves", "Geometry")],
+            ),
+            store("cost", "POINT", "FLOAT", "Float"),
+            store("esel", "EDGE", "BOOLEAN", "Bool"),
+            node(
+                "Join",
+                "GeometryNodeJoinGeometry",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Geometry", "Geometry")],
+            ),
+        ],
+        &[
+            ("Idx.Index", "IsEnd.A"),
+            ("Idx.Index", "IsStart.A"),
+            ("IsEnd.Result", "Paths.End Vertex"),
+            ("IsStart.Result", "PathSel.Start Vertices"),
+            ("Paths.Next Vertex Index", "PathSel.Next Vertex Index"),
+            ("In.Geometry", "cost.Geometry"),
+            ("Paths.Total Cost", "cost.Value"),
+            ("cost.Geometry", "esel.Geometry"),
+            ("PathSel.Selection", "esel.Value"),
+            ("esel.Geometry", "ToCurves.Mesh"),
+            ("IsStart.Result", "ToCurves.Start Vertices"),
+            ("Paths.Next Vertex Index", "ToCurves.Next Vertex Index"),
+            ("esel.Geometry", "Join.Geometry"),
+            ("ToCurves.Curves", "Join.Geometry"),
+            ("Join.Geometry", "Out.Geometry"),
         ],
     )
 }

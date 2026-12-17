@@ -3761,7 +3761,7 @@ pub enum MeshToCurveMode {
     Faces,
 }
 
-fn push_adapted_point_attrs(
+pub(crate) fn push_adapted_point_attrs(
     pt: &PointTable,
     vert_indices: &[usize],
     corner_indices: Option<&[usize]>,
@@ -3863,6 +3863,61 @@ fn push_edge_curve_chain(
     let mut sp = EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], cyclic);
     push_adapted_point_attrs(pt, &chain, None, None, &mut sp);
     splines.push(sp);
+}
+
+/// Converts directed edge paths into open poly splines (`GeometryNodeEdgePathsToCurves`).
+#[must_use]
+pub fn edge_paths_to_curves(
+    geo: GeoData,
+    start_vert_fn: impl Fn(&GeoData, usize) -> bool,
+    next_vert_fn: impl Fn(&GeoData, usize) -> i32,
+) -> GeoData {
+    geo.map_inline_geometry(|mut g| {
+        if g.points.is_point_cloud || g.points.positions.is_empty() {
+            g.points = PointTable::default();
+            g.curves = None;
+            return g;
+        }
+        let nv = g.points.positions.len();
+        let start_verts: Vec<bool> = (0..nv).map(|v| start_vert_fn(&g, v)).collect();
+        let next_indices: Vec<i32> = (0..nv).map(|v| next_vert_fn(&g, v)).collect();
+        let mut visited = vec![false; nv];
+        let mut splines = Vec::new();
+        for (first_v, &is_start) in start_verts.iter().enumerate() {
+            if !is_start {
+                continue;
+            }
+            let second_v = next_indices[first_v];
+            if first_v as i32 == second_v || second_v < 0 || second_v as usize >= nv {
+                continue;
+            }
+            let mut path_verts = Vec::new();
+            let mut cur = first_v;
+            while !visited[cur] {
+                visited[cur] = true;
+                path_verts.push(cur);
+                let nxt = next_indices[cur];
+                if nxt < 0 || nxt as usize >= nv {
+                    break;
+                }
+                cur = nxt as usize;
+            }
+            for &v in &path_verts {
+                visited[v] = false;
+            }
+            if path_verts.is_empty() {
+                continue;
+            }
+            let pts: Vec<Vec3> = path_verts.iter().map(|&v| g.points.positions[v]).collect();
+            let n = pts.len();
+            let mut sp = EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], false);
+            push_adapted_point_attrs(&g.points, &path_verts, None, None, &mut sp);
+            splines.push(sp);
+        }
+        g.points = PointTable::default();
+        g.curves = (!splines.is_empty()).then(|| Arc::new(EvaluatedCurve { splines }));
+        g
+    })
 }
 
 /// Converts selected mesh edges or faces into curve splines (`GeometryNodeMeshToCurve`).

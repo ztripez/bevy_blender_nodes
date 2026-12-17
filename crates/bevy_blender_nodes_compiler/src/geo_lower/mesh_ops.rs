@@ -22,15 +22,17 @@ use bevy_blender_nodes_core::{
         },
         mesh_ops::{
             ConeAttrNames, ExtrudeAttrNames, ExtrudeMode, MeshToCurveMode, SubdivBoundarySmooth,
-            SubdivUvSmooth, TriangulateNgonMode, TriangulateQuadMode, dual_mesh, extrude_mesh,
-            mesh_circle_exact, mesh_cone_with_attrs, mesh_cube_with_attrs, mesh_grid_with_attrs,
-            mesh_ico_sphere_with_attrs, mesh_to_curve, mesh_uv_sphere_with_attrs, split_edges,
-            subdivide_mesh, subdivision_surface, triangulate_mesh,
+            SubdivUvSmooth, TriangulateNgonMode, TriangulateQuadMode, dual_mesh,
+            edge_paths_to_curves, extrude_mesh, mesh_circle_exact, mesh_cone_with_attrs,
+            mesh_cube_with_attrs, mesh_grid_with_attrs, mesh_ico_sphere_with_attrs, mesh_to_curve,
+            mesh_uv_sphere_with_attrs, split_edges, subdivide_mesh, subdivision_surface,
+            triangulate_mesh,
         },
         mesh_topology::{
-            corners_of_edge, corners_of_face, corners_of_vertex, domain_normal, edges_of_corner,
-            edges_of_vertex, edges_to_face_groups, face_group_boundaries, face_of_corner_query,
-            mesh_island, offset_corner_in_face, vertex_of_corner,
+            corners_of_edge, corners_of_face, corners_of_vertex, domain_normal,
+            edge_paths_to_selection, edges_of_corner, edges_of_vertex, edges_to_face_groups,
+            face_group_boundaries, face_of_corner_query, mesh_island, offset_corner_in_face,
+            shortest_edge_paths, vertex_of_corner,
         },
     },
 };
@@ -254,6 +256,15 @@ pub enum MeshOpInstr {
         /// `Custom Normal` vector field (`FREE` / `TANGENT_SPACE`).
         custom_normal: Option<GeoReg>,
     },
+    /// Blender `GeometryNodeEdgePathsToCurves`.
+    EdgePathsToCurves {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// `Start Vertices` boolean field on `Point`.
+        start_vertices: GeoReg,
+        /// `Next Vertex Index` integer field on `Point`.
+        next_vertex: GeoReg,
+    },
 }
 
 /// Mesh topology query and path field instructions lowered outside the monolithic `GeoInstr` enum.
@@ -346,6 +357,26 @@ pub enum MeshTopoInstr {
         /// Face group integer field (`None` implies `0` everywhere).
         face_set: Option<GeoReg>,
         /// Unique instruction cache key per lowered node instance.
+        cache_key: u64,
+    },
+    /// `GeometryNodeInputShortestEdgePaths` (`Next Vertex Index` or `Total Cost`).
+    ShortestEdgePaths {
+        /// `End Vertex` boolean field on `Point`.
+        end_vertex: GeoReg,
+        /// `Edge Cost` float field on `Edge`.
+        edge_cost: GeoReg,
+        /// When `true`, returns `Total Cost`; otherwise `Next Vertex Index`.
+        is_cost: bool,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
+    /// `GeometryNodeEdgePathsToSelection` (`Selection`).
+    EdgePathsToSelection {
+        /// `Start Vertices` boolean field on `Point`.
+        start_vertices: GeoReg,
+        /// `Next Vertex Index` integer field on `Point`.
+        next_vertex: GeoReg,
+        /// Shared node cache key.
         cache_key: u64,
     },
 }
@@ -499,6 +530,11 @@ impl MeshOpInstr {
                 v.extend(*custom_normal);
                 v
             }
+            Self::EdgePathsToCurves {
+                mesh,
+                start_vertices,
+                next_vertex,
+            } => vec![*mesh, *start_vertices, *next_vertex],
         }
     }
 }
@@ -508,7 +544,10 @@ impl MeshTopoInstr {
     #[must_use]
     pub(crate) const fn val_kind(&self) -> RustValKind {
         match self {
-            Self::FaceGroupBoundaries { .. } => RustValKind::Bool,
+            Self::FaceGroupBoundaries { .. } | Self::EdgePathsToSelection { .. } => {
+                RustValKind::Bool
+            }
+            Self::ShortestEdgePaths { is_cost: true, .. } => RustValKind::Float,
             _ => RustValKind::Int,
         }
     }
@@ -557,6 +596,16 @@ impl MeshTopoInstr {
                 boundary_edges.iter().copied().collect()
             }
             Self::FaceGroupBoundaries { face_set, .. } => face_set.iter().copied().collect(),
+            Self::ShortestEdgePaths {
+                end_vertex,
+                edge_cost,
+                ..
+            } => vec![*end_vertex, *edge_cost],
+            Self::EdgePathsToSelection {
+                start_vertices,
+                next_vertex,
+                ..
+            } => vec![*start_vertices, *next_vertex],
         }
     }
 }
@@ -792,6 +841,17 @@ fn sock_index_default(
     }
 }
 
+fn topo_node_cache_key(node: &GraphNodeIr, scope: &mut TreeScope<'_>, ctx: &GeoLowerCtx<'_>) -> u64 {
+    if let Some(&existing) = scope.node_primary_geo.get(&node.name) {
+        return u64::from(existing.0) + 1;
+    }
+    let key = (ctx.prog.instructions.len() as u64) + 1;
+    scope
+        .node_primary_geo
+        .insert(node.name.clone(), GeoReg(key as u32));
+    key
+}
+
 fn lower_mesh_topo(
     node: &GraphNodeIr,
     out_name: &str,
@@ -857,6 +917,35 @@ fn lower_mesh_topo(
                 cache_key: ctx.prog.instructions.len() as u64 + 1,
             }
         }
+        "GeometryNodeInputShortestEdgePaths" => {
+            let end_vertex = eval_geo_socket_optional(node, "End Vertex", scope, ctx, depth + 1)
+                .unwrap_or_else(|| {
+                    let def = sockets::input(node, "End Vertex")
+                        .and_then(|s| s.default_value.as_ref())
+                        .is_some_and(super::SocketValue::as_bool);
+                    ctx.prog.push(GeoInstr::ConstBool(def))
+                });
+            let edge_cost = eval_geo_socket_in(node, "Edge Cost", 1, scope, ctx, depth + 1);
+            let cache_key = topo_node_cache_key(node, scope, ctx);
+            MeshTopoInstr::ShortestEdgePaths {
+                end_vertex,
+                edge_cost,
+                is_cost: out_name == "Total Cost",
+                cache_key,
+            }
+        }
+        "GeometryNodeEdgePathsToSelection" => {
+            let start_vertices =
+                eval_geo_socket_in(node, "Start Vertices", 0, scope, ctx, depth + 1);
+            let next_vertex =
+                eval_geo_socket_in(node, "Next Vertex Index", 1, scope, ctx, depth + 1);
+            let cache_key = topo_node_cache_key(node, scope, ctx);
+            MeshTopoInstr::EdgePathsToSelection {
+                start_vertices,
+                next_vertex,
+                cache_key,
+            }
+        }
         _ => return None,
     };
     Some(ctx.prog.push(GeoInstr::MeshTopo(instr)))
@@ -895,6 +984,7 @@ pub(super) fn lower(
             | "GeometryNodeMeshToCurve"
             | "GeometryNodeConvexHull"
             | "GeometryNodeSetMeshNormal"
+            | "GeometryNodeEdgePathsToCurves"
     );
     if !handled {
         return None;
@@ -1180,6 +1270,20 @@ pub(super) fn lower(
                 .push(GeoInstr::MeshOp(MeshOpInstr::ConvexHull { geo }))
         }
         "GeometryNodeSetMeshNormal" => lower_set_mesh_normal(node, scope, ctx, depth),
+        "GeometryNodeEdgePathsToCurves" => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
+            let start_vertices =
+                eval_geo_socket_in(node, "Start Vertices", 1, scope, ctx, depth + 1);
+            let next_vertex =
+                eval_geo_socket_in(node, "Next Vertex Index", 2, scope, ctx, depth + 1);
+            ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::EdgePathsToCurves {
+                mesh,
+                start_vertices,
+                next_vertex,
+            }))
+        }
         _ => return None,
     };
 
@@ -1500,6 +1604,34 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
         }
         MeshOpInstr::ConvexHull { geo } => convex_hull((*eval_geo_reg(state, *geo)).clone()),
         MeshOpInstr::SetMeshNormal { .. } => eval_set_mesh_normal(state, op),
+        MeshOpInstr::EdgePathsToCurves {
+            mesh,
+            start_vertices,
+            next_vertex,
+        } => {
+            let base = eval_geo_reg(state, *mesh);
+            prewarm_geo_deps(state, *start_vertices);
+            prewarm_geo_deps(state, *next_vertex);
+            edge_paths_to_curves(
+                (*base).clone(),
+                |g, vi| {
+                    eval_field(
+                        state,
+                        *start_vertices,
+                        EvalContext::on(g, AttrDomainIr::Point, vi),
+                    )
+                    .as_bool()
+                },
+                |g, vi| {
+                    eval_field(
+                        state,
+                        *next_vertex,
+                        EvalContext::on(g, AttrDomainIr::Point, vi),
+                    )
+                    .as_i32()
+                },
+            )
+        }
     }
 }
 
@@ -1749,6 +1881,61 @@ pub(crate) fn eval_mesh_topo(
                 })
             });
             FieldVal::Bool(b)
+        }
+        MeshTopoInstr::ShortestEdgePaths {
+            end_vertex,
+            edge_cost,
+            is_cost,
+            cache_key,
+        } => {
+            let (next_v, cost) = shortest_edge_paths(
+                pt,
+                ectx.domain,
+                ectx.idx,
+                *cache_key,
+                |vi| {
+                    eval_field(state, *end_vertex, EvalContext::on(ectx.geo, AttrDomainIr::Point, vi))
+                        .as_bool()
+                },
+                |ei| {
+                    eval_field(state, *edge_cost, EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei))
+                        .as_f32()
+                },
+            );
+            if *is_cost {
+                FieldVal::Float(cost)
+            } else {
+                FieldVal::Int(next_v)
+            }
+        }
+        MeshTopoInstr::EdgePathsToSelection {
+            start_vertices,
+            next_vertex,
+            cache_key,
+        } => {
+            let sel = edge_paths_to_selection(
+                pt,
+                ectx.domain,
+                ectx.idx,
+                *cache_key,
+                |vi| {
+                    eval_field(
+                        state,
+                        *start_vertices,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Point, vi),
+                    )
+                    .as_bool()
+                },
+                |vi| {
+                    eval_field(
+                        state,
+                        *next_vertex,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Point, vi),
+                    )
+                    .as_i32()
+                },
+            );
+            FieldVal::Bool(sel)
         }
     }
 }
@@ -2058,6 +2245,32 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             format!("Arc::new(convex_hull((*reg_{}).clone()))", geo.0)
         }
         MeshOpInstr::SetMeshNormal { .. } => emit_set_mesh_normal_expr(kinds, op),
+        MeshOpInstr::EdgePathsToCurves {
+            mesh,
+            start_vertices,
+            next_vertex,
+        } => {
+            let sv = call_field_as(
+                *start_vertices,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            let nv = call_field_as(
+                *next_vertex,
+                kinds,
+                RustValKind::Int,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            format!(
+                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::edge_paths_to_curves((*reg_{0}).clone(), |g: &GeoData, vi: usize| {sv}, |g: &GeoData, vi: usize| {nv}))",
+                mesh.0
+            )
+        }
     }
 }
 
@@ -2285,6 +2498,30 @@ pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> 
             );
             format!(
                 "bevy_blender_nodes::core::domain::mesh_topology::face_group_boundaries(&g.points, dom, i, {cache_key}_u64, {fs_fn})"
+            )
+        }
+        MeshTopoInstr::ShortestEdgePaths {
+            end_vertex,
+            edge_cost,
+            is_cost,
+            cache_key,
+        } => {
+            let ev = call_field_as(*end_vertex, kinds, RustValKind::Bool, "g", "AttrDomainIr::Point", "vi");
+            let ec = call_field_as(*edge_cost, kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "ei");
+            let sel = usize::from(*is_cost);
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::shortest_edge_paths(&g.points, dom, i, {cache_key}_u64, |vi: usize| {ev}, |ei: usize| {ec}).{sel}"
+            )
+        }
+        MeshTopoInstr::EdgePathsToSelection {
+            start_vertices,
+            next_vertex,
+            cache_key,
+        } => {
+            let sv = call_field_as(*start_vertices, kinds, RustValKind::Bool, "g", "AttrDomainIr::Point", "vi");
+            let nv = call_field_as(*next_vertex, kinds, RustValKind::Int, "g", "AttrDomainIr::Point", "vi");
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::edge_paths_to_selection(&g.points, dom, i, {cache_key}_u64, |vi: usize| {sv}, |vi: usize| {nv})"
             )
         }
     }

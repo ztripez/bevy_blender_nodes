@@ -547,6 +547,8 @@ struct CachedMeshState {
     maps: MeshTopoMaps,
     face_groups: HashMap<u64, Vec<i32>>,
     face_boundaries: HashMap<u64, Vec<bool>>,
+    shortest_paths: HashMap<u64, (Vec<i32>, Vec<f32>)>,
+    edge_path_sel: HashMap<u64, Vec<bool>>,
 }
 
 thread_local! {
@@ -682,6 +684,8 @@ pub(crate) fn with_topo_maps<R>(pt: &PointTable, f: impl FnOnce(&MeshTopoMaps) -
                 maps: built,
                 face_groups: HashMap::new(),
                 face_boundaries: HashMap::new(),
+                shortest_paths: HashMap::new(),
+                edge_path_sel: HashMap::new(),
             });
             res
         } else if let Some(state) = slot.as_ref() {
@@ -1051,6 +1055,243 @@ pub fn face_group_boundaries(
             && state.key == key
         {
             state.face_boundaries.insert(cache_key, flags);
+        }
+    });
+    val
+}
+
+fn adapt_float_from_point(
+    pt: &PointTable,
+    m: &MeshTopoMaps,
+    vals: &[f32],
+    domain: AttrDomainIr,
+    idx: usize,
+) -> f32 {
+    match domain {
+        AttrDomainIr::Point => vals.get(idx).copied().unwrap_or(0.0),
+        AttrDomainIr::Edge => pt.edges.get(idx).map_or(0.0, |&[a, b]| {
+            let va = vals.get(a as usize).copied().unwrap_or(0.0);
+            let vb = vals.get(b as usize).copied().unwrap_or(0.0);
+            f32::midpoint(va, vb)
+        }),
+        AttrDomainIr::Face if idx < pt.face_count() => {
+            let s = pt.face_offsets[idx] as usize;
+            let e = pt.face_offsets[idx + 1] as usize;
+            let verts = &pt.face_corners[s..e];
+            if verts.is_empty() {
+                0.0
+            } else {
+                let sum: f32 = verts
+                    .iter()
+                    .map(|&v| vals.get(v as usize).copied().unwrap_or(0.0))
+                    .sum();
+                sum / verts.len() as f32
+            }
+        }
+        AttrDomainIr::Corner => pt
+            .face_corners
+            .get(idx)
+            .and_then(|&v| vals.get(v as usize))
+            .copied()
+            .unwrap_or_else(|| {
+                m.corner_face
+                    .get(idx)
+                    .map_or(0.0, |_| vals.first().copied().unwrap_or(0.0))
+            }),
+        _ => 0.0,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DijkstraNode(f32, usize);
+
+impl PartialEq for DijkstraNode {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits() && self.1 == other.1
+    }
+}
+impl Eq for DijkstraNode {}
+impl PartialOrd for DijkstraNode {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for DijkstraNode {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .0
+            .total_cmp(&self.0)
+            .then_with(|| other.1.cmp(&self.1))
+    }
+}
+
+/// Evaluates `GeometryNodeInputShortestEdgePaths` returning `(Next Vertex Index, Total Cost)` on `domain` at `idx`.
+pub fn shortest_edge_paths(
+    pt: &PointTable,
+    domain: AttrDomainIr,
+    idx: usize,
+    cache_key: u64,
+    end_vert_fn: impl Fn(usize) -> bool,
+    edge_cost_fn: impl Fn(usize) -> f32,
+) -> (i32, f32) {
+    if pt.is_point_cloud || pt.positions.is_empty() {
+        return (0, 0.0);
+    }
+    let key = TopoCacheKey::from_table(pt);
+    let already_cached = TOPO_CACHE.with(|cell| {
+        let slot = cell.borrow();
+        let state = slot.as_ref().filter(|c| c.key == key)?;
+        state.shortest_paths.get(&cache_key).map(|(nexts, costs)| {
+            (
+                adapt_int_from_point(pt, &state.maps, nexts, domain, idx),
+                adapt_float_from_point(pt, &state.maps, costs, domain, idx),
+            )
+        })
+    });
+    if let Some(val) = already_cached {
+        return val;
+    }
+
+    let nv = pt.positions.len();
+    let ne = pt.edges.len();
+    let edge_costs: Vec<f32> = (0..ne).map(edge_cost_fn).collect();
+    let end_verts: Vec<bool> = (0..nv).map(end_vert_fn).collect();
+
+    let ((nexts, costs), result) = with_topo_maps(pt, |m| {
+        let (nexts, costs) = solve_shortest_paths(pt, m, &end_verts, &edge_costs);
+        let out = (
+            adapt_int_from_point(pt, m, &nexts, domain, idx),
+            adapt_float_from_point(pt, m, &costs, domain, idx),
+        );
+        ((nexts, costs), out)
+    });
+
+    TOPO_CACHE.with(|cell| {
+        if let Some(state) = cell.borrow_mut().as_mut()
+            && state.key == key
+        {
+            state.shortest_paths.insert(cache_key, (nexts, costs));
+        }
+    });
+    result
+}
+
+fn solve_shortest_paths(
+    pt: &PointTable,
+    m: &MeshTopoMaps,
+    end_verts: &[bool],
+    edge_costs: &[f32],
+) -> (Vec<i32>, Vec<f32>) {
+    let nv = pt.positions.len();
+    if !end_verts.iter().any(|&b| b) {
+        return ((0..nv as i32).collect(), vec![0.0; nv]);
+    }
+    let mut next_index = vec![-1_i32; nv];
+    let mut total_cost = vec![f32::MAX; nv];
+    let mut visited = vec![false; nv];
+    let mut heap = std::collections::BinaryHeap::new();
+    for (vi, &is_end) in end_verts.iter().enumerate() {
+        if is_end {
+            total_cost[vi] = 0.0;
+            heap.push(DijkstraNode(0.0, vi));
+        }
+    }
+    while let Some(DijkstraNode(cost_i, vi)) = heap.pop() {
+        if visited[vi] {
+            continue;
+        }
+        visited[vi] = true;
+        for &ei in &m.vert_edges[vi] {
+            let [a, b] = pt.edges[ei as usize];
+            let nb = if a as usize == vi {
+                b as usize
+            } else {
+                a as usize
+            };
+            if visited[nb] {
+                continue;
+            }
+            let w = edge_costs[ei as usize].max(0.0);
+            let new_cost = cost_i + w;
+            if new_cost < total_cost[nb] {
+                total_cost[nb] = new_cost;
+                next_index[nb] = vi as i32;
+                heap.push(DijkstraNode(new_cost, nb));
+            }
+        }
+    }
+    for i in 0..nv {
+        if next_index[i] == -1 {
+            next_index[i] = i as i32;
+        }
+        if total_cost[i] == f32::MAX {
+            total_cost[i] = 0.0;
+        }
+    }
+    (next_index, total_cost)
+}
+
+/// Evaluates `GeometryNodeEdgePathsToSelection` on `domain` at `idx` (cached per `cache_key`).
+pub fn edge_paths_to_selection(
+    pt: &PointTable,
+    domain: AttrDomainIr,
+    idx: usize,
+    cache_key: u64,
+    start_vert_fn: impl Fn(usize) -> bool,
+    next_vert_fn: impl Fn(usize) -> i32,
+) -> bool {
+    if pt.is_point_cloud || pt.edges.is_empty() || pt.positions.is_empty() {
+        return false;
+    }
+    let key = TopoCacheKey::from_table(pt);
+    let already_cached = TOPO_CACHE.with(|cell| {
+        let slot = cell.borrow();
+        let state = slot.as_ref().filter(|c| c.key == key)?;
+        state
+            .edge_path_sel
+            .get(&cache_key)
+            .map(|flags| adapt_bool_from_edge(pt, &state.maps, flags, domain, idx))
+    });
+    if let Some(val) = already_cached {
+        return val;
+    }
+
+    let nv = pt.positions.len();
+    let ne = pt.edges.len();
+    let start_verts: Vec<bool> = (0..nv).map(start_vert_fn).collect();
+    let next_indices: Vec<i32> = (0..nv).map(next_vert_fn).collect();
+    let mut vert_sel = vec![false; nv];
+    for (start_v, &is_start) in start_verts.iter().enumerate() {
+        if !is_start {
+            continue;
+        }
+        let mut cur = start_v as i32;
+        while let Ok(u) = usize::try_from(cur)
+            && u < nv
+            && !vert_sel[u]
+        {
+            vert_sel[u] = true;
+            cur = next_indices[u];
+        }
+    }
+    let mut edge_sel = vec![false; ne];
+    for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+        let (ua, ub) = (a as usize, b as usize);
+        if ua < nv
+            && ub < nv
+            && vert_sel[ua]
+            && vert_sel[ub]
+            && (a as i32 == next_indices[ub] || b as i32 == next_indices[ua])
+        {
+            edge_sel[ei] = true;
+        }
+    }
+    let val = with_topo_maps(pt, |m| adapt_bool_from_edge(pt, m, &edge_sel, domain, idx));
+    TOPO_CACHE.with(|cell| {
+        if let Some(state) = cell.borrow_mut().as_mut()
+            && state.key == key
+        {
+            state.edge_path_sel.insert(cache_key, edge_sel);
         }
     });
     val
