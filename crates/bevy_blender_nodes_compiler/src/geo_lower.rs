@@ -3290,7 +3290,8 @@ pub(super) fn eval_geo_node_out(
         | "GeometryNodeOffsetPointInCurve"
         | "GeometryNodeSeparateComponents"
         | "GeometryNodeMenuSwitch"
-        | "GeometryNodeInputSceneTime" => out_ident,
+        | "GeometryNodeInputSceneTime"
+        | "GeometryNodeFieldToGrid" => out_ident,
         _ => output.name.as_str(),
     };
     let reg = lower_resolved_node(node, out_ident, out_name, scope, ctx, depth);

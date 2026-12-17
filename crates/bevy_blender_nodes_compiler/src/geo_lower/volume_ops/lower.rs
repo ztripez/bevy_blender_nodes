@@ -2,11 +2,16 @@
 
 use super::{VolumeMeshMode, VolumeOpInstr};
 use crate::geo_lower::{
-    GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope, eval_geo_socket_in,
-    has_incoming_link, node_prop_str, strings, unsupported_operation,
+    AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope,
+    eval_geo_socket, eval_geo_socket_in, has_incoming_link, node_prop_str, strings,
+    unsupported_operation,
 };
 use crate::sockets;
-use bevy_blender_nodes_core::grid::GridValueType;
+use bevy_blender_nodes_core::grid::{
+    DistributeVolumeMode, GridValueType, VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR,
+    VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR, VOXEL_Z_ATTR,
+};
+use bevy_blender_nodes_ir::AttrDomainIr;
 
 /// Everything one node needs while lowering.
 struct Node<'n, 's, 'c, 't, 'p> {
@@ -170,6 +175,203 @@ fn mesh_to_volume(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     Some(n.push(op))
 }
 
+fn cube_grid_topology(n: &mut Node<'_, '_, '_, '_, '_>) -> GeoReg {
+    let op = VolumeOpInstr::CubeGridTopology {
+        bounds_min: n.input("Bounds Min"),
+        bounds_max: n.input("Bounds Max"),
+        resolution: [
+            n.input("Resolution X"),
+            n.input("Resolution Y"),
+            n.input("Resolution Z"),
+        ],
+        min_coord: [n.input("Min X"), n.input("Min Y"), n.input("Min Z")],
+    };
+    n.push(op)
+}
+
+fn input_voxel_index(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> GeoReg {
+    let (name, ty) = match out_name {
+        "Y" => (VOXEL_Y_ATTR, AttrStorageType::Int),
+        "Z" => (VOXEL_Z_ATTR, AttrStorageType::Int),
+        "Is Tile" => (VOXEL_IS_TILE_ATTR, AttrStorageType::Bool),
+        "Extent X" => (VOXEL_EXTENT_X_ATTR, AttrStorageType::Int),
+        "Extent Y" => (VOXEL_EXTENT_Y_ATTR, AttrStorageType::Int),
+        "Extent Z" => (VOXEL_EXTENT_Z_ATTR, AttrStorageType::Int),
+        _ => (VOXEL_X_ATTR, AttrStorageType::Int),
+    };
+    n.ctx.prog.push(GeoInstr::FieldNamedAttribute {
+        name: name.to_string(),
+        domain: Some(AttrDomainIr::Point),
+        ty,
+    })
+}
+
+fn grid_type_from_socket_idname(bl_idname: &str) -> Option<GridValueType> {
+    match bl_idname {
+        "NodeSocketFloat" => Some(GridValueType::Float),
+        "NodeSocketInt" => Some(GridValueType::Int),
+        "NodeSocketBool" => Some(GridValueType::Bool),
+        "NodeSocketVector" | "NodeSocketColor" => Some(GridValueType::Vec3),
+        _ => None,
+    }
+}
+
+fn field_to_grid(n: &mut Node<'_, '_, '_, '_, '_>, out_ident: &str) -> Option<GeoReg> {
+    let Some(out_sock) = n
+        .source
+        .outputs
+        .iter()
+        .find(|s| s.identifier == out_ident || s.name == out_ident)
+        .cloned()
+    else {
+        return Some(n.push(VolumeOpInstr::EmptyGrid));
+    };
+    if out_sock.identifier == "__extend__" {
+        return Some(n.push(VolumeOpInstr::EmptyGrid));
+    }
+    let Some(value_type) = grid_type_from_socket_idname(&out_sock.bl_idname) else {
+        return n.unsupported("field to grid socket type");
+    };
+    let in_sock = out_sock
+        .identifier
+        .strip_prefix("Grid_")
+        .and_then(|suffix| {
+            let expected = format!("Field_{suffix}");
+            n.source
+                .inputs
+                .iter()
+                .find(|s| s.identifier == expected)
+                .cloned()
+        })
+        .or_else(|| {
+            n.source
+                .inputs
+                .iter()
+                .find(|s| {
+                    s.identifier != "Topology"
+                        && s.identifier != "__extend__"
+                        && (s.identifier == out_sock.identifier || s.name == out_sock.name)
+                })
+                .cloned()
+        });
+    let topology = n.grid("Topology");
+    let field = match in_sock {
+        Some(sock) => eval_geo_socket(n.source, &sock, n.scope, n.ctx, n.depth + 1),
+        None => n.ctx.prog.push(GeoInstr::ConstFloat(0.0)),
+    };
+    let op = VolumeOpInstr::FieldToGrid {
+        topology,
+        field,
+        value_type,
+    };
+    Some(n.push(op))
+}
+
+fn grid_to_points(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<GeoReg> {
+    let Some(value_type) = grid_type(n.source) else {
+        return n.unsupported("grid data type");
+    };
+    let reg = if let Some(&existing) = n.scope.node_primary_geo.get(&n.source.name) {
+        existing
+    } else {
+        let grid = n.grid("Grid");
+        let r = n.push(VolumeOpInstr::GridToPoints {
+            grid,
+            value_type,
+            attr_value: None,
+            attr_x: None,
+            attr_y: None,
+            attr_z: None,
+            attr_is_tile: None,
+            attr_extent: None,
+        });
+        n.scope.node_primary_geo.insert(n.source.name.clone(), r);
+        r
+    };
+    if out_name == "Points" {
+        return Some(reg);
+    }
+    let attr_ty = match out_name {
+        "Value" => match value_type {
+            GridValueType::Float => AttrStorageType::Float,
+            GridValueType::Int => AttrStorageType::Int,
+            GridValueType::Bool => AttrStorageType::Bool,
+            GridValueType::Vec3 => AttrStorageType::Vec3,
+        },
+        "Is Tile" => AttrStorageType::Bool,
+        _ => AttrStorageType::Int,
+    };
+    let tag = match out_name {
+        "Value" => "val",
+        "X" => "x",
+        "Y" => "y",
+        "Z" => "z",
+        "Is Tile" => "tile",
+        "Extent" => "ext",
+        other => return n.unsupported(other),
+    };
+    let name = format!("\0g2p_{tag}_{}", reg.0);
+    if let Some(GeoInstr::VolumeOp(VolumeOpInstr::GridToPoints {
+        attr_value,
+        attr_x,
+        attr_y,
+        attr_z,
+        attr_is_tile,
+        attr_extent,
+        ..
+    })) = n.ctx.prog.instructions.get_mut(reg.0 as usize)
+    {
+        let slot = match out_name {
+            "Value" => attr_value,
+            "X" => attr_x,
+            "Y" => attr_y,
+            "Z" => attr_z,
+            "Is Tile" => attr_is_tile,
+            _ => attr_extent,
+        };
+        *slot = Some(name.clone());
+    }
+    Some(n.ctx.prog.push(GeoInstr::FieldNamedAttribute {
+        name,
+        domain: Some(AttrDomainIr::Point),
+        ty: attr_ty,
+    }))
+}
+
+fn distribute_mode(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<DistributeVolumeMode> {
+    match n.menu("Mode", "mode", "DENSITY_RANDOM")?.as_str() {
+        "DENSITY_RANDOM" | "RANDOM" => Some(DistributeVolumeMode::Random),
+        "DENSITY_GRID" | "GRID" => Some(DistributeVolumeMode::Grid),
+        other => n.unsupported(other),
+    }
+}
+
+fn distribute_in_volume(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let mode = distribute_mode(n)?;
+    let op = VolumeOpInstr::DistributePointsInVolume {
+        volume: n.volume("Volume"),
+        mode,
+        density: n.input("Density"),
+        seed: n.input("Seed"),
+        spacing: n.input("Spacing"),
+        threshold: n.input("Threshold"),
+    };
+    Some(n.push(op))
+}
+
+fn distribute_in_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let mode = distribute_mode(n)?;
+    let op = VolumeOpInstr::DistributePointsInGrid {
+        grid: n.grid("Grid"),
+        mode,
+        density: n.input("Density"),
+        seed: n.input("Seed"),
+        spacing: n.input("Spacing"),
+        threshold: n.input("Threshold"),
+    };
+    Some(n.push(op))
+}
+
 fn get_named_grid(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<GeoReg> {
     let volume = n.volume("Volume");
     let name = n.name_input()?;
@@ -251,6 +453,12 @@ pub(in crate::geo_lower) fn lower(
         }
         "GeometryNodePointsToVolume" => points_to_volume(n),
         "GeometryNodeMeshToVolume" => mesh_to_volume(n),
+        "GeometryNodeCubeGridTopology" => Some(cube_grid_topology(n)),
+        "GeometryNodeInputVoxelIndex" => Some(input_voxel_index(n, out_name)),
+        "GeometryNodeFieldToGrid" => field_to_grid(n, out_name),
+        "GeometryNodeGridToPoints" => grid_to_points(n, out_name),
+        "GeometryNodeDistributePointsInVolume" => distribute_in_volume(n),
+        "GeometryNodeDistributePointsInGrid" => distribute_in_grid(n),
         _ => None,
     }
 }

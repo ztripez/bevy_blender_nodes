@@ -2,6 +2,8 @@
 
 use super::{VolumeMeshMode, VolumeOpInstr};
 use crate::codegen::rust_ssa::{RustValKind, call_field_as, call_scalar_as};
+use bevy_blender_nodes_core::grid::GridValueType;
+
 use crate::geo_lower::GeoReg;
 
 /// Path of the core grid module in generated code.
@@ -115,9 +117,118 @@ fn emit_convert(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
     }
 }
 
+fn emit_field_to_grid(
+    kinds: &[RustValKind],
+    topology: GeoReg,
+    field: GeoReg,
+    value_type: GridValueType,
+) -> String {
+    let (target, builder) = match value_type {
+        GridValueType::Float => (RustValKind::Float, "field_to_grid_float"),
+        GridValueType::Int => (RustValKind::Int, "field_to_grid_int"),
+        GridValueType::Bool => (RustValKind::Bool, "field_to_grid_bool"),
+        GridValueType::Vec3 => (RustValKind::Vec3, "field_to_grid_vec3"),
+    };
+    let expr = call_field_as(
+        field,
+        kinds,
+        target,
+        "&plan.context",
+        "AttrDomainIr::Point",
+        "k",
+    );
+    format!(
+        "{{ let plan = {GRID}::field_to_grid_context(&reg_{}); if plan.is_null() {{ Arc::new(GeoData::default()) }} else {{ let vals: Vec<_> = (0..plan.sample_count()).map(|k| {expr}).collect(); Arc::new({GRID}::{builder}(&plan, &vals)) }} }}",
+        topology.0
+    )
+}
+
+fn emit_points_and_topo(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
+    let float = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Float);
+    let int = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Int);
+    let vec3 = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Vec3);
+    match op {
+        VolumeOpInstr::CubeGridTopology {
+            bounds_min,
+            bounds_max,
+            resolution,
+            min_coord,
+        } => {
+            let [rx, ry, rz] = resolution.map(int);
+            let [mx, my, mz] = min_coord.map(int);
+            Some(format!(
+                "Arc::new({GRID}::cube_grid_topology({}, {}, [{rx}, {ry}, {rz}], [{mx}, {my}, {mz}]))",
+                vec3(*bounds_min),
+                vec3(*bounds_max)
+            ))
+        }
+        VolumeOpInstr::FieldToGrid {
+            topology,
+            field,
+            value_type,
+        } => Some(emit_field_to_grid(kinds, *topology, *field, *value_type)),
+        VolumeOpInstr::GridToPoints {
+            grid,
+            value_type,
+            attr_value,
+            attr_x,
+            attr_y,
+            attr_z,
+            attr_is_tile,
+            attr_extent,
+        } => {
+            let opt = |o: &Option<String>| {
+                o.as_ref()
+                    .map_or_else(|| "None".to_string(), |s| format!("Some({s:?})"))
+            };
+            Some(format!(
+                "Arc::new({GRID}::grid_to_points(&reg_{}, {GRID}::GridValueType::{value_type:?}, &{GRID}::GridToPointsAttrs {{ value: {}, x: {}, y: {}, z: {}, is_tile: {}, extent: {} }}))",
+                grid.0,
+                opt(attr_value),
+                opt(attr_x),
+                opt(attr_y),
+                opt(attr_z),
+                opt(attr_is_tile),
+                opt(attr_extent)
+            ))
+        }
+        VolumeOpInstr::DistributePointsInVolume {
+            volume,
+            mode,
+            density,
+            seed,
+            spacing,
+            threshold,
+        } => Some(format!(
+            "Arc::new({GRID}::distribute_points_in_volume(&reg_{}, {GRID}::DistributeVolumeMode::{mode:?}, {}, {}, {}, {}))",
+            volume.0,
+            float(*density),
+            int(*seed),
+            vec3(*spacing),
+            float(*threshold)
+        )),
+        VolumeOpInstr::DistributePointsInGrid {
+            grid,
+            mode,
+            density,
+            seed,
+            spacing,
+            threshold,
+        } => Some(format!(
+            "Arc::new({GRID}::distribute_points_in_grid(&reg_{}, {GRID}::DistributeVolumeMode::{mode:?}, {}, {}, {}, {}))",
+            grid.0,
+            float(*density),
+            int(*seed),
+            vec3(*spacing),
+            float(*threshold)
+        )),
+        _ => None,
+    }
+}
+
 /// Emits a Rust expression producing `Arc<GeoData>` for `op`.
 pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
-    if let Some(expr) = emit_convert(kinds, op) {
+    if let Some(expr) = emit_convert(kinds, op).or_else(|| emit_points_and_topo(kinds, op)) {
         return expr;
     }
     let float = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Float);
@@ -182,7 +293,12 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::MeshToSdfGrid { .. }
         | VolumeOpInstr::MeshToDensityGrid { .. }
         | VolumeOpInstr::PointsToVolume { .. }
-        | VolumeOpInstr::MeshToVolume { .. } => unreachable!("handled in emit_convert"),
+        | VolumeOpInstr::MeshToVolume { .. }
+        | VolumeOpInstr::CubeGridTopology { .. }
+        | VolumeOpInstr::FieldToGrid { .. }
+        | VolumeOpInstr::GridToPoints { .. }
+        | VolumeOpInstr::DistributePointsInVolume { .. }
+        | VolumeOpInstr::DistributePointsInGrid { .. } => unreachable!("handled in helper"),
     }
 }
 
