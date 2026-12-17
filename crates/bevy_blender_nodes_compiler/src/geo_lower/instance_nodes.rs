@@ -216,7 +216,8 @@ impl Lowering<'_, '_, '_> {
             let geo = self.input("Geometry");
             let domain = parse_domain(node_prop_str(self.node, "domain", "POINT"));
             let selection = self.optional("Selection");
-            let group_id = self.optional("Group ID");
+            // The hidden socket value applies when nothing is linked.
+            let group_id = sockets::input(self.node, "Group ID").map(|_| self.input("Group ID"));
             // A NUL prefix cannot collide with a Blender-authored name.
             let id_name = format!("\0split_{}", self.ctx.prog.instructions.len());
             let register = self.push(InstanceNodeInstr::Split {
