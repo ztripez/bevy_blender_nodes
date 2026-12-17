@@ -549,6 +549,7 @@ struct CachedMeshState {
     face_boundaries: HashMap<u64, Vec<bool>>,
     shortest_paths: HashMap<u64, (Vec<i32>, Vec<f32>)>,
     edge_path_sel: HashMap<u64, Vec<bool>>,
+    cluster_connected: HashMap<u64, Vec<i32>>,
 }
 
 thread_local! {
@@ -686,6 +687,7 @@ pub(crate) fn with_topo_maps<R>(pt: &PointTable, f: impl FnOnce(&MeshTopoMaps) -
                 face_boundaries: HashMap::new(),
                 shortest_paths: HashMap::new(),
                 edge_path_sel: HashMap::new(),
+                cluster_connected: HashMap::new(),
             });
             res
         } else if let Some(state) = slot.as_ref() {
@@ -1292,6 +1294,81 @@ pub fn edge_paths_to_selection(
             && state.key == key
         {
             state.edge_path_sel.insert(cache_key, edge_sel);
+        }
+    });
+    val
+}
+
+/// Evaluates `GeometryNodeClusterByConnected` on `domain` at `idx` (cached per `cache_key`).
+pub fn cluster_by_connected(
+    pt: &PointTable,
+    domain: AttrDomainIr,
+    idx: usize,
+    cache_key: u64,
+    distance: f32,
+    edge_sel_fn: impl Fn(usize) -> bool,
+    pos_fn: impl Fn(usize) -> Vec3,
+) -> i32 {
+    if pt.is_point_cloud || pt.positions.is_empty() {
+        return idx as i32;
+    }
+    let key = TopoCacheKey::from_table(pt);
+    let already_cached = TOPO_CACHE.with(|cell| {
+        let slot = cell.borrow();
+        let state = slot.as_ref().filter(|c| c.key == key)?;
+        state
+            .cluster_connected
+            .get(&cache_key)
+            .map(|ids| adapt_int_from_point(pt, &state.maps, ids, domain, idx))
+    });
+    if let Some(val) = already_cached {
+        return val;
+    }
+
+    let nv = pt.positions.len();
+    let ne = pt.edges.len();
+    let min_distance = distance.max(0.0);
+    let edge_sel: Vec<bool> = (0..ne).map(edge_sel_fn).collect();
+    let ids: Vec<i32> = if !edge_sel.iter().any(|&b| b) || min_distance == 0.0 {
+        (0..nv as i32).collect()
+    } else {
+        let mut parent: Vec<usize> = (0..nv).collect();
+        let mut center: Vec<Vec3> = (0..nv).map(pos_fn).collect();
+        let mut size: Vec<i32> = vec![1; nv];
+        for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+            if !edge_sel[ei] {
+                continue;
+            }
+            let (ia, ib) = (a as usize, b as usize);
+            if ia >= nv || ib >= nv {
+                continue;
+            }
+            let ra = disjoint_find(&mut parent, ia);
+            let rb = disjoint_find(&mut parent, ib);
+            if ra == rb {
+                continue;
+            }
+            if center[ra].distance(center[rb]) >= min_distance {
+                continue;
+            }
+            let (keep, drop) = if ra < rb { (ra, rb) } else { (rb, ra) };
+            let new_size = size[keep] + size[drop];
+            let t = size[drop] as f32 / new_size as f32;
+            center[keep] = center[keep].lerp(center[drop], t);
+            size[keep] = new_size;
+            parent[drop] = keep;
+        }
+        (0..nv)
+            .map(|v| disjoint_find(&mut parent, v) as i32)
+            .collect()
+    };
+
+    let val = with_topo_maps(pt, |m| adapt_int_from_point(pt, m, &ids, domain, idx));
+    TOPO_CACHE.with(|cell| {
+        if let Some(state) = cell.borrow_mut().as_mut()
+            && state.key == key
+        {
+            state.cluster_connected.insert(cache_key, ids);
         }
     });
     val
