@@ -58,7 +58,9 @@ fn read_list(state: &mut InterpState<'_>, reg: GeoReg) -> Arc<GeoList> {
 fn values_over_list(state: &mut InterpState<'_>, reg: GeoReg, n: usize) -> Vec<DynamicVal> {
     crate::interpreter::prewarm_geo_deps(state, reg);
     if let DynamicVal::List(list) = read_dyn(state, reg) {
-        return (0..n).map(|i| list.get_item(i32::try_from(i).unwrap_or(i32::MAX))).collect();
+        return (0..n)
+            .map(|i| list.get_item(i32::try_from(i).unwrap_or(i32::MAX)))
+            .collect();
     }
     let geo = volume::index_context_geo(n);
     (0..n)
@@ -198,11 +200,21 @@ fn compute_cached(state: &mut InterpState<'_>, cb: &CbInstr) -> DynamicVal {
             let sel = mask_over_list(state, *selection, n);
             let groups: Vec<i32> = group_id.map_or_else(
                 || vec![0; n],
-                |r| values_over_list(state, r, n).iter().map(DynamicVal::as_i32).collect(),
+                |r| {
+                    values_over_list(state, r, n)
+                        .iter()
+                        .map(DynamicVal::as_i32)
+                        .collect()
+                },
             );
             let weights: Vec<f32> = weight.map_or_else(
                 || vec![0.0; n],
-                |r| values_over_list(state, r, n).iter().map(DynamicVal::as_f32).collect(),
+                |r| {
+                    values_over_list(state, r, n)
+                        .iter()
+                        .map(DynamicVal::as_f32)
+                        .collect()
+                },
             );
             let order = volume::sort_list_order(n, |i| {
                 sel.get(i)
@@ -230,7 +242,9 @@ fn compute_cached_bundle(state: &mut InterpState<'_>, cb: &CbInstr) -> DynamicVa
             let mut bundle = GeoBundle::default();
             for ((name, &reg), ty) in names.iter().zip(regs).zip(tys) {
                 let value = zones_vol::coerce_dyn_result(read_dyn(state, reg), ty);
-                bundle.entries.insert(name.clone(), GeoBundleEntry { value });
+                bundle
+                    .entries
+                    .insert(name.clone(), GeoBundleEntry { value });
             }
             DynamicVal::Bundle(Arc::new(bundle))
         }
@@ -304,7 +318,12 @@ fn compute_cached_bundle(state: &mut InterpState<'_>, cb: &CbInstr) -> DynamicVa
     }
 }
 
-fn bundle_item(state: &InterpState<'_>, bundle: GeoReg, path: GeoReg, ectx: EvalContext<'_>) -> Option<DynamicVal> {
+fn bundle_item(
+    state: &InterpState<'_>,
+    bundle: GeoReg,
+    path: GeoReg,
+    ectx: EvalContext<'_>,
+) -> Option<DynamicVal> {
     let b = zones_vol::eval_dyn_reg_readonly(state, bundle, ectx).as_bundle();
     let p = zones_vol::eval_dyn_reg_readonly(state, path, ectx).as_string();
     b.get_path(&p)
@@ -425,9 +444,9 @@ pub(crate) fn eval_field_val(
             let resolved = v.resolve_in_context(ectx.geo, ectx.domain, ectx.idx, "");
             Some(zones_vol::coerce_dyn_to_field(&resolved, ty))
         }
-        CbInstr::BundleExists { bundle, path } => {
-            Some(FieldVal::Bool(bundle_item(state, *bundle, *path, ectx).is_some()))
-        }
+        CbInstr::BundleExists { bundle, path } => Some(FieldVal::Bool(
+            bundle_item(state, *bundle, *path, ectx).is_some(),
+        )),
         CbInstr::BundleItemDyn { .. } => Some(FieldVal::Float(0.0)),
         CbInstr::TagFilter { filter, tags } => {
             let f = zones_vol::eval_dyn_reg_readonly(state, *filter, ectx).as_string();

@@ -290,8 +290,9 @@ impl ZonesVolInstr {
                 }
                 regs
             }
-            Self::ZoneExtractGeo { zone_run, .. }
-            | Self::ZoneExtractItem { zone_run, .. } => vec![*zone_run],
+            Self::ZoneExtractGeo { zone_run, .. } | Self::ZoneExtractItem { zone_run, .. } => {
+                vec![*zone_run]
+            }
             Self::ValueToString { value, a, b, .. } => vec![*value, *a, *b],
             Self::StringJoin { delimiter, strings } => {
                 let mut regs = vec![*delimiter];
@@ -526,13 +527,14 @@ pub(super) fn intercept_node(
     match node.bl_idname.as_str() {
         "GeometryNodeInputSceneTime" => {
             let &(slot, fps) = ctx.zones_vol.sim_stack.last()?;
-            Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::SimSceneFrame {
-                    slot,
-                    is_seconds: out_ident == "Seconds",
-                    fps,
-                },
-            ))))
+            Some(
+                ctx.prog
+                    .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::SimSceneFrame {
+                        slot,
+                        is_seconds: out_ident == "Seconds",
+                        fps,
+                    }))),
+            )
         }
         "GeometryNodeRepeatInput" | "GeometryNodeSimulationInput" => {
             if let Some(sock) = node.inputs.iter().find(|s| s.identifier == out_ident) {
@@ -562,9 +564,13 @@ pub(super) fn intercept_node(
         "GeometryNodeSplitEdges" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::SplitEdges { mesh, selection },
-            ))))
+            Some(
+                ctx.prog
+                    .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::SplitEdges {
+                        mesh,
+                        selection,
+                    }))),
+            )
         }
         "GeometryNodeIndexOfNearest" => {
             let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1)
@@ -592,14 +598,15 @@ pub(super) fn intercept_node(
                 ctx.prog.push(GeoInstr::ConstFloat(0.0))
             };
             let index = eval_geo_socket_in(node, "Index", 1, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::FieldAtIndex {
-                    domain,
-                    dyn_type,
-                    value,
-                    index,
-                },
-            ))))
+            Some(
+                ctx.prog
+                    .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::FieldAtIndex {
+                        domain,
+                        dyn_type,
+                        value,
+                        index,
+                    }))),
+            )
         }
         "GeometryNodeStoreNamedAttribute" => {
             if strings::input(scope.tree, node, "Name").is_ok() {
@@ -640,7 +647,10 @@ fn intercept_string_or_switch(
         )))),
         "FunctionNodeValueToString" => {
             let is_int = node_prop_str(node, "data_type", "FLOAT") == "INT"
-                || node.inputs.first().is_some_and(|s| s.bl_idname == "NodeSocketInt");
+                || node
+                    .inputs
+                    .first()
+                    .is_some_and(|s| s.bl_idname == "NodeSocketInt");
             let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
             let a = if is_int {
                 eval_geo_socket_in(node, "Base", 2, scope, ctx, depth + 1)
@@ -652,9 +662,15 @@ fn intercept_string_or_switch(
             } else {
                 ctx.prog.push(GeoInstr::ConstInt(0))
             };
-            Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::ValueToString { is_int, value, a, b },
-            ))))
+            Some(
+                ctx.prog
+                    .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ValueToString {
+                        is_int,
+                        value,
+                        a,
+                        b,
+                    }))),
+            )
         }
         "GeometryNodeStringJoin" => {
             let delimiter = eval_geo_socket_in(node, "Delimiter", 0, scope, ctx, depth + 1);
@@ -684,12 +700,13 @@ fn intercept_string_or_switch(
                     }
                 }
             }
-            Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::StringJoin {
-                    delimiter,
-                    strings: joined,
-                },
-            ))))
+            Some(
+                ctx.prog
+                    .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::StringJoin {
+                        delimiter,
+                        strings: joined,
+                    }))),
+            )
         }
         "FunctionNodeFormatString" => {
             let format = eval_geo_socket_in(node, "Format", 0, scope, ctx, depth + 1);
@@ -702,13 +719,14 @@ fn intercept_string_or_switch(
                 item_names.push(sock.name.clone());
                 item_regs.push(eval_geo_socket(node, sock, scope, ctx, depth + 1));
             }
-            Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::FormatString {
-                    format,
-                    item_names,
-                    item_regs,
-                },
-            ))))
+            Some(
+                ctx.prog
+                    .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::FormatString {
+                        format,
+                        item_names,
+                        item_regs,
+                    }))),
+            )
         }
         "GeometryNodeSwitch" => intercept_switch_dyn(node, scope, ctx, depth),
         "GeometryNodeIndexSwitch" => intercept_index_switch(node, scope, ctx, depth),
@@ -740,13 +758,14 @@ fn intercept_switch_dyn(
     let if_false = eval_geo_socket(node, fs, scope, ctx, depth + 1);
     let if_true = eval_geo_socket(node, ts, scope, ctx, depth + 1);
     if ty_str == "STRING" || is_dyn_instr(ctx.prog, if_false) || is_dyn_instr(ctx.prog, if_true) {
-        Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-            ZonesVolInstr::SwitchDyn {
-                cond,
-                if_false,
-                if_true,
-            },
-        ))))
+        Some(
+            ctx.prog
+                .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::SwitchDyn {
+                    cond,
+                    if_false,
+                    if_true,
+                }))),
+        )
     } else {
         None
     }
@@ -976,8 +995,7 @@ fn lower_repeat_zone(
     };
 
     let slot = ctx.zones_vol.alloc_slot();
-    let (mut items, in_socks, out_socks) =
-        collect_paired_items(repeat_in, repeat_out, &[], slot);
+    let (mut items, in_socks, out_socks) = collect_paired_items(repeat_in, repeat_out, &[], slot);
 
     let iterations = eval_geo_socket_in(repeat_in, "Iterations", 0, scope, ctx, depth + 1);
     let init_regs: Vec<GeoReg> = in_socks
@@ -996,29 +1014,29 @@ fn lower_repeat_zone(
     );
 
     let body_start = GeoReg(ctx.prog.instructions.len() as u32);
-    let loop_iter = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-        ZonesVolInstr::ZoneIteration { slot },
-    )));
+    let loop_iter = ctx
+        .prog
+        .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ZoneIteration {
+            slot,
+        })));
     body_scope
         .memo
         .insert((repeat_in.name.clone(), "Iteration".to_string()), loop_iter);
     for (idx, item) in items.iter().enumerate() {
         let reg = if item.dyn_type == DynType::Geometry {
-            ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::ZoneInputGeo {
+            ctx.prog
+                .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ZoneInputGeo {
                     slot,
                     item_idx: idx,
-                },
-            )))
+                })))
         } else {
-            ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::ZoneInputItem {
+            ctx.prog
+                .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ZoneInputItem {
                     slot,
                     item_idx: idx,
                     attr_name: item.attr_name.clone(),
                     dyn_type: item.dyn_type.clone(),
-                },
-            )))
+                })))
         };
         body_scope
             .memo
@@ -1042,8 +1060,9 @@ fn lower_repeat_zone(
         }
     }
 
-    let zone_run = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-        ZonesVolInstr::RepeatZoneRun {
+    let zone_run = ctx
+        .prog
+        .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::RepeatZoneRun {
             slot,
             iterations,
             items: items.clone(),
@@ -1051,8 +1070,7 @@ fn lower_repeat_zone(
             body_start,
             body_out_regs,
             body_max_reg,
-        },
-    )));
+        })));
 
     cache_zone_outputs(repeat_out, requested_out_id, &items, zone_run, scope, ctx)
 }
@@ -1097,8 +1115,7 @@ fn lower_simulation_zone(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
-    let Some(sim_in) = find_paired_input(scope.tree, "GeometryNodeSimulationInput", sim_out)
-    else {
+    let Some(sim_in) = find_paired_input(scope.tree, "GeometryNodeSimulationInput", sim_out) else {
         return unsupported_operation(
             "Simulation Zone output missing paired Simulation Input",
             sim_out,
@@ -1109,10 +1126,8 @@ fn lower_simulation_zone(
     };
 
     let slot = ctx.zones_vol.alloc_slot();
-    let (mut items, in_socks, out_socks) =
-        collect_paired_items(sim_in, sim_out, &["Skip"], slot);
-    let (start_frame, end_frame_static, fps, end_frame_reg) =
-        sim_zone_timing(sim_in, sim_out, ctx);
+    let (mut items, in_socks, out_socks) = collect_paired_items(sim_in, sim_out, &["Skip"], slot);
+    let (start_frame, end_frame_static, fps, end_frame_reg) = sim_zone_timing(sim_in, sim_out, ctx);
 
     let init_regs: Vec<GeoReg> = in_socks
         .iter()
@@ -1124,30 +1139,30 @@ fn lower_simulation_zone(
         prepare_zone_body_scope(&in_body, &sim_in.name, &sim_out.name, scope, ctx, depth);
 
     let body_start = GeoReg(ctx.prog.instructions.len() as u32);
-    let dt_reg = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-        ZonesVolInstr::SimDeltaTime { slot },
-    )));
+    let dt_reg = ctx
+        .prog
+        .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::SimDeltaTime {
+            slot,
+        })));
     body_scope
         .memo
         .insert((sim_in.name.clone(), "Delta Time".to_string()), dt_reg);
 
     for (idx, item) in items.iter().enumerate() {
         let reg = if item.dyn_type == DynType::Geometry {
-            ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::ZoneInputGeo {
+            ctx.prog
+                .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ZoneInputGeo {
                     slot,
                     item_idx: idx,
-                },
-            )))
+                })))
         } else {
-            ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-                ZonesVolInstr::ZoneInputItem {
+            ctx.prog
+                .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ZoneInputItem {
                     slot,
                     item_idx: idx,
                     attr_name: item.attr_name.clone(),
                     dyn_type: item.dyn_type.clone(),
-                },
-            )))
+                })))
         };
         body_scope
             .memo
@@ -1196,11 +1211,19 @@ fn collect_foreach_io_descs(
     fe_out: &GraphNodeIr,
     domain: AttrDomainIr,
     slot: u32,
-) -> (Vec<ZoneItemDesc>, Vec<NodeSocketIr>, Vec<ZoneItemDesc>, Vec<NodeSocketIr>) {
+) -> (
+    Vec<ZoneItemDesc>,
+    Vec<NodeSocketIr>,
+    Vec<ZoneItemDesc>,
+    Vec<NodeSocketIr>,
+) {
     let mut input_items = Vec::new();
     let mut input_socks = Vec::new();
     for sock in &fe_in.inputs {
-        if matches!(sock.identifier.as_str(), "Geometry" | "Selection" | "__extend__") {
+        if matches!(
+            sock.identifier.as_str(),
+            "Geometry" | "Selection" | "__extend__"
+        ) {
             continue;
         }
         let idx = input_items.len();
@@ -1505,7 +1528,9 @@ pub(crate) fn prewarm_dyn(state: &mut InterpState<'_>, reg: GeoReg, zv: &ZonesVo
     match zv {
         ZonesVolInstr::ZoneExtractGeo { zone_run, .. }
         | ZonesVolInstr::ZoneExtractItem { zone_run, .. } => {
-            if let Some(GeoInstr::ZonesVol(run_zv)) = state.prog.instructions.get(zone_run.0 as usize).cloned() {
+            if let Some(GeoInstr::ZonesVol(run_zv)) =
+                state.prog.instructions.get(zone_run.0 as usize).cloned()
+            {
                 prewarm_dyn(state, *zone_run, &run_zv);
             }
         }
@@ -1614,13 +1639,7 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &ZonesVolInstr) -> Op
             value,
             ty,
         } => Some(eval_store_named_attr_dyn(
-            state,
-            *geo,
-            *domain,
-            *selection,
-            *name,
-            *value,
-            *ty,
+            state, *geo, *domain, *selection, *name, *value, *ty,
         )),
         ZonesVolInstr::Cb(cb) => super::closures_bundles::eval_geo(state, cb),
         _ => None,
@@ -1785,11 +1804,9 @@ pub(crate) fn eval_field_val(
             };
             Some(coerced)
         }
-        ZonesVolInstr::ZoneIteration { slot } | ZonesVolInstr::ForeachInputIndex { slot } => {
-            Some(FieldVal::Int(
-                state.zones_vol.zone_iter.get(slot).copied().unwrap_or(0),
-            ))
-        }
+        ZonesVolInstr::ZoneIteration { slot } | ZonesVolInstr::ForeachInputIndex { slot } => Some(
+            FieldVal::Int(state.zones_vol.zone_iter.get(slot).copied().unwrap_or(0)),
+        ),
         ZonesVolInstr::ForeachInputFieldItem {
             slot,
             item_idx,
@@ -1929,7 +1946,9 @@ pub(crate) fn eval_field_val(
             if branches.is_empty() {
                 return Some(FieldVal::Float(0.0));
             }
-            let idx = (crate::interpreter::eval_field(state, *index, ectx).as_i32().max(0) as usize)
+            let idx = (crate::interpreter::eval_field(state, *index, ectx)
+                .as_i32()
+                .max(0) as usize)
                 .min(branches.len() - 1);
             Some(crate::interpreter::eval_field(state, branches[idx], ectx))
         }
@@ -1944,7 +1963,12 @@ fn eval_dyn_readonly(
 ) -> DynamicVal {
     match instr {
         ZonesVolInstr::ConstString(s) => DynamicVal::String(s.clone()),
-        ZonesVolInstr::ValueToString { is_int, value, a, b } => {
+        ZonesVolInstr::ValueToString {
+            is_int,
+            value,
+            a,
+            b,
+        } => {
             let dv = eval_dyn_reg_readonly(state, *value, ectx);
             let av = crate::interpreter::eval_field(state, *a, ectx).as_i32();
             let bv = crate::interpreter::eval_field(state, *b, ectx).as_i32();
@@ -2072,7 +2096,10 @@ fn capture_zone_field_items(
                 let fv = crate::interpreter::eval_field(state, reg, EvalContext::on(g0, dom, e));
                 elem_vals.push(coerce_field_to_dyn(fv, &item.dyn_type));
             }
-            captured_per_item.push(Some(volume::attr_column_from_dyn(&item.dyn_type, &elem_vals)));
+            captured_per_item.push(Some(volume::attr_column_from_dyn(
+                &item.dyn_type,
+                &elem_vals,
+            )));
         }
         for v in vals.iter_mut() {
             if let DynamicVal::Geometry(g_arc) = v {
@@ -2135,7 +2162,12 @@ pub(super) fn eval_dyn_mut(
     if let GeoInstr::ZonesVol(zv) = &instr {
         match zv.as_ref() {
             ZonesVolInstr::ConstString(s) => return DynamicVal::String(s.clone()),
-            ZonesVolInstr::ValueToString { is_int, value, a, b } => {
+            ZonesVolInstr::ValueToString {
+                is_int,
+                value,
+                a,
+                b,
+            } => {
                 let dv = eval_dyn_mut(state, *value, ectx);
                 let av = crate::interpreter::eval_field(state, *a, ectx).as_i32();
                 let bv = crate::interpreter::eval_field(state, *b, ectx).as_i32();
@@ -2178,7 +2210,9 @@ pub(super) fn eval_dyn_mut(
                 if branches.is_empty() {
                     return DynamicVal::Empty;
                 }
-                let idx = (crate::interpreter::eval_field(state, *index, ectx).as_i32().max(0) as usize)
+                let idx = (crate::interpreter::eval_field(state, *index, ectx)
+                    .as_i32()
+                    .max(0) as usize)
                     .min(branches.len() - 1);
                 return eval_dyn_mut(state, branches[idx], ectx);
             }
@@ -2444,7 +2478,10 @@ fn run_repeat_zone_interp(
         .iter()
         .zip(init_regs.iter())
         .map(|(it, &r)| {
-            coerce_dyn_result(eval_dyn_mut(state, r, EvalContext::empty(&empty)), &it.dyn_type)
+            coerce_dyn_result(
+                eval_dyn_mut(state, r, EvalContext::empty(&empty)),
+                &it.dyn_type,
+            )
         })
         .collect();
     capture_zone_field_items(state, items, init_regs, &mut cur_vals);
@@ -2456,7 +2493,10 @@ fn run_repeat_zone_interp(
             .iter()
             .zip(body_out_regs.iter())
             .map(|(it, &r)| {
-                coerce_dyn_result(eval_dyn_mut(state, r, EvalContext::empty(&empty)), &it.dyn_type)
+                coerce_dyn_result(
+                    eval_dyn_mut(state, r, EvalContext::empty(&empty)),
+                    &it.dyn_type,
+                )
             })
             .collect();
         capture_zone_field_items(state, items, body_out_regs, &mut next_vals);
@@ -2492,7 +2532,10 @@ fn run_sim_zone_interp(
         .iter()
         .zip(init_regs.iter())
         .map(|(it, &r)| {
-            coerce_dyn_result(eval_dyn_mut(state, r, EvalContext::empty(&empty)), &it.dyn_type)
+            coerce_dyn_result(
+                eval_dyn_mut(state, r, EvalContext::empty(&empty)),
+                &it.dyn_type,
+            )
         })
         .collect();
     capture_zone_field_items(state, items, init_regs, &mut cur_vals);
@@ -2512,7 +2555,10 @@ fn run_sim_zone_interp(
             .iter()
             .zip(body_out_regs.iter())
             .map(|(it, &r)| {
-                coerce_dyn_result(eval_dyn_mut(state, r, EvalContext::empty(&empty)), &it.dyn_type)
+                coerce_dyn_result(
+                    eval_dyn_mut(state, r, EvalContext::empty(&empty)),
+                    &it.dyn_type,
+                )
             })
             .collect();
         capture_zone_field_items(state, items, body_out_regs, &mut next_vals);
@@ -2742,7 +2788,12 @@ pub(crate) fn emit_rust_field_instr(
         } => {
             let end_expr = end_frame_reg.map_or_else(
                 || format!("{end_frame_static}_i32"),
-                |er| format!("({}.floor() as i32)", rust_ssa::call_scalar_as(er, kinds, RustValKind::Float)),
+                |er| {
+                    format!(
+                        "({}.floor() as i32)",
+                        rust_ssa::call_scalar_as(er, kinds, RustValKind::Float)
+                    )
+                },
             );
             let setup = format!(
                 "            let sim_start = {start_frame}_i32;\n            let sim_end = {end_expr};\n            let iters = (sim_end - sim_start + 1).clamp(0, 1024);"
@@ -2834,12 +2885,23 @@ fn emit_rust_zone_loop(
     let _ = writeln!(out, "            ];");
 
     // Capture initial field items onto initial geometry items if present.
-    emit_rust_capture_block(out, kinds, bundle, items, init_regs, "cur_vals", "            ");
+    emit_rust_capture_block(
+        out,
+        kinds,
+        bundle,
+        items,
+        init_regs,
+        "cur_vals",
+        "            ",
+    );
 
     let _ = writeln!(out, "            for step in 0..iters {{");
     let _ = writeln!(out, "                let zone_{slot}_iter: i32 = step;");
     let _ = writeln!(out, "                let zone_{slot}_dt: f32 = {dt_expr};");
-    let _ = writeln!(out, "                let zone_{slot}_frame: f32 = {frame_expr};");
+    let _ = writeln!(
+        out,
+        "                let zone_{slot}_frame: f32 = {frame_expr};"
+    );
     for (idx, item) in items.iter().enumerate() {
         if item.dyn_type == DynType::Geometry {
             let _ = writeln!(
@@ -2888,7 +2950,10 @@ fn emit_rust_zone_loop(
         let _ = writeln!(out, "                if {sc} {{ continue; }}");
     }
 
-    let _ = writeln!(out, "                let {mut_kw}next_vals: Vec<DynamicVal> = vec![");
+    let _ = writeln!(
+        out,
+        "                let {mut_kw}next_vals: Vec<DynamicVal> = vec!["
+    );
     for (idx, item) in items.iter().enumerate() {
         let br = body_out_regs[idx];
         let expr = if item.dyn_type == DynType::Geometry {
@@ -2899,7 +2964,15 @@ fn emit_rust_zone_loop(
         let _ = writeln!(out, "                    {expr},");
     }
     let _ = writeln!(out, "                ];");
-    emit_rust_capture_block(out, kinds, bundle, items, body_out_regs, "next_vals", "                ");
+    emit_rust_capture_block(
+        out,
+        kinds,
+        bundle,
+        items,
+        body_out_regs,
+        "next_vals",
+        "                ",
+    );
     let _ = writeln!(out, "                cur_vals = next_vals;");
     let _ = writeln!(out, "            }}");
     let _ = writeln!(
@@ -2957,7 +3030,8 @@ fn emit_rust_capture_block(
     for (idx, item) in &capturable {
         let dom = rust_ssa::domain_tokens(item.domain);
         let reg = regs[*idx];
-        let val_call = rust_ssa::call_field_as(reg, kinds, RustValKind::Dyn, "&primary_g", dom, "k");
+        let val_call =
+            rust_ssa::call_field_as(reg, kinds, RustValKind::Dyn, "&primary_g", dom, "k");
         let dyn_ty = dyn_type_tokens(&item.dyn_type);
         let col_var = format!("cap_col_{idx}");
         let _ = writeln!(
@@ -3086,7 +3160,12 @@ fn rust_string_expr(kinds: &[RustValKind], out_kind: RustValKind, zv: &ZonesVolI
             RustValKind::Dyn,
             out_kind,
         ),
-        ZonesVolInstr::ValueToString { is_int, value, a, b } => {
+        ZonesVolInstr::ValueToString {
+            is_int,
+            value,
+            a,
+            b,
+        } => {
             let v = rust_ssa::call_field_as(*value, kinds, RustValKind::Dyn, "g", "dom", "i");
             let ae = rust_ssa::call_field_as(*a, kinds, RustValKind::Int, "g", "dom", "i");
             let be = rust_ssa::call_field_as(*b, kinds, RustValKind::Int, "g", "dom", "i");
@@ -3103,7 +3182,8 @@ fn rust_string_expr(kinds: &[RustValKind], out_kind: RustValKind, zv: &ZonesVolI
                     out_kind,
                 );
             }
-            let delim = rust_ssa::call_field_as(*delimiter, kinds, RustValKind::Dyn, "g", "dom", "i");
+            let delim =
+                rust_ssa::call_field_as(*delimiter, kinds, RustValKind::Dyn, "g", "dom", "i");
             let parts: Vec<String> = strings
                 .iter()
                 .map(|r| {

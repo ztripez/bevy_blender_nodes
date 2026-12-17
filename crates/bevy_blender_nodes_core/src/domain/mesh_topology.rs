@@ -73,8 +73,8 @@ pub fn adapt_attr_on_domain(
                 return edges.adapted_value(target_domain, incident);
             }
             if let Some(faces) = lookup(AttrDomainIr::Face) {
-                let incident = (0..pt.face_count())
-                    .filter(|&f| face_verts(f).contains(&(idx as u32)));
+                let incident =
+                    (0..pt.face_count()).filter(|&f| face_verts(f).contains(&(idx as u32)));
                 return faces.adapted_value(target_domain, incident);
             }
             if let Some(corners) = lookup(AttrDomainIr::Corner) {
@@ -93,8 +93,8 @@ pub fn adapt_attr_on_domain(
                 return points.adapted_value(target_domain, [a as usize, b as usize].into_iter());
             }
             if let Some(faces) = lookup(AttrDomainIr::Face) {
-                let incident = (0..pt.face_count())
-                    .filter(|&f| face_has_edge(face_verts(f), [a, b]));
+                let incident =
+                    (0..pt.face_count()).filter(|&f| face_has_edge(face_verts(f), [a, b]));
                 return faces.adapted_value(target_domain, incident);
             }
             if let Some(corners) = lookup(AttrDomainIr::Corner) {
@@ -180,21 +180,34 @@ fn corner_indices_for_edge(pt: &PointTable, [a, b]: [u32; 2]) -> Vec<usize> {
 
 /// Evaluates `col` interpolated to `target_domain` across all `0..len` target elements.
 #[allow(dead_code)]
-pub(crate) fn adapt_column_all(pt: &PointTable, name: &str, target: AttrDomainIr, col: &AttrColumn) -> AttrColumn {
+pub(crate) fn adapt_column_all(
+    pt: &PointTable,
+    name: &str,
+    target: AttrDomainIr,
+    col: &AttrColumn,
+) -> AttrColumn {
     let n = pt.domain_len(target);
     match col {
-        AttrColumn::Float(_) => {
-            AttrColumn::Float((0..n).map(|i| adapt_attr_on_domain(pt, target, name, i).as_f32()).collect())
-        }
-        AttrColumn::Int(_) => {
-            AttrColumn::Int((0..n).map(|i| adapt_attr_on_domain(pt, target, name, i).as_i32()).collect())
-        }
-        AttrColumn::Bool(_) => {
-            AttrColumn::Bool((0..n).map(|i| adapt_attr_on_domain(pt, target, name, i).as_bool()).collect())
-        }
-        AttrColumn::Vec3(_) => {
-            AttrColumn::Vec3((0..n).map(|i| adapt_attr_on_domain(pt, target, name, i).as_vec3()).collect())
-        }
+        AttrColumn::Float(_) => AttrColumn::Float(
+            (0..n)
+                .map(|i| adapt_attr_on_domain(pt, target, name, i).as_f32())
+                .collect(),
+        ),
+        AttrColumn::Int(_) => AttrColumn::Int(
+            (0..n)
+                .map(|i| adapt_attr_on_domain(pt, target, name, i).as_i32())
+                .collect(),
+        ),
+        AttrColumn::Bool(_) => AttrColumn::Bool(
+            (0..n)
+                .map(|i| adapt_attr_on_domain(pt, target, name, i).as_bool())
+                .collect(),
+        ),
+        AttrColumn::Vec3(_) => AttrColumn::Vec3(
+            (0..n)
+                .map(|i| adapt_attr_on_domain(pt, target, name, i).as_vec3())
+                .collect(),
+        ),
         AttrColumn::Color(_) => AttrColumn::Color(
             (0..n)
                 .map(|i| match adapt_attr_on_domain(pt, target, name, i) {
@@ -207,10 +220,14 @@ pub(crate) fn adapt_column_all(pt: &PointTable, name: &str, target: AttrDomainIr
                 .collect(),
         ),
         AttrColumn::Quat(_) => AttrColumn::Quat(
-            (0..n).map(|i| adapt_attr_on_domain(pt, target, name, i).as_quat()).collect(),
+            (0..n)
+                .map(|i| adapt_attr_on_domain(pt, target, name, i).as_quat())
+                .collect(),
         ),
         AttrColumn::Mat4(_) => AttrColumn::Mat4(
-            (0..n).map(|i| adapt_attr_on_domain(pt, target, name, i).as_mat4()).collect(),
+            (0..n)
+                .map(|i| adapt_attr_on_domain(pt, target, name, i).as_mat4())
+                .collect(),
         ),
     }
 }
@@ -265,8 +282,9 @@ pub fn domain_normal(pt: &PointTable, domain: AttrDomainIr, idx: usize) -> Vec3 
                 (n0 + n1).normalize_or_zero()
             }
         }
-        AttrDomainIr::Corner => face_of_corner(pt, idx)
-            .map_or(Vec3::Z, |f| domain_normal(pt, AttrDomainIr::Face, f)),
+        AttrDomainIr::Corner => {
+            face_of_corner(pt, idx).map_or(Vec3::Z, |f| domain_normal(pt, AttrDomainIr::Face, f))
+        }
         _ => Vec3::Z,
     }
 }
@@ -296,15 +314,24 @@ pub(crate) fn corner_edges_from_table(pt: &PointTable) -> Vec<u32> {
 /// Gathers `src_indices` from an attribute column.
 pub(crate) fn gather_column(col: &AttrColumn, src_indices: &[usize]) -> AttrColumn {
     match col {
-        AttrColumn::Float(v) => {
-            AttrColumn::Float(src_indices.iter().map(|&i| v.get(i).copied().unwrap_or(0.0)).collect())
-        }
-        AttrColumn::Int(v) => {
-            AttrColumn::Int(src_indices.iter().map(|&i| v.get(i).copied().unwrap_or(0)).collect())
-        }
-        AttrColumn::Bool(v) => {
-            AttrColumn::Bool(src_indices.iter().map(|&i| v.get(i).copied().unwrap_or(false)).collect())
-        }
+        AttrColumn::Float(v) => AttrColumn::Float(
+            src_indices
+                .iter()
+                .map(|&i| v.get(i).copied().unwrap_or(0.0))
+                .collect(),
+        ),
+        AttrColumn::Int(v) => AttrColumn::Int(
+            src_indices
+                .iter()
+                .map(|&i| v.get(i).copied().unwrap_or(0))
+                .collect(),
+        ),
+        AttrColumn::Bool(v) => AttrColumn::Bool(
+            src_indices
+                .iter()
+                .map(|&i| v.get(i).copied().unwrap_or(false))
+                .collect(),
+        ),
         AttrColumn::Vec3(v) => AttrColumn::Vec3(
             src_indices
                 .iter()
@@ -343,7 +370,9 @@ pub(crate) fn mix_column(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn 
                     if g.is_empty() {
                         0.0
                     } else {
-                        g.iter().map(|&i| v.get(i).copied().unwrap_or(0.0)).sum::<f32>()
+                        g.iter()
+                            .map(|&i| v.get(i).copied().unwrap_or(0.0))
+                            .sum::<f32>()
                             / g.len() as f32
                     }
                 })
@@ -356,7 +385,10 @@ pub(crate) fn mix_column(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn 
                     if g.is_empty() {
                         0
                     } else {
-                        let sum: f64 = g.iter().map(|&i| f64::from(v.get(i).copied().unwrap_or(0))).sum();
+                        let sum: f64 = g
+                            .iter()
+                            .map(|&i| f64::from(v.get(i).copied().unwrap_or(0)))
+                            .sum();
                         (sum / g.len() as f64).round() as i32
                     }
                 })
@@ -407,7 +439,10 @@ pub(crate) fn mix_column(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn 
         AttrColumn::Quat(_) => AttrColumn::Quat(
             groups
                 .iter()
-                .map(|g| col.adapted_value(AttrDomainIr::Point, g.iter().copied()).as_quat())
+                .map(|g| {
+                    col.adapted_value(AttrDomainIr::Point, g.iter().copied())
+                        .as_quat()
+                })
                 .collect(),
         ),
         AttrColumn::Mat4(_) => AttrColumn::Mat4(
@@ -417,7 +452,8 @@ pub(crate) fn mix_column(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn 
                     if g.is_empty() {
                         Mat4::IDENTITY
                     } else {
-                        col.adapted_value(AttrDomainIr::Point, g.iter().copied()).as_mat4()
+                        col.adapted_value(AttrDomainIr::Point, g.iter().copied())
+                            .as_mat4()
                     }
                 })
                 .collect(),
@@ -783,7 +819,13 @@ pub fn vertex_of_corner(pt: &PointTable, corner_idx: i32) -> i32 {
     pt.face_corners[corner_idx as usize] as i32
 }
 
-fn adapt_int_from_point(pt: &PointTable, m: &MeshTopoMaps, vals: &[i32], domain: AttrDomainIr, idx: usize) -> i32 {
+fn adapt_int_from_point(
+    pt: &PointTable,
+    m: &MeshTopoMaps,
+    vals: &[i32],
+    domain: AttrDomainIr,
+    idx: usize,
+) -> i32 {
     match domain {
         AttrDomainIr::Point => vals.get(idx).copied().unwrap_or(0),
         AttrDomainIr::Edge => pt.edges.get(idx).map_or(0, |&[a, b]| {
@@ -850,13 +892,19 @@ fn adapt_int_from_face(m: &MeshTopoMaps, vals: &[i32], domain: AttrDomainIr, idx
     }
 }
 
-fn adapt_bool_from_edge(pt: &PointTable, m: &MeshTopoMaps, vals: &[bool], domain: AttrDomainIr, idx: usize) -> bool {
+fn adapt_bool_from_edge(
+    pt: &PointTable,
+    m: &MeshTopoMaps,
+    vals: &[bool],
+    domain: AttrDomainIr,
+    idx: usize,
+) -> bool {
     match domain {
         AttrDomainIr::Edge => vals.get(idx).copied().unwrap_or(false),
-        AttrDomainIr::Point => m
-            .vert_edges
-            .get(idx)
-            .is_some_and(|es| es.iter().any(|&ei| vals.get(ei as usize).copied().unwrap_or(false))),
+        AttrDomainIr::Point => m.vert_edges.get(idx).is_some_and(|es| {
+            es.iter()
+                .any(|&ei| vals.get(ei as usize).copied().unwrap_or(false))
+        }),
         AttrDomainIr::Face if idx < pt.face_count() => {
             let s = pt.face_offsets[idx] as usize;
             let e = pt.face_offsets[idx + 1] as usize;

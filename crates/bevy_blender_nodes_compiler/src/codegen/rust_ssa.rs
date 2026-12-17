@@ -406,8 +406,10 @@ pub(crate) fn emit_ssa_region(
     has_dynamic_struct: bool,
 ) {
     // Identify registers owned inside zone loop bodies so they are emitted inside their loop:
-    let repeat_owned =
-        crate::geo_lower::zones_vol::collect_owned_body_regs(&bundle.geo_ssa, region_regs.iter().copied());
+    let repeat_owned = crate::geo_lower::zones_vol::collect_owned_body_regs(
+        &bundle.geo_ssa,
+        region_regs.iter().copied(),
+    );
 
     for &r in region_regs {
         if prebound.contains(&r) || repeat_owned.contains(&r) {
@@ -1161,7 +1163,16 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
             };
             let sel = selection.map_or_else(
                 || "true".to_string(),
-                |sr| call_field_as(sr, kinds, RustValKind::Bool, "cur", "AttrDomainIr::Point", "i"),
+                |sr| {
+                    call_field_as(
+                        sr,
+                        kinds,
+                        RustValKind::Bool,
+                        "cur",
+                        "AttrDomainIr::Point",
+                        "i",
+                    )
+                },
             );
             let id_expr = call_field_as(
                 id_reg,
@@ -1184,7 +1195,16 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
         } => {
             let sel = selection.map_or_else(
                 || "true".to_string(),
-                |sr| call_field_as(sr, kinds, RustValKind::Bool, "cur", "AttrDomainIr::Point", "i"),
+                |sr| {
+                    call_field_as(
+                        sr,
+                        kinds,
+                        RustValKind::Bool,
+                        "cur",
+                        "AttrDomainIr::Point",
+                        "i",
+                    )
+                },
             );
             let mode_tok = match mode {
                 bevy_blender_nodes_core::MergeDistanceMode::All => "MergeDistanceMode::All",
@@ -1728,11 +1748,25 @@ fn emit_geo_curve_edit_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<S
             let args = match mode {
                 CurveResampleMode::Count => format!(
                     "Some(&|g, k| {}), None",
-                    call_field_as(*count, kinds, RustValKind::Int, "g", "AttrDomainIr::Curve", "k")
+                    call_field_as(
+                        *count,
+                        kinds,
+                        RustValKind::Int,
+                        "g",
+                        "AttrDomainIr::Curve",
+                        "k"
+                    )
                 ),
                 CurveResampleMode::Length => format!(
                     "None, Some(&|g, k| {})",
-                    call_field_as(*length, kinds, RustValKind::Float, "g", "AttrDomainIr::Curve", "k")
+                    call_field_as(
+                        *length,
+                        kinds,
+                        RustValKind::Float,
+                        "g",
+                        "AttrDomainIr::Curve",
+                        "k"
+                    )
                 ),
                 CurveResampleMode::Evaluated => "None, None".to_string(),
             };
@@ -1768,7 +1802,14 @@ fn emit_curve_ops_tier1(kinds: &[RustValKind], instr: &GeoInstr) -> Option<Strin
             ))
         }
         GeoInstr::SubdivideCurve { curves, cuts } => {
-            let c_expr = call_field_as(*cuts, kinds, RustValKind::Int, "g", "AttrDomainIr::Point", "k");
+            let c_expr = call_field_as(
+                *cuts,
+                kinds,
+                RustValKind::Int,
+                "g",
+                "AttrDomainIr::Point",
+                "k",
+            );
             Some(format!(
                 "Arc::new(bevy_blender_nodes::core::curves::ops::subdivide_curves_with_field((*reg_{}).clone(), &|g, k| {c_expr}))",
                 curves.0
@@ -1785,11 +1826,23 @@ fn emit_curve_ops_tier1(kinds: &[RustValKind], instr: &GeoInstr) -> Option<Strin
                 FilletMode::Bezier => "bevy_blender_nodes::core::FilletMode::Bezier",
                 FilletMode::Poly => "bevy_blender_nodes::core::FilletMode::Poly",
             };
-            let r_expr =
-                call_field_as(*radius, kinds, RustValKind::Float, "g", "AttrDomainIr::Point", "k");
+            let r_expr = call_field_as(
+                *radius,
+                kinds,
+                RustValKind::Float,
+                "g",
+                "AttrDomainIr::Point",
+                "k",
+            );
             let l_expr = call_scalar_as(*limit_radius, kinds, RustValKind::Bool);
-            let c_expr =
-                call_field_as(*count, kinds, RustValKind::Int, "g", "AttrDomainIr::Point", "k");
+            let c_expr = call_field_as(
+                *count,
+                kinds,
+                RustValKind::Int,
+                "g",
+                "AttrDomainIr::Point",
+                "k",
+            );
             Some(format!(
                 "Arc::new(bevy_blender_nodes::core::curves::ops::fillet_curves_with_fields((*reg_{}).clone(), {mode_tok}, {l_expr}, &|g, k| {r_expr}, Some(&|g, k| {c_expr})))",
                 curves.0
@@ -1809,8 +1862,14 @@ fn emit_curve_ops_tier1(kinds: &[RustValKind], instr: &GeoInstr) -> Option<Strin
                 FillRule::EvenOdd => "bevy_blender_nodes::core::FillRule::EvenOdd",
                 FillRule::NonZero => "bevy_blender_nodes::core::FillRule::NonZero",
             };
-            let g_expr =
-                call_field_as(*group_id, kinds, RustValKind::Int, "g", "AttrDomainIr::Curve", "k");
+            let g_expr = call_field_as(
+                *group_id,
+                kinds,
+                RustValKind::Int,
+                "g",
+                "AttrDomainIr::Curve",
+                "k",
+            );
             Some(format!(
                 "Arc::new(bevy_blender_nodes::core::curves::ops::fill_curves_with_fields(&reg_{}, {mode_tok}, {rule_tok}, &|g, k| {g_expr}))",
                 curves.0
@@ -1821,10 +1880,22 @@ fn emit_curve_ops_tier1(kinds: &[RustValKind], instr: &GeoInstr) -> Option<Strin
             group_id,
             weight,
         } => {
-            let g_expr =
-                call_field_as(*group_id, kinds, RustValKind::Int, "g", "AttrDomainIr::Point", "k");
-            let w_expr =
-                call_field_as(*weight, kinds, RustValKind::Float, "g", "AttrDomainIr::Point", "k");
+            let g_expr = call_field_as(
+                *group_id,
+                kinds,
+                RustValKind::Int,
+                "g",
+                "AttrDomainIr::Point",
+                "k",
+            );
+            let w_expr = call_field_as(
+                *weight,
+                kinds,
+                RustValKind::Float,
+                "g",
+                "AttrDomainIr::Point",
+                "k",
+            );
             Some(format!(
                 "Arc::new(bevy_blender_nodes::core::curves::ops::points_to_curves_with_fields(&reg_{}, &|g, k| {g_expr}, &|g, k| {w_expr}))",
                 points.0
@@ -2159,10 +2230,27 @@ fn emit_field_spatial_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
             let p = call_field_as(*param, kinds, RustValKind::Float, "g", "dom", "i");
             let ci = call_field_as(*curve_index, kinds, RustValKind::Int, "g", "dom", "i");
             let (target, elem_ty, helper, default) = match ty {
-                AttrStorageType::Float => (RustValKind::Float, "f32", "sample_curve_value_f32", "0.0_f32"),
-                AttrStorageType::Int => (RustValKind::Int, "i32", "sample_curve_value_i32", "0_i32"),
-                AttrStorageType::Bool => (RustValKind::Bool, "bool", "sample_curve_value_bool", "false"),
-                AttrStorageType::Vec3 => (RustValKind::Vec3, "Vec3", "sample_curve_value_vec3", "Vec3::ZERO"),
+                AttrStorageType::Float => (
+                    RustValKind::Float,
+                    "f32",
+                    "sample_curve_value_f32",
+                    "0.0_f32",
+                ),
+                AttrStorageType::Int => {
+                    (RustValKind::Int, "i32", "sample_curve_value_i32", "0_i32")
+                }
+                AttrStorageType::Bool => (
+                    RustValKind::Bool,
+                    "bool",
+                    "sample_curve_value_bool",
+                    "false",
+                ),
+                AttrStorageType::Vec3 => (
+                    RustValKind::Vec3,
+                    "Vec3",
+                    "sample_curve_value_vec3",
+                    "Vec3::ZERO",
+                ),
                 // Rejected while lowering.
                 AttrStorageType::Quat => return Some("Quat::IDENTITY".to_string()),
                 AttrStorageType::Mat4 => return Some("Mat4::IDENTITY".to_string()),

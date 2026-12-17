@@ -893,9 +893,11 @@ impl GeoData {
                     .sum();
                 (sum / n as f32).normalize_or(Vec3::Z)
             }),
-            AttrDomainIr::Point if self.points.is_empty() && self.curves.is_some() => self
-                .control_at(i)
-                .map_or(Vec3::Z, |(sp, j)| crate::curves::ops::curve_normal_point_domain(sp, j)),
+            AttrDomainIr::Point if self.points.is_empty() && self.curves.is_some() => {
+                self.control_at(i).map_or(Vec3::Z, |(sp, j)| {
+                    crate::curves::ops::curve_normal_point_domain(sp, j)
+                })
+            }
             _ => self.points.normals.get(i).copied().unwrap_or(Vec3::Z),
         }
     }
@@ -978,9 +980,9 @@ impl GeoData {
             let c0 = -m3.x_axis.normalize_or_zero();
             let c1 = m3.y_axis.normalize_or_zero();
             let c2 = m3.z_axis.normalize_or_zero();
-            rotation = crate::matrix_ops::normalized_mat3_to_quat_safe(
-                bevy_math::Mat3::from_cols(c0, c1, c2),
-            );
+            rotation = crate::matrix_ops::normalized_mat3_to_quat_safe(bevy_math::Mat3::from_cols(
+                c0, c1, c2,
+            ));
             scale.x = -scale.x;
         }
         let euler = quat_to_euler_xyz(rotation);

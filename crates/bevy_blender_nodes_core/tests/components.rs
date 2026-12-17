@@ -204,7 +204,10 @@ fn spline_resolution_stays_on_the_curve() {
     let profile = EvaluatedCurve::circle(4, 0.1);
     for sweep in [None, Some(&profile)] {
         let mesh = bevy_blender_nodes_core::curve_to_mesh(&path, sweep, 1., false);
-        assert_eq!(mesh.points.edges.len(), if sweep.is_some() { 68 } else { 8 });
+        assert_eq!(
+            mesh.points.edges.len(),
+            if sweep.is_some() { 68 } else { 8 }
+        );
         assert!(
             !mesh
                 .points

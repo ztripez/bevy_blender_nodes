@@ -15,20 +15,18 @@ use bevy_blender_nodes_core::{
     AccumulateMode, AttrColumn, EvaluatedCurve, FieldStatOp, FieldValueType, GeoData, PointTable,
     TransferDomainIds, TransferPatternMode, align_euler_to_vector, align_rotation_to_vector,
     axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix, combine_transform,
-    curve_to_mesh, curves::ops as curve_ops, distribute_points_on_faces,
-    euler_xyz_to_quat,
+    curve_to_mesh, curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat,
     eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
     eval_integer_math, flip_faces, hash_value_color, hash_value_float, hash_value_int,
     hash_value_mat4, hash_value_quat, hash_value_string, hash_value_vec3, invert_matrix,
-    matrix_determinant, matrix_multiply, matrix_svd, mesh_circle, mesh_cone,
-    mesh_cube, mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
-    perlin_fbm_color_3d, primitives::extrude_faces_with_offset, project_point,
-    quat_to_euler_xyz, quaternion_to_rotation, radial_tiling, random_value_bool,
-    random_value_float, random_value_int, random_value_vec3, rotate_euler, rotate_rotation,
-    rotation_to_axis_angle, rotation_to_quaternion_elem, scale_elements_faces,
-    separate_matrix_element, separate_transform, set_material_index, set_shade_smooth,
-    subdivide_mesh, transform_direction, transform_point, transpose_matrix, vector_rotate,
-    white_noise_3d,
+    matrix_determinant, matrix_multiply, matrix_svd, mesh_circle, mesh_cone, mesh_cube,
+    mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere, perlin_fbm_3d,
+    perlin_fbm_color_3d, primitives::extrude_faces_with_offset, project_point, quat_to_euler_xyz,
+    quaternion_to_rotation, radial_tiling, random_value_bool, random_value_float, random_value_int,
+    random_value_vec3, rotate_euler, rotate_rotation, rotation_to_axis_angle,
+    rotation_to_quaternion_elem, scale_elements_faces, separate_matrix_element, separate_transform,
+    set_material_index, set_shade_smooth, subdivide_mesh, transform_direction, transform_point,
+    transpose_matrix, vector_rotate, white_noise_3d,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
 use bevy_math::{Mat4, Quat, Vec3};
@@ -525,8 +523,9 @@ fn eval_geo_attribute_or_edit(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
             let base = (*eval_geo_reg(state, *geo)).clone();
             Some(base.set_id(
                 |g, dom, i| {
-                    selection
-                        .is_none_or(|sr| eval_field(state, sr, EvalContext::on(g, dom, i)).as_bool())
+                    selection.is_none_or(|sr| {
+                        eval_field(state, sr, EvalContext::on(g, dom, i)).as_bool()
+                    })
                 },
                 |g, dom, i| {
                     id.map_or(i as i32, |ir| {
@@ -1605,8 +1604,12 @@ fn eval_geo_curve_edit_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opt
                 CurveResampleMode::Count => {
                     let counts: Vec<i32> = (0..n)
                         .map(|si| {
-                            eval_field(state, *count, EvalContext::on(&base, AttrDomainIr::Curve, si))
-                                .as_i32()
+                            eval_field(
+                                state,
+                                *count,
+                                EvalContext::on(&base, AttrDomainIr::Curve, si),
+                            )
+                            .as_i32()
                         })
                         .collect();
                     curve_ops::curve_to_points_with_fields(&base, Some(&|_, si| counts[si]), None)
@@ -1670,8 +1673,12 @@ fn eval_curve_ops_tier1(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option
                 .map_or(0, |c| c.splines.iter().map(|s| s.control_point_count).sum());
             let cuts_v: Vec<i32> = (0..np)
                 .map(|pi| {
-                    eval_field(state, *cuts, EvalContext::on(&base, AttrDomainIr::Point, pi))
-                        .as_i32()
+                    eval_field(
+                        state,
+                        *cuts,
+                        EvalContext::on(&base, AttrDomainIr::Point, pi),
+                    )
+                    .as_i32()
                 })
                 .collect();
             Some(curve_ops::subdivide_curves_with_field(base, &|_, pi| {
@@ -2038,35 +2045,31 @@ fn eval_field_stats_and_domain_ops(
             })
         }
         GeoInstr::FieldOnDomain { value, domain, ty } => Some(match ty {
-            FieldValueType::Int => FieldVal::Int(g.field_on_domain_i32(
-                *domain,
-                caller_dom,
-                ectx.idx,
-                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_i32(),
-            )),
-            FieldValueType::Bool => FieldVal::Bool(g.field_on_domain_bool(
-                *domain,
-                caller_dom,
-                ectx.idx,
-                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_bool(),
-            )),
-            FieldValueType::Vec3 | FieldValueType::Color => FieldVal::Vec3(
-                g.field_on_domain_vec3(*domain, caller_dom, ectx.idx, |k| {
+            FieldValueType::Int => {
+                FieldVal::Int(g.field_on_domain_i32(*domain, caller_dom, ectx.idx, |k| {
+                    eval_field(state, *value, EvalContext::on(g, *domain, k)).as_i32()
+                }))
+            }
+            FieldValueType::Bool => {
+                FieldVal::Bool(g.field_on_domain_bool(*domain, caller_dom, ectx.idx, |k| {
+                    eval_field(state, *value, EvalContext::on(g, *domain, k)).as_bool()
+                }))
+            }
+            FieldValueType::Vec3 | FieldValueType::Color => {
+                FieldVal::Vec3(g.field_on_domain_vec3(*domain, caller_dom, ectx.idx, |k| {
                     eval_field(state, *value, EvalContext::on(g, *domain, k)).as_vec3()
-                }),
-            ),
-            FieldValueType::Mat4 => FieldVal::Mat4(g.field_on_domain_mat4(
-                *domain,
-                caller_dom,
-                ectx.idx,
-                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_mat4(),
-            )),
-            FieldValueType::Float => FieldVal::Float(g.field_on_domain_f32(
-                *domain,
-                caller_dom,
-                ectx.idx,
-                |k| eval_field(state, *value, EvalContext::on(g, *domain, k)).as_f32(),
-            )),
+                }))
+            }
+            FieldValueType::Mat4 => {
+                FieldVal::Mat4(g.field_on_domain_mat4(*domain, caller_dom, ectx.idx, |k| {
+                    eval_field(state, *value, EvalContext::on(g, *domain, k)).as_mat4()
+                }))
+            }
+            FieldValueType::Float => {
+                FieldVal::Float(g.field_on_domain_f32(*domain, caller_dom, ectx.idx, |k| {
+                    eval_field(state, *value, EvalContext::on(g, *domain, k)).as_f32()
+                }))
+            }
         }),
         GeoInstr::FieldStat {
             value,
@@ -2095,26 +2098,33 @@ fn eval_accumulate_field(
     let grp = |k: usize| eval_field(state, group_id, EvalContext::on(g, domain, k)).as_i32();
     match ty {
         FieldValueType::Int => {
-            FieldVal::Int(g.accumulate_field_i32(domain, caller_dom, ectx.idx, mode, grp, |k| {
-                eval_field(state, value, EvalContext::on(g, domain, k)).as_i32()
-            }))
+            FieldVal::Int(
+                g.accumulate_field_i32(domain, caller_dom, ectx.idx, mode, grp, |k| {
+                    eval_field(state, value, EvalContext::on(g, domain, k)).as_i32()
+                }),
+            )
         }
-        FieldValueType::Vec3 | FieldValueType::Color => FieldVal::Vec3(g.accumulate_field_vec3(
-            domain,
-            caller_dom,
-            ectx.idx,
-            mode,
-            grp,
-            |k| eval_field(state, value, EvalContext::on(g, domain, k)).as_vec3(),
-        )),
+        FieldValueType::Vec3 | FieldValueType::Color => {
+            FieldVal::Vec3(
+                g.accumulate_field_vec3(domain, caller_dom, ectx.idx, mode, grp, |k| {
+                    eval_field(state, value, EvalContext::on(g, domain, k)).as_vec3()
+                }),
+            )
+        }
         FieldValueType::Mat4 => {
-            FieldVal::Mat4(g.accumulate_field_mat4(domain, caller_dom, ectx.idx, mode, grp, |k| {
-                eval_field(state, value, EvalContext::on(g, domain, k)).as_mat4()
-            }))
+            FieldVal::Mat4(
+                g.accumulate_field_mat4(domain, caller_dom, ectx.idx, mode, grp, |k| {
+                    eval_field(state, value, EvalContext::on(g, domain, k)).as_mat4()
+                }),
+            )
         }
-        _ => FieldVal::Float(g.accumulate_field_f32(domain, caller_dom, ectx.idx, mode, grp, |k| {
-            eval_field(state, value, EvalContext::on(g, domain, k)).as_f32()
-        })),
+        _ => {
+            FieldVal::Float(
+                g.accumulate_field_f32(domain, caller_dom, ectx.idx, mode, grp, |k| {
+                    eval_field(state, value, EvalContext::on(g, domain, k)).as_f32()
+                }),
+            )
+        }
     }
 }
 
@@ -2132,18 +2142,24 @@ fn eval_field_stat_op(
     let grp = |k: usize| eval_field(state, group_id, EvalContext::on(g, domain, k)).as_i32();
     match ty {
         FieldValueType::Int => {
-            FieldVal::Int(g.field_stat_i32(domain, caller_dom, ectx.idx, op, grp, |k| {
-                eval_field(state, value, EvalContext::on(g, domain, k)).as_i32()
-            }))
+            FieldVal::Int(
+                g.field_stat_i32(domain, caller_dom, ectx.idx, op, grp, |k| {
+                    eval_field(state, value, EvalContext::on(g, domain, k)).as_i32()
+                }),
+            )
         }
         FieldValueType::Vec3 | FieldValueType::Color => {
-            FieldVal::Vec3(g.field_stat_vec3(domain, caller_dom, ectx.idx, op, grp, |k| {
-                eval_field(state, value, EvalContext::on(g, domain, k)).as_vec3()
-            }))
+            FieldVal::Vec3(
+                g.field_stat_vec3(domain, caller_dom, ectx.idx, op, grp, |k| {
+                    eval_field(state, value, EvalContext::on(g, domain, k)).as_vec3()
+                }),
+            )
         }
-        _ => FieldVal::Float(g.field_stat_f32(domain, caller_dom, ectx.idx, op, grp, |k| {
-            eval_field(state, value, EvalContext::on(g, domain, k)).as_f32()
-        })),
+        _ => FieldVal::Float(
+            g.field_stat_f32(domain, caller_dom, ectx.idx, op, grp, |k| {
+                eval_field(state, value, EvalContext::on(g, domain, k)).as_f32()
+            }),
+        ),
     }
 }
 
@@ -2159,12 +2175,16 @@ fn eval_blur_attribute(
     let dom = ectx.domain;
     let wt = |k: usize| eval_field(state, weight, EvalContext::on(g, dom, k)).as_f32();
     match ty {
-        AttrStorageType::Float => FieldVal::Float(g.blur_attribute_f32(dom, ectx.idx, iters, wt, |k| {
-            eval_field(state, value, EvalContext::on(g, dom, k)).as_f32()
-        })),
-        AttrStorageType::Int => FieldVal::Int(g.blur_attribute_i32(dom, ectx.idx, iters, wt, |k| {
-            eval_field(state, value, EvalContext::on(g, dom, k)).as_i32()
-        })),
+        AttrStorageType::Float => {
+            FieldVal::Float(g.blur_attribute_f32(dom, ectx.idx, iters, wt, |k| {
+                eval_field(state, value, EvalContext::on(g, dom, k)).as_f32()
+            }))
+        }
+        AttrStorageType::Int => {
+            FieldVal::Int(g.blur_attribute_i32(dom, ectx.idx, iters, wt, |k| {
+                eval_field(state, value, EvalContext::on(g, dom, k)).as_i32()
+            }))
+        }
         AttrStorageType::Bool => {
             let blurred = g.blur_attribute_f32(dom, ectx.idx, iters, wt, |k| {
                 if eval_field(state, value, EvalContext::on(g, dom, k)).as_bool() {
@@ -2175,9 +2195,11 @@ fn eval_blur_attribute(
             });
             FieldVal::Bool(blurred >= 0.5)
         }
-        AttrStorageType::Vec3 => FieldVal::Vec3(g.blur_attribute_vec3(dom, ectx.idx, iters, wt, |k| {
-            eval_field(state, value, EvalContext::on(g, dom, k)).as_vec3()
-        })),
+        AttrStorageType::Vec3 => {
+            FieldVal::Vec3(g.blur_attribute_vec3(dom, ectx.idx, iters, wt, |k| {
+                eval_field(state, value, EvalContext::on(g, dom, k)).as_vec3()
+            }))
+        }
         // Blender's Blur Attribute has no rotation or matrix data type.
         AttrStorageType::Quat | AttrStorageType::Mat4 => {
             eval_field(state, value, EvalContext::on(g, dom, ectx.idx))
@@ -2267,13 +2289,9 @@ fn eval_field_spatial_queries(
             };
             let p = eval_field(state, *param, ectx).as_f32();
             let cidx = eval_field(state, *curve_index, ectx).as_i32();
-            let Some((si, ctrl_start, i0, i1, frac)) = curve_ops::sample_curve_location(
-                curve_obj,
-                cidx,
-                p,
-                *use_length,
-                *use_all_curves,
-            ) else {
+            let Some((si, ctrl_start, i0, i1, frac)) =
+                curve_ops::sample_curve_location(curve_obj, cidx, p, *use_length, *use_all_curves)
+            else {
                 return Some(default());
             };
             let sp = &curve_obj.splines[si];
@@ -3118,8 +3136,7 @@ fn eval_field_matrices_and_utils(
             FieldVal::Int(h)
         }
         GeoInstr::Blackbody { temperature } => {
-            let rgba =
-                blackbody_temperature_to_rgb(eval_field(state, *temperature, ectx).as_f32());
+            let rgba = blackbody_temperature_to_rgb(eval_field(state, *temperature, ectx).as_f32());
             FieldVal::Vec3(Vec3::new(rgba[0], rgba[1], rgba[2]))
         }
         GeoInstr::RadialTiling {

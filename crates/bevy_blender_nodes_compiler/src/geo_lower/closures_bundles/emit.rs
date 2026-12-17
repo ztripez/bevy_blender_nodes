@@ -220,13 +220,13 @@ fn rust_bundle_expr(kinds: &[RustValKind], out_kind: RustValKind, cb: &CbInstr) 
                 path_of(*path)
             ))
         }
-        CbInstr::BundleItem { bundle, path, .. } | CbInstr::BundleItemDyn { bundle, path } => dynv(
-            &format!(
+        CbInstr::BundleItem { bundle, path, .. } | CbInstr::BundleItemDyn { bundle, path } => {
+            dynv(&format!(
                 "{}.get_path(&{}).unwrap_or_default().resolve_in_context(g, dom, i, \"\")",
                 bundle_of(*bundle),
                 path_of(*path)
-            ),
-        ),
+            ))
+        }
         CbInstr::BundleExists { bundle, path } => rust_ssa::coerce_expr(
             &format!(
                 "{}.get_path(&{}).is_some()",
@@ -243,7 +243,9 @@ fn rust_bundle_expr(kinds: &[RustValKind], out_kind: RustValKind, cb: &CbInstr) 
         } => {
             let all = format!("{}.nested_paths(false)", bundle_of(*bundle));
             let body = match (mode, data_ty) {
-                (super::bundles::PathMode::All, _) => format!("let mut paths: Vec<String> = {all};"),
+                (super::bundles::PathMode::All, _) => {
+                    format!("let mut paths: Vec<String> = {all};")
+                }
                 (super::bundles::PathMode::DataType, Some(ty)) => format!(
                     "let bundle = {}; let mut paths: Vec<String> = bundle.nested_paths(false).into_iter().filter(|p| bundle.get_path(p).is_some_and(|v| volume::dyn_value_has_type(&v, &{}))).collect();",
                     bundle_of(*bundle),
@@ -319,7 +321,10 @@ pub(crate) fn emit_rust_geo_instr(
                     "bevy_blender_nodes::core::importers::{fname}(&bevy_blender_nodes::core::importers::resolve_path(&{p}, {blend_dir:?}))"
                 )
             };
-            let _ = writeln!(out, "        let reg_{id}: Arc<GeoData> = Arc::new({call});");
+            let _ = writeln!(
+                out,
+                "        let reg_{id}: Arc<GeoData> = Arc::new({call});"
+            );
         }
         CbInstr::BundleItemGeo { bundle, path } => {
             let b = format!("({}).as_bundle()", dyn_arg_scalar(*bundle, kinds));
@@ -397,7 +402,10 @@ pub(crate) fn emit_rust_field_instr(
         out_regs.len()
     );
     let _ = writeln!(out, "            for step in 0..n {{");
-    let _ = writeln!(out, "                let zone_{slot}_iter: i32 = step as i32;");
+    let _ = writeln!(
+        out,
+        "                let zone_{slot}_iter: i32 = step as i32;"
+    );
     let body_regs: BTreeSet<GeoReg> = if body_start.0 <= body_max_reg.0 {
         let mut reachable = BTreeSet::new();
         for &br in out_regs {
@@ -413,7 +421,14 @@ pub(crate) fn emit_rust_field_instr(
     } else {
         BTreeSet::new()
     };
-    rust_ssa::emit_ssa_region(out, bundle, kinds, &body_regs, &BTreeSet::new(), has_dynamic);
+    rust_ssa::emit_ssa_region(
+        out,
+        bundle,
+        kinds,
+        &body_regs,
+        &BTreeSet::new(),
+        has_dynamic,
+    );
     for (k, &reg) in out_regs.iter().enumerate() {
         let expr = if kinds[reg.0 as usize] == RustValKind::Geo {
             format!("DynamicVal::Geometry(Arc::clone(&reg_{}))", reg.0)

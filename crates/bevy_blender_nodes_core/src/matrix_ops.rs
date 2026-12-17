@@ -360,7 +360,11 @@ pub fn mat3_to_euler_xyz(m: Mat3) -> Vec3 {
     let cy = c0.x.hypot(c0.y);
     if cy > 16.0 * f32::EPSILON {
         let e1 = Vec3::new(c1.z.atan2(c2.z), (-c0.z).atan2(cy), c0.y.atan2(c0.x));
-        let e2 = Vec3::new((-c1.z).atan2(-c2.z), (-c0.z).atan2(-cy), (-c0.y).atan2(-c0.x));
+        let e2 = Vec3::new(
+            (-c1.z).atan2(-c2.z),
+            (-c0.z).atan2(-cy),
+            (-c0.y).atan2(-c0.x),
+        );
         if e1.x.abs() + e1.y.abs() + e1.z.abs() > e2.x.abs() + e2.y.abs() + e2.z.abs() {
             e2
         } else {
@@ -535,7 +539,14 @@ pub fn hash_value_quat(value: Quat, seed: i32) -> i32 {
 #[must_use]
 pub fn hash_value_mat4(value: Mat4, seed: i32) -> i32 {
     let cols = value.to_cols_array_2d();
-    let hc = |c: [f32; 4]| hash_uint4(c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), c[3].to_bits());
+    let hc = |c: [f32; 4]| {
+        hash_uint4(
+            c[0].to_bits(),
+            c[1].to_bits(),
+            c[2].to_bits(),
+            c[3].to_bits(),
+        )
+    };
     let combined = hash_uint4(hc(cols[0]), hc(cols[1]), hc(cols[2]), hc(cols[3]));
     hash_uint2(combined, seed as u32) as i32
 }
@@ -926,7 +937,10 @@ fn radial_tiling_x_contrib(ad: f64, dc: f64, omega: f64, r_eff: f64, t_len: f64,
             let q = 0.5 * u * u / span;
             (q, dc.sin() + dc.cos() * (u - q))
         } else {
-            (ad - f64::midpoint(dc, dmid), dc.sin() + 0.5 * dc.cos() * span)
+            (
+                ad - f64::midpoint(dc, dmid),
+                dc.sin() + 0.5 * dc.cos() * span,
+            )
         };
         (int_v + t_len * slope_v) * k
     }

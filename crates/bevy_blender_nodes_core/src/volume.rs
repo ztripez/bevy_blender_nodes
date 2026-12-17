@@ -281,10 +281,7 @@ impl GeoBundle {
         let mut merged = Self::default();
         for b in bundles {
             for (k, v) in &b.entries {
-                merged
-                    .entries
-                    .entry(k.clone())
-                    .or_insert_with(|| v.clone());
+                merged.entries.entry(k.clone()).or_insert_with(|| v.clone());
             }
         }
         merged
@@ -587,7 +584,11 @@ impl DynamicVal {
                 .items
                 .first()
                 .map_or_else(|| Arc::new(VolumeGrid::default()), Self::as_grid),
-            Self::Float(f) => Arc::new(VolumeGrid::new_float(Mat4::IDENTITY, *f, GridClass::Unknown)),
+            Self::Float(f) => Arc::new(VolumeGrid::new_float(
+                Mat4::IDENTITY,
+                *f,
+                GridClass::Unknown,
+            )),
             Self::Int(i) => Arc::new(VolumeGrid {
                 class: GridClass::Unknown,
                 transform: Mat4::IDENTITY,
@@ -650,7 +651,9 @@ pub fn try_read_geo_attr(
     if !has_geo_attr(geo, name) {
         return None;
     }
-    Some(DynamicVal::from_attr_value(geo.attr_on_domain(dom, name, idx)))
+    Some(DynamicVal::from_attr_value(
+        geo.attr_on_domain(dom, name, idx),
+    ))
 }
 
 /// Returns `true` if `geo` currently stores an attribute named `name` on any component/domain.
@@ -659,7 +662,11 @@ pub fn has_geo_attr(geo: &GeoData, name: &str) -> bool {
     if name.is_empty() {
         return false;
     }
-    if geo.instances.iter().any(|inst| inst.attributes.contains_key(name)) {
+    if geo
+        .instances
+        .iter()
+        .any(|inst| inst.attributes.contains_key(name))
+    {
         return true;
     }
     if geo.points.attributes.keys().any(|(_, n)| n == name) {
@@ -672,9 +679,11 @@ pub fn has_geo_attr(geo: &GeoData, name: &str) -> bool {
     {
         return true;
     }
-    geo.curves
-        .as_deref()
-        .is_some_and(|c| c.splines.iter().any(|s| s.attributes.keys().any(|(_, n)| n == name)))
+    geo.curves.as_deref().is_some_and(|c| {
+        c.splines
+            .iter()
+            .any(|s| s.attributes.keys().any(|(_, n)| n == name))
+    })
 }
 
 /// Builds a filled [`AttrColumn`] from per-element evaluated [`DynamicVal`] items.
@@ -817,7 +826,11 @@ fn format_arg_with_spec(out: &mut String, val: &DynamicVal, spec: &str) {
         .trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.')
         .split('.')
         .next()
-        .and_then(|w| w.trim_start_matches(['<', '>', '^', '+', '-', ' ', '0']).parse().ok())
+        .and_then(|w| {
+            w.trim_start_matches(['<', '>', '^', '+', '-', ' ', '0'])
+                .parse()
+                .ok()
+        })
         .unwrap_or(0);
     let prec: Option<usize> = spec
         .split_once('.')
@@ -1086,7 +1099,10 @@ fn extract_single_face(pt: &PointTable, idx: usize) -> GeoData {
     if idx >= pt.face_count() {
         return GeoData::default();
     }
-    let (s, e) = (pt.face_offsets[idx] as usize, pt.face_offsets[idx + 1] as usize);
+    let (s, e) = (
+        pt.face_offsets[idx] as usize,
+        pt.face_offsets[idx + 1] as usize,
+    );
     let corners = &pt.face_corners[s..e];
     if corners.is_empty() {
         return GeoData::default();
@@ -1101,7 +1117,12 @@ fn extract_single_face(pt: &PointTable, idx: usize) -> GeoData {
     for (k, &orig_v) in corners.iter().enumerate() {
         let nv = *vert_remap.entry(orig_v).or_insert_with(|| {
             let i = positions.len() as u32;
-            positions.push(pt.positions.get(orig_v as usize).copied().unwrap_or(Vec3::ZERO));
+            positions.push(
+                pt.positions
+                    .get(orig_v as usize)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO),
+            );
             normals.push(pt.normals.get(orig_v as usize).copied().unwrap_or(Vec3::Z));
             vert_src.push(orig_v as usize);
             i

@@ -12,7 +12,7 @@ use bevy_blender_nodes_core::{
     project_point, quaternion_to_rotation, radial_tiling, rotate_euler, rotation_to_axis_angle,
     rotation_to_quaternion_elem, separate_transform, transform_direction, transform_point,
 };
-use bevy_blender_nodes_ir::{AttrDomainIr, GeoTreeIr, DynamicItemIr, ProjectIr, SocketValue};
+use bevy_blender_nodes_ir::{AttrDomainIr, DynamicItemIr, GeoTreeIr, ProjectIr, SocketValue};
 use bevy_math::{Mat4, Quat, Vec3};
 use std::f32::consts::FRAC_PI_2;
 
@@ -48,9 +48,12 @@ fn matrix_core_helpers_match_blender_edge_cases() {
     );
     let p = project_point(Vec3::new(1.0, 2.0, 3.0), persp);
     assert!(p.abs_diff_eq(Vec3::new(6.0 / 9.0, 8.0 / 9.0, 10.0 / 9.0), 1e-6));
-    assert!(transform_point(Vec3::new(1.0, 0.0, 0.0), m).abs_diff_eq(Vec3::new(1.0, 4.0, 3.0), 1e-5));
     assert!(
-        transform_direction(Vec3::new(1.0, 0.0, 0.0), m).abs_diff_eq(Vec3::new(0.0, 2.0, 0.0), 1e-5)
+        transform_point(Vec3::new(1.0, 0.0, 0.0), m).abs_diff_eq(Vec3::new(1.0, 4.0, 3.0), 1e-5)
+    );
+    assert!(
+        transform_direction(Vec3::new(1.0, 0.0, 0.0), m)
+            .abs_diff_eq(Vec3::new(0.0, 2.0, 0.0), 1e-5)
     );
 
     // SVD matches BLI_svd_m3 reconstruction & singular value ordering.
@@ -68,16 +71,27 @@ fn matrix_core_helpers_match_blender_edge_cases() {
     for c in 0..3 {
         assert!((recon.col(c) - mat.col(c)).length() < 1e-4);
     }
-    assert!((matrix_determinant(mat) - (sv.x * sv.y * sv.z)).abs() < 1e-2
-        || (matrix_determinant(mat) + (sv.x * sv.y * sv.z)).abs() < 1e-2);
+    assert!(
+        (matrix_determinant(mat) - (sv.x * sv.y * sv.z)).abs() < 1e-2
+            || (matrix_determinant(mat) + (sv.x * sv.y * sv.z)).abs() < 1e-2
+    );
 }
 
-fn matrix_store_node(name: &str, data_type: &str, attr: &str, val_type: &str) -> bevy_blender_nodes_ir::GraphNodeIr {
+fn matrix_store_node(
+    name: &str,
+    data_type: &str,
+    attr: &str,
+    val_type: &str,
+) -> bevy_blender_nodes_ir::GraphNodeIr {
     let default_val = match val_type {
         "FLOAT" => sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))),
         "BOOLEAN" => sock("Value", "NodeSocketBool", Some(SocketValue::Bool(false))),
         "FLOAT4X4" => sock("Value", "NodeSocketMatrix", None),
-        _ => sock("Value", "NodeSocketVector", Some(SocketValue::Vec3([0.0; 3]))),
+        _ => sock(
+            "Value",
+            "NodeSocketVector",
+            Some(SocketValue::Vec3([0.0; 3])),
+        ),
     };
     node(
         name,
@@ -89,7 +103,11 @@ fn matrix_store_node(name: &str, data_type: &str, attr: &str, val_type: &str) ->
         vec![
             sock("Geometry", "NodeSocketGeometry", None),
             sock("Selection", "NodeSocketBool", Some(SocketValue::Bool(true))),
-            sock("Name", "NodeSocketString", Some(SocketValue::Str(attr.into()))),
+            sock(
+                "Name",
+                "NodeSocketString",
+                Some(SocketValue::Str(attr.into())),
+            ),
             default_val,
         ],
         vec![sock("Geometry", "NodeSocketGeometry", None)],
@@ -105,34 +123,159 @@ fn matrix_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
     let g_out = || sock("Geometry", "NodeSocketGeometry", None);
 
     let combine_mat_inputs = vec![
-        f("Column 1 Row 1", 2.0), f("Column 1 Row 2", 0.0), f("Column 1 Row 3", 0.0), f("Column 1 Row 4", 0.0),
-        f("Column 2 Row 1", 0.0), f("Column 2 Row 2", 3.0), f("Column 2 Row 3", 0.0), f("Column 2 Row 4", 0.0),
-        f("Column 3 Row 1", 0.0), f("Column 3 Row 2", 0.0), f("Column 3 Row 3", 4.0), f("Column 3 Row 4", 0.0),
-        f("Column 4 Row 1", 10.0), f("Column 4 Row 2", 20.0), f("Column 4 Row 3", 30.0), f("Column 4 Row 4", 1.0),
+        f("Column 1 Row 1", 2.0),
+        f("Column 1 Row 2", 0.0),
+        f("Column 1 Row 3", 0.0),
+        f("Column 1 Row 4", 0.0),
+        f("Column 2 Row 1", 0.0),
+        f("Column 2 Row 2", 3.0),
+        f("Column 2 Row 3", 0.0),
+        f("Column 2 Row 4", 0.0),
+        f("Column 3 Row 1", 0.0),
+        f("Column 3 Row 2", 0.0),
+        f("Column 3 Row 3", 4.0),
+        f("Column 3 Row 4", 0.0),
+        f("Column 4 Row 1", 10.0),
+        f("Column 4 Row 2", 20.0),
+        f("Column 4 Row 3", 30.0),
+        f("Column 4 Row 4", 1.0),
     ];
     let sep_mat_outs: Vec<_> = (1..=4)
-        .flat_map(|c| (1..=4).map(move |r| sock(&format!("Column {c} Row {r}"), "NodeSocketFloat", None)))
+        .flat_map(|c| {
+            (1..=4).map(move |r| sock(&format!("Column {c} Row {r}"), "NodeSocketFloat", None))
+        })
         .collect();
 
     vec![
         node(
-            "Line", "GeometryNodeMeshLine", &[("mode", SocketValue::Str("OFFSET".into()))],
-            vec![sock("Count", "NodeSocketInt", Some(SocketValue::Int(2))), v3("Start Location", [0.0; 3]), v3("Offset", [1.0, 0.0, 0.0])],
+            "Line",
+            "GeometryNodeMeshLine",
+            &[("mode", SocketValue::Str("OFFSET".into()))],
+            vec![
+                sock("Count", "NodeSocketInt", Some(SocketValue::Int(2))),
+                v3("Start Location", [0.0; 3]),
+                v3("Offset", [1.0, 0.0, 0.0]),
+            ],
             vec![sock("Mesh", "NodeSocketGeometry", None)],
         ),
-        node("CombMat", "FunctionNodeCombineMatrix", &[], combine_mat_inputs, vec![m_out("Matrix")]),
-        node("CombXf", "FunctionNodeCombineTransform", &[], vec![v3("Translation", [1.0, 2.0, 3.0]), sock("Rotation", "NodeSocketRotation", Some(SocketValue::Vec3([0.0; 3]))), v3("Scale", [2.0, 1.0, 1.0])], vec![m_out("Transform")]),
-        node("MulMat", "FunctionNodeMatrixMultiply", &[], vec![m_in("Matrix"), m_in("Matrix_001")], vec![m_out("Matrix")]),
-        node("InvMat", "FunctionNodeInvertMatrix", &[], vec![m_in("Matrix")], vec![m_out("Matrix"), sock("Invertible", "NodeSocketBool", None)]),
-        node("TransMat", "FunctionNodeTransposeMatrix", &[], vec![m_in("Matrix")], vec![m_out("Matrix")]),
-        node("DetMat", "FunctionNodeMatrixDeterminant", &[], vec![m_in("Matrix")], vec![sock("Determinant", "NodeSocketFloat", None)]),
-        node("SepMat", "FunctionNodeSeparateMatrix", &[], vec![m_in("Matrix")], sep_mat_outs),
-        node("SepXf", "FunctionNodeSeparateTransform", &[], vec![m_in("Transform")], vec![sock("Translation", "NodeSocketVector", None), sock("Rotation", "NodeSocketRotation", None), sock("Scale", "NodeSocketVector", None)]),
-        node("Svd", "FunctionNodeMatrixSVD", &[], vec![m_in("Matrix")], vec![m_out("U"), sock("S", "NodeSocketVector", None), m_out("V")]),
-        node("XfPt", "FunctionNodeTransformPoint", &[], vec![v3("Vector", [1.0, 2.0, 3.0]), m_in("Transform")], vec![sock("Vector", "NodeSocketVector", None)]),
-        node("XfDir", "FunctionNodeTransformDirection", &[], vec![v3("Direction", [1.0, 0.0, 0.0]), m_in("Transform")], vec![sock("Direction", "NodeSocketVector", None)]),
-        node("ProjPt", "FunctionNodeProjectPoint", &[], vec![v3("Vector", [1.0, 2.0, 3.0]), m_in("Transform")], vec![sock("Vector", "NodeSocketVector", None)]),
-        node("XfGeo", "GeometryNodeTransform", &[], vec![g_in(), sock("Mode", "NodeSocketMenu", Some(SocketValue::Str("Matrix".into()))), v3("Translation", [0.0; 3]), sock("Rotation", "NodeSocketRotation", Some(SocketValue::Vec3([0.0; 3]))), v3("Scale", [1.0; 3]), m_in("Transform")], vec![g_out()]),
+        node(
+            "CombMat",
+            "FunctionNodeCombineMatrix",
+            &[],
+            combine_mat_inputs,
+            vec![m_out("Matrix")],
+        ),
+        node(
+            "CombXf",
+            "FunctionNodeCombineTransform",
+            &[],
+            vec![
+                v3("Translation", [1.0, 2.0, 3.0]),
+                sock(
+                    "Rotation",
+                    "NodeSocketRotation",
+                    Some(SocketValue::Vec3([0.0; 3])),
+                ),
+                v3("Scale", [2.0, 1.0, 1.0]),
+            ],
+            vec![m_out("Transform")],
+        ),
+        node(
+            "MulMat",
+            "FunctionNodeMatrixMultiply",
+            &[],
+            vec![m_in("Matrix"), m_in("Matrix_001")],
+            vec![m_out("Matrix")],
+        ),
+        node(
+            "InvMat",
+            "FunctionNodeInvertMatrix",
+            &[],
+            vec![m_in("Matrix")],
+            vec![m_out("Matrix"), sock("Invertible", "NodeSocketBool", None)],
+        ),
+        node(
+            "TransMat",
+            "FunctionNodeTransposeMatrix",
+            &[],
+            vec![m_in("Matrix")],
+            vec![m_out("Matrix")],
+        ),
+        node(
+            "DetMat",
+            "FunctionNodeMatrixDeterminant",
+            &[],
+            vec![m_in("Matrix")],
+            vec![sock("Determinant", "NodeSocketFloat", None)],
+        ),
+        node(
+            "SepMat",
+            "FunctionNodeSeparateMatrix",
+            &[],
+            vec![m_in("Matrix")],
+            sep_mat_outs,
+        ),
+        node(
+            "SepXf",
+            "FunctionNodeSeparateTransform",
+            &[],
+            vec![m_in("Transform")],
+            vec![
+                sock("Translation", "NodeSocketVector", None),
+                sock("Rotation", "NodeSocketRotation", None),
+                sock("Scale", "NodeSocketVector", None),
+            ],
+        ),
+        node(
+            "Svd",
+            "FunctionNodeMatrixSVD",
+            &[],
+            vec![m_in("Matrix")],
+            vec![m_out("U"), sock("S", "NodeSocketVector", None), m_out("V")],
+        ),
+        node(
+            "XfPt",
+            "FunctionNodeTransformPoint",
+            &[],
+            vec![v3("Vector", [1.0, 2.0, 3.0]), m_in("Transform")],
+            vec![sock("Vector", "NodeSocketVector", None)],
+        ),
+        node(
+            "XfDir",
+            "FunctionNodeTransformDirection",
+            &[],
+            vec![v3("Direction", [1.0, 0.0, 0.0]), m_in("Transform")],
+            vec![sock("Direction", "NodeSocketVector", None)],
+        ),
+        node(
+            "ProjPt",
+            "FunctionNodeProjectPoint",
+            &[],
+            vec![v3("Vector", [1.0, 2.0, 3.0]), m_in("Transform")],
+            vec![sock("Vector", "NodeSocketVector", None)],
+        ),
+        node(
+            "XfGeo",
+            "GeometryNodeTransform",
+            &[],
+            vec![
+                g_in(),
+                sock(
+                    "Mode",
+                    "NodeSocketMenu",
+                    Some(SocketValue::Str("Matrix".into())),
+                ),
+                v3("Translation", [0.0; 3]),
+                sock(
+                    "Rotation",
+                    "NodeSocketRotation",
+                    Some(SocketValue::Vec3([0.0; 3])),
+                ),
+                v3("Scale", [1.0; 3]),
+                m_in("Transform"),
+            ],
+            vec![g_out()],
+        ),
     ]
 }
 
@@ -148,7 +291,13 @@ fn build_matrix_nodes_tree() -> GeoTreeIr {
         matrix_store_node("StoreS", "FLOAT_VECTOR", "svd_s", "VECTOR"),
         matrix_store_node("StoreScale", "FLOAT_VECTOR", "sep_sc", "VECTOR"),
         matrix_store_node("StoreMat", "FLOAT4X4", "u_mat", "FLOAT4X4"),
-        node("Output", "NodeGroupOutput", &[], vec![sock("Geometry", "NodeSocketGeometry", None)], vec![]),
+        node(
+            "Output",
+            "NodeGroupOutput",
+            &[],
+            vec![sock("Geometry", "NodeSocketGeometry", None)],
+            vec![],
+        ),
     ]);
     GeoTreeIr {
         name: "Root".into(),
@@ -194,7 +343,9 @@ fn build_matrix_nodes_tree() -> GeoTreeIr {
 #[test]
 fn all_matrix_nodes_and_transform_matrix_mode_compile_and_evaluate() -> Result<()> {
     let mut project = ProjectIr::new("MatrixNodes", "Root");
-    project.geo_trees.insert("Root".into(), build_matrix_nodes_tree());
+    project
+        .geo_trees
+        .insert("Root".into(), build_matrix_nodes_tree());
     let bundle = analyze_project(&project);
     if !bundle.report.diagnostics.is_empty() {
         bail!("unexpected diagnostics: {:?}", bundle.report.diagnostics);
@@ -203,15 +354,61 @@ fn all_matrix_nodes_and_transform_matrix_mode_compile_and_evaluate() -> Result<(
     let geo = eval_full_geometry(&bundle, &default_param_map(&project));
     assert!(geo.points.positions[0].abs_diff_eq(Vec3::new(1.0, 2.0, 3.0), 1e-5));
     assert!(geo.points.positions[1].abs_diff_eq(Vec3::new(3.0, 2.0, 3.0), 1e-5));
-    assert!((geo.points.attr_on_domain(AttrDomainIr::Point, "det", 0).as_f32() - 48.0).abs() < 1e-4);
-    assert!(geo.points.attr_on_domain(AttrDomainIr::Point, "ok", 0).as_bool());
-    assert!((geo.points.attr_on_domain(AttrDomainIr::Point, "elem41", 0).as_f32() + 3.0).abs() < 1e-4);
-    assert!(geo.points.attr_on_domain(AttrDomainIr::Point, "xfpt", 0).as_vec3().abs_diff_eq(Vec3::new(12.0, 26.0, 42.0), 1e-5));
-    assert!(geo.points.attr_on_domain(AttrDomainIr::Point, "xfdir", 0).as_vec3().abs_diff_eq(Vec3::new(2.0, 0.0, 0.0), 1e-5));
-    assert!(geo.points.attr_on_domain(AttrDomainIr::Point, "proj", 0).as_vec3().abs_diff_eq(Vec3::new(12.0, 26.0, 42.0), 1e-5));
-    assert!(geo.points.attr_on_domain(AttrDomainIr::Point, "svd_s", 0).as_vec3().abs_diff_eq(Vec3::new(4.0, 3.0, 2.0), 1e-5));
-    assert!(geo.points.attr_on_domain(AttrDomainIr::Point, "sep_sc", 0).as_vec3().abs_diff_eq(Vec3::new(2.0, 3.0, 4.0), 1e-5));
-    assert!(matches!(geo.points.attr_on_domain(AttrDomainIr::Point, "u_mat", 0), AttrValue::Mat4(_)));
+    assert!(
+        (geo.points
+            .attr_on_domain(AttrDomainIr::Point, "det", 0)
+            .as_f32()
+            - 48.0)
+            .abs()
+            < 1e-4
+    );
+    assert!(
+        geo.points
+            .attr_on_domain(AttrDomainIr::Point, "ok", 0)
+            .as_bool()
+    );
+    assert!(
+        (geo.points
+            .attr_on_domain(AttrDomainIr::Point, "elem41", 0)
+            .as_f32()
+            + 3.0)
+            .abs()
+            < 1e-4
+    );
+    assert!(
+        geo.points
+            .attr_on_domain(AttrDomainIr::Point, "xfpt", 0)
+            .as_vec3()
+            .abs_diff_eq(Vec3::new(12.0, 26.0, 42.0), 1e-5)
+    );
+    assert!(
+        geo.points
+            .attr_on_domain(AttrDomainIr::Point, "xfdir", 0)
+            .as_vec3()
+            .abs_diff_eq(Vec3::new(2.0, 0.0, 0.0), 1e-5)
+    );
+    assert!(
+        geo.points
+            .attr_on_domain(AttrDomainIr::Point, "proj", 0)
+            .as_vec3()
+            .abs_diff_eq(Vec3::new(12.0, 26.0, 42.0), 1e-5)
+    );
+    assert!(
+        geo.points
+            .attr_on_domain(AttrDomainIr::Point, "svd_s", 0)
+            .as_vec3()
+            .abs_diff_eq(Vec3::new(4.0, 3.0, 2.0), 1e-5)
+    );
+    assert!(
+        geo.points
+            .attr_on_domain(AttrDomainIr::Point, "sep_sc", 0)
+            .as_vec3()
+            .abs_diff_eq(Vec3::new(2.0, 3.0, 4.0), 1e-5)
+    );
+    assert!(matches!(
+        geo.points.attr_on_domain(AttrDomainIr::Point, "u_mat", 0),
+        AttrValue::Mat4(_)
+    ));
 
     let generated = generate_plugin(&bundle, "matrix_nodes", None, None)?;
     assert!(generated.lib_rs.contains("transform_geometry_mat4"));
@@ -307,25 +504,206 @@ fn tier21_compute_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
         ],
     );
     msw.dynamic_items = vec![
-        DynamicItemIr { name: "A".into(), identifier: "Item_0".into(), data_type: "FLOAT".into() },
-        DynamicItemIr { name: "B".into(), identifier: "Item_1".into(), data_type: "FLOAT".into() },
+        DynamicItemIr {
+            name: "A".into(),
+            identifier: "Item_0".into(),
+            data_type: "FLOAT".into(),
+        },
+        DynamicItemIr {
+            name: "B".into(),
+            identifier: "Item_1".into(),
+            data_type: "FLOAT".into(),
+        },
     ];
     vec![
-        node("Grid", "GeometryNodeMeshGrid", &[], vec![sock("Size X", "NodeSocketFloat", Some(SocketValue::Float(2.0))), sock("Size Y", "NodeSocketFloat", Some(SocketValue::Float(2.0))), sock("Vertices X", "NodeSocketInt", Some(SocketValue::Int(2))), sock("Vertices Y", "NodeSocketInt", Some(SocketValue::Int(2)))], vec![sock("Mesh", "NodeSocketGeometry", None)]),
-        node("Idx", "GeometryNodeInputIndex", &[], vec![], vec![sock("Index", "NodeSocketInt", None)]),
-        node("Mod2", "FunctionNodeIntegerMath", &[("operation", SocketValue::Str("MODULO".into()))], vec![sock("Value", "NodeSocketInt", Some(SocketValue::Int(0))), sock("Value_001", "NodeSocketInt", Some(SocketValue::Int(2)))], vec![sock("Value", "NodeSocketInt", None)]),
-        node("SwMenu", "GeometryNodeSwitch", &[("input_type", SocketValue::Str("MENU".into()))], vec![sock("Switch", "NodeSocketBool", Some(SocketValue::Bool(false))), sock("False", "NodeSocketMenu", Some(SocketValue::Str("A".into()))), sock("True", "NodeSocketMenu", Some(SocketValue::Str("B".into())))], vec![sock("Output", "NodeSocketMenu", None)]),
+        node(
+            "Grid",
+            "GeometryNodeMeshGrid",
+            &[],
+            vec![
+                sock("Size X", "NodeSocketFloat", Some(SocketValue::Float(2.0))),
+                sock("Size Y", "NodeSocketFloat", Some(SocketValue::Float(2.0))),
+                sock("Vertices X", "NodeSocketInt", Some(SocketValue::Int(2))),
+                sock("Vertices Y", "NodeSocketInt", Some(SocketValue::Int(2))),
+            ],
+            vec![sock("Mesh", "NodeSocketGeometry", None)],
+        ),
+        node(
+            "Idx",
+            "GeometryNodeInputIndex",
+            &[],
+            vec![],
+            vec![sock("Index", "NodeSocketInt", None)],
+        ),
+        node(
+            "Mod2",
+            "FunctionNodeIntegerMath",
+            &[("operation", SocketValue::Str("MODULO".into()))],
+            vec![
+                sock("Value", "NodeSocketInt", Some(SocketValue::Int(0))),
+                sock("Value_001", "NodeSocketInt", Some(SocketValue::Int(2))),
+            ],
+            vec![sock("Value", "NodeSocketInt", None)],
+        ),
+        node(
+            "SwMenu",
+            "GeometryNodeSwitch",
+            &[("input_type", SocketValue::Str("MENU".into()))],
+            vec![
+                sock("Switch", "NodeSocketBool", Some(SocketValue::Bool(false))),
+                sock(
+                    "False",
+                    "NodeSocketMenu",
+                    Some(SocketValue::Str("A".into())),
+                ),
+                sock("True", "NodeSocketMenu", Some(SocketValue::Str("B".into()))),
+            ],
+            vec![sock("Output", "NodeSocketMenu", None)],
+        ),
         msw,
-        node("InMenu", "FunctionNodeInputMenu", &[("value", SocketValue::Str("B".into()))], vec![], vec![sock("Menu", "NodeSocketMenu", None)]),
-        node("IntVec", "FunctionNodeInputIntVector", &[("vector", SocketValue::Vec3([4.0, 5.0, 9.0])), ("vector_dimensions", SocketValue::Int(2))], vec![], vec![sock("Vector", "NodeSocketIntVector", None)]),
-        node("AlEul", "FunctionNodeAlignEulerToVector", &[("axis", SocketValue::Str("X".into())), ("pivot_axis", SocketValue::Str("AUTO".into()))], vec![sock("Rotation", "NodeSocketVector", Some(SocketValue::Vec3([0.3, -0.4, 0.5]))), sock("Factor", "NodeSocketFloat", Some(SocketValue::Float(0.7))), sock("Vector", "NodeSocketVector", Some(SocketValue::Vec3([1.0, 2.0, -0.5])))], vec![sock("Rotation", "NodeSocketVector", None)]),
-        node("RotEul", "FunctionNodeRotateEuler", &[("rotation_type", SocketValue::Str("EULER".into())), ("space", SocketValue::Str("OBJECT".into()))], vec![sock("Rotation", "NodeSocketVector", Some(SocketValue::Vec3([0.3, -0.4, 0.5]))), sock("Rotate By", "NodeSocketVector", Some(SocketValue::Vec3([0.2, 0.6, -0.1])))], vec![sock("Rotation", "NodeSocketVector", None)]),
-        node("Q2R", "FunctionNodeQuaternionToRotation", &[], vec![sock("W", "NodeSocketFloat", Some(SocketValue::Float(-0.5))), sock("X", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Y", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Z", "NodeSocketFloat", Some(SocketValue::Float(0.5)))], vec![sock("Rotation", "NodeSocketRotation", None)]),
-        node("R2Q", "FunctionNodeRotationToQuaternion", &[], vec![sock("Rotation", "NodeSocketRotation", None)], vec![sock("W", "NodeSocketFloat", None), sock("X", "NodeSocketFloat", None), sock("Y", "NodeSocketFloat", None), sock("Z", "NodeSocketFloat", None)]),
-        node("R2AA", "FunctionNodeRotationToAxisAngle", &[], vec![sock("Rotation", "NodeSocketRotation", None)], vec![sock("Axis", "NodeSocketVector", None), sock("Angle", "NodeSocketFloat", None)]),
-        node("HashStr", "FunctionNodeHashValue", &[("data_type", SocketValue::Str("STRING".into()))], vec![sock("Value", "NodeSocketString", Some(SocketValue::Str("hello".into()))), sock("Seed", "NodeSocketInt", Some(SocketValue::Int(7)))], vec![sock("Hash", "NodeSocketInt", None)]),
-        node("BB", "ShaderNodeBlackbody", &[], vec![sock("Temperature", "NodeSocketFloat", Some(SocketValue::Float(800.0)))], vec![sock("Color", "NodeSocketColor", None)]),
-        node("RT", "ShaderNodeRadialTiling", &[("normalize", SocketValue::Bool(false))], vec![sock("Vector", "NodeSocketVector", Some(SocketValue::Vec3([-2.0, -2.0, 0.0]))), sock("Sides", "NodeSocketFloat", Some(SocketValue::Float(5.0))), sock("Roundness", "NodeSocketFloat", Some(SocketValue::Float(0.5)))], vec![sock("Segment Coordinates", "NodeSocketVector", None), sock("Segment ID", "NodeSocketFloat", None), sock("Segment Width", "NodeSocketFloat", None), sock("Segment Rotation", "NodeSocketFloat", None)]),
+        node(
+            "InMenu",
+            "FunctionNodeInputMenu",
+            &[("value", SocketValue::Str("B".into()))],
+            vec![],
+            vec![sock("Menu", "NodeSocketMenu", None)],
+        ),
+        node(
+            "IntVec",
+            "FunctionNodeInputIntVector",
+            &[
+                ("vector", SocketValue::Vec3([4.0, 5.0, 9.0])),
+                ("vector_dimensions", SocketValue::Int(2)),
+            ],
+            vec![],
+            vec![sock("Vector", "NodeSocketIntVector", None)],
+        ),
+        node(
+            "AlEul",
+            "FunctionNodeAlignEulerToVector",
+            &[
+                ("axis", SocketValue::Str("X".into())),
+                ("pivot_axis", SocketValue::Str("AUTO".into())),
+            ],
+            vec![
+                sock(
+                    "Rotation",
+                    "NodeSocketVector",
+                    Some(SocketValue::Vec3([0.3, -0.4, 0.5])),
+                ),
+                sock("Factor", "NodeSocketFloat", Some(SocketValue::Float(0.7))),
+                sock(
+                    "Vector",
+                    "NodeSocketVector",
+                    Some(SocketValue::Vec3([1.0, 2.0, -0.5])),
+                ),
+            ],
+            vec![sock("Rotation", "NodeSocketVector", None)],
+        ),
+        node(
+            "RotEul",
+            "FunctionNodeRotateEuler",
+            &[
+                ("rotation_type", SocketValue::Str("EULER".into())),
+                ("space", SocketValue::Str("OBJECT".into())),
+            ],
+            vec![
+                sock(
+                    "Rotation",
+                    "NodeSocketVector",
+                    Some(SocketValue::Vec3([0.3, -0.4, 0.5])),
+                ),
+                sock(
+                    "Rotate By",
+                    "NodeSocketVector",
+                    Some(SocketValue::Vec3([0.2, 0.6, -0.1])),
+                ),
+            ],
+            vec![sock("Rotation", "NodeSocketVector", None)],
+        ),
+        node(
+            "Q2R",
+            "FunctionNodeQuaternionToRotation",
+            &[],
+            vec![
+                sock("W", "NodeSocketFloat", Some(SocketValue::Float(-0.5))),
+                sock("X", "NodeSocketFloat", Some(SocketValue::Float(0.0))),
+                sock("Y", "NodeSocketFloat", Some(SocketValue::Float(0.0))),
+                sock("Z", "NodeSocketFloat", Some(SocketValue::Float(0.5))),
+            ],
+            vec![sock("Rotation", "NodeSocketRotation", None)],
+        ),
+        node(
+            "R2Q",
+            "FunctionNodeRotationToQuaternion",
+            &[],
+            vec![sock("Rotation", "NodeSocketRotation", None)],
+            vec![
+                sock("W", "NodeSocketFloat", None),
+                sock("X", "NodeSocketFloat", None),
+                sock("Y", "NodeSocketFloat", None),
+                sock("Z", "NodeSocketFloat", None),
+            ],
+        ),
+        node(
+            "R2AA",
+            "FunctionNodeRotationToAxisAngle",
+            &[],
+            vec![sock("Rotation", "NodeSocketRotation", None)],
+            vec![
+                sock("Axis", "NodeSocketVector", None),
+                sock("Angle", "NodeSocketFloat", None),
+            ],
+        ),
+        node(
+            "HashStr",
+            "FunctionNodeHashValue",
+            &[("data_type", SocketValue::Str("STRING".into()))],
+            vec![
+                sock(
+                    "Value",
+                    "NodeSocketString",
+                    Some(SocketValue::Str("hello".into())),
+                ),
+                sock("Seed", "NodeSocketInt", Some(SocketValue::Int(7))),
+            ],
+            vec![sock("Hash", "NodeSocketInt", None)],
+        ),
+        node(
+            "BB",
+            "ShaderNodeBlackbody",
+            &[],
+            vec![sock(
+                "Temperature",
+                "NodeSocketFloat",
+                Some(SocketValue::Float(800.0)),
+            )],
+            vec![sock("Color", "NodeSocketColor", None)],
+        ),
+        node(
+            "RT",
+            "ShaderNodeRadialTiling",
+            &[("normalize", SocketValue::Bool(false))],
+            vec![
+                sock(
+                    "Vector",
+                    "NodeSocketVector",
+                    Some(SocketValue::Vec3([-2.0, -2.0, 0.0])),
+                ),
+                sock("Sides", "NodeSocketFloat", Some(SocketValue::Float(5.0))),
+                sock(
+                    "Roundness",
+                    "NodeSocketFloat",
+                    Some(SocketValue::Float(0.5)),
+                ),
+            ],
+            vec![
+                sock("Segment Coordinates", "NodeSocketVector", None),
+                sock("Segment ID", "NodeSocketFloat", None),
+                sock("Segment Width", "NodeSocketFloat", None),
+                sock("Segment Rotation", "NodeSocketFloat", None),
+            ],
+        ),
     ]
 }
 
@@ -342,7 +720,13 @@ fn tier21_nodes_and_dynamic_menu_compile_and_codegen() -> Result<()> {
         matrix_store_node("StAng", "FLOAT", "ang", "FLOAT"),
         matrix_store_node("StBb", "FLOAT_VECTOR", "bb", "VECTOR"),
         matrix_store_node("StRtW", "FLOAT", "rtw", "FLOAT"),
-        node("Output", "NodeGroupOutput", &[], vec![sock("Geometry", "NodeSocketGeometry", None)], vec![]),
+        node(
+            "Output",
+            "NodeGroupOutput",
+            &[],
+            vec![sock("Geometry", "NodeSocketGeometry", None)],
+            vec![],
+        ),
     ]);
     let tree = GeoTreeIr {
         name: "Root".into(),
@@ -382,14 +766,62 @@ fn tier21_nodes_and_dynamic_menu_compile_and_codegen() -> Result<()> {
         bail!("unexpected diagnostics: {:?}", bundle.report.diagnostics);
     }
     let geo = eval_full_geometry(&bundle, &default_param_map(&project));
-    assert!((geo.points.attr_on_domain(AttrDomainIr::Point, "msw_v", 0).as_f32() - 10.0).abs() < 1e-5);
-    assert!((geo.points.attr_on_domain(AttrDomainIr::Point, "msw_v", 1).as_f32() - 25.0).abs() < 1e-5);
-    assert!(!geo.points.attr_on_domain(AttrDomainIr::Point, "msw_b", 0).as_bool());
-    assert!(geo.points.attr_on_domain(AttrDomainIr::Point, "msw_b", 1).as_bool());
-    assert!((geo.points.attr_on_domain(AttrDomainIr::Point, "h_str", 0).as_f32() - 587_471_635_i32 as f32).abs() < 128.0);
-    assert_eq!(geo.points.attr_on_domain(AttrDomainIr::Point, "ivec", 0).as_vec3(), Vec3::new(4.0, 5.0, 0.0));
-    assert!((geo.points.attr_on_domain(AttrDomainIr::Point, "ang", 0).as_f32() - 3.0 * FRAC_PI_2).abs() < 1e-4);
-    assert!((geo.points.attr_on_domain(AttrDomainIr::Point, "rtw", 0).as_f32() - 0.643_141_3).abs() < 1e-4);
+    assert!(
+        (geo.points
+            .attr_on_domain(AttrDomainIr::Point, "msw_v", 0)
+            .as_f32()
+            - 10.0)
+            .abs()
+            < 1e-5
+    );
+    assert!(
+        (geo.points
+            .attr_on_domain(AttrDomainIr::Point, "msw_v", 1)
+            .as_f32()
+            - 25.0)
+            .abs()
+            < 1e-5
+    );
+    assert!(
+        !geo.points
+            .attr_on_domain(AttrDomainIr::Point, "msw_b", 0)
+            .as_bool()
+    );
+    assert!(
+        geo.points
+            .attr_on_domain(AttrDomainIr::Point, "msw_b", 1)
+            .as_bool()
+    );
+    assert!(
+        (geo.points
+            .attr_on_domain(AttrDomainIr::Point, "h_str", 0)
+            .as_f32()
+            - 587_471_635_i32 as f32)
+            .abs()
+            < 128.0
+    );
+    assert_eq!(
+        geo.points
+            .attr_on_domain(AttrDomainIr::Point, "ivec", 0)
+            .as_vec3(),
+        Vec3::new(4.0, 5.0, 0.0)
+    );
+    assert!(
+        (geo.points
+            .attr_on_domain(AttrDomainIr::Point, "ang", 0)
+            .as_f32()
+            - 3.0 * FRAC_PI_2)
+            .abs()
+            < 1e-4
+    );
+    assert!(
+        (geo.points
+            .attr_on_domain(AttrDomainIr::Point, "rtw", 0)
+            .as_f32()
+            - 0.643_141_3)
+            .abs()
+            < 1e-4
+    );
 
     let generated = generate_plugin(&bundle, "tier21_nodes", None, None)?;
     assert!(generated.lib_rs.contains("align_euler_to_vector"));

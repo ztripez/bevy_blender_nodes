@@ -355,7 +355,9 @@ impl MeshOpInstr {
     #[must_use]
     pub fn operand_regs(&self) -> Vec<GeoReg> {
         match self {
-            Self::MeshCube { size, vx, vy, vz, .. } => vec![*size, *vx, *vy, *vz],
+            Self::MeshCube {
+                size, vx, vy, vz, ..
+            } => vec![*size, *vx, *vy, *vz],
             Self::MeshGrid {
                 size_x,
                 size_y,
@@ -603,7 +605,12 @@ fn resolve_menu_str<'a>(
 }
 
 fn parse_quad_mode(s: &str) -> Option<TriangulateQuadMode> {
-    match s.trim().to_ascii_uppercase().replace([' ', '-'], "_").as_str() {
+    match s
+        .trim()
+        .to_ascii_uppercase()
+        .replace([' ', '-'], "_")
+        .as_str()
+    {
         "BEAUTY" => Some(TriangulateQuadMode::Beauty),
         "FIXED" => Some(TriangulateQuadMode::Fixed),
         "FIXED_ALTERNATE" => Some(TriangulateQuadMode::FixedAlternate),
@@ -614,7 +621,12 @@ fn parse_quad_mode(s: &str) -> Option<TriangulateQuadMode> {
 }
 
 fn parse_ngon_mode(s: &str) -> Option<TriangulateNgonMode> {
-    match s.trim().to_ascii_uppercase().replace([' ', '-'], "_").as_str() {
+    match s
+        .trim()
+        .to_ascii_uppercase()
+        .replace([' ', '-'], "_")
+        .as_str()
+    {
         "BEAUTY" => Some(TriangulateNgonMode::Beauty),
         "CLIP" => Some(TriangulateNgonMode::Clip),
         _ => None,
@@ -644,7 +656,12 @@ fn parse_uv_smooth(s: &str) -> Option<SubdivUvSmooth> {
 }
 
 fn parse_boundary_smooth(s: &str) -> Option<SubdivBoundarySmooth> {
-    match s.trim().to_ascii_uppercase().replace([' ', '-'], "_").as_str() {
+    match s
+        .trim()
+        .to_ascii_uppercase()
+        .replace([' ', '-'], "_")
+        .as_str()
+    {
         "PRESERVE_CORNERS" | "KEEP_CORNERS" => Some(SubdivBoundarySmooth::KeepCorners),
         "ALL" => Some(SubdivBoundarySmooth::All),
         _ => None,
@@ -954,8 +971,10 @@ pub(super) fn lower(
         "GeometryNodeSplitEdges" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-            ctx.prog
-                .push(GeoInstr::MeshOp(MeshOpInstr::SplitEdges { mesh, selection }))
+            ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::SplitEdges {
+                mesh,
+                selection,
+            }))
         }
         "GeometryNodeDualMesh" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
@@ -1007,16 +1026,11 @@ pub(super) fn lower(
             let Some(quad_mode) = parse_quad_mode(quad_str) else {
                 return unsupported_operation(quad_str, node, scope, ctx);
             };
-            let ngon_str = match resolve_menu_str(
-                node,
-                "N-gon Method",
-                "ngon_method",
-                "Beauty",
-                scope,
-            ) {
-                Ok(s) => s,
-                Err(msg) => return unsupported_operation(&msg, node, scope, ctx),
-            };
+            let ngon_str =
+                match resolve_menu_str(node, "N-gon Method", "ngon_method", "Beauty", scope) {
+                    Ok(s) => s,
+                    Err(msg) => return unsupported_operation(&msg, node, scope, ctx),
+                };
             let Some(ngon_mode) = parse_ngon_mode(ngon_str) else {
                 return unsupported_operation(ngon_str, node, scope, ctx);
             };
@@ -1052,28 +1066,24 @@ pub(super) fn lower(
             let Some(uv_smooth) = parse_uv_smooth(uv_str) else {
                 return unsupported_operation(uv_str, node, scope, ctx);
             };
-            let bnd_str = match resolve_menu_str(
-                node,
-                "Boundary Smooth",
-                "boundary_smooth",
-                "ALL",
-                scope,
-            ) {
-                Ok(s) => s,
-                Err(msg) => return unsupported_operation(&msg, node, scope, ctx),
-            };
+            let bnd_str =
+                match resolve_menu_str(node, "Boundary Smooth", "boundary_smooth", "ALL", scope) {
+                    Ok(s) => s,
+                    Err(msg) => return unsupported_operation(&msg, node, scope, ctx),
+                };
             let Some(boundary_smooth) = parse_boundary_smooth(bnd_str) else {
                 return unsupported_operation(bnd_str, node, scope, ctx);
             };
-            ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::SubdivisionSurface {
-                mesh,
-                level,
-                edge_crease,
-                vert_crease,
-                limit_surface,
-                uv_smooth,
-                boundary_smooth,
-            }))
+            ctx.prog
+                .push(GeoInstr::MeshOp(MeshOpInstr::SubdivisionSurface {
+                    mesh,
+                    level,
+                    edge_crease,
+                    vert_crease,
+                    limit_surface,
+                    uv_smooth,
+                    boundary_smooth,
+                }))
         }
         "GeometryNodeMeshToCurve" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
@@ -1406,7 +1416,8 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
                 MeshToCurveMode::Faces => AttrDomainIr::Face,
             };
             mesh_to_curve((*base).clone(), *mode, |g, idx| {
-                selection.is_none_or(|r| eval_field(state, r, EvalContext::on(g, dom, idx)).as_bool())
+                selection
+                    .is_none_or(|r| eval_field(state, r, EvalContext::on(g, dom, idx)).as_bool())
             })
         }
     }
@@ -1430,9 +1441,13 @@ pub(crate) fn eval_mesh_topo(
             let ei = eval_field(state, *edge_index, ectx).as_i32();
             let si = eval_field(state, *sort_index, ectx).as_i32();
             let wf = weights.map(|r| {
-                move |c: usize| eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Corner, c)).as_f32()
+                move |c: usize| {
+                    eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Corner, c))
+                        .as_f32()
+                }
             });
-            let (corner, total) = corners_of_edge(pt, ei, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
+            let (corner, total) =
+                corners_of_edge(pt, ei, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
             FieldVal::Int(if *is_total { total } else { corner })
         }
         MeshTopoInstr::CornersOfFace {
@@ -1444,9 +1459,13 @@ pub(crate) fn eval_mesh_topo(
             let fi = eval_field(state, *face_index, ectx).as_i32();
             let si = eval_field(state, *sort_index, ectx).as_i32();
             let wf = weights.map(|r| {
-                move |c: usize| eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Corner, c)).as_f32()
+                move |c: usize| {
+                    eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Corner, c))
+                        .as_f32()
+                }
             });
-            let (corner, total) = corners_of_face(pt, fi, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
+            let (corner, total) =
+                corners_of_face(pt, fi, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
             FieldVal::Int(if *is_total { total } else { corner })
         }
         MeshTopoInstr::CornersOfVertex {
@@ -1458,9 +1477,13 @@ pub(crate) fn eval_mesh_topo(
             let vi = eval_field(state, *vert_index, ectx).as_i32();
             let si = eval_field(state, *sort_index, ectx).as_i32();
             let wf = weights.map(|r| {
-                move |c: usize| eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Corner, c)).as_f32()
+                move |c: usize| {
+                    eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Corner, c))
+                        .as_f32()
+                }
             });
-            let (corner, total) = corners_of_vertex(pt, vi, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
+            let (corner, total) =
+                corners_of_vertex(pt, vi, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
             FieldVal::Int(if *is_total { total } else { corner })
         }
         MeshTopoInstr::EdgesOfCorner {
@@ -1480,9 +1503,12 @@ pub(crate) fn eval_mesh_topo(
             let vi = eval_field(state, *vert_index, ectx).as_i32();
             let si = eval_field(state, *sort_index, ectx).as_i32();
             let wf = weights.map(|r| {
-                move |ei: usize| eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei)).as_f32()
+                move |ei: usize| {
+                    eval_field(state, r, EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei)).as_f32()
+                }
             });
-            let (edge, total) = edges_of_vertex(pt, vi, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
+            let (edge, total) =
+                edges_of_vertex(pt, vi, si, wf.as_ref().map(|f| f as &dyn Fn(usize) -> f32));
             FieldVal::Int(if *is_total { total } else { edge })
         }
         MeshTopoInstr::FaceOfCorner {
@@ -1695,7 +1721,8 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             let sel = selection.map_or_else(
                 || "|_g: &GeoData, _i: usize| true".to_string(),
                 |r| {
-                    let c = call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "i");
+                    let c =
+                        call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "i");
                     format!("|g: &GeoData, i: usize| {c}")
                 },
             );
@@ -1761,7 +1788,8 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             let sel = selection.map_or_else(
                 || "|_g: &GeoData, _i: usize| true".to_string(),
                 |r| {
-                    let c = call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Face", "i");
+                    let c =
+                        call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Face", "i");
                     format!("|g: &GeoData, i: usize| {c}")
                 },
             );
@@ -1787,14 +1815,22 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             let ec = edge_crease.map_or_else(
                 || "|_g: &GeoData, _i: usize| 0.0_f32".to_string(),
                 |r| {
-                    let c = call_field_as(r, kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "i");
+                    let c =
+                        call_field_as(r, kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "i");
                     format!("|g: &GeoData, i: usize| {c}")
                 },
             );
             let vc = vert_crease.map_or_else(
                 || "|_g: &GeoData, _i: usize| 0.0_f32".to_string(),
                 |r| {
-                    let c = call_field_as(r, kinds, RustValKind::Float, "g", "AttrDomainIr::Point", "i");
+                    let c = call_field_as(
+                        r,
+                        kinds,
+                        RustValKind::Float,
+                        "g",
+                        "AttrDomainIr::Point",
+                        "i",
+                    );
                     format!("|g: &GeoData, i: usize| {c}")
                 },
             );
@@ -1935,7 +1971,9 @@ pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> 
         } => {
             let ci = field(*corner_index, RustValKind::Int);
             let sel = usize::from(*is_index_in_face);
-            format!("bevy_blender_nodes::core::domain::mesh_topology::face_of_corner_query(&g.points, {ci}).{sel}")
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::face_of_corner_query(&g.points, {ci}).{sel}"
+            )
         }
         MeshTopoInstr::OffsetCornerInFace {
             corner_index,
@@ -1943,15 +1981,21 @@ pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> 
         } => {
             let ci = field(*corner_index, RustValKind::Int);
             let off = field(*offset, RustValKind::Int);
-            format!("bevy_blender_nodes::core::domain::mesh_topology::offset_corner_in_face(&g.points, {ci}, {off})")
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::offset_corner_in_face(&g.points, {ci}, {off})"
+            )
         }
         MeshTopoInstr::VertexOfCorner { corner_index } => {
             let ci = field(*corner_index, RustValKind::Int);
-            format!("bevy_blender_nodes::core::domain::mesh_topology::vertex_of_corner(&g.points, {ci})")
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::vertex_of_corner(&g.points, {ci})"
+            )
         }
         MeshTopoInstr::MeshIsland { is_count } => {
             let sel = usize::from(*is_count);
-            format!("bevy_blender_nodes::core::domain::mesh_topology::mesh_island(&g.points, dom, i).{sel}")
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::mesh_island(&g.points, dom, i).{sel}"
+            )
         }
         MeshTopoInstr::EdgesToFaceGroups {
             boundary_edges,
@@ -1960,7 +2004,8 @@ pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> 
             let b_fn = boundary_edges.map_or_else(
                 || "|_ei: usize| true".to_string(),
                 |r| {
-                    let c = call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "ei");
+                    let c =
+                        call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "ei");
                     format!("|ei: usize| {c}")
                 },
             );
@@ -1975,7 +2020,8 @@ pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> 
             let fs_fn = face_set.map_or_else(
                 || "|_fi: usize| 0_i32".to_string(),
                 |r| {
-                    let c = call_field_as(r, kinds, RustValKind::Int, "g", "AttrDomainIr::Face", "fi");
+                    let c =
+                        call_field_as(r, kinds, RustValKind::Int, "g", "AttrDomainIr::Face", "fi");
                     format!("|fi: usize| {c}")
                 },
             );

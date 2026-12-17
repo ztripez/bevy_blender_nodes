@@ -23,30 +23,30 @@ use std::{collections::BTreeMap, path::Path};
 
 #[path = "cases/axes.rs"]
 mod axes;
-#[path = "cases/blender_parity.rs"]
-mod blender_parity;
 #[path = "cases/blend_modes.rs"]
 mod blend_modes;
+#[path = "cases/blender_parity.rs"]
+mod blender_parity;
 #[path = "cases/collections.rs"]
 mod collections;
 #[path = "cases/components.rs"]
 mod components;
-#[path = "cases/curve_fields.rs"]
-mod curve_fields;
 #[path = "cases/curve_edits.rs"]
 mod curve_edits;
+#[path = "cases/curve_fields.rs"]
+mod curve_fields;
 #[path = "cases/domain_size.rs"]
 mod domain_size;
 #[path = "cases/duplicate.rs"]
 mod duplicate;
 #[path = "cases/fields_attrs.rs"]
 mod fields_attrs;
+#[path = "cases/geometry_sources.rs"]
+mod geometry_sources;
 #[path = "cases/guides.rs"]
 mod guides;
 #[path = "cases/matrices_utils.rs"]
 mod matrices_utils;
-#[path = "cases/geometry_sources.rs"]
-mod geometry_sources;
 #[path = "cases/mesh_ops.rs"]
 mod mesh_ops;
 #[path = "cases/occlusion.rs"]

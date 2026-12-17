@@ -403,9 +403,12 @@ pub(super) fn default_reg(ctx: &mut GeoLowerCtx<'_>, bl_idname: &str) -> GeoReg 
         "NodeSocketGeometry" => ctx.prog.push(GeoInstr::JoinGeometry { inputs: Vec::new() }),
         "NodeSocketCollection" => ctx.prog.push(GeoInstr::ConstCollection(None)),
         "NodeSocketObject" => ctx.prog.push(GeoInstr::ConstObject(None)),
-        "NodeSocketString" => ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-            ZonesVolInstr::ConstString(String::new()),
-        ))),
+        "NodeSocketString" => {
+            ctx.prog
+                .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ConstString(
+                    String::new(),
+                ))))
+        }
         s if s.contains("Int") || s.contains("Menu") => ctx.prog.push(GeoInstr::ConstInt(0)),
         s if s.contains("Bool") => ctx.prog.push(GeoInstr::ConstBool(false)),
         s if s.contains("Vector") || s.contains("Rotation") || s.contains("Color") => {
@@ -438,9 +441,9 @@ pub(super) fn intercept_node(
             Some(default_reg(ctx, bl))
         }
         "NodeEvaluateClosure" => Some(lower_evaluate_closure(node, out_ident, scope, ctx, depth)),
-        "GeometryNodeClosureToList" => {
-            Some(lists::lower_closure_to_list(node, out_ident, scope, ctx, depth))
-        }
+        "GeometryNodeClosureToList" => Some(lists::lower_closure_to_list(
+            node, out_ident, scope, ctx, depth,
+        )),
         _ => imports::intercept_import_node(node, scope, ctx, depth)
             .or_else(|| lists::intercept_list_node(node, out_ident, scope, ctx, depth))
             .or_else(|| bundles::intercept_bundle_node(node, out_ident, scope, ctx, depth)),

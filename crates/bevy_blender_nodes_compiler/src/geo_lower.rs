@@ -3325,7 +3325,8 @@ pub(super) fn eval_geo_node_out(
             message,
         });
         ctx.prog.push(GeoInstr::ConstFloat(0.0))
-    } else if let Some(r) = zones_vol::intercept_node(node, out_ident, out_name, scope, ctx, depth) {
+    } else if let Some(r) = zones_vol::intercept_node(node, out_ident, out_name, scope, ctx, depth)
+    {
         r
     } else if let Ok(Some(value)) = strings::query(scope.tree, node, out_ident) {
         ctx.prog.push(value)
@@ -3894,8 +3895,7 @@ fn lower_mesh_edit_node(
                     transform,
                 }))
             } else {
-                let translation =
-                    eval_geo_socket_in(node, "Translation", 1, scope, ctx, depth + 1);
+                let translation = eval_geo_socket_in(node, "Translation", 1, scope, ctx, depth + 1);
                 let rotation = eval_geo_socket_in(node, "Rotation", 2, scope, ctx, depth + 1);
                 let scale = eval_geo_socket_in(node, "Scale", 3, scope, ctx, depth + 1);
                 Some(ctx.prog.push(GeoInstr::TransformGeometry {

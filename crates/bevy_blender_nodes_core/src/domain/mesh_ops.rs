@@ -51,8 +51,10 @@ fn finish_primitive(mut pt: PointTable, uv_attr: Option<&str>) -> GeoData {
             .iter()
             .map(|&[u, v]| Vec3::new(u, v, 0.0))
             .collect();
-        pt.attributes
-            .insert((AttrDomainIr::Corner, name.to_owned()), AttrColumn::Vec3(vecs));
+        pt.attributes.insert(
+            (AttrDomainIr::Corner, name.to_owned()),
+            AttrColumn::Vec3(vecs),
+        );
     }
     recompute_vertex_normals(&mut pt);
     GeoData {
@@ -225,7 +227,12 @@ fn cube_3d_shell(size: Vec3, vx: u32, vy: u32, vz: u32, uv_attr: Option<&str>) -
         for x in 0..(nx - 1) {
             let (u0, u1) = (0.25 + 0.25 * frac(x, nx), 0.25 + 0.25 * frac(x + 1, nx));
             push_quad(
-                [vid(x, y, 0), vid(x, y + 1, 0), vid(x + 1, y + 1, 0), vid(x + 1, y, 0)],
+                [
+                    vid(x, y, 0),
+                    vid(x, y + 1, 0),
+                    vid(x + 1, y + 1, 0),
+                    vid(x + 1, y, 0),
+                ],
                 [[u0, v0], [u0, v1], [u1, v1], [u1, v0]],
             );
         }
@@ -236,7 +243,12 @@ fn cube_3d_shell(size: Vec3, vx: u32, vy: u32, vz: u32, uv_attr: Option<&str>) -
         for x in 0..(nx - 1) {
             let (u0, u1) = (0.25 + 0.25 * frac(x, nx), 0.25 + 0.25 * frac(x + 1, nx));
             push_quad(
-                [vid(x, 0, z), vid(x + 1, 0, z), vid(x + 1, 0, z + 1), vid(x, 0, z + 1)],
+                [
+                    vid(x, 0, z),
+                    vid(x + 1, 0, z),
+                    vid(x + 1, 0, z + 1),
+                    vid(x, 0, z + 1),
+                ],
                 [[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
             );
         }
@@ -279,7 +291,12 @@ fn cube_3d_shell(size: Vec3, vx: u32, vy: u32, vz: u32, uv_attr: Option<&str>) -
         for y in 0..(ny - 1) {
             let (u0, u1) = (0.25 - 0.25 * frac(y, ny), 0.25 - 0.25 * frac(y + 1, ny));
             push_quad(
-                [vid(0, y, z), vid(0, y, z + 1), vid(0, y + 1, z + 1), vid(0, y + 1, z)],
+                [
+                    vid(0, y, z),
+                    vid(0, y, z + 1),
+                    vid(0, y + 1, z + 1),
+                    vid(0, y + 1, z),
+                ],
                 [[u0, v0], [u0, v1], [u1, v1], [u1, v0]],
             );
         }
@@ -763,7 +780,11 @@ pub fn mesh_uv_sphere_with_attrs(
 
 /// Builds a Blender 5.2.0-exact icosphere (`GeometryNodeMeshIcoSphere`) including exact `UV Map`.
 #[allow(clippy::too_many_lines)]
-pub fn mesh_ico_sphere_with_attrs(radius: f32, subdivisions: u32, uv_attr: Option<&str>) -> GeoData {
+pub fn mesh_ico_sphere_with_attrs(
+    radius: f32,
+    subdivisions: u32,
+    uv_attr: Option<&str>,
+) -> GeoData {
     if subdivisions < 1 {
         return GeoData::default();
     }
@@ -783,15 +804,58 @@ pub fn mesh_ico_sphere_with_attrs(radius: f32, subdivisions: u32, uv_attr: Optio
     verts.push(Vec3::new(0.0, 0.0, rad));
 
     let mut edges: Vec<[u32; 2]> = vec![
-        [2, 0], [0, 1], [1, 2], [5, 1], [0, 5], [3, 0], [2, 3], [4, 0], [3, 4], [4, 5],
-        [10, 1], [5, 10], [6, 2], [1, 6], [7, 3], [2, 7], [8, 4], [3, 8], [9, 5], [4, 9],
-        [10, 6], [6, 7], [7, 8], [8, 9], [9, 10], [11, 6], [10, 11], [11, 7], [11, 8], [11, 9],
+        [2, 0],
+        [0, 1],
+        [1, 2],
+        [5, 1],
+        [0, 5],
+        [3, 0],
+        [2, 3],
+        [4, 0],
+        [3, 4],
+        [4, 5],
+        [10, 1],
+        [5, 10],
+        [6, 2],
+        [1, 6],
+        [7, 3],
+        [2, 7],
+        [8, 4],
+        [3, 8],
+        [9, 5],
+        [4, 9],
+        [10, 6],
+        [6, 7],
+        [7, 8],
+        [8, 9],
+        [9, 10],
+        [11, 6],
+        [10, 11],
+        [11, 7],
+        [11, 8],
+        [11, 9],
     ];
     let mut faces: Vec<[u32; 3]> = vec![
-        [0, 1, 2], [1, 0, 5], [0, 2, 3], [0, 3, 4], [0, 4, 5],
-        [1, 5, 10], [2, 1, 6], [3, 2, 7], [4, 3, 8], [5, 4, 9],
-        [1, 10, 6], [2, 6, 7], [3, 7, 8], [4, 8, 9], [5, 9, 10],
-        [6, 10, 11], [7, 6, 11], [8, 7, 11], [9, 8, 11], [10, 9, 11],
+        [0, 1, 2],
+        [1, 0, 5],
+        [0, 2, 3],
+        [0, 3, 4],
+        [0, 4, 5],
+        [1, 5, 10],
+        [2, 1, 6],
+        [3, 2, 7],
+        [4, 3, 8],
+        [5, 4, 9],
+        [1, 10, 6],
+        [2, 6, 7],
+        [3, 7, 8],
+        [4, 8, 9],
+        [5, 9, 10],
+        [6, 10, 11],
+        [7, 6, 11],
+        [8, 7, 11],
+        [9, 8, 11],
+        [10, 9, 11],
     ];
 
     let dx = 1.0_f32 / 11.0;
@@ -841,15 +905,13 @@ pub fn mesh_ico_sphere_with_attrs(radius: f32, subdivisions: u32, uv_attr: Optio
             let [v0, v1, v2] = faces[f];
             let [u0, u1, u2] = face_uvs[f];
             let get_mid = |a: u32, b: u32| -> u32 {
-                edge_map
-                    .get(&(a.min(b), a.max(b)))
-                    .copied()
-                    .unwrap_or(a)
+                edge_map.get(&(a.min(b), a.max(b))).copied().unwrap_or(a)
             };
             let m01 = get_mid(v0, v1);
             let m12 = get_mid(v1, v2);
             let m20 = get_mid(v2, v0);
-            let mid_uv = |a: [f32; 2], b: [f32; 2]| [f32::midpoint(a[0], b[0]), f32::midpoint(a[1], b[1])];
+            let mid_uv =
+                |a: [f32; 2], b: [f32; 2]| [f32::midpoint(a[0], b[0]), f32::midpoint(a[1], b[1])];
             let u01 = mid_uv(u0, u1);
             let u12 = mid_uv(u1, u2);
             let u20 = mid_uv(u2, u0);
@@ -1032,15 +1094,16 @@ fn split_edges_component(mut g: GeoData, select: &dyn Fn(&GeoData, usize) -> boo
     let mut new_vert_src: Vec<usize> = (0..nv).collect();
     let mut corner_new_verts = pt.face_corners.clone();
 
-    let reassign_loose = |ei: usize, old_v: usize, new_vi: u32, map: &mut HashMap<usize, [u32; 2]>| {
-        if let Some(ep) = map.get_mut(&ei) {
-            if ep[0] as usize == old_v {
-                ep[0] = new_vi;
-            } else if ep[1] as usize == old_v {
-                ep[1] = new_vi;
+    let reassign_loose =
+        |ei: usize, old_v: usize, new_vi: u32, map: &mut HashMap<usize, [u32; 2]>| {
+            if let Some(ep) = map.get_mut(&ei) {
+                if ep[0] as usize == old_v {
+                    ep[0] = new_vi;
+                } else if ep[1] as usize == old_v {
+                    ep[1] = new_vi;
+                }
             }
-        }
-    };
+        };
 
     for v in 0..nv {
         let items = &vert_corners[v];
@@ -1512,7 +1575,10 @@ fn dual_mesh_component(g: &GeoData, keep_boundaries: bool) -> GeoData {
             let s = pt.face_offsets[f] as usize;
             let e = pt.face_offsets[f + 1] as usize;
             let slice = &pt.face_corners[s..e];
-            slice.iter().map(|&v| pt.positions[v as usize]).sum::<Vec3>()
+            slice
+                .iter()
+                .map(|&v| pt.positions[v as usize])
+                .sum::<Vec3>()
                 / (slice.len().max(1) as f32)
         })
         .collect();
@@ -1876,13 +1942,26 @@ fn extrude_vertices_component(
     let ne = g.points.edges.len();
     let sel_verts: Vec<usize> = (0..nv).filter(|&i| select(&g, i)).collect();
     if sel_verts.is_empty() {
-        store_opt_bool(&mut g.points, attr_names.top.as_deref(), AttrDomainIr::Point, None);
-        store_opt_bool(&mut g.points, attr_names.side.as_deref(), AttrDomainIr::Edge, None);
+        store_opt_bool(
+            &mut g.points,
+            attr_names.top.as_deref(),
+            AttrDomainIr::Point,
+            None,
+        );
+        store_opt_bool(
+            &mut g.points,
+            attr_names.side.as_deref(),
+            AttrDomainIr::Edge,
+            None,
+        );
         return g;
     }
     let offsets: Vec<Vec3> = sel_verts.iter().map(|&i| offset(&g, i)).collect();
     let vert_edge_map = build_vert_edge_table(&g.points.edges, nv);
-    let mix_groups: Vec<Vec<usize>> = sel_verts.iter().map(|&v| vert_edge_map[v].clone()).collect();
+    let mix_groups: Vec<Vec<usize>> = sel_verts
+        .iter()
+        .map(|&v| vert_edge_map[v].clone())
+        .collect();
 
     let new_v_start = nv;
     let new_e_start = ne;
@@ -1922,8 +2001,18 @@ fn extrude_edges_component(
     let nf = g.points.face_count();
     let sel_edges: Vec<usize> = (0..ne).filter(|&ei| select(&g, ei)).collect();
     if sel_edges.is_empty() {
-        store_opt_bool(&mut g.points, attr_names.top.as_deref(), AttrDomainIr::Edge, None);
-        store_opt_bool(&mut g.points, attr_names.side.as_deref(), AttrDomainIr::Face, None);
+        store_opt_bool(
+            &mut g.points,
+            attr_names.top.as_deref(),
+            AttrDomainIr::Edge,
+            None,
+        );
+        store_opt_bool(
+            &mut g.points,
+            attr_names.side.as_deref(),
+            AttrDomainIr::Face,
+            None,
+        );
         return g;
     }
 
@@ -1960,7 +2049,9 @@ fn extrude_edges_component(
         let disp = vert_sum[orig_v] / (vert_cnt[orig_v].max(1) as f32);
         let pos = g.points.positions[orig_v] + disp;
         g.points.positions.push(pos);
-        g.points.edges.push([orig_v as u32, (new_v_start + k) as u32]);
+        g.points
+            .edges
+            .push([orig_v as u32, (new_v_start + k) as u32]);
     }
 
     for &ei in &sel_edges {
@@ -2104,9 +2195,17 @@ fn extrude_edges_component(
         .iter()
         .map(|&ei| edge_to_face_map[ei].clone())
         .collect();
-    mix_attrs_extend(&mut g.points.attributes, AttrDomainIr::Edge, &edge_mix_groups);
+    mix_attrs_extend(
+        &mut g.points.attributes,
+        AttrDomainIr::Edge,
+        &edge_mix_groups,
+    );
     gather_attrs_extend(&mut g.points.attributes, AttrDomainIr::Edge, &sel_edges);
-    mix_attrs_extend(&mut g.points.attributes, AttrDomainIr::Face, &face_mix_groups);
+    mix_attrs_extend(
+        &mut g.points.attributes,
+        AttrDomainIr::Face,
+        &face_mix_groups,
+    );
     mix_attrs_extend(
         &mut g.points.attributes,
         AttrDomainIr::Corner,
@@ -2142,8 +2241,18 @@ fn extrude_faces_region_component(
     let nc = g.points.face_corners.len();
     let sel_faces: Vec<usize> = (0..nf).filter(|&f| select(&g, f)).collect();
     if sel_faces.is_empty() {
-        store_opt_bool(&mut g.points, attr_names.top.as_deref(), AttrDomainIr::Face, None);
-        store_opt_bool(&mut g.points, attr_names.side.as_deref(), AttrDomainIr::Face, None);
+        store_opt_bool(
+            &mut g.points,
+            attr_names.top.as_deref(),
+            AttrDomainIr::Face,
+            None,
+        );
+        store_opt_bool(
+            &mut g.points,
+            attr_names.side.as_deref(),
+            AttrDomainIr::Face,
+            None,
+        );
         return g;
     }
 
@@ -2222,7 +2331,12 @@ fn extrude_faces_region_component(
         let pos = g.points.positions[orig_v];
         g.points.positions.push(pos);
     }
-    for (k, &orig_v) in new_vert_indices.items.iter().enumerate().take(extruded_vert_size) {
+    for (k, &orig_v) in new_vert_indices
+        .items
+        .iter()
+        .enumerate()
+        .take(extruded_vert_size)
+    {
         g.points
             .edges
             .push([orig_v as u32, (new_v_start + k) as u32]);
@@ -2261,7 +2375,8 @@ fn extrude_faces_region_component(
             if let Some(bk) = boundary_edges.get(ce) {
                 updated_corner_edges[c] = (boundary_e_start + bk) as u32;
             } else if let Some(ik) = new_inner_edges.get(ce) {
-                updated_corner_edges[c] = (boundary_e_start + boundary_edges.items.len() + ik) as u32;
+                updated_corner_edges[c] =
+                    (boundary_e_start + boundary_edges.items.len() + ik) as u32;
             }
         }
     }
@@ -2309,9 +2424,7 @@ fn extrude_faces_region_component(
     }
     g.points.face_corners.extend_from_slice(&side_corners);
     for (i, &ef) in edge_extruded_face.iter().enumerate() {
-        g.points
-            .face_offsets
-            .push((nc + 4 * (i + 1)) as u32);
+        g.points.face_offsets.push((nc + 4 * (i + 1)) as u32);
         let mat = g.points.face_materials.get(ef).copied().unwrap_or(0);
         let sm = g.points.face_smooth.get(ef).copied().unwrap_or(false);
         g.points.face_materials.push(mat);
@@ -2393,8 +2506,18 @@ fn extrude_faces_individual_component(
     let nf = g.points.face_count();
     let sel_faces: Vec<usize> = (0..nf).filter(|&f| select(&g, f)).collect();
     if sel_faces.is_empty() {
-        store_opt_bool(&mut g.points, attr_names.top.as_deref(), AttrDomainIr::Face, None);
-        store_opt_bool(&mut g.points, attr_names.side.as_deref(), AttrDomainIr::Face, None);
+        store_opt_bool(
+            &mut g.points,
+            attr_names.top.as_deref(),
+            AttrDomainIr::Face,
+            None,
+        );
+        store_opt_bool(
+            &mut g.points,
+            attr_names.side.as_deref(),
+            AttrDomainIr::Face,
+            None,
+        );
         return g;
     }
 
@@ -2433,7 +2556,9 @@ fn extrude_faces_individual_component(
             new_vert_src.push(orig_v as usize);
             dup_edge_src.push(orig_edge as usize);
             let new_v = (new_v_start + base_ext + k) as u32;
-            g.points.positions.push(g.points.positions[orig_v as usize] + disp);
+            g.points
+                .positions
+                .push(g.points.positions[orig_v as usize] + disp);
             g.points.face_corners[s + k] = new_v;
         }
         for k in 0..len {
@@ -2446,7 +2571,10 @@ fn extrude_faces_individual_component(
 
             g.points.edges[connect_e_start + base_ext + k] = [orig_v, new_v];
             g.points.edges[dup_e_start + base_ext + k] = [new_v, new_v_next];
-            connect_edge_mix.push(vec![dup_edge_src[base_ext + k], dup_edge_src[base_ext + k_prev]]);
+            connect_edge_mix.push(vec![
+                dup_edge_src[base_ext + k],
+                dup_edge_src[base_ext + k_prev],
+            ]);
 
             side_corners.extend_from_slice(&[new_v_next, new_v, orig_v, orig_v_next]);
             side_corner_src.extend_from_slice(&[s + k_next, s + k, s + k, s + k_next]);
@@ -2474,7 +2602,11 @@ fn extrude_faces_individual_component(
     }
 
     gather_attrs_extend(&mut g.points.attributes, AttrDomainIr::Point, &new_vert_src);
-    mix_attrs_extend(&mut g.points.attributes, AttrDomainIr::Edge, &connect_edge_mix);
+    mix_attrs_extend(
+        &mut g.points.attributes,
+        AttrDomainIr::Edge,
+        &connect_edge_mix,
+    );
     gather_attrs_extend(&mut g.points.attributes, AttrDomainIr::Edge, &dup_edge_src);
     gather_attrs_extend(&mut g.points.attributes, AttrDomainIr::Face, &side_face_src);
     gather_attrs_extend(
@@ -2547,9 +2679,8 @@ fn triangulate_component(
     }
     let nf = g.points.face_count();
     let sel: Vec<bool> = (0..nf).map(|f| select(&g, f)).collect();
-    let needs_work = (0..nf).any(|f| {
-        sel[f] && (g.points.face_offsets[f + 1] - g.points.face_offsets[f]) >= 4
-    });
+    let needs_work =
+        (0..nf).any(|f| sel[f] && (g.points.face_offsets[f + 1] - g.points.face_offsets[f]) >= 4);
     if !needs_work {
         return g;
     }
@@ -3045,7 +3176,11 @@ fn compute_catmull_vert_pos(
         .collect();
     let other_v = |ei: usize| {
         let [a, b] = pt.edges[ei];
-        if a as usize == vi { b as usize } else { a as usize }
+        if a as usize == vi {
+            b as usize
+        } else {
+            a as usize
+        }
     };
 
     let mut pos = if bnd_edges.is_empty() {
@@ -3088,7 +3223,12 @@ fn compute_catmull_vert_pos(
             pos = pos.lerp(crease_p, w);
         }
     }
-    let vs = opts.vert_sharp.get(vi).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    let vs = opts
+        .vert_sharp
+        .get(vi)
+        .copied()
+        .unwrap_or(0.0)
+        .clamp(0.0, 1.0);
     if vs > 0.0 {
         pos = pos.lerp(p, vs);
     }
@@ -3201,7 +3341,11 @@ fn subdiv_step_uvs(
             }
             if is_interior {
                 let n = cluster.len() as f32;
-                let avg_f: Vec2 = cluster.iter().map(|&c| face_uvs[corner_face[c]]).sum::<Vec2>() / n;
+                let avg_f: Vec2 = cluster
+                    .iter()
+                    .map(|&c| face_uvs[corner_face[c]])
+                    .sum::<Vec2>()
+                    / n;
                 let avg_r: Vec2 = cluster.iter().map(|&c| edge_next_uv[c]).sum::<Vec2>() / n;
                 let smooth_u = (avg_f + 2.0 * avg_r + (n - 3.0) * u_ref) / n;
                 for &c in &cluster {
@@ -3322,7 +3466,12 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
             let f0 = face_points[edge_faces[ei][0]];
             let f1 = face_points[edge_faces[ei][1]];
             let smooth = (pt.positions[a as usize] + pt.positions[b as usize] + f0 + f1) * 0.25;
-            let s = opts.edge_sharp.get(ei).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+            let s = opts
+                .edge_sharp
+                .get(ei)
+                .copied()
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0);
             smooth.lerp(mid, s)
         };
         edge_mid_vi.push(next_positions.len() as u32);
@@ -3453,7 +3602,10 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
             }
             AttrDomainIr::Corner => {
                 if has_uv && uv_attr_names.contains(name) {
-                    let vecs = next_uvs.iter().map(|&[u, v]| Vec3::new(u, v, 0.0)).collect();
+                    let vecs = next_uvs
+                        .iter()
+                        .map(|&[u, v]| Vec3::new(u, v, 0.0))
+                        .collect();
                     new_attrs.insert((*dom, name.clone()), AttrColumn::Vec3(vecs));
                 } else {
                     new_attrs.insert((*dom, name.clone()), mix_column(col, &corner_groups));
@@ -3542,7 +3694,11 @@ fn apply_catmull_clark_limit_surface(pt: &mut PointTable, opts: &SubdivStepOpts)
 
         let other_v = |ei: usize| {
             let [a, b] = pt.edges[ei];
-            if a as usize == vi { b as usize } else { a as usize }
+            if a as usize == vi {
+                b as usize
+            } else {
+                a as usize
+            }
         };
         let mut lp = if bnd_edges.is_empty() {
             let sharp_e: Vec<(usize, f32)> = inc_edges
@@ -3580,7 +3736,12 @@ fn apply_catmull_clark_limit_surface(pt: &mut PointTable, opts: &SubdivStepOpts)
             let q1 = pt.positions[other_v(bnd_edges[1])];
             (q0 + 4.0 * p + q1) / 6.0
         };
-        let vs = opts.vert_sharp.get(vi).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+        let vs = opts
+            .vert_sharp
+            .get(vi)
+            .copied()
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
         if vs > 0.0 {
             lp = lp.lerp(p, vs);
         }
@@ -3606,15 +3767,18 @@ fn push_adapted_point_attrs(
     spline: &mut EvaluatedSpline,
 ) {
     for ((dom, name), col) in &pt.attributes {
-        if name.starts_with('.') || matches!(name.as_str(), "position" | "sharp_edge" | "sharp_face") {
+        if name.starts_with('.')
+            || matches!(name.as_str(), "position" | "sharp_edge" | "sharp_face")
+        {
             continue;
         }
         if *dom == AttrDomainIr::Face
             && let Some(f) = face_idx
         {
-            spline
-                .attributes
-                .insert((AttrDomainIr::Curve, name.clone()), gather_column(col, &[f]));
+            spline.attributes.insert(
+                (AttrDomainIr::Curve, name.clone()),
+                gather_column(col, &[f]),
+            );
             continue;
         }
         let target_vals: Vec<AttrValue> = match (dom, corner_indices) {
@@ -3625,9 +3789,10 @@ fn push_adapted_point_attrs(
                 .map(|&v| adapt_attr_on_domain(pt, AttrDomainIr::Point, name, v))
                 .collect(),
         };
-        spline
-            .attributes
-            .insert((AttrDomainIr::Point, name.clone()), attr_column_from_values(col, &target_vals));
+        spline.attributes.insert(
+            (AttrDomainIr::Point, name.clone()),
+            attr_column_from_values(col, &target_vals),
+        );
     }
 }
 
@@ -3772,8 +3937,10 @@ pub fn mesh_to_curve(
                     if e - s < 2 {
                         continue;
                     }
-                    let verts: Vec<usize> =
-                        g.points.face_corners[s..e].iter().map(|&v| v as usize).collect();
+                    let verts: Vec<usize> = g.points.face_corners[s..e]
+                        .iter()
+                        .map(|&v| v as usize)
+                        .collect();
                     let corners: Vec<usize> = (s..e).collect();
                     let pts: Vec<Vec3> = verts.iter().map(|&v| g.points.positions[v]).collect();
                     let n = pts.len();
@@ -3863,8 +4030,7 @@ pub fn delete_mesh_domain(
             }
             if mode == DeleteMode::All {
                 for (vi, kv) in keep_vert.iter_mut().enumerate() {
-                    if !vert_edges[vi].is_empty()
-                        && vert_edges[vi].iter().all(|&ei| !keep_edge[ei])
+                    if !vert_edges[vi].is_empty() && vert_edges[vi].iter().all(|&ei| !keep_edge[ei])
                     {
                         *kv = false;
                     }
@@ -3947,7 +4113,10 @@ pub fn delete_mesh_domain(
     }
 
     let old_positions = std::mem::take(&mut pt.positions);
-    pt.positions = kept_vert_indices.iter().map(|&i| old_positions[i]).collect();
+    pt.positions = kept_vert_indices
+        .iter()
+        .map(|&i| old_positions[i])
+        .collect();
     if pt.normals.len() == nv {
         let old_n = std::mem::take(&mut pt.normals);
         pt.normals = kept_vert_indices.iter().map(|&i| old_n[i]).collect();

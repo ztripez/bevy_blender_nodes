@@ -346,13 +346,20 @@ fn lower_hash_input_shader_nodes(
             Some(ctx.prog.push(GeoInstr::ConstVec3([v[0], v[1], z])))
         }
         "FunctionNodeInputMenu" => {
-            let val = node.properties.get("value").and_then(SocketValue::as_str).or_else(|| {
-                node.outputs
-                    .first()
-                    .and_then(|o| o.default_value.as_ref())
-                    .and_then(SocketValue::as_str)
-            });
-            Some(ctx.prog.push(GeoInstr::ConstInt(menu_tag(val.unwrap_or("")))))
+            let val = node
+                .properties
+                .get("value")
+                .and_then(SocketValue::as_str)
+                .or_else(|| {
+                    node.outputs
+                        .first()
+                        .and_then(|o| o.default_value.as_ref())
+                        .and_then(SocketValue::as_str)
+                });
+            Some(
+                ctx.prog
+                    .push(GeoInstr::ConstInt(menu_tag(val.unwrap_or("")))),
+            )
         }
         "ShaderNodeBlackbody" => {
             let temperature = eval_geo_socket_in(node, "Temperature", 0, scope, ctx, depth + 1);
@@ -409,10 +416,7 @@ fn lower_matrix_construct_or_xf(
             else {
                 return unsupported_operation(out_name, node, scope, ctx);
             };
-            Some(
-                ctx.prog
-                    .push(GeoInstr::SeparateMatrix { matrix, col, row }),
-            )
+            Some(ctx.prog.push(GeoInstr::SeparateMatrix { matrix, col, row }))
         }
         "FunctionNodeCombineTransform" => {
             let translation = eval_geo_socket_in(node, "Translation", 0, scope, ctx, depth + 1);
@@ -440,7 +444,10 @@ fn lower_matrix_construct_or_xf(
         "FunctionNodeTransformPoint" => {
             let vector = eval_geo_socket_in(node, "Vector", 0, scope, ctx, depth + 1);
             let transform = eval_geo_socket_in(node, "Transform", 1, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::TransformPoint { vector, transform }))
+            Some(
+                ctx.prog
+                    .push(GeoInstr::TransformPoint { vector, transform }),
+            )
         }
         "FunctionNodeTransformDirection" => {
             let direction = eval_geo_socket_in(node, "Direction", 0, scope, ctx, depth + 1);

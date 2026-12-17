@@ -336,7 +336,10 @@ impl PointTable {
             (AttrDomainIr::Point, AttrDomainIr::Face) => {
                 let s = self.face_offsets[idx] as usize;
                 let e = self.face_offsets[idx + 1] as usize;
-                self.face_corners[s..e].iter().map(|&v| v as usize).collect()
+                self.face_corners[s..e]
+                    .iter()
+                    .map(|&v| v as usize)
+                    .collect()
             }
             (AttrDomainIr::Point, AttrDomainIr::Corner) => {
                 vec![self.face_corners[idx] as usize]
@@ -852,11 +855,7 @@ fn compute_group_stats_i32(groups: &[i32], vals: &[i32], op: FieldStatOp) -> BTr
         .collect()
 }
 
-fn compute_group_stats_vec3(
-    groups: &[i32],
-    vals: &[Vec3],
-    op: FieldStatOp,
-) -> BTreeMap<i32, Vec3> {
+fn compute_group_stats_vec3(groups: &[i32], vals: &[Vec3], op: FieldStatOp) -> BTreeMap<i32, Vec3> {
     let mut grouped: BTreeMap<i32, [Vec<f32>; 3]> = BTreeMap::new();
     for (&g, &v) in groups.iter().zip(vals) {
         let entry = grouped
@@ -1263,7 +1262,14 @@ impl GeoData {
         }
         if let Some(curve) = &mut self.curves {
             for sp in &mut Arc::make_mut(curve).splines {
-                rename_map_attrs(&mut sp.attributes, mode, old_name, new_name, overwrite, false);
+                rename_map_attrs(
+                    &mut sp.attributes,
+                    mode,
+                    old_name,
+                    new_name,
+                    overwrite,
+                    false,
+                );
             }
         }
     }
@@ -1369,7 +1375,14 @@ impl GeoData {
             && !source.points.is_point_cloud
             && !source.points.is_empty()
         {
-            transfer_point_table(&mut self.points, &source.points, mode, patterns, exclude_names, &ids_for);
+            transfer_point_table(
+                &mut self.points,
+                &source.points,
+                mode,
+                patterns,
+                exclude_names,
+                &ids_for,
+            );
         }
 
         // Point-cloud component
@@ -1435,7 +1448,8 @@ impl GeoData {
                 })
                 .collect();
             for (inst, id_val) in self.instances.iter_mut().zip(new_ids) {
-                inst.attributes.insert("id".to_owned(), AttrValue::Int(id_val));
+                inst.attributes
+                    .insert("id".to_owned(), AttrValue::Int(id_val));
             }
         }
         if !self.points.is_empty() {
@@ -1520,7 +1534,10 @@ where
 }
 
 fn is_public_attr_name(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with('.') && !name.starts_with('\0') && !name.starts_with("_cap_")
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.starts_with('\0')
+        && !name.starts_with("_cap_")
 }
 
 fn col_blender_type(col: &AttrColumn) -> &'static str {
@@ -1613,7 +1630,10 @@ fn rename_point_table_attrs(
             .attributes
             .get(&(AttrDomainIr::Face, "material_index".to_owned()))
         {
-            pt.face_materials = mats.iter().map(|&m| m.clamp(0, i32::from(u16::MAX)) as u16).collect();
+            pt.face_materials = mats
+                .iter()
+                .map(|&m| m.clamp(0, i32::from(u16::MAX)) as u16)
+                .collect();
         }
     }
 }
@@ -1768,8 +1788,7 @@ fn should_transfer_name(
     exclude_names: bool,
     name: &str,
 ) -> bool {
-    if !is_public_attr_name(name)
-        || matches!(name, ".corner_vert" | ".corner_edge" | ".edge_verts")
+    if !is_public_attr_name(name) || matches!(name, ".corner_vert" | ".corner_edge" | ".edge_verts")
     {
         return false;
     }
@@ -1783,9 +1802,7 @@ fn build_id_mapping(
     ids: TransferDomainIds<'_>,
 ) -> Vec<Option<usize>> {
     if matches!((ids.target_ids, ids.source_ids), (None, None)) {
-        (0..dst_len)
-            .map(|i| (i < src_len).then_some(i))
-            .collect()
+        (0..dst_len).map(|i| (i < src_len).then_some(i)).collect()
     } else {
         let mut src_by_id = BTreeMap::new();
         for s in 0..src_len {
@@ -1822,28 +1839,40 @@ fn transfer_column_rows(
             mapping
                 .iter()
                 .enumerate()
-                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_f32()))
+                .map(|(i, m)| {
+                    m.and_then(|s| v.get(s).copied())
+                        .unwrap_or_else(|| default_val(i).as_f32())
+                })
                 .collect(),
         ),
         AttrColumn::Int(v) => AttrColumn::Int(
             mapping
                 .iter()
                 .enumerate()
-                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_i32()))
+                .map(|(i, m)| {
+                    m.and_then(|s| v.get(s).copied())
+                        .unwrap_or_else(|| default_val(i).as_i32())
+                })
                 .collect(),
         ),
         AttrColumn::Bool(v) => AttrColumn::Bool(
             mapping
                 .iter()
                 .enumerate()
-                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_bool()))
+                .map(|(i, m)| {
+                    m.and_then(|s| v.get(s).copied())
+                        .unwrap_or_else(|| default_val(i).as_bool())
+                })
                 .collect(),
         ),
         AttrColumn::Vec3(v) => AttrColumn::Vec3(
             mapping
                 .iter()
                 .enumerate()
-                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_vec3()))
+                .map(|(i, m)| {
+                    m.and_then(|s| v.get(s).copied())
+                        .unwrap_or_else(|| default_val(i).as_vec3())
+                })
                 .collect(),
         ),
         AttrColumn::Color(v) => AttrColumn::Color(
@@ -1851,13 +1880,14 @@ fn transfer_column_rows(
                 .iter()
                 .enumerate()
                 .map(|(i, m)| {
-                    m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| match default_val(i) {
-                        AttrValue::Color(c) => c,
-                        other => {
-                            let vec = other.as_vec3();
-                            [vec.x, vec.y, vec.z, 1.0]
-                        }
-                    })
+                    m.and_then(|s| v.get(s).copied())
+                        .unwrap_or_else(|| match default_val(i) {
+                            AttrValue::Color(c) => c,
+                            other => {
+                                let vec = other.as_vec3();
+                                [vec.x, vec.y, vec.z, 1.0]
+                            }
+                        })
                 })
                 .collect(),
         ),
@@ -1865,14 +1895,20 @@ fn transfer_column_rows(
             mapping
                 .iter()
                 .enumerate()
-                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_quat()))
+                .map(|(i, m)| {
+                    m.and_then(|s| v.get(s).copied())
+                        .unwrap_or_else(|| default_val(i).as_quat())
+                })
                 .collect(),
         ),
         AttrColumn::Mat4(v) => AttrColumn::Mat4(
             mapping
                 .iter()
                 .enumerate()
-                .map(|(i, m)| m.and_then(|s| v.get(s).copied()).unwrap_or_else(|| default_val(i).as_mat4()))
+                .map(|(i, m)| {
+                    m.and_then(|s| v.get(s).copied())
+                        .unwrap_or_else(|| default_val(i).as_mat4())
+                })
                 .collect(),
         ),
     }
@@ -2296,7 +2332,10 @@ where
             (0..c.len()).all(|k| {
                 let va = c[k];
                 let vb = c[(k + 1) % c.len()];
-                edge_map.get(&(va.min(vb), va.max(vb))).copied().unwrap_or(true)
+                edge_map
+                    .get(&(va.min(vb), va.max(vb)))
+                    .copied()
+                    .unwrap_or(true)
             })
         })
         .collect();
@@ -2346,12 +2385,7 @@ fn apply_delete_mode_overrides(mode: super::DeleteMode, keep_v: &mut [bool], kee
     }
 }
 
-fn retain_mesh_elements(
-    pt: &mut PointTable,
-    keep_v: &[bool],
-    keep_e: &[bool],
-    keep_f: &[bool],
-) {
+fn retain_mesh_elements(pt: &mut PointTable, keep_v: &[bool], keep_e: &[bool], keep_f: &[bool]) {
     let mut v_remap = vec![u32::MAX; pt.len()];
     let mut new_idx = 0u32;
     for (i, &k) in keep_v.iter().enumerate() {
@@ -2465,7 +2499,13 @@ pub(crate) fn cluster_indices_by_distance(
                 continue;
             }
             let p = positions[i];
-            let norm = |f: f32| if f == 0.0 { 0.0_f32.to_bits() } else { f.to_bits() };
+            let norm = |f: f32| {
+                if f == 0.0 {
+                    0.0_f32.to_bits()
+                } else {
+                    f.to_bits()
+                }
+            };
             let key = [norm(p.x), norm(p.y), norm(p.z)];
             let root = *exact.entry(key).or_insert(i as i32);
             target[i] = root;
@@ -2506,8 +2546,7 @@ pub(crate) fn cluster_indices_by_distance(
                     let key = [base[0] + dx, base[1] + dy, base[2] + dz];
                     if let Some(bucket) = grid.get(&key) {
                         for &j in bucket {
-                            if j > i && target[j] == -1 && pi.distance_squared(positions[j]) <= d2
-                            {
+                            if j > i && target[j] == -1 && pi.distance_squared(positions[j]) <= d2 {
                                 target[j] = i as i32;
                             }
                         }
@@ -2552,16 +2591,13 @@ fn connected_distance_clusters(
         if center[ra].distance(center[rb]) <= distance {
             let (keep, drop) = if ra < rb { (ra, rb) } else { (rb, ra) };
             let total = size[keep] + size[drop];
-            center[keep] =
-                (center[keep] * size[keep] as f32 + center[drop] * size[drop] as f32)
-                    / total as f32;
+            center[keep] = (center[keep] * size[keep] as f32 + center[drop] * size[drop] as f32)
+                / total as f32;
             size[keep] = total;
             parent[drop] = keep;
         }
     }
-    (0..n)
-        .map(|i| find_root_disjoint(&mut parent, i))
-        .collect()
+    (0..n).map(|i| find_root_disjoint(&mut parent, i)).collect()
 }
 
 /// Merges points sharing each key in `cluster_id_per_vert` (`MergePoints` and `MergeByDistance`).
@@ -2597,10 +2633,7 @@ pub(crate) fn merge_point_table_clusters(pt: &mut PointTable, cluster_id_per_ver
     pt.normals = members
         .iter()
         .map(|grp| {
-            let s: Vec3 = grp
-                .iter()
-                .filter_map(|&v| pt.normals.get(v).copied())
-                .sum();
+            let s: Vec3 = grp.iter().filter_map(|&v| pt.normals.get(v).copied()).sum();
             if s.length_squared() > 1e-12 {
                 s.normalize()
             } else {
@@ -2710,7 +2743,8 @@ fn remap_faces_dedup(pt: &mut PointTable, v_remap: &[usize]) -> (Vec<usize>, Vec
             continue;
         }
         kept_faces.push(f);
-        pt.face_materials.push(old_mats.get(f).copied().unwrap_or(0));
+        pt.face_materials
+            .push(old_mats.get(f).copied().unwrap_or(0));
         pt.face_smooth
             .push(old_smooth.get(f).copied().unwrap_or(false));
         for &(old_c, nv) in &ring {
@@ -2734,10 +2768,7 @@ fn average_attr_groups(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn {
             groups
                 .iter()
                 .map(|g| {
-                    g.iter()
-                        .filter_map(|&i| v.get(i).copied())
-                        .sum::<f32>()
-                        / g.len().max(1) as f32
+                    g.iter().filter_map(|&i| v.get(i).copied()).sum::<f32>() / g.len().max(1) as f32
                 })
                 .collect(),
         ),
@@ -2770,9 +2801,7 @@ fn average_attr_groups(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn {
             groups
                 .iter()
                 .map(|g| {
-                    g.iter()
-                        .filter_map(|&i| v.get(i).copied())
-                        .sum::<Vec3>()
+                    g.iter().filter_map(|&i| v.get(i).copied()).sum::<Vec3>()
                         / g.len().max(1) as f32
                 })
                 .collect(),
@@ -2798,13 +2827,19 @@ fn average_attr_groups(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn {
         AttrColumn::Quat(_) => AttrColumn::Quat(
             groups
                 .iter()
-                .map(|g| col.adapted_value(AttrDomainIr::Point, g.iter().copied()).as_quat())
+                .map(|g| {
+                    col.adapted_value(AttrDomainIr::Point, g.iter().copied())
+                        .as_quat()
+                })
                 .collect(),
         ),
         AttrColumn::Mat4(_) => AttrColumn::Mat4(
             groups
                 .iter()
-                .map(|g| col.adapted_value(AttrDomainIr::Point, g.iter().copied()).as_mat4())
+                .map(|g| {
+                    col.adapted_value(AttrDomainIr::Point, g.iter().copied())
+                        .as_mat4()
+                })
                 .collect(),
         ),
     }

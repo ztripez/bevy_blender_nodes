@@ -329,14 +329,7 @@ struct ExtrudeSideBuf {
 }
 
 impl ExtrudeSideBuf {
-    fn push_face(
-        &mut self,
-        pt: &PointTable,
-        corners: &[u32],
-        s: usize,
-        base_new: u32,
-        f: usize,
-    ) {
+    fn push_face(&mut self, pt: &PointTable, corners: &[u32], s: usize, base_new: u32, f: usize) {
         let mat = pt.face_materials.get(f).copied().unwrap_or(0);
         let sm = pt.face_smooth.get(f).copied().unwrap_or(false);
         for k in 0..corners.len() {

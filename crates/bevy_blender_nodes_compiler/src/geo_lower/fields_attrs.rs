@@ -107,7 +107,10 @@ fn lower_input_named_attribute(
         Err(message) => return unsupported_operation(&message, node, scope, ctx),
     };
     if out_name == "Exists" {
-        return Some(ctx.prog.push(GeoInstr::FieldAttributeExists { name: attr_name }));
+        return Some(
+            ctx.prog
+                .push(GeoInstr::FieldAttributeExists { name: attr_name }),
+        );
     }
     let ty = parse_attr_storage_type(node_prop_str(node, "data_type", "FLOAT"));
     Some(ctx.prog.push(GeoInstr::FieldNamedAttribute {
@@ -128,12 +131,22 @@ fn lower_capture_attribute(
     let val_inputs: Vec<_> = node
         .inputs
         .iter()
-        .filter(|s| !matches!(s.identifier.as_str(), "Geometry" | "Selection" | "__extend__"))
+        .filter(|s| {
+            !matches!(
+                s.identifier.as_str(),
+                "Geometry" | "Selection" | "__extend__"
+            )
+        })
         .collect();
     let val_outputs: Vec<_> = node
         .outputs
         .iter()
-        .filter(|s| !matches!(s.identifier.as_str(), "Geometry" | "Selection" | "__extend__"))
+        .filter(|s| {
+            !matches!(
+                s.identifier.as_str(),
+                "Geometry" | "Selection" | "__extend__"
+            )
+        })
         .collect();
     let item_ty = |k: usize| {
         let dt = node.dynamic_items.get(k).map_or_else(
@@ -151,12 +164,7 @@ fn lower_capture_attribute(
         let captured_vals: Vec<(GeoReg, AttrStorageType)> = val_inputs
             .iter()
             .enumerate()
-            .map(|(k, s)| {
-                (
-                    eval_geo_socket(node, s, scope, ctx, depth + 1),
-                    item_ty(k),
-                )
-            })
+            .map(|(k, s)| (eval_geo_socket(node, s, scope, ctx, depth + 1), item_ty(k)))
             .collect();
         let has_sel_out = node.outputs.iter().any(|s| s.identifier == "Selection");
         let sel_val_reg = has_sel_out
@@ -310,10 +318,10 @@ fn lower_transfer_attributes(
         "Source Curve ID",
         "Source Instance ID",
     ];
-    let target_ids = target_id_names
-        .map(|name| eval_geo_socket_optional(node, name, scope, ctx, depth + 1));
-    let source_ids = source_id_names
-        .map(|name| eval_geo_socket_optional(node, name, scope, ctx, depth + 1));
+    let target_ids =
+        target_id_names.map(|name| eval_geo_socket_optional(node, name, scope, ctx, depth + 1));
+    let source_ids =
+        source_id_names.map(|name| eval_geo_socket_optional(node, name, scope, ctx, depth + 1));
 
     let pmode_str =
         match resolve_menu_literal(scope.tree, node, "Pattern Mode", "pattern_mode", "Wildcard") {
@@ -357,8 +365,7 @@ fn lower_sample_nearest(
 ) -> GeoReg {
     let target_geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
     let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
-    let sample_position =
-        eval_geo_socket_optional(node, "Sample Position", scope, ctx, depth + 1);
+    let sample_position = eval_geo_socket_optional(node, "Sample Position", scope, ctx, depth + 1);
     ctx.prog.push(GeoInstr::SampleNearest {
         target_geo,
         domain,
@@ -426,7 +433,9 @@ fn resolve_transfer_patterns(
     let Some(sock) = sockets::input(node, "Attribute Names") else {
         return Ok(TransferPatternsSource::Static(Vec::new()));
     };
-    let Some((src_node, src_link)) = resolve_source_through_reroutes(scope.tree, node, &sock.identifier) else {
+    let Some((src_node, src_link)) =
+        resolve_source_through_reroutes(scope.tree, node, &sock.identifier)
+    else {
         let s = sock
             .default_value
             .as_ref()
@@ -513,7 +522,10 @@ fn resolve_source_through_reroutes<'a>(
         let src = find_geo_node(tree, &link.from_node)?;
         if src.bl_idname == "NodeReroute" {
             node = src;
-            in_ident = src.inputs.first().map_or("Input", |s| s.identifier.as_str());
+            in_ident = src
+                .inputs
+                .first()
+                .map_or("Input", |s| s.identifier.as_str());
             continue;
         }
         return Some((src, link));
@@ -539,7 +551,11 @@ fn resolve_menu_literal(
     Ok(node_prop_str(node, prop_key, default).to_owned())
 }
 
-fn resolve_bool_literal(tree: &GeoTreeIr, node: &GraphNodeIr, sock_id: &str) -> Result<bool, String> {
+fn resolve_bool_literal(
+    tree: &GeoTreeIr,
+    node: &GraphNodeIr,
+    sock_id: &str,
+) -> Result<bool, String> {
     let Some(sock) = sockets::input(node, sock_id) else {
         return Ok(false);
     };

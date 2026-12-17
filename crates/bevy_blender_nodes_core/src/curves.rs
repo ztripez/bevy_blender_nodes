@@ -215,7 +215,8 @@ impl EvaluatedSpline {
             None => CurveType::Bezier,
         };
         let n = ir.points.len();
-        let control_positions: Vec<Vec3> = ir.points.iter().map(|p| Vec3::from_array(p.co)).collect();
+        let control_positions: Vec<Vec3> =
+            ir.points.iter().map(|p| Vec3::from_array(p.co)).collect();
         let control_radii: Vec<f32> = ir.points.iter().map(|p| p.radius).collect();
         let control_tilts: Vec<f32> = ir.points.iter().map(|p| p.tilt).collect();
         let is_bezier = curve_type == CurveType::Bezier;
@@ -250,8 +251,8 @@ impl EvaluatedSpline {
             .knots_mode
             .as_deref()
             .map_or(NurbsKnotsMode::Normal, NurbsKnotsMode::from_blender_str);
-        let nurbs_weights = (curve_type == CurveType::Nurbs && ir.weights.len() == n)
-            .then(|| ir.weights.clone());
+        let nurbs_weights =
+            (curve_type == CurveType::Nurbs && ir.weights.len() == n).then(|| ir.weights.clone());
         let resolution_u = ir.resolution_u.max(1);
         let mut spline = Self {
             attributes: BTreeMap::new(),
@@ -513,7 +514,11 @@ impl EvaluatedCurve {
             let fi = i as f32;
             let theta = fi * delta_theta;
             let r = start_radius + fi * delta_radius;
-            pts.push(Vec3::new(r * theta.cos(), r * theta.sin(), delta_height * fi));
+            pts.push(Vec3::new(
+                r * theta.cos(),
+                r * theta.sin(),
+                delta_height * fi,
+            ));
         }
         let n = pts.len();
         Self {
@@ -554,12 +559,8 @@ impl EvaluatedCurve {
         end_handle: Vec3,
         end: Vec3,
     ) -> Self {
-        let mut sp = EvaluatedSpline::from_polyline(
-            vec![start, end],
-            vec![1.0, 1.0],
-            vec![0.0, 0.0],
-            false,
-        );
+        let mut sp =
+            EvaluatedSpline::from_polyline(vec![start, end], vec![1.0, 1.0], vec![0.0, 0.0], false);
         sp.curve_type = CurveType::Bezier;
         sp.resolution_u = resolution.max(1);
         sp.bezier_handles = Some(vec![

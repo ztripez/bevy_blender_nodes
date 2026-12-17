@@ -22,7 +22,10 @@ fn make_mat(name: &str) -> MaterialIr {
     }
 }
 
-fn check_codegen(bundle: &bevy_blender_nodes_compiler::CompiledAssetBundle, module: &str) -> Result<()> {
+fn check_codegen(
+    bundle: &bevy_blender_nodes_compiler::CompiledAssetBundle,
+    module: &str,
+) -> Result<()> {
     let errors: Vec<_> = bundle
         .report
         .diagnostics
@@ -35,7 +38,13 @@ fn check_codegen(bundle: &bevy_blender_nodes_compiler::CompiledAssetBundle, modu
     Ok(())
 }
 
-fn store_attr_node(name: &str, data_type: &str, domain: &str, attr: &str, val_sock: &str) -> GraphNodeIr {
+fn store_attr_node(
+    name: &str,
+    data_type: &str,
+    domain: &str,
+    attr: &str,
+    val_sock: &str,
+) -> GraphNodeIr {
     let geom = || sock("Geometry", "NodeSocketGeometry", None);
     let val_def = (val_sock == "NodeSocketFloat").then_some(SocketValue::Float(9.0));
     node(
@@ -48,7 +57,11 @@ fn store_attr_node(name: &str, data_type: &str, domain: &str, attr: &str, val_so
         vec![
             geom(),
             sock("Selection", "NodeSocketBool", Some(SocketValue::Bool(true))),
-            sock("Name", "NodeSocketString", Some(SocketValue::Str(attr.into()))),
+            sock(
+                "Name",
+                "NodeSocketString",
+                Some(SocketValue::Str(attr.into())),
+            ),
             sock("Value", val_sock, val_def),
         ],
         vec![geom()],
@@ -65,8 +78,16 @@ fn mesh_line_node(name: &str, count: i32, offset: [f32; 3]) -> GraphNodeIr {
         ],
         vec![
             sock("Count", "NodeSocketInt", Some(SocketValue::Int(count))),
-            sock("Start Location", "NodeSocketVector", Some(SocketValue::Vec3([0.; 3]))),
-            sock("Offset", "NodeSocketVector", Some(SocketValue::Vec3(offset))),
+            sock(
+                "Start Location",
+                "NodeSocketVector",
+                Some(SocketValue::Vec3([0.; 3])),
+            ),
+            sock(
+                "Offset",
+                "NodeSocketVector",
+                Some(SocketValue::Vec3(offset)),
+            ),
         ],
         vec![sock("Mesh", "NodeSocketGeometry", None)],
     )
@@ -118,8 +139,16 @@ fn capture_node() -> GraphNodeIr {
         ],
     );
     cap.dynamic_items = vec![
-        DynamicItemIr { identifier: "Value".into(), name: "weight".into(), data_type: "FLOAT".into() },
-        DynamicItemIr { identifier: "Value_001".into(), name: "index".into(), data_type: "INT".into() },
+        DynamicItemIr {
+            identifier: "Value".into(),
+            name: "weight".into(),
+            data_type: "FLOAT".into(),
+        },
+        DynamicItemIr {
+            identifier: "Value_001".into(),
+            name: "index".into(),
+            data_type: "INT".into(),
+        },
     ];
     cap
 }
@@ -129,7 +158,11 @@ fn named_attr_node(name: &str, attr: &str, data_type: &str, out_ty: &str) -> Gra
         name,
         "GeometryNodeInputNamedAttribute",
         &[("data_type", SocketValue::Str(data_type.into()))],
-        vec![sock("Name", "NodeSocketString", Some(SocketValue::Str(attr.into())))],
+        vec![sock(
+            "Name",
+            "NodeSocketString",
+            Some(SocketValue::Str(attr.into())),
+        )],
         vec![
             sock("Attribute", out_ty, None),
             sock("Exists", "NodeSocketBool", None),
@@ -146,27 +179,64 @@ fn input_named_attr_exists_and_capture_multi_item_with_selection() -> Result<()>
         interface_inputs: vec![],
         nodes: vec![
             node("In", "NodeGroupInput", &[], vec![], vec![geom()]),
-            node("Idx", "GeometryNodeInputIndex", &[], vec![], vec![sock("Index", "NodeSocketInt", None)]),
+            node(
+                "Idx",
+                "GeometryNodeInputIndex",
+                &[],
+                vec![],
+                vec![sock("Index", "NodeSocketInt", None)],
+            ),
             node(
                 "Mod",
                 "FunctionNodeCompare",
-                &[("data_type", SocketValue::Str("INT".into())), ("operation", SocketValue::Str("EQUAL".into()))],
-                vec![sock("A", "NodeSocketInt", Some(SocketValue::Int(0))), sock("B", "NodeSocketInt", Some(SocketValue::Int(0)))],
+                &[
+                    ("data_type", SocketValue::Str("INT".into())),
+                    ("operation", SocketValue::Str("EQUAL".into())),
+                ],
+                vec![
+                    sock("A", "NodeSocketInt", Some(SocketValue::Int(0))),
+                    sock("B", "NodeSocketInt", Some(SocketValue::Int(0))),
+                ],
                 vec![sock("Result", "NodeSocketBool", None)],
             ),
             node(
                 "MathMod",
                 "ShaderNodeMath",
                 &[("operation", SocketValue::Str("MODULO".into()))],
-                vec![sock("Value", "NodeSocketFloat", None), sock("Value_001", "NodeSocketFloat", Some(SocketValue::Float(2.0)))],
+                vec![
+                    sock("Value", "NodeSocketFloat", None),
+                    sock(
+                        "Value_001",
+                        "NodeSocketFloat",
+                        Some(SocketValue::Float(2.0)),
+                    ),
+                ],
                 vec![sock("Value", "NodeSocketFloat", None)],
             ),
             named_attr_node("ReadW", "weight", "FLOAT", "NodeSocketFloat"),
             named_attr_node("ReadMiss", "absent", "FLOAT", "NodeSocketFloat"),
             capture_node(),
-            store_attr_node("StoreExists", "BOOLEAN", "POINT", "w_exists", "NodeSocketBool"),
-            store_attr_node("StoreMiss", "BOOLEAN", "POINT", "m_exists", "NodeSocketBool"),
-            store_attr_node("StoreCapSel", "BOOLEAN", "POINT", "cap_sel", "NodeSocketBool"),
+            store_attr_node(
+                "StoreExists",
+                "BOOLEAN",
+                "POINT",
+                "w_exists",
+                "NodeSocketBool",
+            ),
+            store_attr_node(
+                "StoreMiss",
+                "BOOLEAN",
+                "POINT",
+                "m_exists",
+                "NodeSocketBool",
+            ),
+            store_attr_node(
+                "StoreCapSel",
+                "BOOLEAN",
+                "POINT",
+                "cap_sel",
+                "NodeSocketBool",
+            ),
             store_attr_node("StoreCap1", "INT", "POINT", "cap_i", "NodeSocketInt"),
             node("Out", "NodeGroupOutput", &[], vec![geom()], vec![]),
         ],
@@ -192,10 +262,28 @@ fn input_named_attr_exists_and_capture_multi_item_with_selection() -> Result<()>
     let bundle = analyze_project(&project);
     check_codegen(&bundle, "cap_exists")?;
     let out: GeoData = eval_full_geometry(&bundle, &BTreeMap::new());
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "w_exists".into())), Some(&AttrColumn::Bool(vec![true; 4])));
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "m_exists".into())), Some(&AttrColumn::Bool(vec![false; 4])));
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "cap_sel".into())), Some(&AttrColumn::Bool(vec![true, false, true, false])));
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "cap_i".into())), Some(&AttrColumn::Int(vec![0, 0, 2, 0])));
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(Domain::Point, "w_exists".into())),
+        Some(&AttrColumn::Bool(vec![true; 4]))
+    );
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(Domain::Point, "m_exists".into())),
+        Some(&AttrColumn::Bool(vec![false; 4]))
+    );
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(Domain::Point, "cap_sel".into())),
+        Some(&AttrColumn::Bool(vec![true, false, true, false]))
+    );
+    assert_eq!(
+        out.points.attributes.get(&(Domain::Point, "cap_i".into())),
+        Some(&AttrColumn::Int(vec![0, 0, 2, 0]))
+    );
     Ok(())
 }
 
@@ -222,9 +310,21 @@ fn attr_ops_nodes() -> Vec<GraphNodeIr> {
             &[],
             vec![
                 geom(),
-                sock("Mode", "NodeSocketMenu", Some(SocketValue::Str("Prefix".into()))),
-                sock("Old", "NodeSocketString", Some(SocketValue::Str("src_".into()))),
-                sock("New", "NodeSocketString", Some(SocketValue::Str("dst_".into()))),
+                sock(
+                    "Mode",
+                    "NodeSocketMenu",
+                    Some(SocketValue::Str("Prefix".into())),
+                ),
+                sock(
+                    "Old",
+                    "NodeSocketString",
+                    Some(SocketValue::Str("src_".into())),
+                ),
+                sock(
+                    "New",
+                    "NodeSocketString",
+                    Some(SocketValue::Str("dst_".into())),
+                ),
                 sock("Overwrite", "NodeSocketBool", Some(SocketValue::Bool(true))),
             ],
             vec![geom()],
@@ -240,14 +340,30 @@ fn attr_ops_nodes() -> Vec<GraphNodeIr> {
             "SetID",
             "GeometryNodeSetID",
             &[],
-            vec![geom(), sock("Selection", "NodeSocketBool", Some(SocketValue::Bool(true))), sock("ID", "NodeSocketInt", Some(SocketValue::Int(0)))],
+            vec![
+                geom(),
+                sock("Selection", "NodeSocketBool", Some(SocketValue::Bool(true))),
+                sock("ID", "NodeSocketInt", Some(SocketValue::Int(0))),
+            ],
             vec![geom()],
         ),
         node(
             "RepMat",
             "GeometryNodeReplaceMaterial",
             &[],
-            vec![geom(), sock("Old", "NodeSocketMaterial", Some(SocketValue::Str("MatA".into()))), sock("New", "NodeSocketMaterial", Some(SocketValue::Str("MatB".into())))],
+            vec![
+                geom(),
+                sock(
+                    "Old",
+                    "NodeSocketMaterial",
+                    Some(SocketValue::Str("MatA".into())),
+                ),
+                sock(
+                    "New",
+                    "NodeSocketMaterial",
+                    Some(SocketValue::Str("MatB".into())),
+                ),
+            ],
             vec![geom()],
         ),
         node(
@@ -261,18 +377,38 @@ fn attr_ops_nodes() -> Vec<GraphNodeIr> {
             "SampleEdge",
             "GeometryNodeSampleNearest",
             &[("domain", SocketValue::Str("EDGE".into()))],
-            vec![geom(), sock("Sample Position", "NodeSocketVector", Some(SocketValue::Vec3([0.0; 3])))],
+            vec![
+                geom(),
+                sock(
+                    "Sample Position",
+                    "NodeSocketVector",
+                    Some(SocketValue::Vec3([0.0; 3])),
+                ),
+            ],
             vec![sock("Index", "NodeSocketInt", None)],
         ),
         node(
             "SampleEdgeLinked",
             "GeometryNodeSampleNearest",
             &[("domain", SocketValue::Str("EDGE".into()))],
-            vec![geom(), sock("Sample Position", "NodeSocketVector", Some(SocketValue::Vec3([0.0; 3])))],
+            vec![
+                geom(),
+                sock(
+                    "Sample Position",
+                    "NodeSocketVector",
+                    Some(SocketValue::Vec3([0.0; 3])),
+                ),
+            ],
             vec![sock("Index", "NodeSocketInt", None)],
         ),
         store_attr_node("StoreNear", "INT", "POINT", "near_edge", "NodeSocketInt"),
-        store_attr_node("StoreNearLinked", "INT", "POINT", "near_edge_linked", "NodeSocketInt"),
+        store_attr_node(
+            "StoreNearLinked",
+            "INT",
+            "POINT",
+            "near_edge_linked",
+            "NodeSocketInt",
+        ),
         node("Out", "NodeGroupOutput", &[], vec![geom()], vec![]),
     ]
 }
@@ -300,7 +436,13 @@ fn blur_rename_set_id_replace_material_and_sample_nearest_domains() -> Result<()
             link("SetID", "Geometry", "RepMat", "Geometry", 0),
             link("RepMat", "Geometry", "SampleEdge", "Geometry", 0),
             link("RepMat", "Geometry", "SampleEdgeLinked", "Geometry", 0),
-            link("SamplePos", "Vector", "SampleEdgeLinked", "Sample Position", 0),
+            link(
+                "SamplePos",
+                "Vector",
+                "SampleEdgeLinked",
+                "Sample Position",
+                0,
+            ),
             link("RepMat", "Geometry", "StoreNear", "Geometry", 0),
             link("SampleEdge", "Index", "StoreNear", "Value", 0),
             link("StoreNear", "Geometry", "StoreNearLinked", "Geometry", 0),
@@ -312,13 +454,39 @@ fn blur_rename_set_id_replace_material_and_sample_nearest_domains() -> Result<()
     let bundle = analyze_project(&project);
     check_codegen(&bundle, "attr_ops")?;
     let out = eval_full_geometry(&bundle, &BTreeMap::new());
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "blurred".into())), Some(&AttrColumn::Float(vec![1.0, 2.0, 4.0, 5.0])));
-    assert!(out.points.attributes.contains_key(&(Domain::Point, "dst_tag".into())));
-    assert!(!out.points.attributes.contains_key(&(Domain::Point, "src_tag".into())));
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "id".into())), Some(&AttrColumn::Int(vec![77; 4])));
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(Domain::Point, "blurred".into())),
+        Some(&AttrColumn::Float(vec![1.0, 2.0, 4.0, 5.0]))
+    );
+    assert!(
+        out.points
+            .attributes
+            .contains_key(&(Domain::Point, "dst_tag".into()))
+    );
+    assert!(
+        !out.points
+            .attributes
+            .contains_key(&(Domain::Point, "src_tag".into()))
+    );
+    assert_eq!(
+        out.points.attributes.get(&(Domain::Point, "id".into())),
+        Some(&AttrColumn::Int(vec![77; 4]))
+    );
     assert_eq!(out.points.face_materials, vec![1]);
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "near_edge".into())), Some(&AttrColumn::Int(vec![0, 0, 1, 2])));
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "near_edge_linked".into())), Some(&AttrColumn::Int(vec![2; 4])));
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(Domain::Point, "near_edge".into())),
+        Some(&AttrColumn::Int(vec![0, 0, 1, 2]))
+    );
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(Domain::Point, "near_edge_linked".into())),
+        Some(&AttrColumn::Int(vec![2; 4]))
+    );
     Ok(())
 }
 
@@ -329,12 +497,28 @@ fn transfer_node(name: &str, mode: &str) -> GraphNodeIr {
         &[],
         vec![
             sock("Target", "NodeSocketGeometry", None),
-            sock("Target Point ID", "NodeSocketInt", Some(SocketValue::Int(0))),
+            sock(
+                "Target Point ID",
+                "NodeSocketInt",
+                Some(SocketValue::Int(0)),
+            ),
             sock("Source", "NodeSocketGeometry", None),
-            sock("Source Point ID", "NodeSocketInt", Some(SocketValue::Int(0))),
-            sock("Pattern Mode", "NodeSocketMenu", Some(SocketValue::Str(mode.into()))),
+            sock(
+                "Source Point ID",
+                "NodeSocketInt",
+                Some(SocketValue::Int(0)),
+            ),
+            sock(
+                "Pattern Mode",
+                "NodeSocketMenu",
+                Some(SocketValue::Str(mode.into())),
+            ),
             sock("Attribute Names", "NodeSocketString", None),
-            sock("Exclude Names", "NodeSocketBool", Some(SocketValue::Bool(false))),
+            sock(
+                "Exclude Names",
+                "NodeSocketBool",
+                Some(SocketValue::Bool(false)),
+            ),
         ],
         vec![sock("Target", "NodeSocketGeometry", None)],
     )
@@ -350,14 +534,33 @@ fn transfer_attributes_with_field_to_list_and_get_attribute_names() -> Result<()
         nodes: vec![
             mesh_line_node("SrcLine", 3, [1., 0., 0.]),
             mesh_line_node("TgtLine", 3, [0., 1., 0.]),
-            node("Idx", "GeometryNodeInputIndex", &[], vec![], vec![sock("Index", "NodeSocketInt", None)]),
+            node(
+                "Idx",
+                "GeometryNodeInputIndex",
+                &[],
+                vec![],
+                vec![sock("Index", "NodeSocketInt", None)],
+            ),
             store_attr_node("StoreSrc", "INT", "POINT", "tag_val", "NodeSocketInt"),
-            store_attr_node("StoreOther", "FLOAT", "POINT", "float_val", "NodeSocketFloat"),
+            store_attr_node(
+                "StoreOther",
+                "FLOAT",
+                "POINT",
+                "float_val",
+                "NodeSocketFloat",
+            ),
             node(
                 "FTL",
                 "GeometryNodeFieldToList",
                 &[],
-                vec![sock("Count", "NodeSocketInt", Some(SocketValue::Int(1))), sock("Field_0", "NodeSocketString", Some(SocketValue::Str("tag_*".into())))],
+                vec![
+                    sock("Count", "NodeSocketInt", Some(SocketValue::Int(1))),
+                    sock(
+                        "Field_0",
+                        "NodeSocketString",
+                        Some(SocketValue::Str("tag_*".into())),
+                    ),
+                ],
                 vec![sock("List_0", "NodeSocketString", None)],
             ),
             transfer_node("Transfer", "Wildcard"),
@@ -367,10 +570,26 @@ fn transfer_attributes_with_field_to_list_and_get_attribute_names() -> Result<()
                 &[],
                 vec![
                     geom(),
-                    sock("Filter Data Type", "NodeSocketBool", Some(SocketValue::Bool(true))),
-                    sock("Data Type", "NodeSocketMenu", Some(SocketValue::Str("Float".into()))),
-                    sock("Filter Domain", "NodeSocketBool", Some(SocketValue::Bool(true))),
-                    sock("Domain", "NodeSocketMenu", Some(SocketValue::Str("Point".into()))),
+                    sock(
+                        "Filter Data Type",
+                        "NodeSocketBool",
+                        Some(SocketValue::Bool(true)),
+                    ),
+                    sock(
+                        "Data Type",
+                        "NodeSocketMenu",
+                        Some(SocketValue::Str("Float".into())),
+                    ),
+                    sock(
+                        "Filter Domain",
+                        "NodeSocketBool",
+                        Some(SocketValue::Bool(true)),
+                    ),
+                    sock(
+                        "Domain",
+                        "NodeSocketMenu",
+                        Some(SocketValue::Str("Point".into())),
+                    ),
                 ],
                 vec![sock("Names", "NodeSocketString", None)],
             ),
@@ -395,8 +614,18 @@ fn transfer_attributes_with_field_to_list_and_get_attribute_names() -> Result<()
     let bundle = analyze_project(&project);
     check_codegen(&bundle, "transfer_test")?;
     let out = eval_full_geometry(&bundle, &BTreeMap::new());
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "tag_val".into())), Some(&AttrColumn::Int(vec![0, 1, 2])));
-    assert_eq!(out.points.attributes.get(&(Domain::Point, "float_val".into())), Some(&AttrColumn::Float(vec![9.0; 3])));
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(Domain::Point, "tag_val".into())),
+        Some(&AttrColumn::Int(vec![0, 1, 2]))
+    );
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(Domain::Point, "float_val".into())),
+        Some(&AttrColumn::Float(vec![9.0; 3]))
+    );
     Ok(())
 }
 
@@ -409,52 +638,111 @@ fn stats_graph_nodes() -> Vec<GraphNodeIr> {
         node(
             "Accum",
             "GeometryNodeAccumulateField",
-            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
-            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(1.0))), sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
-            vec![sock("Leading", "NodeSocketFloat", None), sock("Trailing", "NodeSocketFloat", None), sock("Total", "NodeSocketFloat", None)],
+            &[
+                ("data_type", SocketValue::Str("FLOAT".into())),
+                ("domain", SocketValue::Str("POINT".into())),
+            ],
+            vec![
+                sock("Value", "NodeSocketFloat", Some(SocketValue::Float(1.0))),
+                sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0))),
+            ],
+            vec![
+                sock("Leading", "NodeSocketFloat", None),
+                sock("Trailing", "NodeSocketFloat", None),
+                sock("Total", "NodeSocketFloat", None),
+            ],
         ),
         node(
             "AtIdx",
             "GeometryNodeFieldAtIndex",
-            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
-            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
+            &[
+                ("data_type", SocketValue::Str("FLOAT".into())),
+                ("domain", SocketValue::Str("POINT".into())),
+            ],
+            vec![
+                sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))),
+                sock("Index", "NodeSocketInt", Some(SocketValue::Int(0))),
+            ],
             vec![sock("Value", "NodeSocketFloat", None)],
         ),
-        node("Idx", "GeometryNodeInputIndex", &[], vec![], vec![sock("Index", "NodeSocketInt", None)]),
+        node(
+            "Idx",
+            "GeometryNodeInputIndex",
+            &[],
+            vec![],
+            vec![sock("Index", "NodeSocketInt", None)],
+        ),
         node(
             "SubIdx",
             "FunctionNodeIntegerMath",
             &[("operation", SocketValue::Str("SUBTRACT".into()))],
-            vec![sock("Value", "NodeSocketInt", Some(SocketValue::Int(3))), sock("Value_001", "NodeSocketInt", Some(SocketValue::Int(0)))],
+            vec![
+                sock("Value", "NodeSocketInt", Some(SocketValue::Int(3))),
+                sock("Value_001", "NodeSocketInt", Some(SocketValue::Int(0))),
+            ],
             vec![sock("Value", "NodeSocketInt", None)],
         ),
         node(
             "OnDom",
             "GeometryNodeFieldOnDomain",
-            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
-            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0)))],
+            &[
+                ("data_type", SocketValue::Str("FLOAT".into())),
+                ("domain", SocketValue::Str("POINT".into())),
+            ],
+            vec![sock(
+                "Value",
+                "NodeSocketFloat",
+                Some(SocketValue::Float(0.0)),
+            )],
             vec![sock("Value", "NodeSocketFloat", None)],
         ),
         node(
             "Avg",
             "GeometryNodeFieldAverage",
-            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
-            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
-            vec![sock("Mean", "NodeSocketFloat", None), sock("Median", "NodeSocketFloat", None)],
+            &[
+                ("data_type", SocketValue::Str("FLOAT".into())),
+                ("domain", SocketValue::Str("POINT".into())),
+            ],
+            vec![
+                sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))),
+                sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0))),
+            ],
+            vec![
+                sock("Mean", "NodeSocketFloat", None),
+                sock("Median", "NodeSocketFloat", None),
+            ],
         ),
         node(
             "MinMax",
             "GeometryNodeFieldMinAndMax",
-            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
-            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
-            vec![sock("Min", "NodeSocketFloat", None), sock("Max", "NodeSocketFloat", None)],
+            &[
+                ("data_type", SocketValue::Str("FLOAT".into())),
+                ("domain", SocketValue::Str("POINT".into())),
+            ],
+            vec![
+                sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))),
+                sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0))),
+            ],
+            vec![
+                sock("Min", "NodeSocketFloat", None),
+                sock("Max", "NodeSocketFloat", None),
+            ],
         ),
         node(
             "Var",
             "GeometryNodeFieldVariance",
-            &[("data_type", SocketValue::Str("FLOAT".into())), ("domain", SocketValue::Str("POINT".into()))],
-            vec![sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))), sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0)))],
-            vec![sock("Standard Deviation", "NodeSocketFloat", None), sock("Variance", "NodeSocketFloat", None)],
+            &[
+                ("data_type", SocketValue::Str("FLOAT".into())),
+                ("domain", SocketValue::Str("POINT".into())),
+            ],
+            vec![
+                sock("Value", "NodeSocketFloat", Some(SocketValue::Float(0.0))),
+                sock("Group Index", "NodeSocketInt", Some(SocketValue::Int(0))),
+            ],
+            vec![
+                sock("Standard Deviation", "NodeSocketFloat", None),
+                sock("Variance", "NodeSocketFloat", None),
+            ],
         ),
         store_attr_node("SLead", "FLOAT", "POINT", "lead", "NodeSocketFloat"),
         store_attr_node("STrail", "FLOAT", "POINT", "trail", "NodeSocketFloat"),
@@ -520,39 +808,94 @@ fn field_eval_accumulate_at_index_on_domain_and_stats() -> Result<()> {
         face_offsets: vec![0, 4],
         face_corners: vec![0, 1, 2, 3],
         attributes: vec![
-            NamedAttributeIr { name: "w".into(), domain: Domain::Point, values: Values::Float(vec![1.0, 3.0, 2.0, 6.0]) },
-            NamedAttributeIr { name: "grp".into(), domain: Domain::Point, values: Values::Int(vec![0, 0, 1, 1]) },
+            NamedAttributeIr {
+                name: "w".into(),
+                domain: Domain::Point,
+                values: Values::Float(vec![1.0, 3.0, 2.0, 6.0]),
+            },
+            NamedAttributeIr {
+                name: "grp".into(),
+                domain: Domain::Point,
+                values: Values::Int(vec![0, 0, 1, 1]),
+            },
         ],
         ..MeshIr::default()
     });
-    let tree = GeoTreeIr { name: "Main".into(), interface_inputs: vec![], nodes: stats_graph_nodes(), links: stats_graph_links() };
+    let tree = GeoTreeIr {
+        name: "Main".into(),
+        interface_inputs: vec![],
+        nodes: stats_graph_nodes(),
+        links: stats_graph_links(),
+    };
     project.geo_trees.insert(tree.name.clone(), tree);
     let bundle = analyze_project(&project);
     check_codegen(&bundle, "field_stats")?;
     let out = eval_full_geometry(&bundle, &BTreeMap::new());
     let get_f = |dom, k: &str| out.points.attributes.get(&(dom, k.into()));
-    assert_eq!(get_f(Domain::Point, "lead"), Some(&AttrColumn::Float(vec![1.0, 4.0, 2.0, 8.0])));
-    assert_eq!(get_f(Domain::Point, "trail"), Some(&AttrColumn::Float(vec![0.0, 1.0, 0.0, 2.0])));
-    assert_eq!(get_f(Domain::Point, "total"), Some(&AttrColumn::Float(vec![4.0, 4.0, 8.0, 8.0])));
-    assert_eq!(get_f(Domain::Point, "at_idx"), Some(&AttrColumn::Float(vec![6.0, 2.0, 3.0, 1.0])));
-    assert_eq!(get_f(Domain::Face, "face_avg"), Some(&AttrColumn::Float(vec![3.0])));
-    assert_eq!(get_f(Domain::Point, "mean"), Some(&AttrColumn::Float(vec![2.0, 2.0, 4.0, 4.0])));
-    assert_eq!(get_f(Domain::Point, "median"), Some(&AttrColumn::Float(vec![2.0, 2.0, 4.0, 4.0])));
-    assert_eq!(get_f(Domain::Point, "min_v"), Some(&AttrColumn::Float(vec![1.0, 1.0, 2.0, 2.0])));
-    assert_eq!(get_f(Domain::Point, "max_v"), Some(&AttrColumn::Float(vec![3.0, 3.0, 6.0, 6.0])));
-    assert_eq!(get_f(Domain::Point, "stddev"), Some(&AttrColumn::Float(vec![1.0, 1.0, 2.0, 2.0])));
-    assert_eq!(get_f(Domain::Point, "variance"), Some(&AttrColumn::Float(vec![1.0, 1.0, 4.0, 4.0])));
+    assert_eq!(
+        get_f(Domain::Point, "lead"),
+        Some(&AttrColumn::Float(vec![1.0, 4.0, 2.0, 8.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Point, "trail"),
+        Some(&AttrColumn::Float(vec![0.0, 1.0, 0.0, 2.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Point, "total"),
+        Some(&AttrColumn::Float(vec![4.0, 4.0, 8.0, 8.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Point, "at_idx"),
+        Some(&AttrColumn::Float(vec![6.0, 2.0, 3.0, 1.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Face, "face_avg"),
+        Some(&AttrColumn::Float(vec![3.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Point, "mean"),
+        Some(&AttrColumn::Float(vec![2.0, 2.0, 4.0, 4.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Point, "median"),
+        Some(&AttrColumn::Float(vec![2.0, 2.0, 4.0, 4.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Point, "min_v"),
+        Some(&AttrColumn::Float(vec![1.0, 1.0, 2.0, 2.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Point, "max_v"),
+        Some(&AttrColumn::Float(vec![3.0, 3.0, 6.0, 6.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Point, "stddev"),
+        Some(&AttrColumn::Float(vec![1.0, 1.0, 2.0, 2.0]))
+    );
+    assert_eq!(
+        get_f(Domain::Point, "variance"),
+        Some(&AttrColumn::Float(vec![1.0, 1.0, 4.0, 4.0]))
+    );
 
     let t1 = bevy_math::Mat4::from_translation(bevy_math::Vec3::new(1.0, 2.0, 0.0));
     let t2 = bevy_math::Mat4::from_translation(bevy_math::Vec3::new(3.0, -1.0, 4.0));
-    let acc_mat = out.accumulate_field_mat4(Domain::Point, Domain::Point, 3, bevy_blender_nodes_core::AccumulateMode::Leading, |i| i32::from(i >= 2), |i| if i % 2 == 0 { t1 } else { t2 });
+    let acc_mat = out.accumulate_field_mat4(
+        Domain::Point,
+        Domain::Point,
+        3,
+        bevy_blender_nodes_core::AccumulateMode::Leading,
+        |i| i32::from(i >= 2),
+        |i| if i % 2 == 0 { t1 } else { t2 },
+    );
     assert!((acc_mat.w_axis.truncate() - bevy_math::Vec3::new(4.0, 1.0, 4.0)).length() < 1e-5);
     Ok(())
 }
 
 #[test]
 fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
-    use bevy_blender_nodes_core::{AttrValue, DeleteMode, EvaluatedCurve, EvaluatedSpline, MergeDistanceMode};
+    use bevy_blender_nodes_core::{
+        AttrValue, DeleteMode, EvaluatedCurve, EvaluatedSpline, MergeDistanceMode,
+    };
     use bevy_math::Vec3;
 
     // 1. Direct core truth-table checks for DeleteGeometry & SeparateGeometry across domains/modes.
@@ -571,20 +914,20 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
     assert_eq!(del_pt_edge_face.points.edges.len(), 5);
     assert_eq!(del_pt_edge_face.points.face_count(), 1);
 
-    let del_edge_all =
-        grid.clone()
-            .delete_geometry(Domain::Edge, DeleteMode::All, |_, e| e < 2);
+    let del_edge_all = grid
+        .clone()
+        .delete_geometry(Domain::Edge, DeleteMode::All, |_, e| e < 2);
     assert_eq!(del_edge_all.points.edges.len(), 5);
     assert_eq!(del_edge_all.points.len(), 6);
 
-    let del_face_all =
-        grid.clone()
-            .delete_geometry(Domain::Face, DeleteMode::All, |_, f| f == 0);
+    let del_face_all = grid
+        .clone()
+        .delete_geometry(Domain::Face, DeleteMode::All, |_, f| f == 0);
     assert_eq!(del_face_all.points.face_count(), 1);
     assert_eq!(del_face_all.points.len(), 4);
-    let del_face_ef =
-        grid.clone()
-            .delete_geometry(Domain::Face, DeleteMode::EdgeFace, |_, f| f == 0);
+    let del_face_ef = grid
+        .clone()
+        .delete_geometry(Domain::Face, DeleteMode::EdgeFace, |_, f| f == 0);
     assert_eq!(del_face_ef.points.len(), 6);
     assert_eq!(del_face_ef.points.edges.len(), 4);
 
@@ -593,12 +936,15 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
     assert_eq!(sep_f1.points.face_count(), 1);
 
     // Point cloud MergeByDistance(All + Selection) & MergeByDistance(Connected ignored on cloud).
-    let cloud = GeoData::from_point_fields(4, |_, i| (Vec3::new((i % 2) as f32 * 0.05, 0.0, 0.0), 1.0));
-    let cloud_merged = cloud
-        .clone()
-        .merge_by_distance_with_mode(MergeDistanceMode::All, 0.2, |_, i| i < 3);
+    let cloud =
+        GeoData::from_point_fields(4, |_, i| (Vec3::new((i % 2) as f32 * 0.05, 0.0, 0.0), 1.0));
+    let cloud_merged =
+        cloud
+            .clone()
+            .merge_by_distance_with_mode(MergeDistanceMode::All, 0.2, |_, i| i < 3);
     assert_eq!(cloud_merged.points.len(), 2);
-    let cloud_conn = cloud.merge_by_distance_with_mode(MergeDistanceMode::Connected, 1.0, |_, _| true);
+    let cloud_conn =
+        cloud.merge_by_distance_with_mode(MergeDistanceMode::Connected, 1.0, |_, _| true);
     assert_eq!(cloud_conn.points.len(), 4);
 
     let two_splines = GeoData::from_curves(std::sync::Arc::new(EvaluatedCurve {
@@ -617,17 +963,21 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
             ),
         ],
     }));
-    let del_curve =
-        two_splines
-            .clone()
-            .delete_geometry(Domain::Curve, DeleteMode::All, |_, c| c == 0);
+    let del_curve = two_splines
+        .clone()
+        .delete_geometry(Domain::Curve, DeleteMode::All, |_, c| c == 0);
     assert_eq!(del_curve.domain_len(Domain::Curve), 1);
     // Blender 5.3 keeps the spline whole and cyclic, and ignores the mesh delete mode.
     for mode in [DeleteMode::All, DeleteMode::OnlyFace] {
         let del_ctrl = two_splines
             .clone()
             .delete_geometry(Domain::Point, mode, |_, i| i == 1);
-        assert!(del_ctrl.curves.as_ref().is_some_and(|c| c.splines[0].cyclic));
+        assert!(
+            del_ctrl
+                .curves
+                .as_ref()
+                .is_some_and(|c| c.splines[0].cyclic)
+        );
         assert_eq!(
             del_ctrl.curves.as_ref().map(|c| c.control_point_count()),
             Some(5)
@@ -668,7 +1018,11 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
             &[("operation", SocketValue::Str("MODULO".into()))],
             vec![
                 sock("Value", "NodeSocketFloat", None),
-                sock("Value_001", "NodeSocketFloat", Some(SocketValue::Float(2.0))),
+                sock(
+                    "Value_001",
+                    "NodeSocketFloat",
+                    Some(SocketValue::Float(2.0)),
+                ),
             ],
             vec![sock("Value", "NodeSocketFloat", None)],
         ),
@@ -715,7 +1069,11 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
             vec![
                 sock("Geometry", "NodeSocketGeometry", None),
                 sock("Selection", "NodeSocketBool", None),
-                sock("Mode", "NodeSocketMenu", Some(SocketValue::Str("Connected".into()))),
+                sock(
+                    "Mode",
+                    "NodeSocketMenu",
+                    Some(SocketValue::Str("Connected".into())),
+                ),
                 sock("Distance", "NodeSocketFloat", Some(SocketValue::Float(0.5))),
             ],
             vec![sock("Geometry", "NodeSocketGeometry", None)],

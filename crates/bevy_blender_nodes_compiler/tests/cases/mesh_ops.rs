@@ -32,7 +32,11 @@ fn vec_sock(name: &str, v: [f32; 3]) -> NodeSocketIr {
 }
 
 fn str_sock(name: &str, v: &str) -> NodeSocketIr {
-    sock(name, "NodeSocketString", Some(SocketValue::Str(v.to_string())))
+    sock(
+        name,
+        "NodeSocketString",
+        Some(SocketValue::Str(v.to_string())),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -71,7 +75,13 @@ fn eval_store_prim_attr(
                 ],
                 vec![geo_sock("Geometry")],
             ),
-            node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![],
+            ),
         ],
         links: vec![
             link("Prim", "Mesh", "Store", "Geometry", 0),
@@ -79,7 +89,9 @@ fn eval_store_prim_attr(
             link("Store", "Geometry", "Out", "Geometry", 0),
         ],
     };
-    project.geo_trees.insert(project.root_geo_tree.clone(), tree);
+    project
+        .geo_trees
+        .insert(project.root_geo_tree.clone(), tree);
     let bundle = analyze_project(&project);
     assert!(
         !bundle.report.has_errors(),
@@ -278,11 +290,19 @@ fn mesh_circle_triangle_fan_matches_blender_indices() {
                 vec![int_sock("Vertices", 4), float_sock("Radius", 1.0)],
                 vec![geo_sock("Mesh")],
             ),
-            node("Out", "NodeGroupOutput", &[], vec![geo_sock("Mesh")], vec![]),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                &[],
+                vec![geo_sock("Mesh")],
+                vec![],
+            ),
         ],
         links: vec![link("Circle", "Mesh", "Out", "Mesh", 0)],
     };
-    project.geo_trees.insert(project.root_geo_tree.clone(), tree);
+    project
+        .geo_trees
+        .insert(project.root_geo_tree.clone(), tree);
     let bundle = analyze_project(&project);
     assert!(!bundle.report.has_errors());
     let geo = eval_full_geometry(&bundle, &default_param_map(&project));
@@ -351,7 +371,13 @@ fn split_edges_cube_detaches_all_faces() {
                     vec![geo_sock("Mesh"), bool_sock("Selection", true)],
                     vec![geo_sock("Mesh")],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Cube", "Mesh", "Split", "Mesh", 0),
@@ -391,7 +417,13 @@ fn dual_mesh_cube_becomes_octahedron() {
                     vec![geo_sock("Mesh"), bool_sock("Keep Boundaries", false)],
                     vec![geo_sock("Dual Mesh")],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Cube", "Mesh", "Dual", "Mesh", 0),
@@ -436,9 +468,19 @@ fn extrude_mesh_region_and_edges_modes() {
                         float_sock("Offset Scale", 1.0),
                         bool_sock("Individual", false),
                     ],
-                    vec![geo_sock("Mesh"), bool_sock("Top", false), bool_sock("Side", false)],
+                    vec![
+                        geo_sock("Mesh"),
+                        bool_sock("Top", false),
+                        bool_sock("Side", false),
+                    ],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Grid", "Mesh", "Extrude", "Mesh", 0),
@@ -477,9 +519,19 @@ fn extrude_mesh_region_and_edges_modes() {
                         vec_sock("Offset", [0.0, 0.0, 1.0]),
                         float_sock("Offset Scale", 1.0),
                     ],
-                    vec![geo_sock("Mesh"), bool_sock("Top", false), bool_sock("Side", false)],
+                    vec![
+                        geo_sock("Mesh"),
+                        bool_sock("Top", false),
+                        bool_sock("Side", false),
+                    ],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Grid", "Mesh", "Extrude", "Mesh", 0),
@@ -526,7 +578,13 @@ fn triangulate_ngon_beauty_and_clip() {
                     ],
                     vec![geo_sock("Mesh")],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Circle", "Mesh", "Tri", "Mesh", 0),
@@ -566,7 +624,13 @@ fn subdivide_and_subdivision_surface_and_mesh_to_curve() {
                     vec![geo_sock("Mesh"), int_sock("Level", 1)],
                     vec![geo_sock("Mesh")],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Cube", "Mesh", "Subdiv", "Mesh", 0),
@@ -609,7 +673,13 @@ fn subdivide_and_subdivision_surface_and_mesh_to_curve() {
                     ],
                     vec![geo_sock("Mesh")],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Cube", "Mesh", "Subsurf", "Mesh", 0),
@@ -657,7 +727,13 @@ fn mesh_to_curve_faces_mode() {
                     vec![geo_sock("Mesh"), bool_sock("Selection", true)],
                     vec![geo_sock("Curve")],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Grid", "Mesh", "M2C", "Mesh", 0),
@@ -665,10 +741,7 @@ fn mesh_to_curve_faces_mode() {
             ],
         },
     );
-    assert_eq!(
-        curves.curves.as_ref().map_or(0, |c| c.splines.len()),
-        4
-    );
+    assert_eq!(curves.curves.as_ref().map_or(0, |c| c.splines.len()), 4);
 }
 
 #[test]
@@ -695,7 +768,11 @@ fn topology_queries_and_face_group_boundaries() {
                     "Cov",
                     "GeometryNodeCornersOfVertex",
                     &[],
-                    vec![int_sock("Vertex Index", 0), float_sock("Weights", 0.0), int_sock("Sort Index", 0)],
+                    vec![
+                        int_sock("Vertex Index", 0),
+                        float_sock("Weights", 0.0),
+                        int_sock("Sort Index", 0),
+                    ],
                     vec![int_sock("Corner Index", 0), int_sock("Total", 0)],
                 ),
                 node(
@@ -715,25 +792,67 @@ fn topology_queries_and_face_group_boundaries() {
                 node(
                     "StoreCov",
                     "GeometryNodeStoreNamedAttribute",
-                    &[("domain", SocketValue::Str("POINT".into())), ("data_type", SocketValue::Str("INT".into()))],
-                    vec![geo_sock("Geometry"), bool_sock("Selection", true), sock("Name", "NodeSocketString", Some(SocketValue::Str("cov_tot".into()))), int_sock("Value", 0)],
+                    &[
+                        ("domain", SocketValue::Str("POINT".into())),
+                        ("data_type", SocketValue::Str("INT".into())),
+                    ],
+                    vec![
+                        geo_sock("Geometry"),
+                        bool_sock("Selection", true),
+                        sock(
+                            "Name",
+                            "NodeSocketString",
+                            Some(SocketValue::Str("cov_tot".into())),
+                        ),
+                        int_sock("Value", 0),
+                    ],
                     vec![geo_sock("Geometry")],
                 ),
                 node(
                     "StoreIsl",
                     "GeometryNodeStoreNamedAttribute",
-                    &[("domain", SocketValue::Str("FACE".into())), ("data_type", SocketValue::Str("INT".into()))],
-                    vec![geo_sock("Geometry"), bool_sock("Selection", true), sock("Name", "NodeSocketString", Some(SocketValue::Str("isl_cnt".into()))), int_sock("Value", 0)],
+                    &[
+                        ("domain", SocketValue::Str("FACE".into())),
+                        ("data_type", SocketValue::Str("INT".into())),
+                    ],
+                    vec![
+                        geo_sock("Geometry"),
+                        bool_sock("Selection", true),
+                        sock(
+                            "Name",
+                            "NodeSocketString",
+                            Some(SocketValue::Str("isl_cnt".into())),
+                        ),
+                        int_sock("Value", 0),
+                    ],
                     vec![geo_sock("Geometry")],
                 ),
                 node(
                     "StoreOcf",
                     "GeometryNodeStoreNamedAttribute",
-                    &[("domain", SocketValue::Str("CORNER".into())), ("data_type", SocketValue::Str("INT".into()))],
-                    vec![geo_sock("Geometry"), bool_sock("Selection", true), sock("Name", "NodeSocketString", Some(SocketValue::Str("next_c".into()))), int_sock("Value", 0)],
+                    &[
+                        ("domain", SocketValue::Str("CORNER".into())),
+                        ("data_type", SocketValue::Str("INT".into())),
+                    ],
+                    vec![
+                        geo_sock("Geometry"),
+                        bool_sock("Selection", true),
+                        sock(
+                            "Name",
+                            "NodeSocketString",
+                            Some(SocketValue::Str("next_c".into())),
+                        ),
+                        int_sock("Value", 0),
+                    ],
                     vec![geo_sock("Geometry")],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Cube", "Mesh", "StoreCov", "Geometry", 0),
@@ -772,15 +891,29 @@ fn separate_edge_domain_and_face_group_boundaries() {
                     "Grid",
                     "GeometryNodeMeshGrid",
                     &[],
-                    vec![float_sock("Size X", 2.0), float_sock("Size Y", 2.0), int_sock("Vertices X", 3), int_sock("Vertices Y", 3)],
+                    vec![
+                        float_sock("Size X", 2.0),
+                        float_sock("Size Y", 2.0),
+                        int_sock("Vertices X", 3),
+                        int_sock("Vertices Y", 3),
+                    ],
                     vec![geo_sock("Mesh")],
                 ),
-                node("Idx", "GeometryNodeInputIndex", &[], vec![], vec![int_sock("Index", 0)]),
+                node(
+                    "Idx",
+                    "GeometryNodeInputIndex",
+                    &[],
+                    vec![],
+                    vec![int_sock("Index", 0)],
+                ),
                 node(
                     "Mod",
                     "FunctionNodeIntegerMath",
                     &[("operation", SocketValue::Str("DIVIDE".into()))],
-                    vec![int_sock("Value", 0), sock("Value_001", "NodeSocketInt", Some(SocketValue::Int(2)))],
+                    vec![
+                        int_sock("Value", 0),
+                        sock("Value_001", "NodeSocketInt", Some(SocketValue::Int(2))),
+                    ],
                     vec![int_sock("Value", 0)],
                 ),
                 node(
@@ -804,7 +937,16 @@ fn separate_edge_domain_and_face_group_boundaries() {
                         ("domain", SocketValue::Str("FACE".into())),
                         ("data_type", SocketValue::Str("INT".into())),
                     ],
-                    vec![geo_sock("Geometry"), bool_sock("Selection", true), sock("Name", "NodeSocketString", Some(SocketValue::Str("fg_id".into()))), int_sock("Value", 0)],
+                    vec![
+                        geo_sock("Geometry"),
+                        bool_sock("Selection", true),
+                        sock(
+                            "Name",
+                            "NodeSocketString",
+                            Some(SocketValue::Str("fg_id".into())),
+                        ),
+                        int_sock("Value", 0),
+                    ],
                     vec![geo_sock("Geometry")],
                 ),
                 node(
@@ -814,7 +956,13 @@ fn separate_edge_domain_and_face_group_boundaries() {
                     vec![geo_sock("Geometry"), bool_sock("Selection", true)],
                     vec![geo_sock("Selection"), geo_sock("Inverted")],
                 ),
-                node("Out", "NodeGroupOutput", &[], vec![geo_sock("Geometry")], vec![]),
+                node(
+                    "Out",
+                    "NodeGroupOutput",
+                    &[],
+                    vec![geo_sock("Geometry")],
+                    vec![],
+                ),
             ],
             links: vec![
                 link("Idx", "Index", "Mod", "Value", 0),

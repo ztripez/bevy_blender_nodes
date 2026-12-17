@@ -1,9 +1,7 @@
 //! Lowering for list nodes: `FieldToList`, `ListLength`, `ListGetItem`, `FilterList`, `SortList`,
 //! and `ClosureToList`.
 
-use super::{
-    CbInstr, closure_body_scope, default_reg, is_item_socket, push_cb, resolve_closure,
-};
+use super::{CbInstr, closure_body_scope, default_reg, is_item_socket, push_cb, resolve_closure};
 use crate::geo_lower::zones_vol::{self, ZonesVolInstr};
 use crate::geo_lower::{
     GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, TreeScope, eval_geo_socket, eval_geo_socket_in,
@@ -173,9 +171,11 @@ pub(super) fn lower_closure_to_list(
         None => tmp_scope,
     };
     let body_start = GeoReg(u32::try_from(ctx.prog.instructions.len()).unwrap_or(u32::MAX));
-    let idx_reg = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
-        ZonesVolInstr::ZoneIteration { slot },
-    )));
+    let idx_reg = ctx
+        .prog
+        .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ZoneIteration {
+            slot,
+        })));
     if let Some(i) = in_node {
         for sock in i.outputs.iter().filter(|s| is_item_socket(s)) {
             let reg = if sock.name == "Index" {
@@ -200,9 +200,8 @@ pub(super) fn lower_closure_to_list(
         };
         out_regs.push(reg);
     }
-    let body_max_reg = GeoReg(
-        u32::try_from(ctx.prog.instructions.len().saturating_sub(1)).unwrap_or(u32::MAX),
-    );
+    let body_max_reg =
+        GeoReg(u32::try_from(ctx.prog.instructions.len().saturating_sub(1)).unwrap_or(u32::MAX));
     let run = push_cb(
         ctx,
         CbInstr::ClosureListRun {

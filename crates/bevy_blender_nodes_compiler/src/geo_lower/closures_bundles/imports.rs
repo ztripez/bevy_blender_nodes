@@ -40,7 +40,9 @@ fn string_input(
                 .unwrap_or("")
                 .to_string();
             ctx.prog
-                .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ConstString(text))))
+                .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ConstString(
+                    text,
+                ))))
         }
         _ => eval_geo_socket_in(node, name, idx, scope, ctx, depth + 1),
     }
@@ -65,8 +67,8 @@ pub(super) fn intercept_import_node(
     let Some(kind) = kind else {
         return Some(push_cb(ctx, CbInstr::ImportText { path, blend_dir }));
     };
-    let delimiter = (kind == ImportKind::Csv)
-        .then(|| string_input(node, "Delimiter", 1, scope, ctx, depth));
+    let delimiter =
+        (kind == ImportKind::Csv).then(|| string_input(node, "Delimiter", 1, scope, ctx, depth));
     Some(push_cb(
         ctx,
         CbInstr::ImportGeo {

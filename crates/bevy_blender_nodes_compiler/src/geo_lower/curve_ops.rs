@@ -21,7 +21,11 @@ fn menu_socket_or_prop<'a>(
 }
 
 fn parse_sample_curve_type(node: &GraphNodeIr) -> AttrStorageType {
-    if let Some(dt) = node.properties.get("data_type").and_then(SocketValue::as_str) {
+    if let Some(dt) = node
+        .properties
+        .get("data_type")
+        .and_then(SocketValue::as_str)
+    {
         return match dt {
             "INT" => AttrStorageType::Int,
             "BOOLEAN" => AttrStorageType::Bool,
@@ -57,7 +61,9 @@ pub(super) fn lower(
         "GeometryNodeCurvePrimitiveLine" => Some(lower_line(node, scope, ctx, depth)),
         "GeometryNodeCurvePrimitiveQuadrilateral" => lower_quad(node, scope, ctx, depth),
         "GeometryNodeSampleCurve" => Some(lower_sample_curve(node, out_name, scope, ctx, depth)),
-        "GeometryNodeCurveToPoints" => Some(lower_curve_to_points(node, out_name, scope, ctx, depth)),
+        "GeometryNodeCurveToPoints" => {
+            Some(lower_curve_to_points(node, out_name, scope, ctx, depth))
+        }
         "GeometryNodeCurveSplineType" => Some(lower_spline_type(node, scope, ctx, depth)),
         "GeometryNodeSubdivideCurve" => Some(lower_subdivide_curve(node, scope, ctx, depth)),
         "GeometryNodeFilletCurve" => Some(lower_fillet_curve(node, scope, ctx, depth)),
@@ -262,12 +268,12 @@ fn lower_curve_to_points(
                 "EVALUATED" => CurveResampleMode::Evaluated,
                 _ => CurveResampleMode::Count,
             };
-            let count = if mode == CurveResampleMode::Count && sockets::input(node, "Count").is_some()
-            {
-                eval_geo_socket_in(node, "Count", 1, scope, ctx, depth + 1)
-            } else {
-                ctx.prog.push(GeoInstr::ConstInt(10))
-            };
+            let count =
+                if mode == CurveResampleMode::Count && sockets::input(node, "Count").is_some() {
+                    eval_geo_socket_in(node, "Count", 1, scope, ctx, depth + 1)
+                } else {
+                    ctx.prog.push(GeoInstr::ConstInt(10))
+                };
             let length =
                 if mode == CurveResampleMode::Length && sockets::input(node, "Length").is_some() {
                     eval_geo_socket_in(node, "Length", 2, scope, ctx, depth + 1)
@@ -372,11 +378,12 @@ fn lower_fill_curve(
         FillMode::Triangles
     };
     let rule_s = menu_socket_or_prop(node, "Fill Rule", "fill_rule", "EVEN_ODD");
-    let fill_rule = if rule_s.eq_ignore_ascii_case("NON_ZERO") || rule_s.eq_ignore_ascii_case("Non-Zero") {
-        FillRule::NonZero
-    } else {
-        FillRule::EvenOdd
-    };
+    let fill_rule =
+        if rule_s.eq_ignore_ascii_case("NON_ZERO") || rule_s.eq_ignore_ascii_case("Non-Zero") {
+            FillRule::NonZero
+        } else {
+            FillRule::EvenOdd
+        };
     ctx.prog.push(GeoInstr::FillCurve {
         curves,
         group_id,

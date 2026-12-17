@@ -23,9 +23,10 @@ pub enum PathMode {
 }
 
 fn const_string(ctx: &mut GeoLowerCtx<'_>, s: &str) -> GeoReg {
-    ctx.prog.push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ConstString(
-        s.to_string(),
-    ))))
+    ctx.prog
+        .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ConstString(
+            s.to_string(),
+        ))))
 }
 
 fn item_instr(bundle: GeoReg, path: GeoReg, ty: DynType) -> CbInstr {

@@ -14,8 +14,8 @@ pub mod volume;
 pub use triangulate::QuadSplit;
 
 pub use blender_hash::{
-    hash_uint, hash_uint2, hash_uint2_to_unit_f32, hash_uint3, hash_uint4, perlin_3d, perlin_fbm_3d,
-    perlin_fbm_color_3d, random_value_bool, random_value_float, random_value_int,
+    hash_uint, hash_uint2, hash_uint2_to_unit_f32, hash_uint3, hash_uint4, perlin_3d,
+    perlin_fbm_3d, perlin_fbm_color_3d, random_value_bool, random_value_float, random_value_int,
     random_value_vec3, white_noise_3d,
 };
 pub use curve_mesh::{curve_to_mesh, curve_to_points, distribute_points_on_faces, mesh_to_points};
@@ -27,8 +27,8 @@ pub use curves::{CurveSample, EvaluatedCurve, EvaluatedSpline};
 pub use domain::{
     AccumulateMode, AttrColumn, AttrValue, AttributeFilterSpec, AttributeStats, CollectionEdits,
     DeleteMode, FieldStatOp, FieldValueType, GeoData, GeometryComponent, InstanceSource,
-    MergeDistanceMode, PlacedInstance, PointTable, ProximityOutput, ProximityTarget,
-    RaycastOutput, RenameAttrMode, TransferDomainIds, TransferPatternMode,
+    MergeDistanceMode, PlacedInstance, PointTable, ProximityOutput, ProximityTarget, RaycastOutput,
+    RenameAttrMode, TransferDomainIds, TransferPatternMode,
 };
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,

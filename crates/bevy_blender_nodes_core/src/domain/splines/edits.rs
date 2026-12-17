@@ -97,7 +97,12 @@ impl EvaluatedSpline {
             out.bezier_handles = Some(
                 points
                     .iter()
-                    .map(|p| [Vec3::from_array(p.handle_left), Vec3::from_array(p.handle_right)])
+                    .map(|p| {
+                        [
+                            Vec3::from_array(p.handle_left),
+                            Vec3::from_array(p.handle_right),
+                        ]
+                    })
                     .collect(),
             );
             out.bezier_handle_types = Some(
@@ -142,7 +147,9 @@ impl EvaluatedSpline {
                 *col = col.gather(&order);
             }
         }
-        if out.curve_type == CurveType::Nurbs || out.normal_mode == crate::curves::ops::CurveNormalMode::Free {
+        if out.curve_type == CurveType::Nurbs
+            || out.normal_mode == crate::curves::ops::CurveNormalMode::Free
+        {
             evaluate_spline(&mut out);
         }
         out

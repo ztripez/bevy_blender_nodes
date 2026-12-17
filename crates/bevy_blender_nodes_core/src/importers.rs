@@ -100,7 +100,8 @@ pub fn parse_csv(text: &str, delimiter: char) -> GeoData {
         if let AttrColumn::Int(v) = &col {
             float_cols.insert(name.clone(), v.iter().map(|&i| i as f32).collect());
         }
-        pt.attributes.insert((AttrDomainIr::Point, name.clone()), col);
+        pt.attributes
+            .insert((AttrDomainIr::Point, name.clone()), col);
     }
     if let (Some(x), Some(y), Some(z)) = (
         float_cols.get("x"),
@@ -188,9 +189,12 @@ fn f32_at(b: &[u8], o: usize) -> f32 {
 }
 
 fn parse_stl_triangles(bytes: &[u8]) -> Vec<[Vec3; 3]> {
-    let binary_len = bytes.get(80..84).and_then(|s| s.try_into().ok()).map_or(0usize, |s| {
-        usize::try_from(u32::from_le_bytes(s)).unwrap_or(0) * 50 + 84
-    });
+    let binary_len = bytes
+        .get(80..84)
+        .and_then(|s| s.try_into().ok())
+        .map_or(0usize, |s| {
+            usize::try_from(u32::from_le_bytes(s)).unwrap_or(0) * 50 + 84
+        });
     let looks_ascii = bytes.starts_with(b"solid") && binary_len != bytes.len();
     if looks_ascii {
         let text = String::from_utf8_lossy(bytes);
@@ -294,7 +298,11 @@ struct PlyReader<'a> {
 impl PlyReader<'_> {
     fn scalar(&mut self, ty: &str) -> f64 {
         if self.format == PlyFormat::Ascii {
-            return self.tokens.next().and_then(|t| t.parse().ok()).unwrap_or(0.0);
+            return self
+                .tokens
+                .next()
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(0.0);
         }
         let size = match ty {
             "char" | "int8" | "uchar" | "uint8" => 1,
@@ -484,7 +492,9 @@ fn obj_index(token: &str, len: usize) -> Option<usize> {
     let i: i64 = token.parse().ok()?;
     let len = i64::try_from(len).ok()?;
     let idx = if i < 0 { len + i } else { i - 1 };
-    usize::try_from(idx).ok().filter(|&u| u < usize::try_from(len).unwrap_or(0))
+    usize::try_from(idx)
+        .ok()
+        .filter(|&u| u < usize::try_from(len).unwrap_or(0))
 }
 
 #[derive(Default)]
@@ -529,11 +539,16 @@ pub fn parse_obj(text: &str) -> Vec<ObjObject> {
             }
             Some("vt") => {
                 let c: Vec<f32> = it.filter_map(|t| t.parse().ok()).collect();
-                uvs.push([c.first().copied().unwrap_or(0.0), c.get(1).copied().unwrap_or(0.0)]);
+                uvs.push([
+                    c.first().copied().unwrap_or(0.0),
+                    c.get(1).copied().unwrap_or(0.0),
+                ]);
             }
             Some("vn") => normals += 1,
             Some("o" | "g") => {
-                let name = line.split_once(char::is_whitespace).map_or("", |x| x.1.trim());
+                let name = line
+                    .split_once(char::is_whitespace)
+                    .map_or("", |x| x.1.trim());
                 start_object(name, &mut objects);
             }
             Some("s") => {
