@@ -526,9 +526,10 @@ use bevy_blender_nodes::{
     AssetPackConfig, CompiledNodeAsset, CompiledNodePlugin, EvaluatedSceneOutput,
     ExtraVertexAttrSpec, StaticAssetContext, VertexAttrSource,
     core::{
-        AlignAxis, AlignPivot, AttrColumn, AttrValue, BlenderMathOp, BlenderVecMathOp,
-        BooleanMathOp, CircleFillType, CompareOp, CoordSpace, DeleteMode, EvaluatedCurve, GeoData,
-        IntegerMathOp, PointTable, VectorRotateMode, align_euler_to_vector,
+        AccumulateMode, AlignAxis, AlignPivot, AttrColumn, AttrValue, AttributeFilterSpec, BlenderMathOp,
+        BlenderVecMathOp, BooleanMathOp, CircleFillType, CompareOp, CoordSpace, DeleteMode,
+        EvaluatedCurve, FieldStatOp, GeoData, IntegerMathOp, MergeDistanceMode, PointTable,
+        RenameAttrMode, TransferDomainIds, TransferPatternMode, VectorRotateMode, align_euler_to_vector,
         align_rotation_to_vector, axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix,
         combine_transform, curve_to_mesh, curve_to_points, distribute_points_on_faces,
         euler_xyz_to_quat, eval_blender_math, eval_blender_vec_math, eval_boolean_math,
