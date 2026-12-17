@@ -284,7 +284,9 @@ fn convex_hull_and_normals_agree() {
 #[test]
 fn edge_paths_and_curves_agree() {
     let geo = both("edge_paths_and_curves");
-    let curves = geo.curves.expect("expected curve");
+    let Some(curves) = geo.curves else {
+        panic!("expected curve");
+    };
     assert_eq!(curves.splines.len(), 1);
     assert_eq!(curves.splines[0].control_point_count, 4);
 }

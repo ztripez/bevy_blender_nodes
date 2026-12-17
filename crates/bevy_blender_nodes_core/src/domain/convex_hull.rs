@@ -316,7 +316,7 @@ fn run_quickhull(pts: &[DVec3], seed: [usize; 4], eps: f64) -> Vec<[usize; 3]> {
         let mut orphans = Vec::new();
         for &vf in &visible {
             faces[vf].alive = false;
-            orphans.extend(faces[vf].outside.drain(..));
+            orphans.append(&mut faces[vf].outside);
         }
         let first_new = faces.len();
         for &(u, v, twin, twin_edge) in &horizon {
@@ -355,11 +355,11 @@ fn link_all_faces(faces: &mut [HullFace]) {
             edge_owner.insert((f.verts[e], f.verts[(e + 1) % 3]), (fi, e));
         }
     }
-    for fi in 0..faces.len() {
+    for face in faces.iter_mut() {
         for e in 0..3 {
-            let key = (faces[fi].verts[(e + 1) % 3], faces[fi].verts[e]);
+            let key = (face.verts[(e + 1) % 3], face.verts[e]);
             if let Some(&(ni, _)) = edge_owner.get(&key) {
-                faces[fi].neighbors[e] = ni;
+                face.neighbors[e] = ni;
             }
         }
     }

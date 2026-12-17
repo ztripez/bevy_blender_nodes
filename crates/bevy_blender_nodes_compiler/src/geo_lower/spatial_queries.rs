@@ -610,6 +610,7 @@ fn eval_raycast(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_sample_uv_surface(
     state: &InterpState<'_>,
     mesh: GeoReg,
@@ -848,11 +849,10 @@ fn emit_raycast_body(kinds: &[RustValKind], op: &SpatialQueryInstr) -> String {
         );
     }
     let field = match output {
-        RaycastOutKind::IsHit => "is_hit",
         RaycastOutKind::HitPosition => "position",
         RaycastOutKind::HitNormal => "normal",
         RaycastOutKind::HitDistance => "distance",
-        RaycastOutKind::Attribute => "is_hit",
+        RaycastOutKind::IsHit | RaycastOutKind::Attribute => "is_hit",
     };
     format!(
         "reg_{}.raycast_surface({cache_key}_u64, {orig}, {dir}, {len}).{field}",

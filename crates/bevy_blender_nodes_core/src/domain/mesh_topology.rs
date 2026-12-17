@@ -1224,7 +1224,7 @@ fn solve_shortest_paths(
         if next_index[i] == -1 {
             next_index[i] = i as i32;
         }
-        if total_cost[i] == f32::MAX {
+        if total_cost[i] >= f32::MAX {
             total_cost[i] = 0.0;
         }
     }

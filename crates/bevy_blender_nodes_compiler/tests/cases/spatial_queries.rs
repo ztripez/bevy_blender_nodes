@@ -47,11 +47,31 @@ fn two_point_query_mesh() -> MeshIr {
     }
 }
 
-#[test]
-fn proximity_points_edges_faces_and_groups() {
-    let mut project = ProjectIr::new("ProximityTest", "Main");
-    project.input_mesh = Some(two_point_query_mesh());
-    let tree = GeoTreeIr {
+fn store_attr_node(
+    id: &str,
+    data_type: &str,
+    name: &str,
+    val_sock: NodeSocketIr,
+) -> bevy_blender_nodes_ir::GraphNodeIr {
+    node(
+        id,
+        "GeometryNodeStoreNamedAttribute",
+        &[
+            ("domain", SocketValue::Str("POINT".into())),
+            ("data_type", SocketValue::Str(data_type.into())),
+        ],
+        vec![
+            geo_sock("Geometry"),
+            bool_sock("Selection", true),
+            str_sock("Name", name),
+            val_sock,
+        ],
+        vec![geo_sock("Geometry")],
+    )
+}
+
+fn build_proximity_tree() -> GeoTreeIr {
+    GeoTreeIr {
         name: "Main".to_string(),
         interface_inputs: vec![],
         nodes: vec![
@@ -106,50 +126,18 @@ fn proximity_points_edges_faces_and_groups() {
                     bool_sock("Is Valid", false),
                 ],
             ),
-            node(
-                "StoreDist",
-                "GeometryNodeStoreNamedAttribute",
-                &[
-                    ("domain", SocketValue::Str("POINT".into())),
-                    ("data_type", SocketValue::Str("FLOAT".into())),
-                ],
-                vec![
-                    geo_sock("Geometry"),
-                    bool_sock("Selection", true),
-                    str_sock("Name", "prox_dist"),
-                    float_sock("Value", 0.0),
-                ],
-                vec![geo_sock("Geometry")],
-            ),
-            node(
+            store_attr_node("StoreDist", "FLOAT", "prox_dist", float_sock("Value", 0.0)),
+            store_attr_node(
                 "StorePos",
-                "GeometryNodeStoreNamedAttribute",
-                &[
-                    ("domain", SocketValue::Str("POINT".into())),
-                    ("data_type", SocketValue::Str("FLOAT_VECTOR".into())),
-                ],
-                vec![
-                    geo_sock("Geometry"),
-                    bool_sock("Selection", true),
-                    str_sock("Name", "prox_pos"),
-                    vec_sock("Value", [0.0; 3]),
-                ],
-                vec![geo_sock("Geometry")],
+                "FLOAT_VECTOR",
+                "prox_pos",
+                vec_sock("Value", [0.0; 3]),
             ),
-            node(
+            store_attr_node(
                 "StoreValid",
-                "GeometryNodeStoreNamedAttribute",
-                &[
-                    ("domain", SocketValue::Str("POINT".into())),
-                    ("data_type", SocketValue::Str("BOOLEAN".into())),
-                ],
-                vec![
-                    geo_sock("Geometry"),
-                    bool_sock("Selection", true),
-                    str_sock("Name", "prox_invalid"),
-                    bool_sock("Value", false),
-                ],
-                vec![geo_sock("Geometry")],
+                "BOOLEAN",
+                "prox_invalid",
+                bool_sock("Value", false),
             ),
             node(
                 "Out",
@@ -176,13 +164,23 @@ fn proximity_points_edges_faces_and_groups() {
             ),
             link("StoreValid", "Geometry", "Out", "Geometry", 0),
         ],
-    };
-    project.geo_trees.insert("Main".to_string(), tree);
+    }
+}
+
+#[test]
+fn proximity_points_edges_faces_and_groups() {
+    let mut project = ProjectIr::new("ProximityTest", "Main");
+    project.input_mesh = Some(two_point_query_mesh());
+    project
+        .geo_trees
+        .insert("Main".to_string(), build_proximity_tree());
 
     let bundle = analyze_project(&project);
     assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
-    let generated = generate_bevy_plugin_crate(&bundle, "proximity_test", Path::new("../.."))
-        .expect("codegen should succeed");
+    let Ok(generated) = generate_bevy_plugin_crate(&bundle, "proximity_test", Path::new("../.."))
+    else {
+        panic!("codegen should succeed");
+    };
     assert!(generated.lib_rs.contains("proximity("));
 
     let out = eval_full_geometry(&bundle, &BTreeMap::new());
@@ -214,11 +212,8 @@ fn proximity_points_edges_faces_and_groups() {
     );
 }
 
-#[test]
-fn sample_nearest_surface_interpolates_and_checks_groups() {
-    let mut project = ProjectIr::new("SampleNearestSurfaceTest", "Main");
-    project.input_mesh = Some(two_point_query_mesh());
-    let tree = GeoTreeIr {
+fn build_sample_nearest_tree() -> GeoTreeIr {
+    GeoTreeIr {
         name: "Main".to_string(),
         interface_inputs: vec![],
         nodes: vec![
@@ -272,35 +267,12 @@ fn sample_nearest_surface_interpolates_and_checks_groups() {
                 ],
                 vec![float_sock("Value", 0.0), bool_sock("Is Valid", false)],
             ),
-            node(
-                "StoreVal",
-                "GeometryNodeStoreNamedAttribute",
-                &[
-                    ("domain", SocketValue::Str("POINT".into())),
-                    ("data_type", SocketValue::Str("FLOAT".into())),
-                ],
-                vec![
-                    geo_sock("Geometry"),
-                    bool_sock("Selection", true),
-                    str_sock("Name", "sampled_x"),
-                    float_sock("Value", 0.0),
-                ],
-                vec![geo_sock("Geometry")],
-            ),
-            node(
+            store_attr_node("StoreVal", "FLOAT", "sampled_x", float_sock("Value", 0.0)),
+            store_attr_node(
                 "StoreOk",
-                "GeometryNodeStoreNamedAttribute",
-                &[
-                    ("domain", SocketValue::Str("POINT".into())),
-                    ("data_type", SocketValue::Str("BOOLEAN".into())),
-                ],
-                vec![
-                    geo_sock("Geometry"),
-                    bool_sock("Selection", true),
-                    str_sock("Name", "sampled_ok"),
-                    bool_sock("Value", false),
-                ],
-                vec![geo_sock("Geometry")],
+                "BOOLEAN",
+                "sampled_ok",
+                bool_sock("Value", false),
             ),
             node(
                 "Out",
@@ -320,13 +292,24 @@ fn sample_nearest_surface_interpolates_and_checks_groups() {
             link("Sample", "Is Valid", "StoreOk", "Value", 0),
             link("StoreOk", "Geometry", "Out", "Geometry", 0),
         ],
-    };
-    project.geo_trees.insert("Main".to_string(), tree);
+    }
+}
+
+#[test]
+fn sample_nearest_surface_interpolates_and_checks_groups() {
+    let mut project = ProjectIr::new("SampleNearestSurfaceTest", "Main");
+    project.input_mesh = Some(two_point_query_mesh());
+    project
+        .geo_trees
+        .insert("Main".to_string(), build_sample_nearest_tree());
 
     let bundle = analyze_project(&project);
     assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
-    let generated = generate_bevy_plugin_crate(&bundle, "sample_surface_test", Path::new("../.."))
-        .expect("codegen should succeed");
+    let Ok(generated) =
+        generate_bevy_plugin_crate(&bundle, "sample_surface_test", Path::new("../.."))
+    else {
+        panic!("codegen should succeed");
+    };
     assert!(generated.lib_rs.contains("sample_nearest_surface"));
 
     let out = eval_full_geometry(&bundle, &BTreeMap::new());
@@ -347,14 +330,35 @@ fn sample_nearest_surface_interpolates_and_checks_groups() {
     );
 }
 
-#[test]
-fn raycast_interpolated_nearest_and_miss_distances() {
-    let mut project = ProjectIr::new("RaycastTest", "Main");
-    project.input_mesh = Some(MeshIr {
-        positions: vec![[0.25, 0.0, 2.0], [5.0, 5.0, 2.0]],
-        ..MeshIr::default()
-    });
-    let tree = GeoTreeIr {
+fn raycast_node(id: &str, interp: &str) -> bevy_blender_nodes_ir::GraphNodeIr {
+    node(
+        id,
+        "GeometryNodeRaycast",
+        &[("data_type", SocketValue::Str("FLOAT".into()))],
+        vec![
+            geo_sock("Target Geometry"),
+            float_sock("Attribute", 0.0),
+            sock(
+                "Interpolation",
+                "NodeSocketMenu",
+                Some(SocketValue::Str(interp.into())),
+            ),
+            vec_sock("Source Position", [0.0; 3]),
+            vec_sock("Ray Direction", [0.0, 0.0, -1.0]),
+            float_sock("Ray Length", 10.0),
+        ],
+        vec![
+            bool_sock("Is Hit", false),
+            vec_sock("Hit Position", [0.0; 3]),
+            vec_sock("Hit Normal", [0.0; 3]),
+            float_sock("Hit Distance", 0.0),
+            float_sock("Attribute", 0.0),
+        ],
+    )
+}
+
+fn build_raycast_tree() -> GeoTreeIr {
+    GeoTreeIr {
         name: "Main".to_string(),
         interface_inputs: vec![],
         nodes: vec![
@@ -395,114 +399,12 @@ fn raycast_interpolated_nearest_and_miss_distances() {
                     float_sock("Z", 0.0),
                 ],
             ),
-            node(
-                "RayInterp",
-                "GeometryNodeRaycast",
-                &[("data_type", SocketValue::Str("FLOAT".into()))],
-                vec![
-                    geo_sock("Target Geometry"),
-                    float_sock("Attribute", 0.0),
-                    sock(
-                        "Interpolation",
-                        "NodeSocketMenu",
-                        Some(SocketValue::Str("INTERPOLATED".into())),
-                    ),
-                    vec_sock("Source Position", [0.0; 3]),
-                    vec_sock("Ray Direction", [0.0, 0.0, -1.0]),
-                    float_sock("Ray Length", 10.0),
-                ],
-                vec![
-                    bool_sock("Is Hit", false),
-                    vec_sock("Hit Position", [0.0; 3]),
-                    vec_sock("Hit Normal", [0.0; 3]),
-                    float_sock("Hit Distance", 0.0),
-                    float_sock("Attribute", 0.0),
-                ],
-            ),
-            node(
-                "RayNear",
-                "GeometryNodeRaycast",
-                &[("data_type", SocketValue::Str("FLOAT".into()))],
-                vec![
-                    geo_sock("Target Geometry"),
-                    float_sock("Attribute", 0.0),
-                    sock(
-                        "Interpolation",
-                        "NodeSocketMenu",
-                        Some(SocketValue::Str("NEAREST".into())),
-                    ),
-                    vec_sock("Source Position", [0.0; 3]),
-                    vec_sock("Ray Direction", [0.0, 0.0, -1.0]),
-                    float_sock("Ray Length", 10.0),
-                ],
-                vec![
-                    bool_sock("Is Hit", false),
-                    vec_sock("Hit Position", [0.0; 3]),
-                    vec_sock("Hit Normal", [0.0; 3]),
-                    float_sock("Hit Distance", 0.0),
-                    float_sock("Attribute", 0.0),
-                ],
-            ),
-            node(
-                "StoreHit",
-                "GeometryNodeStoreNamedAttribute",
-                &[
-                    ("domain", SocketValue::Str("POINT".into())),
-                    ("data_type", SocketValue::Str("BOOLEAN".into())),
-                ],
-                vec![
-                    geo_sock("Geometry"),
-                    bool_sock("Selection", true),
-                    str_sock("Name", "hit"),
-                    bool_sock("Value", false),
-                ],
-                vec![geo_sock("Geometry")],
-            ),
-            node(
-                "StoreDist",
-                "GeometryNodeStoreNamedAttribute",
-                &[
-                    ("domain", SocketValue::Str("POINT".into())),
-                    ("data_type", SocketValue::Str("FLOAT".into())),
-                ],
-                vec![
-                    geo_sock("Geometry"),
-                    bool_sock("Selection", true),
-                    str_sock("Name", "dist"),
-                    float_sock("Value", 0.0),
-                ],
-                vec![geo_sock("Geometry")],
-            ),
-            node(
-                "StoreInterp",
-                "GeometryNodeStoreNamedAttribute",
-                &[
-                    ("domain", SocketValue::Str("POINT".into())),
-                    ("data_type", SocketValue::Str("FLOAT".into())),
-                ],
-                vec![
-                    geo_sock("Geometry"),
-                    bool_sock("Selection", true),
-                    str_sock("Name", "attr_i"),
-                    float_sock("Value", 0.0),
-                ],
-                vec![geo_sock("Geometry")],
-            ),
-            node(
-                "StoreNear",
-                "GeometryNodeStoreNamedAttribute",
-                &[
-                    ("domain", SocketValue::Str("POINT".into())),
-                    ("data_type", SocketValue::Str("FLOAT".into())),
-                ],
-                vec![
-                    geo_sock("Geometry"),
-                    bool_sock("Selection", true),
-                    str_sock("Name", "attr_n"),
-                    float_sock("Value", 0.0),
-                ],
-                vec![geo_sock("Geometry")],
-            ),
+            raycast_node("RayInterp", "INTERPOLATED"),
+            raycast_node("RayNear", "NEAREST"),
+            store_attr_node("StoreHit", "BOOLEAN", "hit", bool_sock("Value", false)),
+            store_attr_node("StoreDist", "FLOAT", "dist", float_sock("Value", 0.0)),
+            store_attr_node("StoreInterp", "FLOAT", "attr_i", float_sock("Value", 0.0)),
+            store_attr_node("StoreNear", "FLOAT", "attr_n", float_sock("Value", 0.0)),
             node(
                 "Out",
                 "NodeGroupOutput",
@@ -527,13 +429,26 @@ fn raycast_interpolated_nearest_and_miss_distances() {
             link("RayNear", "Attribute", "StoreNear", "Value", 0),
             link("StoreNear", "Geometry", "Out", "Geometry", 0),
         ],
-    };
-    project.geo_trees.insert("Main".to_string(), tree);
+    }
+}
+
+#[test]
+fn raycast_interpolated_nearest_and_miss_distances() {
+    let mut project = ProjectIr::new("RaycastTest", "Main");
+    project.input_mesh = Some(MeshIr {
+        positions: vec![[0.25, 0.0, 2.0], [5.0, 5.0, 2.0]],
+        ..MeshIr::default()
+    });
+    project
+        .geo_trees
+        .insert("Main".to_string(), build_raycast_tree());
 
     let bundle = analyze_project(&project);
     assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
-    let generated = generate_bevy_plugin_crate(&bundle, "raycast_test", Path::new("../.."))
-        .expect("codegen should succeed");
+    let Ok(generated) = generate_bevy_plugin_crate(&bundle, "raycast_test", Path::new("../.."))
+    else {
+        panic!("codegen should succeed");
+    };
     assert!(generated.lib_rs.contains("raycast_surface("));
 
     let out = eval_full_geometry(&bundle, &BTreeMap::new());
@@ -572,14 +487,8 @@ fn raycast_interpolated_nearest_and_miss_distances() {
     assert!((an[0] - 1.0).abs() < 1e-5, "an={an:?}");
 }
 
-#[test]
-fn sample_uv_surface_samples_interpolated_and_rejects_outside() {
-    let mut project = ProjectIr::new("SampleUvTest", "Main");
-    project.input_mesh = Some(MeshIr {
-        positions: vec![[0.25, 0.75, 0.0], [1.5, 0.5, 0.0]],
-        ..MeshIr::default()
-    });
-    let tree = GeoTreeIr {
+fn build_sample_uv_tree() -> GeoTreeIr {
+    GeoTreeIr {
         name: "Main".to_string(),
         interface_inputs: vec![],
         nodes: vec![
@@ -670,13 +579,26 @@ fn sample_uv_surface_samples_interpolated_and_rejects_outside() {
             link("SampleUV", "Is Valid", "StoreOk", "Value", 0),
             link("StoreOk", "Geometry", "Out", "Geometry", 0),
         ],
-    };
-    project.geo_trees.insert("Main".to_string(), tree);
+    }
+}
+
+#[test]
+fn sample_uv_surface_samples_interpolated_and_rejects_outside() {
+    let mut project = ProjectIr::new("SampleUvTest", "Main");
+    project.input_mesh = Some(MeshIr {
+        positions: vec![[0.25, 0.75, 0.0], [1.5, 0.5, 0.0]],
+        ..MeshIr::default()
+    });
+    project
+        .geo_trees
+        .insert("Main".to_string(), build_sample_uv_tree());
 
     let bundle = analyze_project(&project);
     assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
-    let generated = generate_bevy_plugin_crate(&bundle, "sample_uv_test", Path::new("../.."))
-        .expect("codegen should succeed");
+    let Ok(generated) = generate_bevy_plugin_crate(&bundle, "sample_uv_test", Path::new("../.."))
+    else {
+        panic!("codegen should succeed");
+    };
     assert!(generated.lib_rs.contains("sample_uv_surface"));
 
     let out = eval_full_geometry(&bundle, &BTreeMap::new());
