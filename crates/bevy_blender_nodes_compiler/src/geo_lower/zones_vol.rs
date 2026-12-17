@@ -33,6 +33,32 @@ pub struct ZoneItemDesc {
     pub attr_name: String,
 }
 
+/// Generated geometry group descriptor inside a [`ZonesVolInstr::ForeachZoneRun`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForeachGenFieldDesc {
+    /// Output slot index inside the zone run result list.
+    pub out_idx: usize,
+    /// Anonymous attribute name stored onto each iteration's generated geometry.
+    pub attr_name: String,
+    /// Evaluation domain on generated geometry.
+    pub domain: AttrDomainIr,
+    /// Dynamic field storage type.
+    pub dyn_type: DynType,
+    /// Body register evaluating this field over the generated piece.
+    pub field_reg: GeoReg,
+}
+
+/// One generated geometry stream plus its trailing attribute fields inside a Foreach zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForeachGenGroup {
+    /// Output slot index of the joined generated geometry in the zone run result list.
+    pub geo_out_idx: usize,
+    /// Body register producing each iteration's geometry piece.
+    pub geo_reg: GeoReg,
+    /// Trailing non-geometry generation fields captured onto `geo_reg` before join.
+    pub fields: Vec<ForeachGenFieldDesc>,
+}
+
 /// SSA instructions handled by `zones_vol` and delegated via [`GeoInstr::ZonesVol`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ZonesVolInstr {
@@ -128,6 +154,46 @@ pub enum ZonesVolInstr {
         index: GeoReg,
         branches: Vec<GeoReg>,
     },
+    /// Element index inside a Foreach Geometry Element zone body.
+    ForeachInputIndex { slot: u32 },
+    /// Single-element geometry extracted for the active Foreach iteration.
+    ForeachInputElementGeo { slot: u32 },
+    /// Sampled per-element input field inside a Foreach zone body.
+    ForeachInputFieldItem {
+        slot: u32,
+        item_idx: usize,
+        dyn_type: DynType,
+    },
+    /// `GeometryNodeForeachGeometryElementInput` / `Output` zone execution.
+    ForeachZoneRun {
+        slot: u32,
+        domain: AttrDomainIr,
+        geo: GeoReg,
+        selection: Option<GeoReg>,
+        input_regs: Vec<GeoReg>,
+        main_items: Vec<ZoneItemDesc>,
+        main_out_regs: Vec<GeoReg>,
+        gen_groups: Vec<ForeachGenGroup>,
+        total_out_count: usize,
+        body_start: GeoReg,
+        body_max_reg: GeoReg,
+    },
+    /// `GeometryNodeSplitEdges`.
+    SplitEdges {
+        mesh: GeoReg,
+        selection: Option<GeoReg>,
+    },
+    /// `GeometryNodeIndexOfNearest` (`Index` output).
+    IndexOfNearestIndex { position: GeoReg, group_id: GeoReg },
+    /// `GeometryNodeIndexOfNearest` (`Has Neighbor` output).
+    IndexOfNearestHasNeighbor { position: GeoReg, group_id: GeoReg },
+    /// `GeometryNodeFieldAtIndex`.
+    FieldAtIndex {
+        domain: AttrDomainIr,
+        dyn_type: DynType,
+        value: GeoReg,
+        index: GeoReg,
+    },
 }
 
 impl ZonesVolInstr {
@@ -139,6 +205,8 @@ impl ZonesVolInstr {
             Self::ZoneInputGeo { .. }
                 | Self::ZoneExtractGeo { .. }
                 | Self::StoreNamedAttributeDynName { .. }
+                | Self::ForeachInputElementGeo { .. }
+                | Self::SplitEdges { .. }
         )
     }
 
@@ -147,7 +215,12 @@ impl ZonesVolInstr {
     pub const fn is_creation_anchor(&self) -> bool {
         matches!(
             self,
-            Self::RepeatZoneRun { .. } | Self::SimulationZoneRun { .. }
+            Self::RepeatZoneRun { .. }
+                | Self::SimulationZoneRun { .. }
+                | Self::ForeachZoneRun { .. }
+                | Self::SplitEdges { .. }
+                | Self::IndexOfNearestIndex { .. }
+                | Self::IndexOfNearestHasNeighbor { .. }
         )
     }
 
@@ -160,7 +233,10 @@ impl ZonesVolInstr {
             | Self::ZoneInputItem { .. }
             | Self::ZoneIteration { .. }
             | Self::SimDeltaTime { .. }
-            | Self::SimSceneFrame { .. } => Vec::new(),
+            | Self::SimSceneFrame { .. }
+            | Self::ForeachInputIndex { .. }
+            | Self::ForeachInputElementGeo { .. }
+            | Self::ForeachInputFieldItem { .. } => Vec::new(),
             Self::RepeatZoneRun {
                 iterations,
                 init_regs,
@@ -188,6 +264,28 @@ impl ZonesVolInstr {
                 }
                 regs.extend_from_slice(init_regs);
                 regs.extend_from_slice(body_out_regs);
+                regs
+            }
+            Self::ForeachZoneRun {
+                geo,
+                selection,
+                input_regs,
+                main_out_regs,
+                gen_groups,
+                ..
+            } => {
+                let mut regs = vec![*geo];
+                if let Some(s) = selection {
+                    regs.push(*s);
+                }
+                regs.extend_from_slice(input_regs);
+                regs.extend_from_slice(main_out_regs);
+                for grp in gen_groups {
+                    regs.push(grp.geo_reg);
+                    for f in &grp.fields {
+                        regs.push(f.field_reg);
+                    }
+                }
                 regs
             }
             Self::ZoneExtractGeo { zone_run, .. }
@@ -228,6 +326,16 @@ impl ZonesVolInstr {
                 regs.extend_from_slice(branches);
                 regs
             }
+            Self::SplitEdges { mesh, selection } => {
+                let mut regs = vec![*mesh];
+                if let Some(s) = selection {
+                    regs.push(*s);
+                }
+                regs
+            }
+            Self::IndexOfNearestIndex { position, group_id }
+            | Self::IndexOfNearestHasNeighbor { position, group_id } => vec![*position, *group_id],
+            Self::FieldAtIndex { value, index, .. } => vec![*value, *index],
         }
     }
 
@@ -241,6 +349,11 @@ impl ZonesVolInstr {
                 ..
             }
             | Self::SimulationZoneRun {
+                body_start,
+                body_max_reg,
+                ..
+            }
+            | Self::ForeachZoneRun {
                 body_start,
                 body_max_reg,
                 ..
@@ -272,6 +385,7 @@ pub(crate) struct InterpExt {
     zone_iter: BTreeMap<u32, i32>,
     sim_dt: BTreeMap<u32, f32>,
     sim_frame: BTreeMap<u32, f32>,
+    foreach_elem: BTreeMap<u32, Arc<GeoData>>,
     dyn_cache: BTreeMap<GeoReg, DynamicVal>,
 }
 
@@ -312,7 +426,7 @@ pub(crate) fn collect_owned_body_regs(
 /// Checks collection reachability across [`ZonesVolInstr`] operands.
 pub(crate) fn may_reference_collection(zv: &ZonesVolInstr, prog: &GeoSsaProgram) -> bool {
     match zv {
-        ZonesVolInstr::ZoneInputGeo { .. } => true,
+        ZonesVolInstr::ZoneInputGeo { .. } | ZonesVolInstr::ForeachInputElementGeo { .. } => true,
         ZonesVolInstr::ZoneExtractGeo { zone_run, .. } => {
             if let Some(GeoInstr::ZonesVol(inner)) = prog.instructions.get(zone_run.0 as usize) {
                 inner.operand_regs().into_iter().any(|r| {
@@ -427,6 +541,60 @@ pub(super) fn intercept_node(
         "GeometryNodeRepeatOutput" => Some(lower_repeat_zone(node, out_ident, scope, ctx, depth)),
         "GeometryNodeSimulationOutput" => {
             Some(lower_simulation_zone(node, out_ident, scope, ctx, depth))
+        }
+        "GeometryNodeForeachGeometryElementInput" => {
+            if let Some(sock) = node.inputs.iter().find(|s| s.identifier == out_ident) {
+                Some(eval_geo_socket(node, sock, scope, ctx, depth + 1))
+            } else if out_ident == "Index" {
+                Some(ctx.prog.push(GeoInstr::ConstInt(0)))
+            } else {
+                Some(ctx.prog.push(GeoInstr::ConstFloat(0.0)))
+            }
+        }
+        "GeometryNodeForeachGeometryElementOutput" => {
+            Some(lower_foreach_zone(node, out_ident, scope, ctx, depth))
+        }
+        "GeometryNodeSplitEdges" => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+            Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+                ZonesVolInstr::SplitEdges { mesh, selection },
+            ))))
+        }
+        "GeometryNodeIndexOfNearest" => {
+            let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1)
+                .unwrap_or_else(|| ctx.prog.push(GeoInstr::FieldPosition));
+            let group_id = eval_geo_socket_optional(node, "Group ID", scope, ctx, depth + 1)
+                .unwrap_or_else(|| ctx.prog.push(GeoInstr::ConstInt(0)));
+            let instr = if out_ident == "Has Neighbor" {
+                ZonesVolInstr::IndexOfNearestHasNeighbor { position, group_id }
+            } else {
+                ZonesVolInstr::IndexOfNearestIndex { position, group_id }
+            };
+            Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(instr))))
+        }
+        "GeometryNodeFieldAtIndex" => {
+            let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
+            let val_sock = crate::sockets::input(node, "Value")
+                .or_else(|| node.inputs.first())
+                .cloned();
+            let dyn_type = val_sock
+                .as_ref()
+                .map_or(DynType::Float, |s| dyn_type_from_socket(&s.bl_idname));
+            let value = if let Some(s) = val_sock {
+                eval_geo_socket(node, &s, scope, ctx, depth + 1)
+            } else {
+                ctx.prog.push(GeoInstr::ConstFloat(0.0))
+            };
+            let index = eval_geo_socket_in(node, "Index", 1, scope, ctx, depth + 1);
+            Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+                ZonesVolInstr::FieldAtIndex {
+                    domain,
+                    dyn_type,
+                    value,
+                    index,
+                },
+            ))))
         }
         "GeometryNodeStoreNamedAttribute" => {
             if strings::input(scope.tree, node, "Name").is_ok() {
@@ -1016,6 +1184,273 @@ fn lower_simulation_zone(
     cache_zone_outputs(sim_out, requested_out_id, &items, zone_run, scope, ctx)
 }
 
+fn collect_foreach_io_descs(
+    fe_in: &GraphNodeIr,
+    fe_out: &GraphNodeIr,
+    domain: AttrDomainIr,
+    slot: u32,
+) -> (Vec<ZoneItemDesc>, Vec<NodeSocketIr>, Vec<ZoneItemDesc>, Vec<NodeSocketIr>) {
+    let mut input_items = Vec::new();
+    let mut input_socks = Vec::new();
+    for sock in &fe_in.inputs {
+        if matches!(sock.identifier.as_str(), "Geometry" | "Selection" | "__extend__") {
+            continue;
+        }
+        let idx = input_items.len();
+        input_items.push(ZoneItemDesc {
+            socket_id: sock.identifier.clone(),
+            name: sock.name.clone(),
+            dyn_type: dyn_type_from_socket(&sock.bl_idname),
+            domain,
+            attr_name: format!("_cap_fe_{slot}_in_{idx}"),
+        });
+        input_socks.push(sock.clone());
+    }
+
+    let mut main_items = Vec::new();
+    let mut main_socks = Vec::new();
+    for sock in &fe_out.inputs {
+        if sock.identifier.starts_with("Main_") {
+            let idx = main_items.len();
+            main_items.push(ZoneItemDesc {
+                socket_id: sock.identifier.clone(),
+                name: sock.name.clone(),
+                dyn_type: dyn_type_from_socket(&sock.bl_idname),
+                domain,
+                attr_name: format!("_cap_fe_{slot}_m_{idx}"),
+            });
+            main_socks.push(sock.clone());
+        }
+    }
+    (input_items, input_socks, main_items, main_socks)
+}
+
+fn lower_foreach_zone(
+    fe_out: &GraphNodeIr,
+    requested_out_id: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let Some(fe_in) = find_paired_input(
+        scope.tree,
+        "GeometryNodeForeachGeometryElementInput",
+        fe_out,
+    ) else {
+        return unsupported_operation(
+            "Foreach Geometry Element output missing paired Input",
+            fe_out,
+            scope,
+            ctx,
+        )
+        .unwrap_or_else(|| ctx.prog.push(GeoInstr::InputGeometry));
+    };
+
+    let slot = ctx.zones_vol.alloc_slot();
+    let domain = parse_domain(node_prop_str(fe_out, "domain", "POINT"));
+    let geo = eval_geo_socket_in(fe_in, "Geometry", 0, scope, ctx, depth + 1);
+    let selection = eval_geo_socket_optional(fe_in, "Selection", scope, ctx, depth + 1);
+    let (input_items, input_socks, main_items, main_socks) =
+        collect_foreach_io_descs(fe_in, fe_out, domain, slot);
+    let input_regs: Vec<GeoReg> = input_socks
+        .iter()
+        .map(|s| eval_geo_socket(fe_in, s, scope, ctx, depth + 1))
+        .collect();
+
+    let in_body = collect_zone_body_nodes(scope.tree, &fe_in.name, &fe_out.name, false);
+    let mut body_scope =
+        prepare_zone_body_scope(&in_body, &fe_in.name, &fe_out.name, scope, ctx, depth);
+
+    let body_start = GeoReg(ctx.prog.instructions.len() as u32);
+    let idx_reg = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+        ZonesVolInstr::ForeachInputIndex { slot },
+    )));
+    let elem_reg = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+        ZonesVolInstr::ForeachInputElementGeo { slot },
+    )));
+    body_scope
+        .memo
+        .insert((fe_in.name.clone(), "Index".to_string()), idx_reg);
+    body_scope
+        .memo
+        .insert((fe_in.name.clone(), "Element".to_string()), elem_reg);
+    for (i, item) in input_items.iter().enumerate() {
+        let ir = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+            ZonesVolInstr::ForeachInputFieldItem {
+                slot,
+                item_idx: i,
+                dyn_type: item.dyn_type.clone(),
+            },
+        )));
+        body_scope
+            .memo
+            .insert((fe_in.name.clone(), item.socket_id.clone()), ir);
+    }
+
+    let main_out_regs: Vec<GeoReg> = main_socks
+        .iter()
+        .map(|s| eval_geo_socket(fe_out, s, &mut body_scope, ctx, depth + 1))
+        .collect();
+
+    let gen_doms: Vec<AttrDomainIr> = node_prop_str(fe_out, "generation_domains", "")
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(parse_domain)
+        .collect();
+    let gen_socks: Vec<NodeSocketIr> = fe_out
+        .inputs
+        .iter()
+        .filter(|s| s.identifier.starts_with("Generation_"))
+        .cloned()
+        .collect();
+
+    let total_out_count = 1 + main_items.len() + gen_socks.len();
+    let mut gen_groups: Vec<ForeachGenGroup> = Vec::new();
+    let mut gen_field_counter = 0usize;
+    let mut orphan_gens: Vec<(usize, DynType)> = Vec::new();
+    let mut attached_gens: Vec<(usize, String, DynType)> = Vec::new();
+
+    for (gi, gs) in gen_socks.iter().enumerate() {
+        let out_idx = 1 + main_items.len() + gi;
+        let dyn_ty = dyn_type_from_socket(&gs.bl_idname);
+        if dyn_ty == DynType::Geometry {
+            let greg = eval_geo_socket(fe_out, gs, &mut body_scope, ctx, depth + 1);
+            gen_groups.push(ForeachGenGroup {
+                geo_out_idx: out_idx,
+                geo_reg: greg,
+                fields: Vec::new(),
+            });
+        } else {
+            let freg = eval_geo_socket(fe_out, gs, &mut body_scope, ctx, depth + 1);
+            let fdom = gen_doms.get(gi).copied().unwrap_or(domain);
+            if let Some(last_grp) = gen_groups.last_mut() {
+                let attr_name = format!("_cap_fe_{slot}_g_{gen_field_counter}");
+                gen_field_counter += 1;
+                attached_gens.push((out_idx, attr_name.clone(), dyn_ty.clone()));
+                last_grp.fields.push(ForeachGenFieldDesc {
+                    out_idx,
+                    attr_name,
+                    domain: fdom,
+                    dyn_type: dyn_ty,
+                    field_reg: freg,
+                });
+            } else {
+                orphan_gens.push((gi, dyn_ty));
+            }
+        }
+    }
+
+    let body_max_reg = GeoReg((ctx.prog.instructions.len().saturating_sub(1)) as u32);
+    let zone_run = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+        ZonesVolInstr::ForeachZoneRun {
+            slot,
+            domain,
+            geo,
+            selection,
+            input_regs,
+            main_items: main_items.clone(),
+            main_out_regs,
+            gen_groups: gen_groups.clone(),
+            total_out_count,
+            body_start,
+            body_max_reg,
+        },
+    )));
+
+    cache_foreach_outputs(
+        fe_out,
+        requested_out_id,
+        zone_run,
+        &main_items,
+        &gen_socks,
+        &attached_gens,
+        &orphan_gens,
+        scope,
+        ctx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cache_foreach_outputs(
+    fe_out: &GraphNodeIr,
+    requested_out_id: &str,
+    zone_run: GeoReg,
+    main_items: &[ZoneItemDesc],
+    gen_socks: &[NodeSocketIr],
+    attached_gens: &[(usize, String, DynType)],
+    orphan_gens: &[(usize, DynType)],
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+) -> GeoReg {
+    let mut requested_reg = None;
+    let main_geo = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+        ZonesVolInstr::ZoneExtractGeo {
+            zone_run,
+            item_idx: 0,
+        },
+    )));
+    scope
+        .memo
+        .insert((fe_out.name.clone(), "Geometry".to_string()), main_geo);
+    if requested_out_id == "Geometry" {
+        requested_reg = Some(main_geo);
+    }
+    for (m, item) in main_items.iter().enumerate() {
+        let ext = ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+            ZonesVolInstr::ZoneExtractItem {
+                zone_run,
+                item_idx: 1 + m,
+                attr_name: item.attr_name.clone(),
+                dyn_type: item.dyn_type.clone(),
+            },
+        )));
+        scope
+            .memo
+            .insert((fe_out.name.clone(), item.socket_id.clone()), ext);
+        if item.socket_id == requested_out_id {
+            requested_reg = Some(ext);
+        }
+    }
+    for (gi, gs) in gen_socks.iter().enumerate() {
+        let out_idx = 1 + main_items.len() + gi;
+        let dyn_ty = dyn_type_from_socket(&gs.bl_idname);
+        let ext = if dyn_ty == DynType::Geometry {
+            ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+                ZonesVolInstr::ZoneExtractGeo {
+                    zone_run,
+                    item_idx: out_idx,
+                },
+            )))
+        } else if let Some((_, attr_name, dty)) =
+            attached_gens.iter().find(|(oi, _, _)| *oi == out_idx)
+        {
+            ctx.prog.push(GeoInstr::ZonesVol(Box::new(
+                ZonesVolInstr::ZoneExtractItem {
+                    zone_run,
+                    item_idx: out_idx,
+                    attr_name: attr_name.clone(),
+                    dyn_type: dty.clone(),
+                },
+            )))
+        } else {
+            let _ = orphan_gens;
+            match dyn_ty {
+                DynType::Int => ctx.prog.push(GeoInstr::ConstInt(0)),
+                DynType::Bool => ctx.prog.push(GeoInstr::ConstBool(false)),
+                DynType::Vec3 | DynType::Color => ctx.prog.push(GeoInstr::ConstVec3([0.0; 3])),
+                _ => ctx.prog.push(GeoInstr::ConstFloat(0.0)),
+            }
+        };
+        scope
+            .memo
+            .insert((fe_out.name.clone(), gs.identifier.clone()), ext);
+        if gs.identifier == requested_out_id {
+            requested_reg = Some(ext);
+        }
+    }
+    requested_reg.unwrap_or(main_geo)
+}
+
 fn cache_zone_outputs(
     zone_out: &GraphNodeIr,
     requested_out_id: &str,
@@ -1067,7 +1502,9 @@ pub(crate) fn prewarm_dyn(state: &mut InterpState<'_>, reg: GeoReg, zv: &ZonesVo
                 prewarm_dyn(state, *zone_run, &run_zv);
             }
         }
-        ZonesVolInstr::RepeatZoneRun { .. } | ZonesVolInstr::SimulationZoneRun { .. } => {
+        ZonesVolInstr::RepeatZoneRun { .. }
+        | ZonesVolInstr::SimulationZoneRun { .. }
+        | ZonesVolInstr::ForeachZoneRun { .. } => {
             if !state.zones_vol.dyn_cache.contains_key(&reg) {
                 let empty = state.empty_geo.clone();
                 let val = eval_dyn_mut(state, reg, EvalContext::empty(&empty));
@@ -1130,6 +1567,29 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &ZonesVolInstr) -> Op
                 .and_then(|v| v.get(*item_idx))
                 .map_or_else(GeoData::default, |d| (*d.as_geo()).clone()),
         ),
+        ZonesVolInstr::ForeachInputElementGeo { slot } => Some(
+            state
+                .zones_vol
+                .foreach_elem
+                .get(slot)
+                .map_or_else(GeoData::default, |g| (**g).clone()),
+        ),
+        ZonesVolInstr::SplitEdges { mesh, selection } => {
+            if let Some(s) = selection {
+                crate::interpreter::prewarm_geo_deps(state, *s);
+            }
+            let base = (*crate::interpreter::eval_geo_reg(state, *mesh)).clone();
+            Some(volume::split_edges(base.clone(), |ei| {
+                selection.is_none_or(|sr| {
+                    crate::interpreter::eval_field(
+                        state,
+                        sr,
+                        EvalContext::on(&base, AttrDomainIr::Edge, ei),
+                    )
+                    .as_bool()
+                })
+            }))
+        }
         ZonesVolInstr::ZoneExtractGeo { zone_run, item_idx } => {
             let empty = state.empty_geo.clone();
             let list = eval_dyn_mut(state, *zone_run, EvalContext::empty(&empty));
@@ -1281,9 +1741,93 @@ pub(crate) fn eval_field_val(
             };
             Some(coerced)
         }
-        ZonesVolInstr::ZoneIteration { slot } => Some(FieldVal::Int(
-            state.zones_vol.zone_iter.get(slot).copied().unwrap_or(0),
-        )),
+        ZonesVolInstr::ZoneIteration { slot } | ZonesVolInstr::ForeachInputIndex { slot } => {
+            Some(FieldVal::Int(
+                state.zones_vol.zone_iter.get(slot).copied().unwrap_or(0),
+            ))
+        }
+        ZonesVolInstr::ForeachInputFieldItem {
+            slot,
+            item_idx,
+            dyn_type,
+        } => {
+            let val = state
+                .zones_vol
+                .zone_items
+                .get(slot)
+                .and_then(|v| v.get(*item_idx))
+                .cloned()
+                .unwrap_or(DynamicVal::Empty);
+            Some(coerce_dyn_to_field(&val, dyn_type))
+        }
+        ZonesVolInstr::IndexOfNearestIndex { position, group_id } => {
+            let len = ectx.geo.attribute_domain_len(ectx.domain);
+            let (idx, _) = volume::nearest_other_index(
+                len,
+                ectx.idx,
+                |j| {
+                    crate::interpreter::eval_field(
+                        state,
+                        *position,
+                        EvalContext::on(ectx.geo, ectx.domain, j),
+                    )
+                    .as_vec3()
+                },
+                |j| {
+                    crate::interpreter::eval_field(
+                        state,
+                        *group_id,
+                        EvalContext::on(ectx.geo, ectx.domain, j),
+                    )
+                    .as_i32()
+                },
+            );
+            Some(FieldVal::Int(idx))
+        }
+        ZonesVolInstr::IndexOfNearestHasNeighbor { position, group_id } => {
+            let len = ectx.geo.attribute_domain_len(ectx.domain);
+            let (_, has) = volume::nearest_other_index(
+                len,
+                ectx.idx,
+                |j| {
+                    crate::interpreter::eval_field(
+                        state,
+                        *position,
+                        EvalContext::on(ectx.geo, ectx.domain, j),
+                    )
+                    .as_vec3()
+                },
+                |j| {
+                    crate::interpreter::eval_field(
+                        state,
+                        *group_id,
+                        EvalContext::on(ectx.geo, ectx.domain, j),
+                    )
+                    .as_i32()
+                },
+            );
+            Some(FieldVal::Bool(has))
+        }
+        ZonesVolInstr::FieldAtIndex {
+            domain,
+            dyn_type,
+            value,
+            index,
+        } => {
+            let target = crate::interpreter::eval_field(state, *index, ectx).as_i32();
+            let dom_len = ectx.geo.attribute_domain_len(*domain);
+            if let Ok(ti) = usize::try_from(target)
+                && ti < dom_len
+            {
+                Some(crate::interpreter::eval_field(
+                    state,
+                    *value,
+                    EvalContext::on(ectx.geo, *domain, ti),
+                ))
+            } else {
+                Some(coerce_dyn_to_field(&DynamicVal::Empty, dyn_type))
+            }
+        }
         ZonesVolInstr::SimDeltaTime { slot } => Some(FieldVal::Float(
             state.zones_vol.sim_dt.get(slot).copied().unwrap_or(0.0),
         )),
@@ -1597,7 +2141,9 @@ fn eval_dyn_mut(
                 let val = eval_dyn_mut(state, *zone_run, ectx).list_item(*item_idx);
                 return val.resolve_in_context(ectx.geo, ectx.domain, ectx.idx, attr_name);
             }
-            ZonesVolInstr::RepeatZoneRun { .. } | ZonesVolInstr::SimulationZoneRun { .. } => {
+            ZonesVolInstr::RepeatZoneRun { .. }
+            | ZonesVolInstr::SimulationZoneRun { .. }
+            | ZonesVolInstr::ForeachZoneRun { .. } => {
                 return eval_zone_run_mut(state, reg, zv);
             }
             _ => {}
@@ -1655,10 +2201,173 @@ fn eval_zone_run_mut(state: &mut InterpState<'_>, reg: GeoReg, zv: &ZonesVolInst
             body_out_regs,
             *body_max_reg,
         ),
+        ZonesVolInstr::ForeachZoneRun {
+            slot,
+            domain,
+            geo,
+            selection,
+            input_regs,
+            main_items,
+            main_out_regs,
+            gen_groups,
+            total_out_count,
+            body_start,
+            body_max_reg,
+        } => run_foreach_zone_interp(
+            state,
+            *slot,
+            *domain,
+            *geo,
+            *selection,
+            input_regs,
+            main_items,
+            main_out_regs,
+            gen_groups,
+            *total_out_count,
+            *body_start,
+            *body_max_reg,
+        ),
         _ => DynamicVal::Empty,
     };
     state.zones_vol.dyn_cache.insert(reg, out.clone());
     out
+}
+
+fn coerce_dyn_to_field(resolved: &DynamicVal, dyn_type: &DynType) -> FieldVal {
+    match dyn_type {
+        DynType::Int => FieldVal::Int(resolved.as_i32()),
+        DynType::Bool => FieldVal::Bool(resolved.as_bool()),
+        DynType::Vec3 | DynType::Color => FieldVal::Vec3(resolved.as_vec3()),
+        DynType::Rotation => FieldVal::Quat(resolved.as_quat()),
+        _ => dyn_to_field(resolved),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_foreach_zone_interp(
+    state: &mut InterpState<'_>,
+    slot: u32,
+    domain: AttrDomainIr,
+    geo: GeoReg,
+    selection: Option<GeoReg>,
+    input_regs: &[GeoReg],
+    main_items: &[ZoneItemDesc],
+    main_out_regs: &[GeoReg],
+    gen_groups: &[ForeachGenGroup],
+    total_out_count: usize,
+    body_start: GeoReg,
+    body_max_reg: GeoReg,
+) -> DynamicVal {
+    if let Some(s) = selection {
+        crate::interpreter::prewarm_geo_deps(state, s);
+    }
+    for &ir in input_regs {
+        crate::interpreter::prewarm_geo_deps(state, ir);
+    }
+    let src_geo = (*crate::interpreter::eval_geo_reg(state, geo)).clone();
+    let elem_dom = if matches!(
+        domain,
+        AttrDomainIr::Edge | AttrDomainIr::Face | AttrDomainIr::Curve | AttrDomainIr::Instance
+    ) {
+        domain
+    } else {
+        AttrDomainIr::Point
+    };
+    let mut gen_accum: Vec<Vec<GeoData>> = vec![Vec::new(); gen_groups.len()];
+
+    let out_main_geo = volume::foreach_map_components(src_geo, domain, |comp| {
+        let len = comp.attribute_domain_len(domain);
+        let mut main_cols = vec![vec![DynamicVal::Empty; len]; main_items.len()];
+        for e in 0..len {
+            let selected = selection.is_none_or(|sr| {
+                crate::interpreter::eval_field(state, sr, EvalContext::on(&comp, domain, e))
+                    .as_bool()
+            });
+            if !selected {
+                continue;
+            }
+            let input_vals: Vec<DynamicVal> = input_regs
+                .iter()
+                .map(|&ir| eval_dyn_mut(state, ir, EvalContext::on(&comp, domain, e)))
+                .collect();
+            let elem = Arc::new(volume::extract_single_element(&comp, domain, e));
+            state.zones_vol.zone_items.insert(slot, input_vals);
+            state.zones_vol.zone_iter.insert(slot, e as i32);
+            state.zones_vol.foreach_elem.insert(slot, Arc::clone(&elem));
+            clear_zone_caches(state, body_start, body_max_reg);
+
+            for (m, &mr) in main_out_regs.iter().enumerate() {
+                crate::interpreter::prewarm_geo_deps(state, mr);
+                main_cols[m][e] = eval_dyn_mut(state, mr, EvalContext::on(&elem, elem_dom, 0));
+            }
+            for (gi, grp) in gen_groups.iter().enumerate() {
+                let mut g_piece = (*crate::interpreter::eval_geo_reg(state, grp.geo_reg)).clone();
+                for gf in &grp.fields {
+                    crate::interpreter::prewarm_geo_deps(state, gf.field_reg);
+                    let fdom = gf.domain;
+                    let fr = gf.field_reg;
+                    let dty = &gf.dyn_type;
+                    g_piece = g_piece.map_components_on(fdom, |c| {
+                        let n = c.attribute_domain_len(fdom);
+                        if n == 0 {
+                            return c;
+                        }
+                        let vs: Vec<DynamicVal> = (0..n)
+                            .map(|k| {
+                                coerce_field_to_dyn(
+                                    crate::interpreter::eval_field(
+                                        state,
+                                        fr,
+                                        EvalContext::on(&c, fdom, k),
+                                    ),
+                                    dty,
+                                )
+                            })
+                            .collect();
+                        c.store_attribute_on(
+                            fdom,
+                            gf.attr_name.clone(),
+                            volume::attr_column_from_dyn(dty, &vs),
+                        )
+                    });
+                }
+                gen_accum[gi].push(g_piece);
+            }
+        }
+        let mut updated = comp;
+        for (m, item) in main_items.iter().enumerate() {
+            updated = updated.store_attribute_on(
+                domain,
+                item.attr_name.clone(),
+                volume::attr_column_from_dyn(&item.dyn_type, &main_cols[m]),
+            );
+        }
+        updated
+    });
+
+    let mut out_items = vec![DynamicVal::Empty; total_out_count];
+    out_items[0] = DynamicVal::Geometry(Arc::new(out_main_geo));
+    for (m, item) in main_items.iter().enumerate() {
+        out_items[1 + m] = DynamicVal::FieldAttrRef {
+            name: item.attr_name.clone(),
+            domain: Some(domain),
+            fallback: Box::new(DynamicVal::Empty),
+        };
+    }
+    for (gi, grp) in gen_groups.iter().enumerate() {
+        out_items[grp.geo_out_idx] = DynamicVal::Geometry(Arc::new(GeoData::join(&gen_accum[gi])));
+        for gf in &grp.fields {
+            out_items[gf.out_idx] = DynamicVal::FieldAttrRef {
+                name: gf.attr_name.clone(),
+                domain: Some(gf.domain),
+                fallback: Box::new(DynamicVal::Empty),
+            };
+        }
+    }
+    DynamicVal::List(Arc::new(GeoList {
+        elem_type: DynType::Closure,
+        items: out_items,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]

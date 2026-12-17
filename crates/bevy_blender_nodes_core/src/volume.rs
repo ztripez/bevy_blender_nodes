@@ -1,6 +1,8 @@
 //! Runtime support for zones, lists, bundles, sparse voxel grids, and dynamic string/tag helpers.
 
+use crate::curves::{EvaluatedCurve, EvaluatedSpline};
 use crate::domain::{AttrColumn, AttrValue, GeoData, PointTable};
+use crate::primitives::{complete_edges, recompute_vertex_normals};
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -642,28 +644,13 @@ pub fn try_read_geo_attr(
     idx: usize,
     name: &str,
 ) -> Option<DynamicVal> {
-    if name.is_empty() {
+    if !has_geo_attr(geo, name) {
         return None;
     }
-    if dom == AttrDomainIr::Instance
-        && let Some(val) = geo.instances.get(idx).and_then(|inst| inst.attributes.get(name))
-    {
-        return Some(DynamicVal::from_attr_value(*val));
-    }
-    let pt: &PointTable = if geo.points.is_point_cloud {
-        geo.point_cloud.as_deref().unwrap_or(&geo.points)
-    } else {
-        &geo.points
-    };
-    if pt.attributes.contains_key(&(dom, name.to_string()))
-        || pt.attributes.keys().any(|(_, n)| n == name)
-    {
-        return Some(DynamicVal::from_attr_value(pt.attr_on_domain(dom, name, idx)));
-    }
-    None
+    Some(DynamicVal::from_attr_value(geo.attr_on_domain(dom, name, idx)))
 }
 
-/// Returns `true` if `geo` currently stores an attribute named `name` on any domain or instance.
+/// Returns `true` if `geo` currently stores an attribute named `name` on any component/domain.
 #[must_use]
 pub fn has_geo_attr(geo: &GeoData, name: &str) -> bool {
     if name.is_empty() {
@@ -675,9 +662,16 @@ pub fn has_geo_attr(geo: &GeoData, name: &str) -> bool {
     if geo.points.attributes.keys().any(|(_, n)| n == name) {
         return true;
     }
-    geo.point_cloud
+    if geo
+        .point_cloud
         .as_deref()
         .is_some_and(|pc| pc.attributes.keys().any(|(_, n)| n == name))
+    {
+        return true;
+    }
+    geo.curves
+        .as_deref()
+        .is_some_and(|c| c.splines.iter().any(|s| s.attributes.keys().any(|(_, n)| n == name)))
 }
 
 /// Builds a filled [`AttrColumn`] from per-element evaluated [`DynamicVal`] items.
@@ -880,4 +874,492 @@ pub fn separate_transform_mat4(mat: Mat4) -> (Vec3, Quat, Vec3) {
 #[must_use]
 pub fn eval_tag_filter(bundle: Arc<GeoBundle>, _tag: &str) -> Arc<GeoBundle> {
     bundle
+}
+
+/// Maps `f` over top-level components participating in `domain` (`Mesh`, `PointCloud`, `Curve`, or
+/// `Instances`) without recursing into un-realized inline instance prototypes.
+#[must_use]
+pub fn foreach_map_components(
+    mut geo: GeoData,
+    domain: AttrDomainIr,
+    mut f: impl FnMut(GeoData) -> GeoData,
+) -> GeoData {
+    match domain {
+        AttrDomainIr::Instance => {
+            let insts = std::mem::take(&mut geo.instances);
+            let mapped = f(GeoData {
+                instances: insts,
+                ..GeoData::default()
+            });
+            geo.instances = mapped.instances;
+            geo
+        }
+        AttrDomainIr::Curve => {
+            let Some(curves) = geo.curves.take() else {
+                return geo;
+            };
+            let mapped = f(GeoData::from_curves(curves));
+            geo.curves = mapped.curves;
+            geo
+        }
+        AttrDomainIr::Edge | AttrDomainIr::Face | AttrDomainIr::Corner => {
+            if geo.points.is_point_cloud || geo.points.is_empty() {
+                return geo;
+            }
+            let pts = std::mem::take(&mut geo.points);
+            let mapped = f(GeoData {
+                points: pts,
+                ..GeoData::default()
+            });
+            geo.points = mapped.points;
+            geo
+        }
+        AttrDomainIr::Point => {
+            let instances = std::mem::take(&mut geo.instances);
+            let named_grids = std::mem::take(&mut geo.named_grids);
+            let bundle = geo.bundle.take();
+            let curves = geo.curves.take();
+            let cloud = geo.point_cloud.take();
+            let main_pts = std::mem::take(&mut geo.points);
+
+            let mut joined = Vec::new();
+            if !main_pts.is_empty() {
+                joined.push(f(GeoData {
+                    points: main_pts,
+                    ..GeoData::default()
+                }));
+            }
+            if let Some(pc) = cloud {
+                joined.push(f(GeoData {
+                    points: *pc,
+                    ..GeoData::default()
+                }));
+            }
+            if let Some(c) = curves {
+                joined.push(f(GeoData::from_curves(c)));
+            }
+            let mut out = if joined.is_empty() {
+                GeoData::default()
+            } else {
+                GeoData::join(&joined)
+            };
+            out.instances = instances;
+            out.named_grids = named_grids;
+            out.bundle = bundle;
+            out
+        }
+    }
+}
+
+/// Extracts a single geometry element at `(domain, idx)` for `ForeachGeometryElement`.
+#[must_use]
+pub fn extract_single_element(geo: &GeoData, domain: AttrDomainIr, idx: usize) -> GeoData {
+    match domain {
+        AttrDomainIr::Instance => geo
+            .instances
+            .get(idx)
+            .map_or_else(GeoData::default, |inst| GeoData {
+                instances: vec![inst.clone()],
+                ..GeoData::default()
+            }),
+        AttrDomainIr::Curve => geo
+            .curves
+            .as_ref()
+            .and_then(|c| c.splines.get(idx))
+            .map_or_else(GeoData::default, |sp| {
+                GeoData::from_curves(Arc::new(EvaluatedCurve {
+                    splines: vec![sp.clone()],
+                }))
+            }),
+        AttrDomainIr::Edge => extract_single_edge(&geo.points, idx),
+        AttrDomainIr::Face => extract_single_face(&geo.points, idx),
+        AttrDomainIr::Corner => GeoData::default(),
+        AttrDomainIr::Point => extract_single_point(geo, idx),
+    }
+}
+
+fn gather_table_attrs(
+    src: &PointTable,
+    vert_idx: &[usize],
+    edge_idx: &[usize],
+    face_idx: &[usize],
+    corner_idx: &[usize],
+) -> BTreeMap<(AttrDomainIr, String), AttrColumn> {
+    let mut attrs = BTreeMap::new();
+    for ((dom, name), col) in &src.attributes {
+        let g = match dom {
+            AttrDomainIr::Point => col.gather(vert_idx),
+            AttrDomainIr::Edge => col.gather(edge_idx),
+            AttrDomainIr::Face => col.gather(face_idx),
+            AttrDomainIr::Corner => col.gather(corner_idx),
+            _ => continue,
+        };
+        attrs.insert((*dom, name.clone()), g);
+    }
+    attrs
+}
+
+fn extract_single_point(geo: &GeoData, idx: usize) -> GeoData {
+    if geo.points.is_empty()
+        && let Some(curve) = &geo.curves
+    {
+        let mut cursor = idx;
+        for sp in &curve.splines {
+            let n = sp.control_point_count;
+            if cursor < n {
+                let sample_idx = if sp.polyline.len() > 1 && n > 1 {
+                    (cursor * (sp.polyline.len() - 1)) / (n - 1)
+                } else {
+                    0
+                };
+                let p = sp.polyline.get(sample_idx).copied().unwrap_or(Vec3::ZERO);
+                let r = sp.radii.get(sample_idx).copied().unwrap_or(0.01);
+                let t = sp.tilts.get(sample_idx).copied().unwrap_or(0.0);
+                let mut single = EvaluatedSpline::from_polyline(vec![p], vec![r], vec![t], false);
+                for ((dom, name), col) in &sp.attributes {
+                    let g = match dom {
+                        AttrDomainIr::Point => col.gather(&[cursor]),
+                        AttrDomainIr::Curve => col.gather(&[0]),
+                        _ => continue,
+                    };
+                    single.attributes.insert((*dom, name.clone()), g);
+                }
+                return GeoData::from_curves(Arc::new(EvaluatedCurve {
+                    splines: vec![single],
+                }));
+            }
+            cursor -= n;
+        }
+        return GeoData::default();
+    }
+    let pt = &geo.points;
+    let Some(&pos) = pt.positions.get(idx) else {
+        return GeoData::default();
+    };
+    let norm = pt.normals.get(idx).copied().unwrap_or(Vec3::Z);
+    let mut out = PointTable {
+        is_point_cloud: pt.is_point_cloud,
+        positions: vec![pos],
+        normals: vec![norm],
+        attributes: gather_table_attrs(pt, &[idx], &[], &[], &[]),
+        ..PointTable::default()
+    };
+    if let Some(&r) = pt.radii.get(idx) {
+        out.radii.push(r);
+    }
+    GeoData {
+        points: out,
+        ..GeoData::default()
+    }
+}
+
+fn extract_single_edge(pt: &PointTable, idx: usize) -> GeoData {
+    let Some(&[a, b]) = pt.edges.get(idx) else {
+        return GeoData::default();
+    };
+    let (ai, bi) = (a as usize, b as usize);
+    let Some(&pa) = pt.positions.get(ai) else {
+        return GeoData::default();
+    };
+    let Some(&pb) = pt.positions.get(bi) else {
+        return GeoData::default();
+    };
+    let na = pt.normals.get(ai).copied().unwrap_or(Vec3::Z);
+    let nb = pt.normals.get(bi).copied().unwrap_or(Vec3::Z);
+    let out = PointTable {
+        positions: vec![pa, pb],
+        normals: vec![na, nb],
+        edges: vec![[0, 1]],
+        attributes: gather_table_attrs(pt, &[ai, bi], &[idx], &[], &[]),
+        ..PointTable::default()
+    };
+    GeoData {
+        points: out,
+        ..GeoData::default()
+    }
+}
+
+fn extract_single_face(pt: &PointTable, idx: usize) -> GeoData {
+    if idx >= pt.face_count() {
+        return GeoData::default();
+    }
+    let (s, e) = (pt.face_offsets[idx] as usize, pt.face_offsets[idx + 1] as usize);
+    let corners = &pt.face_corners[s..e];
+    if corners.is_empty() {
+        return GeoData::default();
+    }
+    let mut vert_remap = BTreeMap::new();
+    let mut vert_src = Vec::new();
+    let mut new_corners = Vec::with_capacity(corners.len());
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut corner_uvs = Vec::with_capacity(corners.len());
+    let mut corner_src = Vec::with_capacity(corners.len());
+    for (k, &orig_v) in corners.iter().enumerate() {
+        let nv = *vert_remap.entry(orig_v).or_insert_with(|| {
+            let i = positions.len() as u32;
+            positions.push(pt.positions.get(orig_v as usize).copied().unwrap_or(Vec3::ZERO));
+            normals.push(pt.normals.get(orig_v as usize).copied().unwrap_or(Vec3::Z));
+            vert_src.push(orig_v as usize);
+            i
+        });
+        new_corners.push(nv);
+        corner_src.push(s + k);
+        corner_uvs.push(pt.corner_uvs.get(s + k).copied().unwrap_or([0.0, 0.0]));
+    }
+    let mut edge_src = Vec::new();
+    let mut edge_map = BTreeMap::new();
+    for (ei, &[u, v]) in pt.edges.iter().enumerate() {
+        edge_map.insert((u.min(v), u.max(v)), ei);
+    }
+    let mut edges = Vec::with_capacity(corners.len());
+    for k in 0..corners.len() {
+        let u_old = corners[k];
+        let v_old = corners[(k + 1) % corners.len()];
+        let u_new = new_corners[k];
+        let v_new = new_corners[(k + 1) % corners.len()];
+        edges.push([u_new, v_new]);
+        if let Some(&ei) = edge_map.get(&(u_old.min(v_old), u_old.max(v_old))) {
+            edge_src.push(ei);
+        }
+    }
+    let mut attrs = gather_table_attrs(pt, &vert_src, &[], &[idx], &corner_src);
+    if edge_src.len() == edges.len() {
+        for ((dom, name), col) in &pt.attributes {
+            if *dom == AttrDomainIr::Edge {
+                attrs.insert((AttrDomainIr::Edge, name.clone()), col.gather(&edge_src));
+            }
+        }
+    }
+    let mut out = PointTable {
+        positions,
+        normals,
+        edges,
+        face_offsets: vec![0, new_corners.len() as u32],
+        face_corners: new_corners,
+        corner_uvs,
+        face_materials: vec![pt.face_materials.get(idx).copied().unwrap_or(0)],
+        face_smooth: vec![pt.face_smooth.get(idx).copied().unwrap_or(false)],
+        attributes: attrs,
+        ..PointTable::default()
+    };
+    recompute_vertex_normals(&mut out);
+    GeoData {
+        points: out,
+        ..GeoData::default()
+    }
+}
+
+/// Splits selected mesh edges (`GeometryNodeSplitEdges`) by disconnecting vertices across selected
+/// edges using per-vertex union-find over incident face corners.
+#[must_use]
+pub fn split_edges(mut geo: GeoData, select_edge: impl Fn(usize) -> bool) -> GeoData {
+    let ec = geo.points.edges.len();
+    let vc = geo.points.positions.len();
+    if geo.points.is_point_cloud || ec == 0 || vc == 0 {
+        return geo;
+    }
+    let edge_selected: Vec<bool> = (0..ec).map(select_edge).collect();
+    if !edge_selected.contains(&true) {
+        return geo;
+    }
+    let pt = &mut geo.points;
+    let mut edge_lookup = BTreeMap::new();
+    for (ei, &[u, v]) in pt.edges.iter().enumerate() {
+        edge_lookup.insert((u.min(v), u.max(v)), ei);
+    }
+    let (uf_parent, edge_corners) = build_split_edge_uf(pt, &edge_lookup, &edge_selected);
+    rebuild_split_edge_mesh(pt, &edge_lookup, &edge_corners, uf_parent);
+    geo
+}
+
+fn uf_find(p: &mut [usize], mut x: usize) -> usize {
+    while p[x] != x {
+        p[x] = p[p[x]];
+        x = p[x];
+    }
+    x
+}
+
+type EdgeCornerSides = BTreeMap<(u32, u32), Vec<(usize, usize)>>;
+
+fn build_split_edge_uf(
+    pt: &PointTable,
+    edge_lookup: &BTreeMap<(u32, u32), usize>,
+    edge_selected: &[bool],
+) -> (Vec<usize>, EdgeCornerSides) {
+    let fc = pt.face_count();
+    let cc = pt.face_corners.len();
+    let mut uf_parent: Vec<usize> = (0..cc).collect();
+    let mut edge_corners: BTreeMap<(u32, u32), Vec<(usize, usize)>> = BTreeMap::new();
+    for f in 0..fc {
+        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
+        let len = e - s;
+        for k in 0..len {
+            let c0 = s + k;
+            let c1 = s + ((k + 1) % len);
+            let v0 = pt.face_corners[c0];
+            let v1 = pt.face_corners[c1];
+            edge_corners
+                .entry((v0.min(v1), v0.max(v1)))
+                .or_default()
+                .push((c0, c1));
+        }
+    }
+    for (edge_key, sides) in &edge_corners {
+        let is_split = edge_lookup
+            .get(edge_key)
+            .is_some_and(|&ei| edge_selected[ei]);
+        if is_split || sides.len() < 2 {
+            continue;
+        }
+        let (a0, a1) = sides[0];
+        let va0 = pt.face_corners[a0];
+        for &(b0, b1) in &sides[1..] {
+            let pairs = if pt.face_corners[b0] == va0 {
+                [(a0, b0), (a1, b1)]
+            } else {
+                [(a0, b1), (a1, b0)]
+            };
+            for (x, y) in pairs {
+                let rx = uf_find(&mut uf_parent, x);
+                let ry = uf_find(&mut uf_parent, y);
+                if rx != ry {
+                    uf_parent[ry] = rx;
+                }
+            }
+        }
+    }
+    (uf_parent, edge_corners)
+}
+
+fn rebuild_split_edge_mesh(
+    pt: &mut PointTable,
+    edge_lookup: &BTreeMap<(u32, u32), usize>,
+    edge_corners: &BTreeMap<(u32, u32), Vec<(usize, usize)>>,
+    mut uf_parent: Vec<usize>,
+) {
+    let vc = pt.positions.len();
+    let fc = pt.face_count();
+    let cc = pt.face_corners.len();
+    let mut vert_to_corners: Vec<Vec<usize>> = vec![Vec::new(); vc];
+    for c in 0..cc {
+        if let Some(&v) = pt.face_corners.get(c)
+            && (v as usize) < vc
+        {
+            vert_to_corners[v as usize].push(c);
+        }
+    }
+    let mut vert_src = Vec::with_capacity(cc.max(vc));
+    let mut corner_new_vert = vec![0u32; cc];
+    let mut first_vert_map = vec![0u32; vc];
+    for v in 0..vc {
+        if vert_to_corners[v].is_empty() {
+            first_vert_map[v] = vert_src.len() as u32;
+            vert_src.push(v);
+            continue;
+        }
+        let mut comp_map = BTreeMap::new();
+        for &c in &vert_to_corners[v] {
+            let root = uf_find(&mut uf_parent, c);
+            let nv = *comp_map.entry(root).or_insert_with(|| {
+                let idx = vert_src.len() as u32;
+                vert_src.push(v);
+                idx
+            });
+            corner_new_vert[c] = nv;
+        }
+        first_vert_map[v] = *comp_map.values().next().unwrap_or(&0);
+    }
+
+    pt.positions = vert_src.iter().map(|&v| pt.positions[v]).collect();
+    if !pt.radii.is_empty() {
+        pt.radii = vert_src
+            .iter()
+            .map(|&v| pt.radii.get(v).copied().unwrap_or(1.0))
+            .collect();
+    }
+    pt.face_corners = corner_new_vert;
+
+    let mut new_edges = Vec::new();
+    let mut edge_src = Vec::new();
+    let mut seen_new_edges = BTreeMap::new();
+    for f in 0..fc {
+        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
+        let len = e - s;
+        for k in 0..len {
+            let u = pt.face_corners[s + k];
+            let v = pt.face_corners[s + ((k + 1) % len)];
+            let key = (u.min(v), u.max(v));
+            if seen_new_edges.contains_key(&key) {
+                continue;
+            }
+            seen_new_edges.insert(key, new_edges.len());
+            new_edges.push([u, v]);
+            let orig_u = vert_src[u as usize] as u32;
+            let orig_v = vert_src[v as usize] as u32;
+            edge_src.push(
+                edge_lookup
+                    .get(&(orig_u.min(orig_v), orig_u.max(orig_v)))
+                    .copied()
+                    .unwrap_or(0),
+            );
+        }
+    }
+    for (ei, &[u, v]) in pt.edges.iter().enumerate() {
+        if !edge_corners.contains_key(&(u.min(v), u.max(v))) {
+            let nu = first_vert_map[u as usize];
+            let nv = first_vert_map[v as usize];
+            if seen_new_edges
+                .insert((nu.min(nv), nu.max(nv)), new_edges.len())
+                .is_none()
+            {
+                new_edges.push([nu, nv]);
+                edge_src.push(ei);
+            }
+        }
+    }
+    pt.edges = new_edges;
+    complete_edges(pt);
+    while edge_src.len() < pt.edges.len() {
+        edge_src.push(0);
+    }
+    for ((dom, _), col) in &mut pt.attributes {
+        match dom {
+            AttrDomainIr::Point => *col = col.gather(&vert_src),
+            AttrDomainIr::Edge => *col = col.gather(&edge_src),
+            _ => {}
+        }
+    }
+    recompute_vertex_normals(pt);
+}
+
+/// Finds the nearest other element (`j != self_idx`) with matching `group_id`.
+#[must_use]
+pub fn nearest_other_index(
+    domain_len: usize,
+    self_idx: usize,
+    pos: impl Fn(usize) -> Vec3,
+    gid: impl Fn(usize) -> i32,
+) -> (i32, bool) {
+    if domain_len <= 1 || self_idx >= domain_len {
+        return (0, false);
+    }
+    let self_p = pos(self_idx);
+    let self_g = gid(self_idx);
+    let mut best_idx = 0usize;
+    let mut best_d2 = f32::INFINITY;
+    let mut found = false;
+    for j in 0..domain_len {
+        if j == self_idx || gid(j) != self_g {
+            continue;
+        }
+        let d2 = pos(j).distance_squared(self_p);
+        if !found || d2 < best_d2 {
+            best_d2 = d2;
+            best_idx = j;
+            found = true;
+        }
+    }
+    (if found { best_idx as i32 } else { 0 }, found)
 }
