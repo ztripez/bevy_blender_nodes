@@ -196,6 +196,15 @@ fn splitting_curve_points_keeps_them_in_their_groups() {
 }
 
 #[test]
+fn random_integers_and_vectors_match_blender() {
+    use bevy_blender_nodes_core::blender_hash::{random_value_int, random_value_vec3};
+    // A root position Blender stores in the `group_mismatch` fixture (seed 0).
+    let point = random_value_vec3(Vec3::ZERO, Vec3::ONE, 0, 0);
+    assert!(point.abs_diff_eq(Vec3::new(0.6111, 0.1858, 0.0413), 1e-4));
+    assert_eq!(random_value_int(10, 10, 3, 0), 10);
+}
+
+#[test]
 fn random_booleans_match_blender() {
     // Blender 5.2, probability 0.5, seed 0, IDs 0 to 9.
     let picked: Vec<_> = (0..10)

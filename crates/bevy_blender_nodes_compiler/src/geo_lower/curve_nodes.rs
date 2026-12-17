@@ -222,6 +222,11 @@ impl Lowering<'_, '_, '_> {
         eval_geo_socket_optional(self.node, name, self.scope, self.ctx, self.depth + 1)
     }
 
+    /// A socket whose hidden value applies when nothing is linked.
+    fn value(&mut self, name: &str) -> Option<GeoReg> {
+        sockets::input(self.node, name).map(|_| self.input(name, 0))
+    }
+
     fn report(&mut self, message: String) {
         self.ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
@@ -279,8 +284,8 @@ impl Lowering<'_, '_, '_> {
             let instr = CurveNodeInstr::Interpolate {
                 guides: self.input("Guide Curves", 0),
                 points: self.input("Points", 3),
-                guide: [self.optional("Guide Up"), self.optional("Guide Group ID")],
-                point: [self.optional("Point Up"), self.optional("Point Group ID")],
+                guide: [self.value("Guide Up"), self.value("Guide Group ID")],
+                point: [self.value("Point Up"), self.value("Point Group ID")],
                 max_neighbors: self.input("Max Neighbors", 6),
                 outputs: [
                     format!("\0closest_index_{next}"),
