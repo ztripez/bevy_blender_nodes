@@ -18,8 +18,8 @@ Coverage describes compiler handling. Supported means a handler exists with no r
 
 | Node Tree | Total Built-in | Applicable (excl. N/A) | ✅ Supported | 🟡 Partial | ❌ Missing | ⚪ N/A | Handled / Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Geometry Nodes** (`GeometryNodeTree`) | 360 | 346 | 156 | 87 | 103 | 14 | **243/346 (70.2%)** |
-| **Shader Nodes** (`ShaderNodeTree`) | 118 | 110 | 31 | 35 | 44 | 8 | **66/110 (60.0%)** |
+| **Geometry Nodes** (`GeometryNodeTree`) | 360 | 346 | 177 | 93 | 76 | 14 | **270/346 (78.0%)** |
+| **Shader Nodes** (`ShaderNodeTree`) | 118 | 109 | 44 | 46 | 19 | 9 | **90/109 (82.6%)** |
 
 ### Compiler Legacy Aliases (Not Registered in Blender)
 
@@ -36,47 +36,47 @@ Coverage describes compiler handling. Supported means a handler exists with no r
 
 Blender registers **45** node types usable in both `GeometryNodeTree` and `ShaderNodeTree`.
 
-- **Handled in Geometry Nodes only (12):** `GeometryNodeRepeatInput`, `GeometryNodeRepeatOutput`, `NodeClosureInput`, `NodeClosureOutput`, `NodeCombineBundle`, `NodeEvaluateClosure`, `NodeJoinBundle`, `NodeSeparateBundle`, `ShaderNodeBlackbody`, `ShaderNodeRadialTiling`, `ShaderNodeTexWhiteNoise`, `ShaderNodeVectorRotate`
+- **Handled in Geometry Nodes only (0):** *None*
 - **Handled in Shader Nodes only (0):** *None*
 
 ### Geometry Nodes Rollup by Top-Level Category
 
 | Category | Total | Supported | Partial | Missing | N/A | Coverage (Handled / Applicable) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Attribute | 9 | 0 | 9 | 0 | 0 | 100.0% |
+| Attribute | 9 | 1 | 8 | 0 | 0 | 100.0% |
 | Color | 7 | 2 | 5 | 0 | 0 | 100.0% |
-| Curve | 43 | 27 | 4 | 12 | 0 | 72.1% |
-| Geometry | 39 | 15 | 14 | 7 | 3 | 80.6% |
+| Curve | 43 | 35 | 6 | 2 | 0 | 95.3% |
+| Geometry | 39 | 16 | 17 | 3 | 3 | 91.7% |
 | Grease Pencil | 6 | 0 | 0 | 6 | 0 | 0.0% |
 | Group | 1 | 1 | 0 | 0 | 0 | 100.0% |
-| Input | 37 | 12 | 8 | 12 | 5 | 62.5% |
-| Instances | 12 | 3 | 5 | 4 | 0 | 66.7% |
+| Input | 37 | 12 | 9 | 11 | 5 | 65.6% |
+| Instances | 12 | 5 | 7 | 0 | 0 | 100.0% |
 | Layout | 2 | 1 | 0 | 0 | 1 | 100.0% |
-| Mesh | 56 | 33 | 6 | 15 | 2 | 72.2% |
+| Mesh | 56 | 34 | 5 | 15 | 2 | 72.2% |
 | Output | 4 | 1 | 0 | 1 | 2 | 50.0% |
 | Point | 9 | 4 | 1 | 4 | 0 | 55.6% |
 | Simulation | 3 | 0 | 2 | 1 | 0 | 66.7% |
-| Texture | 10 | 1 | 5 | 4 | 0 | 60.0% |
-| Utilities | 90 | 56 | 28 | 5 | 1 | 94.4% |
-| Volume | 32 | 0 | 0 | 32 | 0 | 0.0% |
-| **Total** | **360** | **156** | **87** | **103** | **14** | **70.2%** |
+| Texture | 10 | 7 | 2 | 1 | 0 | 90.0% |
+| Utilities | 90 | 58 | 26 | 5 | 1 | 94.4% |
+| Volume | 32 | 0 | 5 | 27 | 0 | 15.6% |
+| **Total** | **360** | **177** | **93** | **76** | **14** | **78.0%** |
 
 ### Shader Nodes Rollup by Top-Level Category
 
 | Category | Total | Supported | Partial | Missing | N/A | Coverage (Handled / Applicable) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Color | 14 | 9 | 1 | 4 | 0 | 71.4% |
-| Displacement | 4 | 0 | 3 | 1 | 0 | 75.0% |
+| Color | 14 | 11 | 1 | 2 | 0 | 85.7% |
+| Displacement | 4 | 0 | 4 | 0 | 0 | 100.0% |
 | Group | 3 | 3 | 0 | 0 | 0 | 100.0% |
-| Input | 27 | 7 | 8 | 11 | 1 | 57.7% |
+| Input | 27 | 7 | 12 | 6 | 2 | 76.0% |
 | Layout | 2 | 1 | 0 | 0 | 1 | 100.0% |
-| Legacy | 2 | 1 | 0 | 1 | 0 | 50.0% |
+| Legacy | 2 | 2 | 0 | 0 | 0 | 100.0% |
 | Other | 1 | 0 | 1 | 0 | 0 | 100.0% |
 | Output | 5 | 0 | 1 | 0 | 4 | 100.0% |
 | Shader | 23 | 1 | 14 | 7 | 1 | 68.2% |
-| Texture | 13 | 0 | 6 | 7 | 0 | 46.2% |
-| Utilities | 24 | 9 | 1 | 13 | 1 | 43.5% |
-| **Total** | **118** | **31** | **35** | **44** | **8** | **60.0%** |
+| Texture | 13 | 6 | 4 | 3 | 0 | 76.9% |
+| Utilities | 24 | 13 | 9 | 1 | 1 | 95.7% |
+| **Total** | **118** | **44** | **46** | **19** | **9** | **82.6%** |
 
 ---
 
@@ -110,45 +110,42 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 ### Geometry Nodes
 
-- **Curve (12)** — Curve Handle Positions, Curve Tangent, Curves to Grease Pencil, Deform Curves on Surface, Handle Type Selection, Interpolate Curves, Points of Curve, Set Curve Normal, Set Handle Positions, Set Handle Type, Set NURBS Order, Set NURBS Weight
-- **Geometry (7)** — Bake, Convex Hull, Geometry Proximity, Get Geometry Component, Raycast, Set Geometry Name, Split to Instances
+- **Curve (2)** — Curves to Grease Pencil, Deform Curves on Surface
+- **Geometry (3)** — Convex Hull, Geometry Proximity, Raycast
 - **Grease Pencil (6)** — Grease Pencil to Curves, Merge Layers, Named Layer Selection, Set Grease Pencil Color, Set Grease Pencil Depth, Set Grease Pencil Softness
-- **Input (12)** — Active Camera, Bone Info, Camera Info, Collection Children, Font, Image, Image Info, Import VDB, Is Viewport, Material, Self Object, Viewport Transform
-- **Instances (4)** — Instance Bounds, Instance Reference, Instance Transform, Set Instance Transform
+- **Input (11)** — Active Camera, Bone Info, Camera Info, Collection Children, Font, Image, Image Info, Import VDB, Material, Self Object, Viewport Transform
 - **Mesh (15)** — Cluster by Connected, Edge Paths to Curves, Edge Paths to Selection, Mesh Bevel, Mesh Boolean, Mesh to Density Grid, Mesh to SDF Grid, Mesh to Volume, Pack UV Islands, Sample Nearest Surface, Sample UV Surface, Set Mesh Normal, Shortest Edge Paths, UV Tangent, UV Unwrap
 - **Output (1)** — Enable Output
 - **Point (4)** — Distribute Points in Grid, Distribute Points in Volume, Points to SDF Grid, Points to Volume
 - **Simulation (1)** — XPBD Solver
-- **Texture (4)** — Brick Texture, Gabor Texture, Image Texture, Magic Texture
+- **Texture (1)** — Image Texture
 - **Utilities (5)** — Cluster by Distance, Sample Sound Frequencies, Split String, String to Curves, String to Value
-- **Volume (32)** — Advect Grid, Clip Grid, Cube Grid Topology, Field to Grid, Get Named Grid, Grid Curl, Grid Dilate & Erode, Grid Divergence, Grid Gradient, Grid Info, Grid Laplacian, Grid Mean, Grid Median, Grid to Mesh, Grid to Points, Prune Grid, SDF Grid Boolean, SDF Grid Fillet, SDF Grid Laplacian, SDF Grid Mean, SDF Grid Mean Curvature, SDF Grid Median, SDF Grid Offset, Sample Grid, Sample Grid Index, Set Grid Background, Set Grid Transform, Store Named Grid, Volume Cube, Volume to Mesh, Voxel Index, Voxelize Grid
+- **Volume (27)** — Advect Grid, Clip Grid, Cube Grid Topology, Field to Grid, Grid Curl, Grid Dilate & Erode, Grid Divergence, Grid Gradient, Grid Info, Grid Laplacian, Grid Mean, Grid Median, Grid to Points, Prune Grid, SDF Grid Boolean, SDF Grid Fillet, SDF Grid Laplacian, SDF Grid Mean, SDF Grid Mean Curvature, SDF Grid Median, SDF Grid Offset, Sample Grid, Sample Grid Index, Set Grid Background, Set Grid Transform, Voxel Index, Voxelize Grid
 
 ### Shader Nodes
 
-- **Color (4)** — Blackbody, Light Falloff, Shader to RGB, Wavelength
-- **Displacement (1)** — Vector Displacement
-- **Input (11)** — Bevel, Camera Data, Curves Info, Light Path, Object Info, Particle Info, Point Info, Raycast, Tangent, Volume Info, Wireframe
-- **Legacy  (1)** — Squeeze Value (Legacy)
+- **Color (2)** — Light Falloff, Shader to RGB
+- **Input (6)** — Bevel, Curves Info, Particle Info, Point Info, Raycast, Volume Info
 - **Shader (7)** — Hair BSDF, Principled Hair BSDF, Principled Volume, Ray Portal BSDF, Volume Absorption, Volume Coefficients, Volume Scatter
-- **Texture (7)** — Brick Texture, Environment Texture, Gabor Texture, IES Texture, Magic Texture, Sky Texture, White Noise Texture
-- **Utilities (13)** — Closure Input, Closure Output, Combine Bundle, Evaluate Closure, Join Bundle, Normal, Radial Tiling, Repeat Input, Repeat Output, Script, Separate Bundle, Vector Rotate, Vector Transform
+- **Texture (3)** — Environment Texture, IES Texture, Sky Texture
+- **Utilities (1)** — Script
 
 ---
 
 ## 4. Geometry Nodes Matrix (360 Built-in Nodes)
 
-### Attribute (9/9 applicable: 0 supported, 9 partial, 0 missing)
+### Attribute (9/9 applicable: 1 supported, 8 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Attribute Statistic | `GeometryNodeAttributeStatistic` | 🟡 Partial | 1/1 | [`node_geo_attribute_statistic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_attribute_statistic.cc) | Evaluates scalar/float statistics; ignores `data_type` vector/quaternion/color specializations. |
-| Blur Attribute | `GeometryNodeBlurAttribute` | 🟡 Partial | 0/1 | [`node_geo_blur_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_blur_attribute.cc) | Face corner domain passes through unblurred; curves blur points only; colors drop alpha. |
-| Capture Attribute | `GeometryNodeCaptureAttribute` | 🟡 Partial | 10/47 | [`node_geo_attribute_capture.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_attribute_capture.cc) | Colors are stored without alpha. |
+| Attribute Statistic | `GeometryNodeAttributeStatistic` | ✅ Supported | 1/1 | [`node_geo_attribute_statistic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_attribute_statistic.cc) |  |
+| Blur Attribute | `GeometryNodeBlurAttribute` | 🟡 Partial | 1/1 | [`node_geo_blur_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_blur_attribute.cc) | Face corner domain passes through unblurred; curves blur points only; colors drop alpha. |
+| Capture Attribute | `GeometryNodeCaptureAttribute` | 🟡 Partial | 12/47 | [`node_geo_attribute_capture.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_attribute_capture.cc) | Colors are stored without alpha. |
 | Domain Size | `GeometryNodeAttributeDomainSize` | 🟡 Partial | 2/2 | [`node_geo_attribute_domain_size.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_attribute_domain_size.cc) | Supports `MESH`, `POINTCLOUD`, `CURVE`, `INSTANCES`; no `GREASEPENCIL` (`Layer Count`) or `VOLUME`. |
 | Get Attribute Names | `GeometryNodeGetAttributeNames` | 🟡 Partial | 0/1 | [`node_geo_get_attribute_names.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_attribute_names.cc) | Only usable as the Transfer Attributes `Attribute Names` source. |
 | Remove Named Attribute | `GeometryNodeRemoveAttribute` | 🟡 Partial | 1/1 | [`node_geo_remove_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_remove_attribute.cc) | Constant name and literal pattern mode. Supports exact matching and a single wildcard. |
 | Rename Attribute | `GeometryNodeRenameAttribute` | 🟡 Partial | 0/1 | [`node_geo_rename_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_rename_attribute.cc) | `Mode` must be literal; `Old`/`New` must be constant strings. |
-| Store Named Attribute | `GeometryNodeStoreNamedAttribute` | 🟡 Partial | 29/96 | [`node_geo_store_named_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_store_named_attribute.cc) | Colors drop alpha; `FLOAT2` is stored as Vec3, `INT8`/2D integer types as Float; `LAYER` domain silently becomes Point. |
+| Store Named Attribute | `GeometryNodeStoreNamedAttribute` | 🟡 Partial | 36/96 | [`node_geo_store_named_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_store_named_attribute.cc) | Colors drop alpha; `FLOAT2` is stored as Vec3, `INT8`/2D integer types as Float; Grease Pencil `LAYER` domain rejected. |
 | Transfer Attributes | `GeometryNodeTransferAttributes` | 🟡 Partial | 0/1 | [`node_geo_transfer_attributes.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_transfer_attributes.cc) | `Transferred Names` output unsupported; menus and filters must be literal; `Attribute Names` must come from a constant string, single-item Field to List or Get Attribute Names. |
 
 ### Color (7/7 applicable: 2 supported, 5 partial, 0 missing)
@@ -157,24 +154,24 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | --- | --- | ---: | --- | --- |
 | Blackbody | `ShaderNodeBlackbody` | ✅ Supported | — | [`node_shader_blackbody.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_blackbody.cc) |  |
 | Color Ramp | `ShaderNodeValToRGB` | 🟡 Partial | 0/2 | [`node_shader_color_ramp.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_color_ramp.cc) | `Color` output only (`Alpha` ignored); `B_SPLINE`/`CARDINAL` approximated as `Ease`; RGB interpolation only. |
-| Combine Color | `FunctionNodeCombineColor` | 🟡 Partial | 4/7 | [`node_fn_combine_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_combine_color.cc) | RGB channels only (ignores `HSV`/`HSL` mode and drops `Alpha`). |
+| Combine Color | `FunctionNodeCombineColor` | 🟡 Partial | 4/7 | [`node_fn_combine_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_combine_color.cc) | `RGB` mode with `Alpha` = 1 only (`HSV`/`HSL` rejected). |
 | Gamma | `ShaderNodeGamma` | 🟡 Partial | — | [`node_shader_gamma.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_gamma.cc) | RGB channels only. |
 | Mix | `ShaderNodeMix` | 🟡 Partial | 0/2 | [`node_shader_mix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_mix.cc) | All 19 RGB blend modes. Geometry colors do not carry alpha. |
 | RGB Curves | `ShaderNodeRGBCurve` | ✅ Supported | 0/1 | [`node_shader_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_curves.cc) |  |
-| Separate Color | `FunctionNodeSeparateColor` | 🟡 Partial | 0/2 | [`node_fn_separate_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_separate_color.cc) | RGB channels only (ignores `HSV`/`HSL` mode and `Alpha` output). |
+| Separate Color | `FunctionNodeSeparateColor` | 🟡 Partial | 0/2 | [`node_fn_separate_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_separate_color.cc) | `RGB` mode and channels only (`HSV`/`HSL` and the `Alpha` output rejected). |
 
-### Curve/Operations (8/11 applicable: 6 supported, 2 partial, 3 missing)
+### Curve/Operations (9/11 applicable: 6 supported, 3 partial, 2 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Curve to Mesh | `GeometryNodeCurveToMesh` | 🟡 Partial | 11/67 | [`node_geo_curve_to_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_to_mesh.cc) | `Fill Caps` input must be literal (unlinked). |
-| Curve to Points | `GeometryNodeCurveToPoints` | ✅ Supported | 2/4 | [`node_geo_curve_to_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_to_points.cc) |  |
+| Curve to Mesh | `GeometryNodeCurveToMesh` | 🟡 Partial | 21/67 | [`node_geo_curve_to_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_to_mesh.cc) | `Fill Caps` must be literal (unlinked). |
+| Curve to Points | `GeometryNodeCurveToPoints` | ✅ Supported | 3/4 | [`node_geo_curve_to_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_to_points.cc) |  |
 | Curves to Grease Pencil | `GeometryNodeCurvesToGreasePencil` | ❌ Missing | 0/2 | [`node_geo_curves_to_grease_pencil.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curves_to_grease_pencil.cc) |  |
-| Deform Curves on Surface | `GeometryNodeDeformCurvesOnSurface` | ❌ Missing | — | [`node_geo_deform_curves_on_surface.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_deform_curves_on_surface.cc) |  |
+| Deform Curves on Surface | `GeometryNodeDeformCurvesOnSurface` | ❌ Missing | — | [`node_geo_deform_curves_on_surface.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_deform_curves_on_surface.cc) | Needs a curves host object attached to a surface; neither the attachment nor the surface is exported. |
 | Fill Curve | `GeometryNodeFillCurve` | ✅ Supported | 0/3 | [`node_geo_curve_fill.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_fill.cc) |  |
 | Fillet Curve | `GeometryNodeFilletCurve` | ✅ Supported | 1/2 | [`node_geo_curve_fillet.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_fillet.cc) |  |
-| Interpolate Curves | `GeometryNodeInterpolateCurves` | ❌ Missing | 0/5 | [`node_geo_interpolate_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_interpolate_curves.cc) |  |
-| Resample Curve | `GeometryNodeResampleCurve` | 🟡 Partial | 1/9 | [`node_geo_curve_resample.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_resample.cc) | Count, Length and Evaluated modes with per-spline fields. Mode must be literal. |
+| Interpolate Curves | `GeometryNodeInterpolateCurves` | 🟡 Partial | 2/5 | [`node_geo_interpolate_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_interpolate_curves.cc) | Rotation and matrix guide attributes take the closest guide's value; guide materials are not copied. |
+| Resample Curve | `GeometryNodeResampleCurve` | 🟡 Partial | 3/9 | [`node_geo_curve_resample.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_resample.cc) | Count, Length and Evaluated modes with per-spline fields. Mode must be literal. |
 | Reverse Curve | `GeometryNodeReverseCurve` | ✅ Supported | — | [`node_geo_curve_reverse.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_reverse.cc) |  |
 | Subdivide Curve | `GeometryNodeSubdivideCurve` | ✅ Supported | 0/2 | [`node_geo_curve_subdivide.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_subdivide.cc) |  |
 | Trim Curve | `GeometryNodeTrimCurve` | ✅ Supported | 1/2 | [`node_geo_curve_trim.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_trim.cc) |  |
@@ -183,28 +180,28 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Arc | `GeometryNodeCurveArc` | ✅ Supported | 1/2 | [`node_geo_curve_primitive_arc.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_arc.cc) |  |
-| Bézier Segment | `GeometryNodeCurvePrimitiveBezierSegment` | ✅ Supported | 2/4 | [`node_geo_curve_primitive_bezier_segment.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_bezier_segment.cc) |  |
-| Curve Circle | `GeometryNodeCurvePrimitiveCircle` | ✅ Supported | 1/25 | [`node_geo_curve_primitive_circle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_circle.cc) |  |
-| Curve Line | `GeometryNodeCurvePrimitiveLine` | ✅ Supported | 2/17 | [`node_geo_curve_primitive_line.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_line.cc) |  |
+| Arc | `GeometryNodeCurveArc` | ✅ Supported | 2/2 | [`node_geo_curve_primitive_arc.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_arc.cc) |  |
+| Bézier Segment | `GeometryNodeCurvePrimitiveBezierSegment` | ✅ Supported | 3/4 | [`node_geo_curve_primitive_bezier_segment.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_bezier_segment.cc) |  |
+| Curve Circle | `GeometryNodeCurvePrimitiveCircle` | ✅ Supported | 4/25 | [`node_geo_curve_primitive_circle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_circle.cc) |  |
+| Curve Line | `GeometryNodeCurvePrimitiveLine` | ✅ Supported | 8/17 | [`node_geo_curve_primitive_line.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_line.cc) |  |
 | Quadratic Bézier | `GeometryNodeCurveQuadraticBezier` | ✅ Supported | 0/1 | [`node_geo_curve_primitive_quadratic_bezier.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_quadratic_bezier.cc) |  |
 | Quadrilateral | `GeometryNodeCurvePrimitiveQuadrilateral` | ✅ Supported | 3/8 | [`node_geo_curve_primitive_quadrilateral.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_quadrilateral.cc) |  |
-| Spiral | `GeometryNodeCurveSpiral` | 🟡 Partial | 2/6 | [`node_geo_curve_primitive_spiral.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_spiral.cc) | `Reverse` input must be literal (unlinked). |
+| Spiral | `GeometryNodeCurveSpiral` | 🟡 Partial | 2/6 | [`node_geo_curve_primitive_spiral.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_spiral.cc) | `Reverse` must be literal (unlinked). |
 | Star | `GeometryNodeCurveStar` | ✅ Supported | 0/5 | [`node_geo_curve_primitive_star.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_primitive_star.cc) |  |
 
-### Curve/Read (7/10 applicable: 7 supported, 0 partial, 3 missing)
+### Curve/Read (10/10 applicable: 10 supported, 0 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Curve Handle Positions | `GeometryNodeInputCurveHandlePositions` | ❌ Missing | 0/1 | [`node_geo_input_curve_handles.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_curve_handles.cc) |  |
+| Curve Handle Positions | `GeometryNodeInputCurveHandlePositions` | ✅ Supported | 1/1 | [`node_geo_input_curve_handles.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_curve_handles.cc) |  |
 | Curve Length | `GeometryNodeCurveLength` | ✅ Supported | 0/1 | [`node_geo_curve_length.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_length.cc) |  |
-| Curve Tangent | `GeometryNodeInputTangent` | ❌ Missing | 0/1 | [`node_geo_input_tangent.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_tangent.cc) |  |
+| Curve Tangent | `GeometryNodeInputTangent` | ✅ Supported | 0/1 | [`node_geo_input_tangent.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_tangent.cc) |  |
 | Curve Tilt | `GeometryNodeInputCurveTilt` | ✅ Supported | — | [`node_geo_input_curve_tilt.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_curve_tilt.cc) |  |
 | Endpoint Selection | `GeometryNodeCurveEndpointSelection` | ✅ Supported | 0/1 | [`node_geo_curve_endpoint_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_endpoint_selection.cc) |  |
-| Handle Type Selection | `GeometryNodeCurveHandleTypeSelection` | ❌ Missing | 0/1 | [`node_geo_curve_handle_type_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_handle_type_selection.cc) |  |
+| Handle Type Selection | `GeometryNodeCurveHandleTypeSelection` | ✅ Supported | 1/1 | [`node_geo_curve_handle_type_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_handle_type_selection.cc) |  |
 | Is Spline Cyclic | `GeometryNodeInputSplineCyclic` | ✅ Supported | — | [`node_geo_input_spline_cyclic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_spline_cyclic.cc) |  |
 | Spline Length | `GeometryNodeSplineLength` | ✅ Supported | 0/1 | [`node_geo_input_spline_length.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_spline_length.cc) |  |
-| Spline Parameter | `GeometryNodeSplineParameter` | ✅ Supported | 0/2 | [`node_geo_curve_spline_parameter.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_spline_parameter.cc) |  |
+| Spline Parameter | `GeometryNodeSplineParameter` | ✅ Supported | 1/2 | [`node_geo_curve_spline_parameter.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_spline_parameter.cc) |  |
 | Spline Resolution | `GeometryNodeInputSplineResolution` | ✅ Supported | — | [`node_geo_input_spline_resolution.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_spline_resolution.cc) |  |
 
 ### Curve/Sample (1/1 applicable: 0 supported, 1 partial, 0 missing)
@@ -213,35 +210,35 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | --- | --- | ---: | --- | --- |
 | Sample Curve | `GeometryNodeSampleCurve` | 🟡 Partial | — | [`node_geo_curve_sample.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_sample.cc) | Rotation and matrix `Value` types rejected; colors drop alpha. |
 
-### Curve/Topology (2/3 applicable: 2 supported, 0 partial, 1 missing)
+### Curve/Topology (3/3 applicable: 3 supported, 0 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Curve of Point | `GeometryNodeCurveOfPoint` | ✅ Supported | 0/1 | [`node_geo_curve_topology_curve_of_point.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_topology_curve_of_point.cc) |  |
-| Offset Point in Curve | `GeometryNodeOffsetPointInCurve` | ✅ Supported | 0/1 | [`node_geo_offset_point_in_curve.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_offset_point_in_curve.cc) |  |
-| Points of Curve | `GeometryNodePointsOfCurve` | ❌ Missing | 0/1 | [`node_geo_curve_topology_points_of_curve.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_topology_points_of_curve.cc) |  |
+| Curve of Point | `GeometryNodeCurveOfPoint` | ✅ Supported | 1/1 | [`node_geo_curve_topology_curve_of_point.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_topology_curve_of_point.cc) |  |
+| Offset Point in Curve | `GeometryNodeOffsetPointInCurve` | ✅ Supported | 1/1 | [`node_geo_offset_point_in_curve.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_offset_point_in_curve.cc) |  |
+| Points of Curve | `GeometryNodePointsOfCurve` | ✅ Supported | 1/1 | [`node_geo_curve_topology_points_of_curve.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_topology_points_of_curve.cc) |  |
 
-### Curve/Write (5/10 applicable: 5 supported, 0 partial, 5 missing)
+### Curve/Write (10/10 applicable: 9 supported, 1 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Set Curve Normal | `GeometryNodeSetCurveNormal` | ❌ Missing | — | [`node_geo_set_curve_normal.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_curve_normal.cc) |  |
+| Set Curve Normal | `GeometryNodeSetCurveNormal` | 🟡 Partial | — | [`node_geo_set_curve_normal.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_curve_normal.cc) | `Mode` must be literal (unlinked). |
 | Set Curve Radius | `GeometryNodeSetCurveRadius` | ✅ Supported | 0/1 | [`node_geo_set_curve_radius.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_curve_radius.cc) |  |
 | Set Curve Tilt | `GeometryNodeSetCurveTilt` | ✅ Supported | — | [`node_geo_set_curve_tilt.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_curve_tilt.cc) |  |
-| Set Handle Positions | `GeometryNodeSetCurveHandlePositions` | ❌ Missing | 1/2 | [`node_geo_set_curve_handles.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_curve_handles.cc) |  |
-| Set Handle Type | `GeometryNodeCurveSetHandles` | ❌ Missing | 0/2 | [`node_geo_curve_set_handle_type.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_set_handle_type.cc) |  |
-| Set NURBS Order | `GeometryNodeSetNURBSOrder` | ❌ Missing | — | [`node_geo_set_nurbs_order.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_nurbs_order.cc) |  |
-| Set NURBS Weight | `GeometryNodeSetNURBSWeight` | ❌ Missing | — | [`node_geo_set_nurbs_weight.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_nurbs_weight.cc) |  |
+| Set Handle Positions | `GeometryNodeSetCurveHandlePositions` | ✅ Supported | 1/2 | [`node_geo_set_curve_handles.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_curve_handles.cc) |  |
+| Set Handle Type | `GeometryNodeCurveSetHandles` | ✅ Supported | 2/2 | [`node_geo_curve_set_handle_type.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_set_handle_type.cc) |  |
+| Set NURBS Order | `GeometryNodeSetNURBSOrder` | ✅ Supported | — | [`node_geo_set_nurbs_order.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_nurbs_order.cc) |  |
+| Set NURBS Weight | `GeometryNodeSetNURBSWeight` | ✅ Supported | — | [`node_geo_set_nurbs_weight.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_nurbs_weight.cc) |  |
 | Set Spline Cyclic | `GeometryNodeSetSplineCyclic` | ✅ Supported | — | [`node_geo_set_spline_cyclic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_spline_cyclic.cc) |  |
-| Set Spline Resolution | `GeometryNodeSetSplineResolution` | ✅ Supported | 0/5 | [`node_geo_set_spline_resolution.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_spline_resolution.cc) |  |
-| Set Spline Type | `GeometryNodeCurveSplineType` | ✅ Supported | 2/10 | [`node_geo_curve_spline_type.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_spline_type.cc) |  |
+| Set Spline Resolution | `GeometryNodeSetSplineResolution` | ✅ Supported | 3/5 | [`node_geo_set_spline_resolution.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_spline_resolution.cc) |  |
+| Set Spline Type | `GeometryNodeCurveSplineType` | ✅ Supported | 7/10 | [`node_geo_curve_spline_type.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_spline_type.cc) |  |
 
 ### Geometry (2/2 applicable: 2 supported, 0 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Geometry to Instance | `GeometryNodeGeometryToInstance` | ✅ Supported | 2/12 | [`node_geo_geometry_to_instance.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_geometry_to_instance.cc) |  |
-| Join Geometry | `GeometryNodeJoinGeometry` | ✅ Supported | 16/76 | [`node_geo_join_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_join_geometry.cc) |  |
+| Geometry to Instance | `GeometryNodeGeometryToInstance` | ✅ Supported | 4/12 | [`node_geo_geometry_to_instance.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_geometry_to_instance.cc) |  |
+| Join Geometry | `GeometryNodeJoinGeometry` | ✅ Supported | 23/76 | [`node_geo_join_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_join_geometry.cc) |  |
 
 ### Geometry/Material (5/5 applicable: 2 supported, 3 partial, 0 missing)
 
@@ -249,27 +246,27 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | --- | --- | ---: | --- | --- |
 | Material Index | `GeometryNodeInputMaterialIndex` | ✅ Supported | — | [`node_geo_input_material_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_material_index.cc) |  |
 | Material Selection | `GeometryNodeMaterialSelection` | 🟡 Partial | 0/2 | [`node_geo_material_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_material_selection.cc) | `Material` must be an unlinked value. |
-| Replace Material | `GeometryNodeReplaceMaterial` | 🟡 Partial | — | [`node_geo_material_replace.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_material_replace.cc) | `Old`/`New` must be unlinked material values. |
-| Set Material | `GeometryNodeSetMaterial` | 🟡 Partial | 0/8 | [`node_geo_set_material.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_material.cc) | Uses literal `Material` socket default only (linked material input unsupported). |
+| Replace Material | `GeometryNodeReplaceMaterial` | 🟡 Partial | — | [`node_geo_material_replace.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_material_replace.cc) | `Old`/`New` must be unlinked material values; an unknown `New` material is rejected. |
+| Set Material | `GeometryNodeSetMaterial` | 🟡 Partial | 0/8 | [`node_geo_set_material.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_material.cc) | `Material` must be an unlinked value naming an exported material (or empty). |
 | Set Material Index | `GeometryNodeSetMaterialIndex` | ✅ Supported | — | [`node_geo_set_material_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_material_index.cc) |  |
 
-### Geometry/Operations (9/13 applicable: 3 supported, 6 partial, 4 missing)
+### Geometry/Operations (12/13 applicable: 3 supported, 9 partial, 1 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Bake | `GeometryNodeBake` | ❌ Missing | 0/3 | [`node_geo_bake.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_bake.cc) |  |
+| Bake | `GeometryNodeBake` | 🟡 Partial | 0/3 | [`node_geo_bake.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_bake.cc) | Baked data is ignored: inputs pass through. Unlinked geometry and linked non-geometry items are rejected. |
 | Bounding Box | `GeometryNodeBoundBox` | 🟡 Partial | 1/4 | [`node_geo_bounding_box.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_bounding_box.cc) | Realized geometry and editable instances. Driven packed meshes cannot be converted to boxes. |
 | Convex Hull | `GeometryNodeConvexHull` | ❌ Missing | 0/2 | [`node_geo_convex_hull.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_convex_hull.cc) |  |
-| Delete Geometry | `GeometryNodeDeleteGeometry` | 🟡 Partial | 0/10 | [`node_geo_delete_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_delete_geometry.cc) | No Grease Pencil `LAYER` domain. |
-| Duplicate Elements | `GeometryNodeDuplicateElements` | 🟡 Partial | 0/10 | [`node_geo_duplicate_elements.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_duplicate_elements.cc) | Supports `POINT`, `EDGE`, `FACE`, `SPLINE`/`CURVE`, `INSTANCE`; no Grease Pencil `LAYER` domain. |
-| Get Geometry Component | `GeometryNodeGetGeometryComponent` | ❌ Missing | — | [`node_geo_get_geometry_component.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_geometry_component.cc) |  |
+| Delete Geometry | `GeometryNodeDeleteGeometry` | 🟡 Partial | 3/10 | [`node_geo_delete_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_delete_geometry.cc) | No Grease Pencil `LAYER` domain. |
+| Duplicate Elements | `GeometryNodeDuplicateElements` | 🟡 Partial | 3/10 | [`node_geo_duplicate_elements.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_duplicate_elements.cc) | Supports `POINT`, `EDGE`, `FACE`, `SPLINE`/`CURVE`, `INSTANCE`; no Grease Pencil `LAYER` domain. |
+| Get Geometry Component | `GeometryNodeGetGeometryComponent` | 🟡 Partial | — | [`node_geo_get_geometry_component.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_geometry_component.cc) | `Volume` and `Grease Pencil` rejected; `Exists` is false for an empty component; `Type` must be literal. |
 | Merge by Distance | `GeometryNodeMergeByDistance` | ✅ Supported | 0/5 | [`node_geo_merge_by_distance.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_merge_by_distance.cc) |  |
 | Merge Points | `GeometryNodeMergePoints` | ✅ Supported | 0/2 | [`node_geo_merge_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_merge_points.cc) |  |
-| Separate Components | `GeometryNodeSeparateComponents` | 🟡 Partial | 1/5 | [`node_geo_separate_components.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_separate_components.cc) | `Mesh`, `Point Cloud`, `Curve`, `Instances` only; `Grease Pencil` and `Volume` rejected. |
+| Separate Components | `GeometryNodeSeparateComponents` | 🟡 Partial | 2/5 | [`node_geo_separate_components.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_separate_components.cc) | `Mesh`, `Point Cloud`, `Curve`, `Instances` only; `Grease Pencil` and `Volume` rejected. |
 | Separate Geometry | `GeometryNodeSeparateGeometry` | 🟡 Partial | 0/2 | [`node_geo_separate_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_separate_geometry.cc) | No Grease Pencil `LAYER` domain. |
 | Sort Elements | `GeometryNodeSortElements` | 🟡 Partial | 1/2 | [`node_geo_sort_elements.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sort_elements.cc) | Point, edge, face, curve and instance domains only. |
-| Split to Instances | `GeometryNodeSplitToInstances` | ❌ Missing | 0/1 | [`node_geo_split_to_instances.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_split_to_instances.cc) |  |
-| Transform Geometry | `GeometryNodeTransform` | ✅ Supported | 8/41 | [`node_geo_transform_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_transform_geometry.cc) |  |
+| Split to Instances | `GeometryNodeSplitToInstances` | 🟡 Partial | 1/1 | [`node_geo_split_to_instances.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_split_to_instances.cc) | Instances are ordered by ascending `Group ID`; Blender's order can differ for sparse or negative IDs. |
+| Transform Geometry | `GeometryNodeTransform` | ✅ Supported | 10/41 | [`node_geo_transform_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_transform_geometry.cc) |  |
 
 ### Geometry/Read (7/7 applicable: 5 supported, 2 partial, 0 missing, 2 N/A)
 
@@ -278,31 +275,31 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Active Element | `GeometryNodeToolActiveElement` | ⚪ N/A | — | [`node_geo_tool_active_element.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_tool_active_element.cc) | Operator/tool-mode node; unavailable in modifiers. |
 | Get Geometry Bundle | `GeometryNodeGetGeometryBundle` | ✅ Supported | 0/1 | [`node_geo_get_geometry_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_geometry_bundle.cc) |  |
 | ID | `GeometryNodeInputID` | ✅ Supported | — | [`node_geo_input_id.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_id.cc) |  |
-| Index | `GeometryNodeInputIndex` | ✅ Supported | 9/45 | [`node_geo_input_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_index.cc) |  |
-| Named Attribute | `GeometryNodeInputNamedAttribute` | 🟡 Partial | 4/121 | [`node_geo_input_named_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_named_attribute.cc) | `Name` must be constant; colors drop alpha; `INT8` and 2D integer types read as Float. |
+| Index | `GeometryNodeInputIndex` | ✅ Supported | 13/45 | [`node_geo_input_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_index.cc) |  |
+| Named Attribute | `GeometryNodeInputNamedAttribute` | 🟡 Partial | 5/121 | [`node_geo_input_named_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_named_attribute.cc) | `Name` must be constant; colors drop alpha; `INT8` and 2D integer types read as Float. |
 | Normal | `GeometryNodeInputNormal` | 🟡 Partial | 0/10 | [`node_geo_input_normal.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_normal.cc) | `Normal` output only (`True Normal` mapped to the same smoothed `FieldNormal`). |
-| Position | `GeometryNodeInputPosition` | ✅ Supported | 10/37 | [`node_geo_input_position.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_position.cc) |  |
+| Position | `GeometryNodeInputPosition` | ✅ Supported | 12/37 | [`node_geo_input_position.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_position.cc) |  |
 | Radius | `GeometryNodeInputRadius` | ✅ Supported | 1/3 | [`node_geo_input_radius.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_radius.cc) |  |
 | Selection | `GeometryNodeToolSelection` | ⚪ N/A | — | [`node_geo_tool_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_tool_selection.cc) | Operator/tool-mode node; unavailable in modifiers. |
 
-### Geometry/Sample (3/5 applicable: 1 supported, 2 partial, 2 missing)
+### Geometry/Sample (3/5 applicable: 2 supported, 1 partial, 2 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Geometry Proximity | `GeometryNodeProximity` | ❌ Missing | 0/1 | [`node_geo_proximity.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_proximity.cc) |  |
-| Index of Nearest | `GeometryNodeIndexOfNearest` | 🟡 Partial | 0/1 | [`node_geo_index_of_nearest.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_index_of_nearest.cc) | Interpreter only: generated code returns zero/false. |
+| Index of Nearest | `GeometryNodeIndexOfNearest` | ✅ Supported | 1/1 | [`node_geo_index_of_nearest.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_index_of_nearest.cc) |  |
 | Raycast | `GeometryNodeRaycast` | ❌ Missing | 1/3 | [`node_geo_raycast.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_raycast.cc) |  |
 | Sample Index | `GeometryNodeSampleIndex` | 🟡 Partial | 0/2 | [`node_geo_sample_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sample_index.cc) | No Grease Pencil `LAYER` domain; colors drop alpha. |
 | Sample Nearest | `GeometryNodeSampleNearest` | ✅ Supported | 0/1 | [`node_geo_sample_nearest.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sample_nearest.cc) |  |
 
-### Geometry/Write (3/4 applicable: 2 supported, 1 partial, 1 missing, 1 N/A)
+### Geometry/Write (4/4 applicable: 2 supported, 2 partial, 0 missing, 1 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Set Geometry Bundle | `GeometryNodeSetGeometryBundle` | ✅ Supported | 0/1 | [`node_geo_set_geometry_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_geometry_bundle.cc) |  |
-| Set Geometry Name | `GeometryNodeSetGeometryName` | ❌ Missing | — | [`node_geo_set_geometry_name.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_geometry_name.cc) |  |
-| Set ID | `GeometryNodeSetID` | ✅ Supported | 0/2 | [`node_geo_set_id.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_id.cc) |  |
-| Set Position | `GeometryNodeSetPosition` | 🟡 Partial | 14/61 | [`node_geo_set_position.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_position.cc) | Instances are not moved; the edit applies to inline instance geometry. |
+| Set Geometry Name | `GeometryNodeSetGeometryName` | 🟡 Partial | — | [`node_geo_set_geometry_name.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_geometry_name.cc) | Geometry names are not stored; they do not affect evaluated geometry. |
+| Set ID | `GeometryNodeSetID` | ✅ Supported | 1/2 | [`node_geo_set_id.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_id.cc) |  |
+| Set Position | `GeometryNodeSetPosition` | 🟡 Partial | 18/61 | [`node_geo_set_position.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_position.cc) | Instances are not moved; the edit applies to inline instance geometry. |
 | Set Selection | `GeometryNodeToolSetSelection` | ⚪ N/A | — | [`node_geo_tool_set_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_tool_set_selection.cc) | Operator/tool-mode node; unavailable in modifiers. |
 
 ### Grease Pencil/Operations (0/2 applicable: 0 supported, 0 partial, 2 missing)
@@ -330,7 +327,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Group | `GeometryNodeGroup` | ✅ Supported | 4/26 | [`node_geo_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_common.cc) |  |
+| Group | `GeometryNodeGroup` | ✅ Supported | 5/26 | [`node_geo_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_common.cc) |  |
 
 ### Input/Constant (11/14 applicable: 10 supported, 1 partial, 3 missing)
 
@@ -363,7 +360,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Group Input | `NodeGroupInput` | ✅ Supported | 46/303 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
+| Group Input | `NodeGroupInput` | ✅ Supported | 64/303 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
 
 ### Input/Import (5/6 applicable: 0 supported, 5 partial, 1 missing)
 
@@ -376,7 +373,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Import Text | `GeometryNodeImportText` | 🟡 Partial | — | [`node_geo_import_text.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_import_text.cc) | Reads the file at run time; `//` resolves against the exporting .blend directory. |
 | Import VDB | `GeometryNodeImportVDB` | ❌ Missing | — | [`node_geo_import_vdb.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_import_vdb.cc) |  |
 
-### Input/Scene (3/11 applicable: 1 supported, 2 partial, 8 missing, 2 N/A)
+### Input/Scene (4/11 applicable: 1 supported, 3 partial, 7 missing, 2 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
@@ -387,55 +384,55 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Collection Children | `GeometryNodeCollectionChildren` | ❌ Missing | — | [`node_geo_collection_children.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_collection_children.cc) |  |
 | Collection Info | `GeometryNodeCollectionInfo` | 🟡 Partial | 0/6 | [`node_geo_collection_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_collection_info.cc) | `transform_space=ORIGINAL` and `Reset Children=false` only; `RELATIVE` and `Reset Children=true` rejected. |
 | Image Info | `GeometryNodeImageInfo` | ❌ Missing | — | [`node_geo_image_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_image_info.cc) |  |
-| Is Viewport | `GeometryNodeIsViewport` | ❌ Missing | — | [`node_geo_is_viewport.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_is_viewport.cc) |  |
+| Is Viewport | `GeometryNodeIsViewport` | 🟡 Partial | — | [`node_geo_is_viewport.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_is_viewport.cc) | Always false (final evaluation); Blender's viewport evaluation returns true. |
 | Mouse Position | `GeometryNodeToolMousePosition` | ⚪ N/A | — | [`node_geo_mouse_position.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mouse_position.cc) | Operator/tool-mode node; unavailable in modifiers. |
-| Object Info | `GeometryNodeObjectInfo` | 🟡 Partial | 4/38 | [`node_geo_object_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_object_info.cc) | `Geometry` output only (no `Transform`/`Location`/`Rotation`/`Scale`), `As Instance=false` only, exported mesh/curve objects only. |
+| Object Info | `GeometryNodeObjectInfo` | 🟡 Partial | 8/38 | [`node_geo_object_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_object_info.cc) | `Geometry` output only (no `Transform`/`Location`/`Rotation`/`Scale`), `As Instance=false` only, exported mesh/curve objects only. |
 | Scene Time | `GeometryNodeInputSceneTime` | ✅ Supported | 0/3 | [`node_geo_input_scene_time.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_scene_time.cc) |  |
-| Self Object | `GeometryNodeSelfObject` | ❌ Missing | — | [`node_geo_self_object.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_self_object.cc) |  |
+| Self Object | `GeometryNodeSelfObject` | ❌ Missing | — | [`node_geo_self_object.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_self_object.cc) | The host object's geometry and transform are not exported. |
 | Viewport Transform | `GeometryNodeViewportTransform` | ❌ Missing | — | [`node_geo_viewport_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_viewport_transform.cc) |  |
 
-### Instances (8/12 applicable: 3 supported, 5 partial, 4 missing)
+### Instances (12/12 applicable: 5 supported, 7 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Instance Bounds | `GeometryNodeInputInstanceBounds` | ❌ Missing | — | [`node_geo_input_instance_bounds.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_instance_bounds.cc) |  |
-| Instance on Points | `GeometryNodeInstanceOnPoints` | 🟡 Partial | 4/28 | [`node_geo_instance_on_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_instance_on_points.cc) | `Pick Instance` must be literal (unlinked). |
-| Instance Reference | `GeometryNodeInputInstanceReference` | ❌ Missing | — | [`node_geo_input_instance_reference.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_instance_reference.cc) |  |
+| Instance Bounds | `GeometryNodeInputInstanceBounds` | ✅ Supported | — | [`node_geo_input_instance_bounds.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_instance_bounds.cc) |  |
+| Instance on Points | `GeometryNodeInstanceOnPoints` | 🟡 Partial | 5/28 | [`node_geo_instance_on_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_instance_on_points.cc) | `Pick Instance` must be literal (unlinked). |
+| Instance Reference | `GeometryNodeInputInstanceReference` | 🟡 Partial | — | [`node_geo_input_instance_reference.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_instance_reference.cc) | Numbers collection entries in collection order and other sources by first appearance; Blender's reference order can differ. |
 | Instance Rotation | `GeometryNodeInputInstanceRotation` | ✅ Supported | 0/1 | [`node_geo_input_instance_rotation.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_instance_rotation.cc) |  |
 | Instance Scale | `GeometryNodeInputInstanceScale` | ✅ Supported | 0/1 | [`node_geo_input_instance_scale.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_instance_scale.cc) |  |
-| Instance Transform | `GeometryNodeInstanceTransform` | ❌ Missing | — | [`node_geo_input_instance_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_instance_transform.cc) |  |
+| Instance Transform | `GeometryNodeInstanceTransform` | ✅ Supported | — | [`node_geo_input_instance_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_instance_transform.cc) |  |
 | Instances to Points | `GeometryNodeInstancesToPoints` | ✅ Supported | 0/1 | [`node_geo_instances_to_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_instances_to_points.cc) |  |
-| Realize Instances | `GeometryNodeRealizeInstances` | 🟡 Partial | 7/61 | [`node_geo_realize_instances.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_realize_instances.cc) | Supports `Selection`, `Realize All`, `Depth`; rejects `Preserve Normals=true`, driven meshes, or missing exported source meshes. |
+| Realize Instances | `GeometryNodeRealizeInstances` | 🟡 Partial | 9/61 | [`node_geo_realize_instances.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_realize_instances.cc) | Supports `Selection`, `Realize All`, `Depth`; rejects `Preserve Normals=true`, driven meshes, or missing exported source meshes. |
 | Rotate Instances | `GeometryNodeRotateInstances` | 🟡 Partial | 0/2 | [`node_geo_rotate_instances.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_rotate_instances.cc) | Requires literal `Pivot Point=(0,0,0)` and `Local Space=true`. |
 | Scale Instances | `GeometryNodeScaleInstances` | 🟡 Partial | 0/2 | [`node_geo_scale_instances.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_scale_instances.cc) | Requires literal `Center=(0,0,0)` and `Local Space=true`. |
-| Set Instance Transform | `GeometryNodeSetInstanceTransform` | ❌ Missing | 0/1 | [`node_geo_set_instance_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_instance_transform.cc) |  |
-| Translate Instances | `GeometryNodeTranslateInstances` | 🟡 Partial | 0/5 | [`node_geo_translate_instances.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_translate_instances.cc) | `Local Space` must be literal (unlinked). |
+| Set Instance Transform | `GeometryNodeSetInstanceTransform` | 🟡 Partial | 0/1 | [`node_geo_set_instance_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_instance_transform.cc) | Shear and projective parts of the matrix are dropped. |
+| Translate Instances | `GeometryNodeTranslateInstances` | 🟡 Partial | 2/5 | [`node_geo_translate_instances.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_translate_instances.cc) | `Local Space` must be literal (unlinked). |
 
 ### Layout (1/1 applicable: 1 supported, 0 partial, 0 missing, 1 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Frame | `NodeFrame` | ⚪ N/A | 3/13 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) | Visual layout frame; no semantic effect. |
-| Reroute | `NodeReroute` | ✅ Supported | 2/25 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
+| Frame | `NodeFrame` | ⚪ N/A | 4/13 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) | Visual layout frame; no semantic effect. |
+| Reroute | `NodeReroute` | ✅ Supported | 3/25 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
 
-### Mesh/Operations (10/17 applicable: 6 supported, 4 partial, 7 missing)
+### Mesh/Operations (10/17 applicable: 7 supported, 3 partial, 7 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Dual Mesh | `GeometryNodeDualMesh` | ✅ Supported | 1/8 | [`node_geo_dual_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_dual_mesh.cc) |  |
 | Edge Paths to Curves | `GeometryNodeEdgePathsToCurves` | ❌ Missing | 0/1 | [`node_geo_edge_paths_to_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_edge_paths_to_curves.cc) |  |
 | Edge Paths to Selection | `GeometryNodeEdgePathsToSelection` | ❌ Missing | 0/1 | [`node_geo_edge_paths_to_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_edge_paths_to_selection.cc) |  |
-| Extrude Mesh | `GeometryNodeExtrudeMesh` | ✅ Supported | 6/42 | [`node_geo_extrude_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_extrude_mesh.cc) |  |
+| Extrude Mesh | `GeometryNodeExtrudeMesh` | ✅ Supported | 7/42 | [`node_geo_extrude_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_extrude_mesh.cc) |  |
 | Flip Faces | `GeometryNodeFlipFaces` | ✅ Supported | 0/2 | [`node_geo_flip_faces.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_flip_faces.cc) |  |
 | Mesh Bevel | `GeometryNodeMeshBevel` | ❌ Missing | 0/78 | [`node_geo_mesh_bevel.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_bevel.cc) |  |
 | Mesh Boolean | `GeometryNodeMeshBoolean` | ❌ Missing | 0/3 | [`node_geo_boolean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_boolean.cc) |  |
 | Mesh to Curve | `GeometryNodeMeshToCurve` | ✅ Supported | 0/13 | [`node_geo_mesh_to_curve.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_to_curve.cc) |  |
 | Mesh to Density Grid | `GeometryNodeMeshToDensityGrid` | ❌ Missing | 0/1 | [`node_geo_mesh_to_density_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_to_density_grid.cc) |  |
-| Mesh to Points | `GeometryNodeMeshToPoints` | 🟡 Partial | 2/6 | [`node_geo_mesh_to_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_to_points.cc) | All four source domains. Some cross-domain attribute transfers are omitted. |
+| Mesh to Points | `GeometryNodeMeshToPoints` | 🟡 Partial | 3/6 | [`node_geo_mesh_to_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_to_points.cc) | All four source domains. Some cross-domain attribute transfers are omitted. |
 | Mesh to SDF Grid | `GeometryNodeMeshToSDFGrid` | ❌ Missing | 0/3 | [`node_geo_mesh_to_sdf_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_to_sdf_grid.cc) |  |
 | Mesh to Volume | `GeometryNodeMeshToVolume` | ❌ Missing | 0/1 | [`node_geo_mesh_to_volume.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_to_volume.cc) |  |
 | Scale Elements | `GeometryNodeScaleElements` | 🟡 Partial | 0/2 | [`node_geo_scale_elements.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_scale_elements.cc) | `domain=FACE`, `scale_mode=UNIFORM`, and literal `Center=(0,0,0)` only (`EDGE`, `SINGLE_AXIS`, non-origin center rejected). |
-| Split Edges | `GeometryNodeSplitEdges` | 🟡 Partial | 0/12 | [`node_geo_edge_split.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_edge_split.cc) | Interpreter only: generated code returns empty geometry. |
+| Split Edges | `GeometryNodeSplitEdges` | ✅ Supported | 5/12 | [`node_geo_edge_split.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_edge_split.cc) |  |
 | Subdivide Mesh | `GeometryNodeSubdivideMesh` | ✅ Supported | 0/5 | [`node_geo_mesh_subdivide.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_subdivide.cc) |  |
 | Subdivision Surface | `GeometryNodeSubdivisionSurface` | ✅ Supported | 1/6 | [`node_geo_subdivision_surface.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_subdivision_surface.cc) |  |
 | Triangulate | `GeometryNodeTriangulate` | 🟡 Partial | 1/9 | [`node_geo_triangulate.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_triangulate.cc) | `Quad Method` and `N-gon Method` must be literal (unlinked). |
@@ -445,12 +442,12 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Cone | `GeometryNodeMeshCone` | ✅ Supported | 1/6 | [`node_geo_mesh_primitive_cone.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_cone.cc) |  |
-| Cube | `GeometryNodeMeshCube` | ✅ Supported | 10/27 | [`node_geo_mesh_primitive_cube.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_cube.cc) |  |
+| Cube | `GeometryNodeMeshCube` | ✅ Supported | 11/27 | [`node_geo_mesh_primitive_cube.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_cube.cc) |  |
 | Cylinder | `GeometryNodeMeshCylinder` | ✅ Supported | 6/19 | [`node_geo_mesh_primitive_cylinder.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_cylinder.cc) |  |
-| Grid | `GeometryNodeMeshGrid` | ✅ Supported | 9/33 | [`node_geo_mesh_primitive_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_grid.cc) |  |
+| Grid | `GeometryNodeMeshGrid` | ✅ Supported | 12/33 | [`node_geo_mesh_primitive_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_grid.cc) |  |
 | Ico Sphere | `GeometryNodeMeshIcoSphere` | ✅ Supported | 4/11 | [`node_geo_mesh_primitive_ico_sphere.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_ico_sphere.cc) |  |
 | Mesh Circle | `GeometryNodeMeshCircle` | ✅ Supported | 2/5 | [`node_geo_mesh_primitive_circle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_circle.cc) |  |
-| Mesh Line | `GeometryNodeMeshLine` | 🟡 Partial | 4/15 | [`node_geo_mesh_primitive_line.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_line.cc) | `OFFSET` and `END_POINTS` modes supported; ignores `count_mode=RESOLUTION`. |
+| Mesh Line | `GeometryNodeMeshLine` | 🟡 Partial | 5/15 | [`node_geo_mesh_primitive_line.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_line.cc) | `OFFSET` and `END_POINTS` modes; `END_POINTS` with `count_mode=RESOLUTION` rejected. |
 | UV Sphere | `GeometryNodeMeshUVSphere` | ✅ Supported | 1/5 | [`node_geo_mesh_primitive_uv_sphere.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_uv_sphere.cc) |  |
 
 ### Mesh/Read (12/14 applicable: 12 supported, 0 partial, 2 missing, 1 N/A)
@@ -458,7 +455,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Cluster by Connected | `GeometryNodeClusterByConnected` | ❌ Missing | 0/1 | [`node_geo_cluster_by_connected.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_cluster_by_connected.cc) |  |
-| Edge Angle | `GeometryNodeInputMeshEdgeAngle` | ✅ Supported | 0/3 | [`node_geo_input_mesh_edge_angle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_mesh_edge_angle.cc) |  |
+| Edge Angle | `GeometryNodeInputMeshEdgeAngle` | ✅ Supported | 1/3 | [`node_geo_input_mesh_edge_angle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_mesh_edge_angle.cc) |  |
 | Edge Neighbors | `GeometryNodeInputMeshEdgeNeighbors` | ✅ Supported | 0/1 | [`node_geo_input_mesh_edge_neighbors.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_mesh_edge_neighbors.cc) |  |
 | Edge Vertices | `GeometryNodeInputMeshEdgeVertices` | ✅ Supported | 0/2 | [`node_geo_input_mesh_edge_vertices.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_mesh_edge_vertices.cc) |  |
 | Edges to Face Groups | `GeometryNodeEdgesToFaceGroups` | ✅ Supported | 0/1 | [`node_geo_edges_to_face_groups.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_edges_to_face_groups.cc) |  |
@@ -514,7 +511,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Enable Output | `NodeEnableOutput` | ❌ Missing | 1/1 | [`node_geo_enable_output.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_enable_output.cc) |  |
-| Group Output | `NodeGroupOutput` | ✅ Supported | 76/379 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
+| Group Output | `NodeGroupOutput` | ✅ Supported | 98/379 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
 | Viewer | `GeometryNodeViewer` | ⚪ N/A | 2/6 | [`node_geo_viewer.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_viewer.cc) | Blender viewport / spreadsheet inspection node. |
 | Warning | `GeometryNodeWarning` | ⚪ N/A | 0/1 | [`node_geo_warning.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_warning.cc) | Blender editor diagnostic node. |
 
@@ -525,10 +522,10 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Distribute Points in Grid | `GeometryNodeDistributePointsInGrid` | ❌ Missing | — | [`node_geo_distribute_points_in_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_distribute_points_in_grid.cc) |  |
 | Distribute Points in Volume | `GeometryNodeDistributePointsInVolume` | ❌ Missing | 0/1 | [`node_geo_distribute_points_in_volume.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_distribute_points_in_volume.cc) |  |
 | Distribute Points on Faces | `GeometryNodeDistributePointsOnFaces` | 🟡 Partial | 0/11 | [`node_geo_distribute_points_on_faces.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_distribute_points_on_faces.cc) | `RANDOM` and `POISSON` supported, but `POISSON` requires literal `Density Factor = 1.0`. |
-| Points | `GeometryNodePoints` | ✅ Supported | 5/22 | [`node_geo_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_points.cc) |  |
+| Points | `GeometryNodePoints` | ✅ Supported | 11/22 | [`node_geo_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_points.cc) |  |
 | Points to Curves | `GeometryNodePointsToCurves` | ✅ Supported | 1/1 | [`node_geo_points_to_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_points_to_curves.cc) |  |
 | Points to SDF Grid | `GeometryNodePointsToSDFGrid` | ❌ Missing | 0/1 | [`node_geo_points_to_sdf_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_points_to_sdf_grid.cc) |  |
-| Points to Vertices | `GeometryNodePointsToVertices` | ✅ Supported | 11/32 | [`node_geo_points_to_vertices.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_points_to_vertices.cc) |  |
+| Points to Vertices | `GeometryNodePointsToVertices` | ✅ Supported | 16/32 | [`node_geo_points_to_vertices.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_points_to_vertices.cc) |  |
 | Points to Volume | `GeometryNodePointsToVolume` | ❌ Missing | — | [`node_geo_points_to_volume.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_points_to_volume.cc) |  |
 | Set Point Radius | `GeometryNodeSetPointRadius` | ✅ Supported | 1/2 | [`node_geo_set_point_radius.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_point_radius.cc) |  |
 
@@ -536,24 +533,24 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Simulation Input | `GeometryNodeSimulationInput` | 🟡 Partial | 3/8 | [`node_geo_simulation.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_simulation.cc) | No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps. |
-| Simulation Output | `GeometryNodeSimulationOutput` | 🟡 Partial | 3/8 | [`node_geo_simulation.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_simulation.cc) | No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps. |
+| Simulation Input | `GeometryNodeSimulationInput` | 🟡 Partial | 5/8 | [`node_geo_simulation.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_simulation.cc) | No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps. |
+| Simulation Output | `GeometryNodeSimulationOutput` | 🟡 Partial | 5/8 | [`node_geo_simulation.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_simulation.cc) | No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps. |
 | XPBD Solver | `GeometryNodeXPBDSolver` | ❌ Missing | — | [`node_geo_xpbd_solver.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_xpbd_solver.cc) |  |
 
-### Texture (6/10 applicable: 1 supported, 5 partial, 4 missing)
+### Texture (9/10 applicable: 7 supported, 2 partial, 1 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Brick Texture | `ShaderNodeTexBrick` | ❌ Missing | — | [`node_shader_tex_brick.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_brick.cc) |  |
-| Checker Texture | `ShaderNodeTexChecker` | 🟡 Partial | — | [`node_shader_tex_checker.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_checker.cc) | Pattern factor only (ignores `Color1`/`Color2` inputs). |
-| Gabor Texture | `ShaderNodeTexGabor` | ❌ Missing | — | [`node_shader_tex_gabor.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_gabor.cc) |  |
+| Brick Texture | `ShaderNodeTexBrick` | 🟡 Partial | — | [`node_shader_tex_brick.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_brick.cc) | Geometry colors carry no alpha. |
+| Checker Texture | `ShaderNodeTexChecker` | 🟡 Partial | — | [`node_shader_tex_checker.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_checker.cc) | Geometry colors carry no alpha. |
+| Gabor Texture | `ShaderNodeTexGabor` | ✅ Supported | — | [`node_shader_tex_gabor.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_gabor.cc) |  |
 | Gradient Texture | `ShaderNodeTexGradient` | ✅ Supported | — | [`node_shader_tex_gradient.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_gradient.cc) |  |
 | Image Texture | `GeometryNodeImageTexture` | ❌ Missing | 0/1 | [`node_geo_image_texture.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_image_texture.cc) |  |
-| Magic Texture | `ShaderNodeTexMagic` | ❌ Missing | — | [`node_shader_tex_magic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_magic.cc) |  |
-| Noise Texture | `ShaderNodeTexNoise` | 🟡 Partial | 0/8 | [`node_shader_tex_noise.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_noise.cc) | 3D FBM only (`noise_dimensions` 1D/2D/4D, `noise_type`, `Offset`, `Gain`, `Distortion`, `normalize` ignored). |
-| Voronoi Texture | `ShaderNodeTexVoronoi` | 🟡 Partial | 1/5 | [`node_shader_tex_voronoi.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_voronoi.cc) | 3D Euclidean F1 distance only (`Scale`, `Randomness`; ignores dimensions, `F2`/`SMOOTH_F1`/`DISTANCE_TO_EDGE`/`N_SPHERE_RADIUS`, metrics, fractal detail, `Color`/`Position`/`Radius` outputs). |
-| Wave Texture | `ShaderNodeTexWave` | 🟡 Partial | — | [`node_shader_tex_wave.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_wave.cc) | `BANDS`/`RINGS` and `SIN`/`SAW`/`TRI` only; ignores direction, `Detail Scale`, `Detail Roughness`, `Phase Offset`. |
-| White Noise Texture | `ShaderNodeTexWhiteNoise` | 🟡 Partial | 0/3 | [`node_shader_tex_white_noise.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_white_noise.cc) | 3D scalar hash only (ignores 1D/2D/4D `noise_dimensions`, `W` input, and `Color` output). |
+| Magic Texture | `ShaderNodeTexMagic` | ✅ Supported | — | [`node_shader_tex_magic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_magic.cc) |  |
+| Noise Texture | `ShaderNodeTexNoise` | ✅ Supported | 0/8 | [`node_shader_tex_noise.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_noise.cc) |  |
+| Voronoi Texture | `ShaderNodeTexVoronoi` | ✅ Supported | 3/5 | [`node_shader_tex_voronoi.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_voronoi.cc) |  |
+| Wave Texture | `ShaderNodeTexWave` | ✅ Supported | — | [`node_shader_tex_wave.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_wave.cc) |  |
+| White Noise Texture | `ShaderNodeTexWhiteNoise` | ✅ Supported | 0/3 | [`node_shader_tex_white_noise.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_white_noise.cc) |  |
 
 ### Utilities (4/4 applicable: 0 supported, 4 partial, 0 missing, 1 N/A)
 
@@ -562,7 +559,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Implicit Conversion | `NodeImplicitConversion` | ⚪ N/A | — | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) | Internal conversion inserted by Blender for socket links. |
 | Index Switch | `GeometryNodeIndexSwitch` | 🟡 Partial | 0/7 | [`node_geo_index_switch.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_index_switch.cc) | `MATERIAL`, `IMAGE` and `FONT` values are unsupported. |
 | Menu Switch | `GeometryNodeMenuSwitch` | 🟡 Partial | 2/7 | [`node_geo_menu_switch.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_menu_switch.cc) | A runtime menu selection does not support `STRING`, `MATERIAL`, `IMAGE`, `FONT`, `BUNDLE` or `CLOSURE` values. |
-| Random Value | `FunctionNodeRandomValue` | 🟡 Partial | 1/55 | [`node_fn_random_value.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_random_value.cc) | `FLOAT`, `INT`, `BOOLEAN`, `FLOAT_VECTOR` only. |
+| Random Value | `FunctionNodeRandomValue` | 🟡 Partial | 10/55 | [`node_fn_random_value.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_random_value.cc) | `FLOAT`, `INT`, `BOOLEAN`, `FLOAT_VECTOR` only. |
 | Switch | `GeometryNodeSwitch` | 🟡 Partial | 2/34 | [`node_geo_switch.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_switch.cc) | `MATERIAL`, `IMAGE` and `FONT` values are unsupported. |
 
 ### Utilities/Bundle (6/6 applicable: 5 supported, 1 partial, 0 missing)
@@ -571,7 +568,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | --- | --- | ---: | --- | --- |
 | Combine Bundle | `NodeCombineBundle` | ✅ Supported | 1/4 | [`node_geo_combine_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_combine_bundle.cc) |  |
 | Get Bundle Item | `NodeGetBundleItem` | ✅ Supported | 2/2 | [`node_geo_get_bundle_item.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_bundle_item.cc) |  |
-| Get Nested Bundle Paths | `NodeGetNestedBundlePaths` | 🟡 Partial | — | [`node_geo_get_nested_bundle_paths.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_nested_bundle_paths.cc) | `Bundle Type` mode yields an empty list; the generated `Data Type` filter cannot match Object, Collection, Material, Image or Menu. |
+| Get Nested Bundle Paths | `NodeGetNestedBundlePaths` | 🟡 Partial | — | [`node_geo_get_nested_bundle_paths.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_nested_bundle_paths.cc) | `Bundle Type` mode is rejected. |
 | Join Bundle | `NodeJoinBundle` | ✅ Supported | 0/1 | [`node_geo_join_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_join_bundle.cc) |  |
 | Separate Bundle | `NodeSeparateBundle` | ✅ Supported | 1/4 | [`node_geo_separate_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_separate_bundle.cc) |  |
 | Store Bundle Item | `NodeStoreBundleItem` | ✅ Supported | 1/1 | [`node_geo_store_bundle_item.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_store_bundle_item.cc) |  |
@@ -582,7 +579,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | --- | --- | ---: | --- | --- |
 | Closure Input | `NodeClosureInput` | ✅ Supported | 4/12 | [`node_geo_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_closure.cc) |  |
 | Closure Output | `NodeClosureOutput` | ✅ Supported | 4/12 | [`node_geo_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_closure.cc) |  |
-| Evaluate Closure | `NodeEvaluateClosure` | 🟡 Partial | 5/11 | [`node_geo_evaluate_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_evaluate_closure.cc) | Closure must resolve at compile time (not picked by Switch or read from a bundle, list or zone item), else matching inputs pass through; recursion stops after 3 levels. |
+| Evaluate Closure | `NodeEvaluateClosure` | 🟡 Partial | 5/11 | [`node_geo_evaluate_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_evaluate_closure.cc) | The closure must resolve at compile time (not picked by Switch or read from a bundle, list or zone item), else it is rejected; recursion stops after 3 levels. |
 
 ### Utilities/Deprecated (3/3 applicable: 2 supported, 1 partial, 0 missing)
 
@@ -598,24 +595,24 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | --- | --- | ---: | --- | --- |
 | Accumulate Field | `GeometryNodeAccumulateField` | ✅ Supported | 1/1 | [`node_geo_accumulate_field.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_accumulate_field.cc) |  |
 | Cluster by Distance | `GeometryNodeClusterByDistance` | ❌ Missing | 0/2 | [`node_geo_cluster_by_distance.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_cluster_by_distance.cc) |  |
-| Evaluate at Index | `GeometryNodeFieldAtIndex` | 🟡 Partial | 0/2 | [`node_geo_evaluate_at_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_evaluate_at_index.cc) | Interpreter only: generated code returns zero. |
-| Evaluate on Domain | `GeometryNodeFieldOnDomain` | 🟡 Partial | 0/2 | [`node_geo_evaluate_on_domain.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_evaluate_on_domain.cc) | `QUATERNION` data type is reduced to Float. |
+| Evaluate at Index | `GeometryNodeFieldAtIndex` | 🟡 Partial | 1/2 | [`node_geo_evaluate_at_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_evaluate_at_index.cc) | Colors are read without alpha. |
+| Evaluate on Domain | `GeometryNodeFieldOnDomain` | 🟡 Partial | 0/2 | [`node_geo_evaluate_on_domain.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_evaluate_on_domain.cc) | `QUATERNION` data type rejected. |
 | Field Average | `GeometryNodeFieldAverage` | ✅ Supported | — | [`node_geo_field_average.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_field_average.cc) |  |
 | Field Min & Max | `GeometryNodeFieldMinAndMax` | ✅ Supported | — | [`node_geo_field_min_and_max.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_field_min_and_max.cc) |  |
 | Field Variance | `GeometryNodeFieldVariance` | ✅ Supported | — | [`node_geo_field_variance.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_field_variance.cc) |  |
 
-### Utilities/For Each Element Zone (2/2 applicable: 0 supported, 2 partial, 0 missing)
+### Utilities/For Each Element Zone (2/2 applicable: 2 supported, 0 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| For Each Geometry Element Input | `GeometryNodeForeachGeometryElementInput` | 🟡 Partial | 3/11 | [`node_geo_foreach_geometry_element.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_foreach_geometry_element.cc) | Interpreter only: generated code emits empty outputs. |
-| For Each Geometry Element Output | `GeometryNodeForeachGeometryElementOutput` | 🟡 Partial | 3/11 | [`node_geo_foreach_geometry_element.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_foreach_geometry_element.cc) | Interpreter only: generated code emits empty outputs. |
+| For Each Geometry Element Input | `GeometryNodeForeachGeometryElementInput` | ✅ Supported | 5/11 | [`node_geo_foreach_geometry_element.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_foreach_geometry_element.cc) |  |
+| For Each Geometry Element Output | `GeometryNodeForeachGeometryElementOutput` | ✅ Supported | 5/11 | [`node_geo_foreach_geometry_element.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_foreach_geometry_element.cc) |  |
 
 ### Utilities/List (6/6 applicable: 5 supported, 1 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Closure to List | `GeometryNodeClosureToList` | 🟡 Partial | 0/2 | [`node_geo_closure_to_list.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_closure_to_list.cc) | Closure must resolve at compile time (not picked by Switch or read from a bundle, list or zone item), else the list is empty. |
+| Closure to List | `GeometryNodeClosureToList` | 🟡 Partial | 0/2 | [`node_geo_closure_to_list.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_closure_to_list.cc) | The closure must resolve at compile time (not picked by Switch or read from a bundle, list or zone item), else it is rejected. |
 | Field to List | `GeometryNodeFieldToList` | ✅ Supported | 0/8 | [`node_geo_field_to_list.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_field_to_list.cc) |  |
 | Filter List | `GeometryNodeFilterList` | ✅ Supported | 0/1 | [`node_geo_filter_list.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_filter_list.cc) |  |
 | Get List Item | `GeometryNodeListGetItem` | ✅ Supported | 0/9 | [`node_geo_list_get_item.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_list_get_item.cc) |  |
@@ -626,33 +623,33 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Bit Math | `FunctionNodeBitMath` | ✅ Supported | 0/1 | [`node_fn_bit_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_bit_math.cc) |  |
+| Bit Math | `FunctionNodeBitMath` | ✅ Supported | 1/1 | [`node_fn_bit_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_bit_math.cc) |  |
 | Boolean Math | `FunctionNodeBooleanMath` | ✅ Supported | 3/7 | [`node_fn_boolean_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_boolean_math.cc) |  |
-| Clamp | `ShaderNodeClamp` | ✅ Supported | 0/3 | [`node_shader_clamp.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_clamp.cc) |  |
-| Compare | `FunctionNodeCompare` | 🟡 Partial | 7/34 | [`node_fn_compare.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_compare.cc) | Strings must be constant and data-block operands must be literal. Geometry colors omit alpha. |
+| Clamp | `ShaderNodeClamp` | ✅ Supported | 1/3 | [`node_shader_clamp.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_clamp.cc) |  |
+| Compare | `FunctionNodeCompare` | 🟡 Partial | 11/34 | [`node_fn_compare.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_compare.cc) | Strings must be constant and data-block operands must be literal. Geometry colors omit alpha. |
 | Float Curve | `ShaderNodeFloatCurve` | ✅ Supported | — | [`node_shader_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_curves.cc) |  |
 | Float to Integer | `FunctionNodeFloatToInt` | ✅ Supported | 0/1 | [`node_fn_float_to_int.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_float_to_int.cc) |  |
 | Hash Value | `FunctionNodeHashValue` | 🟡 Partial | — | [`node_fn_hash_value.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_hash_value.cc) | `STRING` input must be constant. |
 | Integer Math | `FunctionNodeIntegerMath` | ✅ Supported | 1/8 | [`node_fn_integer_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_integer_math.cc) |  |
-| Map Range | `ShaderNodeMapRange` | ✅ Supported | 0/7 | [`node_shader_map_range.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_map_range.cc) |  |
-| Math | `ShaderNodeMath` | ✅ Supported | 13/51 | [`node_shader_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_math.cc) |  |
+| Map Range | `ShaderNodeMapRange` | ✅ Supported | 1/7 | [`node_shader_map_range.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_map_range.cc) |  |
+| Math | `ShaderNodeMath` | ✅ Supported | 20/51 | [`node_shader_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_math.cc) |  |
 
 ### Utilities/Matrix (12/12 applicable: 12 supported, 0 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Combine Matrix | `FunctionNodeCombineMatrix` | ✅ Supported | 0/1 | [`node_fn_combine_matrix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_combine_matrix.cc) |  |
-| Combine Transform | `FunctionNodeCombineTransform` | ✅ Supported | 0/6 | [`node_fn_combine_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_combine_transform.cc) |  |
+| Combine Matrix | `FunctionNodeCombineMatrix` | ✅ Supported | 1/1 | [`node_fn_combine_matrix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_combine_matrix.cc) |  |
+| Combine Transform | `FunctionNodeCombineTransform` | ✅ Supported | 1/6 | [`node_fn_combine_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_combine_transform.cc) |  |
 | Invert Matrix | `FunctionNodeInvertMatrix` | ✅ Supported | 0/2 | [`node_fn_invert_matrix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_invert_matrix.cc) |  |
 | Matrix Determinant | `FunctionNodeMatrixDeterminant` | ✅ Supported | — | [`node_fn_matrix_determinant.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_matrix_determinant.cc) |  |
-| Matrix SVD | `FunctionNodeMatrixSVD` | ✅ Supported | 0/1 | [`node_fn_matrix_svd.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_matrix_svd.cc) |  |
-| Multiply Matrices | `FunctionNodeMatrixMultiply` | ✅ Supported | 0/5 | [`node_fn_matrix_multiply.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_matrix_multiply.cc) |  |
+| Matrix SVD | `FunctionNodeMatrixSVD` | ✅ Supported | 1/1 | [`node_fn_matrix_svd.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_matrix_svd.cc) |  |
+| Multiply Matrices | `FunctionNodeMatrixMultiply` | ✅ Supported | 1/5 | [`node_fn_matrix_multiply.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_matrix_multiply.cc) |  |
 | Project Point | `FunctionNodeProjectPoint` | ✅ Supported | — | [`node_fn_project_point.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_project_point.cc) |  |
-| Separate Matrix | `FunctionNodeSeparateMatrix` | ✅ Supported | 0/1 | [`node_fn_separate_matrix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_separate_matrix.cc) |  |
+| Separate Matrix | `FunctionNodeSeparateMatrix` | ✅ Supported | 1/1 | [`node_fn_separate_matrix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_separate_matrix.cc) |  |
 | Separate Transform | `FunctionNodeSeparateTransform` | ✅ Supported | 0/1 | [`node_fn_separate_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_separate_transform.cc) |  |
 | Transform Direction | `FunctionNodeTransformDirection` | ✅ Supported | — | [`node_fn_transform_direction.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_transform_direction.cc) |  |
 | Transform Point | `FunctionNodeTransformPoint` | ✅ Supported | — | [`node_fn_transform_point.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_transform_point.cc) |  |
-| Transpose Matrix | `FunctionNodeTransposeMatrix` | ✅ Supported | 0/1 | [`node_fn_transpose_matrix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_transpose_matrix.cc) |  |
+| Transpose Matrix | `FunctionNodeTransposeMatrix` | ✅ Supported | 1/1 | [`node_fn_transpose_matrix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_transpose_matrix.cc) |  |
 
 ### Utilities/Repeat Zone (2/2 applicable: 0 supported, 2 partial, 0 missing)
 
@@ -689,7 +686,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | --- | --- | ---: | --- | --- |
 | Find in String | `FunctionNodeFindInString` | 🟡 Partial | 1/2 | [`node_fn_find_in_string.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_find_in_string.cc) | Constant folding only (attribute names, comparisons, string queries); not usable as a runtime string value. |
 | Format String | `FunctionNodeFormatString` | 🟡 Partial | 0/2 | [`node_fn_format_string.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_format_string.cc) | Runtime strings only; cannot feed constant-string sinks (read/remove attribute names, Compare, string queries). |
-| Join Strings | `GeometryNodeStringJoin` | 🟡 Partial | 1/3 | [`node_geo_string_join.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_string_join.cc) | Runtime joins follow exporter link order rather than socket order, and cannot feed constant-string sinks. |
+| Join Strings | `GeometryNodeStringJoin` | 🟡 Partial | 1/3 | [`node_geo_string_join.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_string_join.cc) | Runtime joins cannot feed constant-string sinks. |
 | Match String | `FunctionNodeMatchString` | 🟡 Partial | 0/1 | [`node_fn_match_string.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_match_string.cc) | Constant folding only (attribute names, comparisons, string queries); not usable as a runtime string value. |
 | Replace String | `FunctionNodeReplaceString` | 🟡 Partial | — | [`node_fn_replace_string.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_replace_string.cc) | Constant folding only (attribute names, comparisons, string queries); not usable as a runtime string value. |
 | Reverse String | `FunctionNodeReverseString` | 🟡 Partial | 1/1 | [`node_fn_reverse_string.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_reverse_string.cc) | Constant folding only (attribute names, comparisons, string queries); not usable as a runtime string value. |
@@ -708,14 +705,14 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Combine XYZ | `ShaderNodeCombineXYZ` | ✅ Supported | 6/34 | [`node_shader_sepcomb_xyz.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_xyz.cc) |  |
+| Combine XYZ | `ShaderNodeCombineXYZ` | ✅ Supported | 11/34 | [`node_shader_sepcomb_xyz.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_xyz.cc) |  |
 | Radial Tiling | `ShaderNodeRadialTiling` | ✅ Supported | 0/1 | [`node_shader_radial_tiling.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_radial_tiling.cc) |  |
-| Separate XYZ | `ShaderNodeSeparateXYZ` | ✅ Supported | 6/22 | [`node_shader_sepcomb_xyz.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_xyz.cc) |  |
+| Separate XYZ | `ShaderNodeSeparateXYZ` | ✅ Supported | 9/22 | [`node_shader_sepcomb_xyz.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_xyz.cc) |  |
 | Vector Curves | `ShaderNodeVectorCurve` | ✅ Supported | — | [`node_shader_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_curves.cc) |  |
-| Vector Math | `ShaderNodeVectorMath` | ✅ Supported | 4/31 | [`node_shader_vector_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_math.cc) |  |
+| Vector Math | `ShaderNodeVectorMath` | ✅ Supported | 7/31 | [`node_shader_vector_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_math.cc) |  |
 | Vector Rotate | `ShaderNodeVectorRotate` | ✅ Supported | 0/1 | [`node_shader_vector_rotate.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_rotate.cc) |  |
 
-### Volume/Operations (0/17 applicable: 0 supported, 0 partial, 17 missing)
+### Volume/Operations (2/17 applicable: 0 supported, 2 partial, 15 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
@@ -724,7 +721,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Grid Dilate & Erode | `GeometryNodeGridDilateAndErode` | ❌ Missing | 0/1 | [`node_geo_grid_dilate_erode.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_dilate_erode.cc) |  |
 | Grid Mean | `GeometryNodeGridMean` | ❌ Missing | — | [`node_geo_grid_mean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_mean.cc) |  |
 | Grid Median | `GeometryNodeGridMedian` | ❌ Missing | — | [`node_geo_grid_median.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_median.cc) |  |
-| Grid to Mesh | `GeometryNodeGridToMesh` | ❌ Missing | 0/7 | [`node_geo_grid_to_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_to_mesh.cc) |  |
+| Grid to Mesh | `GeometryNodeGridToMesh` | 🟡 Partial | 0/7 | [`node_geo_grid_to_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_to_mesh.cc) | Grid values only connect to grid inputs, reroutes, groups and geometry switches. |
 | Grid to Points | `GeometryNodeGridToPoints` | ❌ Missing | 0/1 | [`node_geo_grid_to_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_to_points.cc) |  |
 | Prune Grid | `GeometryNodeGridPrune` | ❌ Missing | 0/1 | [`node_geo_grid_prune.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_prune.cc) |  |
 | SDF Grid Boolean | `GeometryNodeSDFGridBoolean` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_boolean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_boolean.cc) |  |
@@ -734,21 +731,21 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | SDF Grid Mean Curvature | `GeometryNodeSDFGridMeanCurvature` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_mean_curvature.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_mean_curvature.cc) |  |
 | SDF Grid Median | `GeometryNodeSDFGridMedian` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_median.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_median.cc) |  |
 | SDF Grid Offset | `GeometryNodeSDFGridOffset` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_offset.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_offset.cc) |  |
-| Volume to Mesh | `GeometryNodeVolumeToMesh` | ❌ Missing | 0/2 | [`node_geo_volume_to_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_volume_to_mesh.cc) |  |
+| Volume to Mesh | `GeometryNodeVolumeToMesh` | 🟡 Partial | 1/2 | [`node_geo_volume_to_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_volume_to_mesh.cc) | `Resolution Mode` must not be linked; several grids are meshed in name order. |
 | Voxelize Grid | `GeometryNodeGridVoxelize` | ❌ Missing | — | [`node_geo_grid_voxelize.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_voxelize.cc) |  |
 
-### Volume/Primitives (0/2 applicable: 0 supported, 0 partial, 2 missing)
+### Volume/Primitives (1/2 applicable: 0 supported, 1 partial, 1 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Cube Grid Topology | `GeometryNodeCubeGridTopology` | ❌ Missing | 0/3 | [`node_geo_cube_grid_topology.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_cube_grid_topology.cc) |  |
-| Volume Cube | `GeometryNodeVolumeCube` | ❌ Missing | 0/3 | [`node_geo_volume_cube.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_volume_cube.cc) |  |
+| Volume Cube | `GeometryNodeVolumeCube` | 🟡 Partial | 1/3 | [`node_geo_volume_cube.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_volume_cube.cc) | Volume data only feeds other volume nodes (a volume reaching the output is an error); `OpenVDB` tiles larger than 8³ are stored as 8³ blocks. |
 
-### Volume/Read (0/3 applicable: 0 supported, 0 partial, 3 missing)
+### Volume/Read (1/3 applicable: 0 supported, 1 partial, 2 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Get Named Grid | `GeometryNodeGetNamedGrid` | ❌ Missing | 0/1 | [`node_geo_get_named_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_named_grid.cc) |  |
+| Get Named Grid | `GeometryNodeGetNamedGrid` | 🟡 Partial | 0/1 | [`node_geo_get_named_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_named_grid.cc) | `Name` must be constant; vector grids convert to scalar grids by component average. |
 | Grid Info | `GeometryNodeGridInfo` | ❌ Missing | 0/4 | [`node_geo_grid_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_info.cc) |  |
 | Voxel Index | `GeometryNodeInputVoxelIndex` | ❌ Missing | — | [`node_geo_input_voxel_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_voxel_index.cc) |  |
 
@@ -764,79 +761,79 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Sample Grid | `GeometryNodeSampleGrid` | ❌ Missing | 0/1 | [`node_geo_sample_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sample_grid.cc) |  |
 | Sample Grid Index | `GeometryNodeSampleGridIndex` | ❌ Missing | — | [`node_geo_sample_grid_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sample_grid_index.cc) |  |
 
-### Volume/Write (0/3 applicable: 0 supported, 0 partial, 3 missing)
+### Volume/Write (1/3 applicable: 0 supported, 1 partial, 2 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Set Grid Background | `GeometryNodeSetGridBackground` | ❌ Missing | 0/1 | [`node_geo_set_grid_background.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grid_background.cc) |  |
 | Set Grid Transform | `GeometryNodeSetGridTransform` | ❌ Missing | 0/3 | [`node_geo_set_grid_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grid_transform.cc) |  |
-| Store Named Grid | `GeometryNodeStoreNamedGrid` | ❌ Missing | — | [`node_geo_store_named_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_store_named_grid.cc) |  |
+| Store Named Grid | `GeometryNodeStoreNamedGrid` | 🟡 Partial | — | [`node_geo_store_named_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_store_named_grid.cc) | `Name` must be constant. |
 
 ---
 
 ## 5. Shader Nodes Matrix (118 Built-in Nodes)
 
-### Color (10/14 applicable: 9 supported, 1 partial, 4 missing)
+### Color (12/14 applicable: 11 supported, 1 partial, 2 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Blackbody | `ShaderNodeBlackbody` | ❌ Missing | 0/1 | [`node_shader_blackbody.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_blackbody.cc) |  |
-| Brightness/Contrast | `ShaderNodeBrightContrast` | ✅ Supported | 1/2 | [`node_shader_brightness.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_brightness.cc) |  |
+| Blackbody | `ShaderNodeBlackbody` | ✅ Supported | 1/1 | [`node_shader_blackbody.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_blackbody.cc) |  |
+| Brightness/Contrast | `ShaderNodeBrightContrast` | ✅ Supported | 2/2 | [`node_shader_brightness.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_brightness.cc) |  |
 | Color Ramp | `ShaderNodeValToRGB` | 🟡 Partial | 1/1 | [`node_shader_color_ramp.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_color_ramp.cc) | `Color` output only (`Alpha` ignored); `B_SPLINE`/`CARDINAL` approximated as `Ease`; RGB interpolation only. |
-| Combine Color | `ShaderNodeCombineColor` | ✅ Supported | 2/7 | [`node_shader_sepcomb_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_color.cc) |  |
-| Gamma | `ShaderNodeGamma` | ✅ Supported | 1/2 | [`node_shader_gamma.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_gamma.cc) |  |
-| Hue/Saturation/Value | `ShaderNodeHueSaturation` | ✅ Supported | 0/1 | [`node_shader_hueSatVal.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_hueSatVal.cc) |  |
-| Invert Color | `ShaderNodeInvert` | ✅ Supported | 1/2 | [`node_shader_invert.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_invert.cc) |  |
+| Combine Color | `ShaderNodeCombineColor` | ✅ Supported | 5/7 | [`node_shader_sepcomb_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_color.cc) |  |
+| Gamma | `ShaderNodeGamma` | ✅ Supported | 2/2 | [`node_shader_gamma.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_gamma.cc) |  |
+| Hue/Saturation/Value | `ShaderNodeHueSaturation` | ✅ Supported | 1/1 | [`node_shader_hueSatVal.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_hueSatVal.cc) |  |
+| Invert Color | `ShaderNodeInvert` | ✅ Supported | 2/2 | [`node_shader_invert.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_invert.cc) |  |
 | Light Falloff | `ShaderNodeLightFalloff` | ❌ Missing | — | [`node_shader_light_falloff.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_light_falloff.cc) |  |
-| Mix | `ShaderNodeMix` | ✅ Supported | 3/8 | [`node_shader_mix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_mix.cc) |  |
+| Mix | `ShaderNodeMix` | ✅ Supported | 4/8 | [`node_shader_mix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_mix.cc) |  |
 | RGB Curves | `ShaderNodeRGBCurve` | ✅ Supported | 7/7 | [`node_shader_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_curves.cc) |  |
 | RGB to BW | `ShaderNodeRGBToBW` | ✅ Supported | — | [`node_shader_rgb_to_bw.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_rgb_to_bw.cc) |  |
-| Separate Color | `ShaderNodeSeparateColor` | ✅ Supported | 1/3 | [`node_shader_sepcomb_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_color.cc) |  |
+| Separate Color | `ShaderNodeSeparateColor` | ✅ Supported | 2/3 | [`node_shader_sepcomb_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_color.cc) |  |
 | Shader to RGB | `ShaderNodeShaderToRGB` | ❌ Missing | — | [`node_shader_shader_to_rgb.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_shader_to_rgb.cc) |  |
-| Wavelength | `ShaderNodeWavelength` | ❌ Missing | 0/1 | [`node_shader_wavelength.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_wavelength.cc) |  |
+| Wavelength | `ShaderNodeWavelength` | ✅ Supported | 1/1 | [`node_shader_wavelength.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_wavelength.cc) |  |
 
-### Displacement (3/4 applicable: 0 supported, 3 partial, 1 missing)
+### Displacement (4/4 applicable: 0 supported, 4 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Bump | `ShaderNodeBump` | 🟡 Partial | 5/7 | [`node_shader_bump.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bump.cc) | Supports `Strength`, `Distance`, `Height`, `Normal`, `invert`; ignores Blender 5.2 `Filter Width`. |
-| Displacement | `ShaderNodeDisplacement` | 🟡 Partial | 12/17 | [`node_shader_displacement.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_displacement.cc) | Supports `Height`, `Midlevel`, `Scale`, and `OBJECT`/`WORLD` space; ignores custom `Normal` input socket. |
+| Bump | `ShaderNodeBump` | 🟡 Partial | 7/7 | [`node_shader_bump.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bump.cc) | Supports `Strength`, `Distance`, `Height`, `Normal`, `invert`; ignores Blender 5.2 `Filter Width`. |
+| Displacement | `ShaderNodeDisplacement` | 🟡 Partial | 13/17 | [`node_shader_displacement.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_displacement.cc) | Supports `Height`, `Midlevel`, `Scale`, and `OBJECT`/`WORLD` space; ignores custom `Normal` input socket. |
 | Normal Map | `ShaderNodeNormalMap` | 🟡 Partial | 2/4 | [`node_shader_normal_map.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_normal_map.cc) | `space=TANGENT` on active UV map only (rejects non-tangent space or named UV map; ignores `convention`/`base`). |
-| Vector Displacement | `ShaderNodeVectorDisplacement` | ❌ Missing | 0/2 | [`node_shader_vector_displacement.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_displacement.cc) |  |
+| Vector Displacement | `ShaderNodeVectorDisplacement` | 🟡 Partial | 2/2 | [`node_shader_vector_displacement.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_displacement.cc) | `TANGENT` space assumes non-mirrored UVs. |
 
 ### Group (3/3 applicable: 3 supported, 0 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Group | `ShaderNodeGroup` | ✅ Supported | 12/38 | [`node_shader_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_common.cc) |  |
-| Group Input | `NodeGroupInput` | ✅ Supported | 5/8 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
-| Group Output | `NodeGroupOutput` | ✅ Supported | 12/38 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
+| Group | `ShaderNodeGroup` | ✅ Supported | 31/38 | [`node_shader_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_common.cc) |  |
+| Group Input | `NodeGroupInput` | ✅ Supported | 7/8 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
+| Group Output | `NodeGroupOutput` | ✅ Supported | 31/38 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
 
-### Input (9/20 applicable: 1 supported, 8 partial, 11 missing, 1 N/A)
+### Input (13/19 applicable: 1 supported, 12 partial, 6 missing, 2 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Ambient Occlusion | `ShaderNodeAmbientOcclusion` | 🟡 Partial | 0/2 | [`node_shader_ambient_occlusion.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_ambient_occlusion.cc) | Static-baked only (requires exported `bbn_baked_ao` and undriven `Distance`/`Color`); sibling visibility only with `only_local=false` and a linked constant `Normal`. |
-| Attribute | `ShaderNodeAttribute` | 🟡 Partial | 0/4 | [`node_shader_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_attribute.cc) | `attribute_type=GEOMETRY` only (`OBJECT`, `INSTANCER`, `VIEW_LAYER` rejected); `Fac` reads the first channel and `Alpha` the third. |
+| Attribute | `ShaderNodeAttribute` | 🟡 Partial | 0/4 | [`node_shader_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_attribute.cc) | `attribute_type=GEOMETRY` only (`OBJECT`, `INSTANCER`, `VIEW_LAYER` rejected); `Alpha` reads the attribute's fourth channel (1.0 when the mesh has none). |
 | Bevel | `ShaderNodeBevel` | ❌ Missing | 0/2 | [`node_shader_bevel.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bevel.cc) |  |
-| Camera Data | `ShaderNodeCameraData` | ❌ Missing | 0/2 | [`node_shader_camera.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_camera.cc) |  |
-| Color Attribute | `ShaderNodeVertexColor` | 🟡 Partial | 1/1 | [`node_shader_vertex_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vertex_color.cc) | `Alpha` reads the third color channel; an empty layer name means `Col`, not the active color attribute. |
+| Camera Data | `ShaderNodeCameraData` | 🟡 Partial | 2/2 | [`node_shader_camera.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_camera.cc) | Camera space follows Cycles (+Z forward). |
+| Color Attribute | `ShaderNodeVertexColor` | 🟡 Partial | 1/1 | [`node_shader_vertex_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vertex_color.cc) | An empty layer name means `Col`, not the active color attribute. |
 | Curves Info | `ShaderNodeHairInfo` | ❌ Missing | — | [`node_shader_hair_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_hair_info.cc) |  |
 | Fresnel | `ShaderNodeFresnel` | 🟡 Partial | 1/1 | [`node_shader_fresnel.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_fresnel.cc) | Ignores custom `Normal` input socket. |
-| Geometry | `ShaderNodeNewGeometry` | 🟡 Partial | 1/6 | [`node_shader_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_geometry.cc) | `Normal`/`True Normal`/`Tangent` all map to `WorldNormal`; `Backfacing` supported; other outputs (`Incoming`, `Parametric`, `Pointiness`, `Random Per Island`) map to `WorldPosition`. |
+| Geometry | `ShaderNodeNewGeometry` | 🟡 Partial | 6/6 | [`node_shader_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_geometry.cc) | `Position`, `Normal`, `True Normal` (same smoothed normal), radial `Tangent`, `Incoming` and `Backfacing`; `Parametric`, `Pointiness` and `Random Per Island` are errors. |
 | Layer Weight | `ShaderNodeLayerWeight` | 🟡 Partial | 1/1 | [`node_shader_layer_weight.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_layer_weight.cc) | Ignores custom `Normal` input socket. |
-| Light Path | `ShaderNodeLightPath` | ❌ Missing | — | [`node_shader_light_path.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_light_path.cc) |  |
-| Object Info | `ShaderNodeObjectInfo` | ❌ Missing | 0/1 | [`node_shader_object_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_object_info.cc) |  |
+| Light Path | `ShaderNodeLightPath` | 🟡 Partial | — | [`node_shader_light_path.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_light_path.cc) | Bevy shades camera rays only: `Is Camera Ray` is 1, `Ray Length` is the camera distance, other outputs are 0 (warned). |
+| Object Info | `ShaderNodeObjectInfo` | 🟡 Partial | 0/1 | [`node_shader_object_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_object_info.cc) | `Random` is hashed from the object's position (warned); `Color`, `Alpha` and pass indices are not exported and are errors. |
 | Particle Info | `ShaderNodeParticleInfo` | ❌ Missing | — | [`node_shader_particle_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_particle_info.cc) |  |
 | Point Info | `ShaderNodePointInfo` | ❌ Missing | — | [`node_shader_point_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_point_info.cc) |  |
 | Raycast | `ShaderNodeRaycast` | ❌ Missing | — | [`node_shader_raycast.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_raycast.cc) |  |
 | Scene Time | `GeometryNodeInputSceneTime` | ✅ Supported | 1/1 | [`node_geo_input_scene_time.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_scene_time.cc) |  |
-| Tangent | `ShaderNodeTangent` | ❌ Missing | — | [`node_shader_tangent.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tangent.cc) |  |
-| Texture Coordinate | `ShaderNodeTexCoord` | 🟡 Partial | 28/66 | [`node_shader_tex_coord.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_coord.cc) | `Generated` and `Object` map to object position (`Object` reference ignored), as does `Camera`; `Window` is zero; `Normal` is world space. |
+| Tangent | `ShaderNodeTangent` | 🟡 Partial | — | [`node_shader_tangent.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tangent.cc) | Named UV maps are not exported; the primary one is used (warned). |
+| Texture Coordinate | `ShaderNodeTexCoord` | 🟡 Partial | 58/66 | [`node_shader_tex_coord.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_coord.cc) | `Object` reference ignored; `Camera` follows Cycles; `Window` reads zero (warned); `Normal` is world space. |
 | UV Along Stroke | `ShaderNodeUVAlongStroke` | ⚪ N/A | — | [`node_shader_uv_along_stroke.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_uv_along_stroke.cc) | Freestyle line-style input; outside surface-material profile. |
 | UV Map | `ShaderNodeUVMap` | 🟡 Partial | 0/3 | [`node_shader_uvmap.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_uvmap.cc) | Always reads `Uv0` (ignores `uv_map` name). |
 | Volume Info | `ShaderNodeVolumeInfo` | ❌ Missing | — | [`node_shader_volume_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_volume_info.cc) |  |
-| Wireframe | `ShaderNodeWireframe` | ❌ Missing | 0/4 | [`node_shader_wireframe.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_wireframe.cc) |  |
+| Wireframe | `ShaderNodeWireframe` | ⚪ N/A | 0/4 | [`node_shader_wireframe.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_wireframe.cc) | Needs triangle edge distances, which Bevy meshes do not carry; rejected with an error. |
 
 ### Input/Constant (6/6 applicable: 6 supported, 0 partial, 0 missing)
 
@@ -846,28 +843,28 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Color | `ShaderNodeRGB` | ✅ Supported | 2/2 | [`node_shader_rgb.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_rgb.cc) |  |
 | Integer | `FunctionNodeInputInt` | ✅ Supported | 1/1 | [`node_fn_input_int.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_input_int.cc) |  |
 | Menu | `FunctionNodeInputMenu` | ✅ Supported | 1/1 | [`node_fn_input_menu.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_input_menu.cc) |  |
-| Value | `ShaderNodeValue` | ✅ Supported | 8/11 | [`node_shader_value.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_value.cc) |  |
+| Value | `ShaderNodeValue` | ✅ Supported | 9/11 | [`node_shader_value.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_value.cc) |  |
 | Vector | `FunctionNodeInputVector` | ✅ Supported | 2/2 | [`node_fn_input_vector.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_input_vector.cc) |  |
 
 ### Layout (1/1 applicable: 1 supported, 0 partial, 0 missing, 1 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Frame | `NodeFrame` | ⚪ N/A | 1/4 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) | Visual layout frame; no semantic effect. |
+| Frame | `NodeFrame` | ⚪ N/A | 2/4 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) | Visual layout frame; no semantic effect. |
 | Reroute | `NodeReroute` | ✅ Supported | 0/1 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
 
-### Legacy / Deprecated (1/2 applicable: 1 supported, 0 partial, 1 missing)
+### Legacy / Deprecated (2/2 applicable: 2 supported, 0 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Mix (Legacy) | `ShaderNodeMixRGB` | ✅ Supported | — | [`node_shader_mix_rgb.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_mix_rgb.cc) |  |
-| Squeeze Value (Legacy) | `ShaderNodeSqueeze` | ❌ Missing | — | [`node_shader_squeeze.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_squeeze.cc) | Legacy deprecated shader node. |
+| Squeeze Value (Legacy) | `ShaderNodeSqueeze` | ✅ Supported | — | [`node_shader_squeeze.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_squeeze.cc) |  |
 
 ### Other (1/1 applicable: 0 supported, 1 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Glossy BSDF | `ShaderNodeBsdfAnisotropic` | 🟡 Partial | 6/9 | [`node_shader_bsdf_glossy.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_glossy.cc) | Non-zero or linked `Rotation` rejected; `distribution` ignored; `Anisotropy`/`Tangent` not applied by the generated shader. |
+| Glossy BSDF | `ShaderNodeBsdfAnisotropic` | 🟡 Partial | 9/9 | [`node_shader_bsdf_glossy.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_glossy.cc) | `distribution` ignored; without a linked `Tangent` anisotropy follows the mesh UV tangent, not Blender's radial one (warned); negative `Anisotropy` is clamped to 0. |
 
 ### Output (1/1 applicable: 0 supported, 1 partial, 0 missing, 4 N/A)
 
@@ -876,7 +873,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | AOV Output | `ShaderNodeOutputAOV` | ⚪ N/A | — | [`node_shader_output_aov.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_output_aov.cc) | Compositor AOV pass output; outside surface-material profile. |
 | Light Output | `ShaderNodeOutputLight` | ⚪ N/A | — | [`node_shader_output_light.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_output_light.cc) | Light shader output; outside surface-material profile. |
 | Line Style Output | `ShaderNodeOutputLineStyle` | ⚪ N/A | — | [`node_shader_output_linestyle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_output_linestyle.cc) | Freestyle line-style output; outside surface-material profile. |
-| Material Output | `ShaderNodeOutputMaterial` | 🟡 Partial | 60/126 | [`node_shader_output_material.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_output_material.cc) | Surface closures are flattened into one OpenPBR surface; `Displacement` must link directly from `ShaderNodeDisplacement`; `Volume` rejected, `Thickness` ignored. |
+| Material Output | `ShaderNodeOutputMaterial` | 🟡 Partial | 98/126 | [`node_shader_output_material.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_output_material.cc) | Surface closures are flattened into one OpenPBR surface; `Displacement` must link directly from `ShaderNodeDisplacement`; `Volume` rejected, `Thickness` ignored. |
 | World Output | `ShaderNodeOutputWorld` | ⚪ N/A | — | [`node_shader_output_world.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_output_world.cc) | World shader output; outside surface-material profile. |
 
 ### Shader (15/22 applicable: 1 supported, 14 partial, 7 missing, 1 N/A)
@@ -885,57 +882,57 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | --- | --- | ---: | --- | --- |
 | Add Shader | `ShaderNodeAddShader` | 🟡 Partial | — | [`node_shader_add_shader.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_add_shader.cc) | Sums color, lobe weights, emission and opacity; roughness, IOR and normals come from the first shader. |
 | Background | `ShaderNodeBackground` | ⚪ N/A | — | [`node_shader_background.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_background.cc) | World background shader; outside surface-material profile. |
-| Diffuse BSDF | `ShaderNodeBsdfDiffuse` | 🟡 Partial | 22/38 | [`node_shader_bsdf_diffuse.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_diffuse.cc) | `Roughness` only sets specular roughness at IOR 1; no rough diffuse effect. |
-| Emission | `ShaderNodeEmission` | ✅ Supported | 16/30 | [`node_shader_emission.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_emission.cc) |  |
-| Glass BSDF | `ShaderNodeBsdfGlass` | 🟡 Partial | 1/3 | [`node_shader_bsdf_glass.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_glass.cc) | `Color` tint not applied by the generated shader; `distribution` ignored. |
+| Diffuse BSDF | `ShaderNodeBsdfDiffuse` | 🟡 Partial | 30/38 | [`node_shader_bsdf_diffuse.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_diffuse.cc) | `Roughness` only sets specular roughness at IOR 1; no rough diffuse effect. |
+| Emission | `ShaderNodeEmission` | ✅ Supported | 23/30 | [`node_shader_emission.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_emission.cc) |  |
+| Glass BSDF | `ShaderNodeBsdfGlass` | 🟡 Partial | 2/3 | [`node_shader_bsdf_glass.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_glass.cc) | `distribution` ignored; `Color` tints `base_color` once; no refraction depth unless `StandardMaterial::thickness` is set (warned). |
 | Hair BSDF | `ShaderNodeBsdfHair` | ❌ Missing | — | [`node_shader_bsdf_hair.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_hair.cc) |  |
 | Holdout | `ShaderNodeHoldout` | 🟡 Partial | — | [`node_shader_holdout.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_holdout.cc) | Rendered as zero opacity; no film holdout. |
-| Metallic BSDF | `ShaderNodeBsdfMetallic` | 🟡 Partial | — | [`node_shader_bsdf_metallic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_metallic.cc) | `Edge Tint`, `Rotation`, `distribution` ignored; `PHYSICAL_CONDUCTOR` is reduced to F0; `Anisotropy`/`Tangent` not applied. |
+| Metallic BSDF | `ShaderNodeBsdfMetallic` | 🟡 Partial | — | [`node_shader_bsdf_metallic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_metallic.cc) | `Edge Tint` and `distribution` ignored; `PHYSICAL_CONDUCTOR` is reduced to F0; anisotropy without a linked `Tangent` follows the mesh UV tangent (warned). |
 | Mix Shader | `ShaderNodeMixShader` | 🟡 Partial | — | [`node_shader_mix_shader.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_mix_shader.cc) | Blends surface parameters rather than closures. |
-| Principled BSDF | `ShaderNodeBsdfPrincipled` | 🟡 Partial | 21/25 | [`node_shader_bsdf_principled.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_principled.cc) | Maps 26 of 31 inputs; linking `Diffuse Roughness`, `Subsurface IOR`, `Specular IOR Level`, `Specular Tint` or `Anisotropic Rotation` is an error (constants and `distribution`/`subsurface_method` are ignored). The generated shader also drops `Anisotropic`, `Tangent`, `Subsurface Scale`/`Radius`/`Anisotropy` and `Thin Wall`; `Subsurface Weight` blends the base color toward grey. |
+| Principled BSDF | `ShaderNodeBsdfPrincipled` | 🟡 Partial | 22/25 | [`node_shader_bsdf_principled.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_principled.cc) | Linking `Diffuse Roughness`, `Subsurface IOR`, `Specular IOR Level` or `Specular Tint` is an error (constants and `distribution`/`subsurface_method` are ignored); `Subsurface Scale`/`Radius`/`Anisotropy` have no Bevy equivalent (warned). |
 | Principled Hair BSDF | `ShaderNodeBsdfHairPrincipled` | ❌ Missing | — | [`node_shader_bsdf_hair_principled.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_hair_principled.cc) |  |
 | Principled Volume | `ShaderNodeVolumePrincipled` | ❌ Missing | 0/1 | [`node_shader_volume_principled.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_volume_principled.cc) |  |
 | Ray Portal BSDF | `ShaderNodeBsdfRayPortal` | ❌ Missing | — | [`node_shader_bsdf_ray_portal.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_ray_portal.cc) |  |
-| Refraction BSDF | `ShaderNodeBsdfRefraction` | 🟡 Partial | — | [`node_shader_bsdf_refraction.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_refraction.cc) | `Color` tint not applied by the generated shader; `distribution` ignored; also gets Fresnel reflection, like Glass. |
+| Refraction BSDF | `ShaderNodeBsdfRefraction` | 🟡 Partial | — | [`node_shader_bsdf_refraction.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_refraction.cc) | `distribution` ignored; also gets Fresnel reflection, like Glass; no refraction depth unless `StandardMaterial::thickness` is set (warned). |
 | Sheen BSDF | `ShaderNodeBsdfSheen` | 🟡 Partial | — | [`node_shader_bsdf_sheen.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_sheen.cc) | Approximated as an edge tint; `distribution` ignored. |
 | Specular BSDF | `ShaderNodeEeveeSpecular` | 🟡 Partial | — | [`node_shader_eevee_specular.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_eevee_specular.cc) | `Specular` color ignored. |
-| Subsurface Scattering | `ShaderNodeSubsurfaceScattering` | 🟡 Partial | — | [`node_shader_subsurface_scattering.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_subsurface_scattering.cc) | Diffuse transmission with base color blended 35% toward grey; `Scale`, `Radius`, `Anisotropy`, `IOR` and method not applied. |
+| Subsurface Scattering | `ShaderNodeSubsurfaceScattering` | 🟡 Partial | — | [`node_shader_subsurface_scattering.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_subsurface_scattering.cc) | Approximated as diffuse transmission with the authored color; `Scale`, `Radius`, `Anisotropy`, `IOR` and method have no Bevy equivalent (warned). |
 | Toon BSDF | `ShaderNodeBsdfToon` | 🟡 Partial | — | [`node_shader_bsdf_toon.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_toon.cc) | `Size` maps to roughness; `Smooth` and `component` ignored (no toon banding). |
-| Translucent BSDF | `ShaderNodeBsdfTranslucent` | 🟡 Partial | — | [`node_shader_bsdf_translucent.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_translucent.cc) | Approximated as diffuse transmission; base color is blended 35% toward grey. |
-| Transparent BSDF | `ShaderNodeBsdfTransparent` | 🟡 Partial | — | [`node_shader_bsdf_transparent.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_transparent.cc) | Rendered as zero opacity; `Color` does not tint the background. |
+| Translucent BSDF | `ShaderNodeBsdfTranslucent` | 🟡 Partial | — | [`node_shader_bsdf_translucent.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_translucent.cc) | Approximated as diffuse transmission with the authored color. |
+| Transparent BSDF | `ShaderNodeBsdfTransparent` | 🟡 Partial | — | [`node_shader_bsdf_transparent.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bsdf_transparent.cc) | Rendered as zero opacity; `Color` tints `base_color`, not the background seen through a masked or opaque material. |
 | Volume Absorption | `ShaderNodeVolumeAbsorption` | ❌ Missing | — | [`node_shader_volume_absorption.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_volume_absorption.cc) |  |
 | Volume Coefficients | `ShaderNodeVolumeCoefficients` | ❌ Missing | — | [`node_shader_volume_coefficients.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_volume_coefficients.cc) |  |
 | Volume Scatter | `ShaderNodeVolumeScatter` | ❌ Missing | — | [`node_shader_volume_scatter.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_volume_scatter.cc) |  |
 
-### Texture (6/13 applicable: 0 supported, 6 partial, 7 missing)
+### Texture (10/13 applicable: 6 supported, 4 partial, 3 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Brick Texture | `ShaderNodeTexBrick` | ❌ Missing | 0/2 | [`node_shader_tex_brick.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_brick.cc) |  |
-| Checker Texture | `ShaderNodeTexChecker` | 🟡 Partial | 20/29 | [`node_shader_tex_checker.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_checker.cc) | An unlinked `Vector` uses object position, not Generated coordinates. |
-| Environment Texture | `ShaderNodeTexEnvironment` | ❌ Missing | 0/2 | [`node_shader_tex_environment.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_environment.cc) |  |
-| Gabor Texture | `ShaderNodeTexGabor` | ❌ Missing | 0/1 | [`node_shader_tex_gabor.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_gabor.cc) |  |
-| Gradient Texture | `ShaderNodeTexGradient` | 🟡 Partial | 2/5 | [`node_shader_tex_gradient.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_gradient.cc) | An unlinked `Vector` uses object position, not Generated coordinates. |
+| Brick Texture | `ShaderNodeTexBrick` | ✅ Supported | 2/2 | [`node_shader_tex_brick.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_brick.cc) |  |
+| Checker Texture | `ShaderNodeTexChecker` | 🟡 Partial | 27/29 | [`node_shader_tex_checker.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_checker.cc) | An unlinked `Vector` uses object position, not Generated coordinates. |
+| Environment Texture | `ShaderNodeTexEnvironment` | ❌ Missing | 0/2 | [`node_shader_tex_environment.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_environment.cc) | Image bindings sample the mesh UV only, so a lookup by direction cannot be expressed in the material model. |
+| Gabor Texture | `ShaderNodeTexGabor` | ✅ Supported | 1/1 | [`node_shader_tex_gabor.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_gabor.cc) |  |
+| Gradient Texture | `ShaderNodeTexGradient` | 🟡 Partial | 4/5 | [`node_shader_tex_gradient.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_gradient.cc) | An unlinked `Vector` uses object position, not Generated coordinates. |
 | IES Texture | `ShaderNodeTexIES` | ❌ Missing | — | [`node_shader_ies_light.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_ies_light.cc) |  |
-| Image Texture | `ShaderNodeTexImage` | 🟡 Partial | 4/7 | [`node_shader_tex_image.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_image.cc) | Only reads `uv_scale`/`uv_offset` from a directly linked `ShaderNodeMapping` (ignores rotation & arbitrary vector expressions, `projection`, `interpolation`). |
-| Magic Texture | `ShaderNodeTexMagic` | ❌ Missing | 0/3 | [`node_shader_tex_magic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_magic.cc) |  |
-| Noise Texture | `ShaderNodeTexNoise` | 🟡 Partial | 15/30 | [`node_shader_tex_noise.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_noise.cc) | 3D FBM only (`noise_dimensions`, `noise_type`, `Offset`, `Gain`, `Distortion`, `normalize` ignored); pattern does not match Cycles; unlinked `Vector` uses object position, not Generated coordinates. |
+| Image Texture | `ShaderNodeTexImage` | 🟡 Partial | 4/7 | [`node_shader_tex_image.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_image.cc) | Samples the mesh UV. A linked `Mapping` must be a constant `POINT` mapping without rotation (else an error); other vector expressions, `projection` and `interpolation` are ignored. |
+| Magic Texture | `ShaderNodeTexMagic` | ✅ Supported | 3/3 | [`node_shader_tex_magic.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_magic.cc) |  |
+| Noise Texture | `ShaderNodeTexNoise` | 🟡 Partial | 23/30 | [`node_shader_tex_noise.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_noise.cc) | Differs from Cycles by up to about 0.02 at very high `Detail` with high `Distortion` (likely float precision, unconfirmed). |
 | Sky Texture | `ShaderNodeTexSky` | ❌ Missing | 0/2 | [`node_shader_tex_sky.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_sky.cc) |  |
-| Voronoi Texture | `ShaderNodeTexVoronoi` | 🟡 Partial | 0/12 | [`node_shader_tex_voronoi.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_voronoi.cc) | Requires 3D Euclidean F1 `Distance`, zero `Detail` and a linked `Vector`; other features/metrics/dimensions/outputs rejected. |
-| Wave Texture | `ShaderNodeTexWave` | 🟡 Partial | 0/10 | [`node_shader_tex_wave.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_wave.cc) | `BANDS` are always diagonal and `RINGS` spherical (direction ignored); ignores `Detail Scale`, `Detail Roughness`, `Phase Offset`; unlinked `Vector` uses object position, not Generated coordinates. |
-| White Noise Texture | `ShaderNodeTexWhiteNoise` | ❌ Missing | 0/2 | [`node_shader_tex_white_noise.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_white_noise.cc) | Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`. |
+| Voronoi Texture | `ShaderNodeTexVoronoi` | ✅ Supported | 10/12 | [`node_shader_tex_voronoi.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_voronoi.cc) |  |
+| Wave Texture | `ShaderNodeTexWave` | ✅ Supported | 9/10 | [`node_shader_tex_wave.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_wave.cc) |  |
+| White Noise Texture | `ShaderNodeTexWhiteNoise` | ✅ Supported | 2/2 | [`node_shader_tex_white_noise.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_white_noise.cc) |  |
 
-### Utilities (1/6 applicable: 1 supported, 0 partial, 5 missing, 1 N/A)
+### Utilities (5/6 applicable: 1 supported, 4 partial, 1 missing, 1 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Combine Bundle | `NodeCombineBundle` | ❌ Missing | — | [`node_geo_combine_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_combine_bundle.cc) |  |
-| Evaluate Closure | `NodeEvaluateClosure` | ❌ Missing | — | [`node_geo_evaluate_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_evaluate_closure.cc) |  |
+| Combine Bundle | `NodeCombineBundle` | 🟡 Partial | — | [`node_geo_combine_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_combine_bundle.cc) | Resolved at compile time: the bundle must come from a `Combine Bundle` in the same node tree, else it is an error. |
+| Evaluate Closure | `NodeEvaluateClosure` | 🟡 Partial | — | [`node_geo_evaluate_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_evaluate_closure.cc) | Resolved at compile time: the closure must be defined in the same node tree, else it is an error. |
 | Implicit Conversion | `NodeImplicitConversion` | ⚪ N/A | — | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) | Internal conversion inserted by Blender for socket links. |
-| Join Bundle | `NodeJoinBundle` | ❌ Missing | — | [`node_geo_join_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_join_bundle.cc) |  |
+| Join Bundle | `NodeJoinBundle` | 🟡 Partial | — | [`node_geo_join_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_join_bundle.cc) | Resolved at compile time: every joined bundle must come from a `Combine Bundle` in the same node tree, else it is an error. |
 | Menu Switch | `GeometryNodeMenuSwitch` | ✅ Supported | 2/2 | [`node_geo_menu_switch.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_menu_switch.cc) |  |
 | Script | `ShaderNodeScript` | ❌ Missing | — | [`node_shader_script.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_script.cc) |  |
-| Separate Bundle | `NodeSeparateBundle` | ❌ Missing | — | [`node_geo_separate_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_separate_bundle.cc) |  |
+| Separate Bundle | `NodeSeparateBundle` | 🟡 Partial | — | [`node_geo_separate_bundle.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_separate_bundle.cc) | Resolved at compile time: the bundle must come from a `Combine Bundle` in the same node tree, else it is an error. |
 
 ### Utilities/Math (3/3 applicable: 3 supported, 0 partial, 0 missing)
 
@@ -943,28 +940,28 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | --- | --- | ---: | --- | --- |
 | Clamp | `ShaderNodeClamp` | ✅ Supported | — | [`node_shader_clamp.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_clamp.cc) |  |
 | Float Curve | `ShaderNodeFloatCurve` | ✅ Supported | — | [`node_shader_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_curves.cc) |  |
-| Math | `ShaderNodeMath` | ✅ Supported | 9/29 | [`node_shader_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_math.cc) |  |
+| Math | `ShaderNodeMath` | ✅ Supported | 23/29 | [`node_shader_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_math.cc) |  |
 
-### Utilities/Vector (6/10 applicable: 5 supported, 1 partial, 4 missing)
+### Utilities/Vector (10/10 applicable: 9 supported, 1 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Combine XYZ | `ShaderNodeCombineXYZ` | ✅ Supported | 7/12 | [`node_shader_sepcomb_xyz.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_xyz.cc) |  |
-| Map Range | `ShaderNodeMapRange` | ✅ Supported | 5/12 | [`node_shader_map_range.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_map_range.cc) |  |
-| Mapping | `ShaderNodeMapping` | 🟡 Partial | 0/2 | [`node_shader_mapping.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_mapping.cc) | Non-constant `Location`/`Rotation`/`Scale` silently use defaults; `vector_type` ignored (`POINT` only). |
-| Normal | `ShaderNodeNormal` | ❌ Missing | 0/1 | [`node_shader_normal.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_normal.cc) |  |
-| Radial Tiling | `ShaderNodeRadialTiling` | ❌ Missing | — | [`node_shader_radial_tiling.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_radial_tiling.cc) |  |
-| Separate XYZ | `ShaderNodeSeparateXYZ` | ✅ Supported | 8/39 | [`node_shader_sepcomb_xyz.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_xyz.cc) |  |
+| Combine XYZ | `ShaderNodeCombineXYZ` | ✅ Supported | 10/12 | [`node_shader_sepcomb_xyz.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_xyz.cc) |  |
+| Map Range | `ShaderNodeMapRange` | ✅ Supported | 9/12 | [`node_shader_map_range.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_map_range.cc) |  |
+| Mapping | `ShaderNodeMapping` | ✅ Supported | 1/2 | [`node_shader_mapping.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_mapping.cc) |  |
+| Normal | `ShaderNodeNormal` | ✅ Supported | 1/1 | [`node_shader_normal.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_normal.cc) |  |
+| Radial Tiling | `ShaderNodeRadialTiling` | 🟡 Partial | — | [`node_shader_radial_tiling.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_radial_tiling.cc) | Only a constant zero `Roundness`; rounded tiles are an error. |
+| Separate XYZ | `ShaderNodeSeparateXYZ` | ✅ Supported | 32/39 | [`node_shader_sepcomb_xyz.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_xyz.cc) |  |
 | Vector Curves | `ShaderNodeVectorCurve` | ✅ Supported | 1/1 | [`node_shader_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_curves.cc) |  |
-| Vector Math | `ShaderNodeVectorMath` | ✅ Supported | 2/9 | [`node_shader_vector_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_math.cc) |  |
-| Vector Rotate | `ShaderNodeVectorRotate` | ❌ Missing | — | [`node_shader_vector_rotate.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_rotate.cc) | Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`. |
-| Vector Transform | `ShaderNodeVectorTransform` | ❌ Missing | 0/1 | [`node_shader_vector_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_transform.cc) |  |
+| Vector Math | `ShaderNodeVectorMath` | ✅ Supported | 5/9 | [`node_shader_vector_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_math.cc) |  |
+| Vector Rotate | `ShaderNodeVectorRotate` | ✅ Supported | — | [`node_shader_vector_rotate.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_rotate.cc) |  |
+| Vector Transform | `ShaderNodeVectorTransform` | ✅ Supported | 1/1 | [`node_shader_vector_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_transform.cc) |  |
 
-### Utilities/Zones (0/4 applicable: 0 supported, 0 partial, 4 missing)
+### Utilities/Zones (4/4 applicable: 0 supported, 4 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Closure Input | `NodeClosureInput` | ❌ Missing | — | [`node_geo_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_closure.cc) |  |
-| Closure Output | `NodeClosureOutput` | ❌ Missing | — | [`node_geo_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_closure.cc) |  |
-| Repeat Input | `GeometryNodeRepeatInput` | ❌ Missing | — | [`node_geo_repeat.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_repeat.cc) | Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`. |
-| Repeat Output | `GeometryNodeRepeatOutput` | ❌ Missing | — | [`node_geo_repeat.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_repeat.cc) | Implemented in Geometry Nodes (`geo_lower.rs`), not supported in `shader_lower.rs`. |
+| Closure Input | `NodeClosureInput` | 🟡 Partial | — | [`node_geo_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_closure.cc) | Resolved at compile time: the closure must be defined in the same node tree, else it is an error. |
+| Closure Output | `NodeClosureOutput` | 🟡 Partial | — | [`node_geo_closure.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_closure.cc) | Resolved at compile time: the closure must be defined in the same node tree, else it is an error. |
+| Repeat Input | `GeometryNodeRepeatInput` | 🟡 Partial | — | [`node_geo_repeat.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_repeat.cc) | Unrolled at compile time: `Iterations` must be a constant no larger than 64, else it is an error. |
+| Repeat Output | `GeometryNodeRepeatOutput` | 🟡 Partial | — | [`node_geo_repeat.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_repeat.cc) | Unrolled at compile time: `Iterations` must be a constant no larger than 64, else it is an error. |
