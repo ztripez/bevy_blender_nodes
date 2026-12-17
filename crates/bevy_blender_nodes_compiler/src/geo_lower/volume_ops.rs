@@ -98,25 +98,101 @@ pub enum VolumeOpInstr {
         /// Requested grid type.
         value_type: GridValueType,
     },
+    /// `GeometryNodePointsToSDFGrid`.
+    PointsToSdfGrid {
+        /// `Points`.
+        points: GeoReg,
+        /// `Radius`.
+        radius: GeoReg,
+        /// `Voxel Size`.
+        voxel_size: GeoReg,
+    },
+    /// `GeometryNodeMeshToSDFGrid`.
+    MeshToSdfGrid {
+        /// `Mesh`.
+        mesh: GeoReg,
+        /// `Voxel Size`.
+        voxel_size: GeoReg,
+        /// `Band Width`.
+        band_width: GeoReg,
+    },
+    /// `GeometryNodeMeshToDensityGrid`.
+    MeshToDensityGrid {
+        /// `Mesh`.
+        mesh: GeoReg,
+        /// `Density`.
+        density: GeoReg,
+        /// `Voxel Size`.
+        voxel_size: GeoReg,
+        /// `Gradient Width`.
+        gradient_width: GeoReg,
+    },
+    /// `GeometryNodePointsToVolume`.
+    PointsToVolume {
+        /// `Points`.
+        points: GeoReg,
+        /// `Density`.
+        density: GeoReg,
+        /// `Resolution Mode`.
+        mode: VolumeMeshMode,
+        /// `Voxel Amount` or `Voxel Size`.
+        setting: GeoReg,
+        /// `Radius`.
+        radius: GeoReg,
+    },
+    /// `GeometryNodeMeshToVolume`.
+    MeshToVolume {
+        /// `Mesh`.
+        mesh: GeoReg,
+        /// `Density`.
+        density: GeoReg,
+        /// `Resolution Mode`.
+        mode: VolumeMeshMode,
+        /// `Voxel Amount` or `Voxel Size`.
+        setting: GeoReg,
+        /// `Interior Band Width`.
+        interior_band_width: GeoReg,
+    },
 }
 
 impl VolumeOpInstr {
     /// Returns `true` for generators that require no upstream geometry.
     #[must_use]
     pub const fn is_creation_anchor(&self) -> bool {
-        matches!(self, Self::VolumeCube { .. })
+        matches!(
+            self,
+            Self::VolumeCube { .. }
+                | Self::PointsToSdfGrid { .. }
+                | Self::MeshToSdfGrid { .. }
+                | Self::MeshToDensityGrid { .. }
+                | Self::PointsToVolume { .. }
+                | Self::MeshToVolume { .. }
+        )
     }
 
     /// Returns `true` when the result is volume geometry holding grids of its own.
     #[must_use]
     pub const fn yields_volume(&self) -> bool {
-        matches!(self, Self::VolumeCube { .. } | Self::StoreNamedGrid { .. })
+        matches!(
+            self,
+            Self::VolumeCube { .. }
+                | Self::StoreNamedGrid { .. }
+                | Self::PointsToVolume { .. }
+                | Self::MeshToVolume { .. }
+        )
     }
 
     /// Returns `true` when the result is a grid socket value.
     #[must_use]
     pub const fn yields_grid(&self) -> bool {
-        matches!(self, Self::EmptyGrid | Self::NamedGrid { .. })
+        matches!(
+            self,
+            Self::EmptyGrid
+                | Self::NamedGrid { .. }
+                | Self::PointsToSdfGrid { .. }
+                | Self::MeshToSdfGrid { .. }
+                | Self::MeshToDensityGrid { .. }
+        )
     }
 
     /// Operands that must be grid socket values.
@@ -155,6 +231,36 @@ impl VolumeOpInstr {
             Self::StoreNamedGrid { volume, grid, .. } => vec![*volume, *grid],
             Self::RemoveNamedGrid { volume, remove, .. } => vec![*volume, *remove],
             Self::NamedGrid { volume, .. } => vec![*volume],
+            Self::PointsToSdfGrid {
+                points,
+                radius,
+                voxel_size,
+            } => vec![*points, *radius, *voxel_size],
+            Self::MeshToSdfGrid {
+                mesh,
+                voxel_size,
+                band_width,
+            } => vec![*mesh, *voxel_size, *band_width],
+            Self::MeshToDensityGrid {
+                mesh,
+                density,
+                voxel_size,
+                gradient_width,
+            } => vec![*mesh, *density, *voxel_size, *gradient_width],
+            Self::PointsToVolume {
+                points,
+                density,
+                setting,
+                radius,
+                ..
+            } => vec![*points, *density, *setting, *radius],
+            Self::MeshToVolume {
+                mesh,
+                density,
+                setting,
+                interior_band_width,
+                ..
+            } => vec![*mesh, *density, *setting, *interior_band_width],
         }
     }
 }

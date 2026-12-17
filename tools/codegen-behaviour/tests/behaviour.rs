@@ -225,3 +225,15 @@ fn a_named_grid_round_trips_to_a_mesh() {
     let geo = both("named_grid_sphere");
     assert!(geo.points.face_count() > 0);
 }
+
+#[test]
+fn points_to_sdf_and_volume_mesh_cleanly() {
+    let geo = both("points_to_sdf_and_volume");
+    assert!(geo.points.face_count() > 0);
+}
+
+#[test]
+fn mesh_to_sdf_density_and_volume_mesh_cleanly() {
+    let geo = both("mesh_to_sdf_density_and_volume");
+    assert!(geo.points.face_count() > 0);
+}
