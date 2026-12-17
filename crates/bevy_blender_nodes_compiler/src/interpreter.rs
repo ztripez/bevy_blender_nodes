@@ -1079,6 +1079,7 @@ fn eval_geo_curve_or_instance(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
         return Some(g);
     }
     match instr {
+        GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::eval_geo(state, op),
         GeoInstr::SeparateComponents { geo, component } => {
             Some(eval_geo_reg(state, *geo).component(*component))
         }
@@ -1958,6 +1959,7 @@ fn eval_field_leaf_or_query(
             })
         }
         GeoInstr::MeshTopo(op) => Some(crate::geo_lower::mesh_ops::eval_mesh_topo(state, op, ectx)),
+        GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::eval_field_val(state, op, ectx),
         GeoInstr::FieldId => Some(FieldVal::Int(ectx.geo.element_id(ectx.domain, ectx.idx))),
         GeoInstr::FieldRadius => Some(FieldVal::Float(
             ectx.geo.domain_radius(ectx.domain, ectx.idx),
