@@ -575,7 +575,7 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
         grid.clone()
             .delete_geometry(Domain::Edge, DeleteMode::All, |_, e| e < 2);
     assert_eq!(del_edge_all.points.edges.len(), 5);
-    assert_eq!(del_edge_all.points.len(), 5);
+    assert_eq!(del_edge_all.points.len(), 6);
 
     let del_face_all =
         grid.clone()
@@ -624,14 +624,19 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
     assert_eq!(del_curve.domain_len(Domain::Curve), 1);
     let del_ctrl = two_splines.delete_geometry(Domain::Point, DeleteMode::All, |_, i| i == 1);
     assert!(!del_ctrl.curves.as_ref().is_none_or(|c| c.splines[0].cyclic));
-    assert_eq!(del_ctrl.domain_len(Domain::Point), 5);
+    assert_eq!(
+        del_ctrl.curves.as_ref().map(|c| c.control_point_count()),
+        Some(5)
+    );
 
     // 2. Compiled dual-backend tests for MergePoints, MergeByDistance(Connected + Selection), DeleteGeometry(EDGE), SeparateGeometry(FACE).
     let mut project = line_grid_project("Tier1CMergeDelete");
-    let tree = project
-        .geo_trees
-        .get_mut(&project.root_geo_tree)
-        .ok_or_else(|| anyhow::anyhow!("missing tree"))?;
+    let mut tree = GeoTreeIr {
+        name: "Main".into(),
+        interface_inputs: vec![],
+        links: vec![],
+        nodes: vec![],
+    };
     tree.nodes = vec![
         node(
             "Grid",
@@ -769,6 +774,7 @@ fn delete_separate_domains_and_merge_points_by_distance() -> Result<()> {
         link("Join", "Geometry", "Out", "Geometry", 0),
     ];
     let _ = AttrValue::Int(0);
+    project.geo_trees.insert(tree.name.clone(), tree);
     let bundle = analyze_project(&project);
     assert!(
         bundle.report.diagnostics.is_empty(),

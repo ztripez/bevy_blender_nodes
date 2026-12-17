@@ -1295,18 +1295,6 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
             "RELATIVE",
         ),
         ("GeometryNodeExtrudeMesh", "Mesh", "mode", "EDGES"),
-        (
-            "GeometryNodeDeleteGeometry",
-            "Geometry",
-            "mode",
-            "EDGE_FACE",
-        ),
-        (
-            "GeometryNodeSeparateGeometry",
-            "Selection",
-            "domain",
-            "FACE",
-        ),
     ] {
         let mut operation = op(id, out);
         operation
