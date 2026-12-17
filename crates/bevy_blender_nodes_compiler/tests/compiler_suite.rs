@@ -39,6 +39,8 @@ mod curve_edits;
 mod domain_size;
 #[path = "cases/duplicate.rs"]
 mod duplicate;
+#[path = "cases/fields_attrs.rs"]
+mod fields_attrs;
 #[path = "cases/guides.rs"]
 mod guides;
 #[path = "cases/matrices_utils.rs"]
@@ -1295,18 +1297,6 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
             "RELATIVE",
         ),
         ("GeometryNodeExtrudeMesh", "Mesh", "mode", "EDGES"),
-        (
-            "GeometryNodeDeleteGeometry",
-            "Geometry",
-            "mode",
-            "EDGE_FACE",
-        ),
-        (
-            "GeometryNodeSeparateGeometry",
-            "Selection",
-            "domain",
-            "FACE",
-        ),
     ] {
         let mut operation = op(id, out);
         operation
