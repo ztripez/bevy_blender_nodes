@@ -9,11 +9,21 @@ from . import occlusion
 ATTRIBUTE_TYPES = {
     "FLOAT": ("Float", "value", 1, np.float32),
     "INT": ("Int", "value", 1, np.int32),
+    "INT8": ("Int", "value", 1, np.int8),
     "BOOLEAN": ("Bool", "value", 1, np.bool_),
     "FLOAT2": ("Vec2", "vector", 2, np.float32),
     "FLOAT_VECTOR": ("Vec3", "vector", 3, np.float32),
     "FLOAT_COLOR": ("Color", "color", 4, np.float32),
     "BYTE_COLOR": ("Color", "color", 4, np.float32),
+}
+
+CURVE_TYPES = {0: "CATMULL_ROM", 1: "POLY", 2: "BEZIER", 3: "NURBS"}
+HANDLE_TYPES = {0: "FREE", 1: "AUTO", 2: "VECTOR", 3: "ALIGN"}
+KNOTS_MODES = {0: "NORMAL", 1: "ENDPOINT", 2: "BEZIER", 3: "ENDPOINT_BEZIER"}
+GP_STRUCTURAL_ATTRS = {
+    "position", "radius", "tilt", "handle_left", "handle_right",
+    "handle_type_left", "handle_type_right", "curve_type", "cyclic",
+    "resolution", "nurbs_order", "knots_mode", "nurbs_weight", "normal_mode",
 }
 
 
@@ -101,6 +111,101 @@ def curve_object(obj):
             entry["weights"] = weights
         splines.append(entry)
     return {"name": obj.name, "splines": splines}
+
+
+def _gp_attr_list(owner, skip_names):
+    """Extract supported named attributes from a Grease Pencil datablock or drawing."""
+    out = []
+    for attr in owner.attributes:
+        if attr.is_internal or attr.name in skip_names or getattr(attr, "is_required", False):
+            continue
+        if attr.data_type not in ATTRIBUTE_TYPES:
+            continue
+        kind, field, width, dtype = ATTRIBUTE_TYPES[attr.data_type]
+        values = column(attr.data, field, width, dtype)
+        out.append({"name": attr.name, "domain": attr.domain.title(), "values": {kind: values.tolist()}})
+    return out
+
+
+def _gp_drawing_splines(drawing):
+    """Convert a GreasePencilDrawing's curve geometry into BezierSplineIr records."""
+    offsets = column(drawing.curve_offsets, "value", 1, np.int32)
+    n_curves = max(0, len(offsets) - 1)
+    if n_curves == 0:
+        return []
+    attrs = drawing.attributes
+    n_pts = int(offsets[-1])
+    pos = column(attrs["position"].data, "vector", 3) if "position" in attrs else np.zeros((n_pts, 3), dtype=np.float32)
+    rad = column(attrs["radius"].data, "value", 1) if "radius" in attrs else np.ones(n_pts, dtype=np.float32)
+    tilt = column(attrs["tilt"].data, "value", 1) if "tilt" in attrs else np.zeros(n_pts, dtype=np.float32)
+    hl = column(attrs["handle_left"].data, "vector", 3) if "handle_left" in attrs else None
+    hr = column(attrs["handle_right"].data, "vector", 3) if "handle_right" in attrs else None
+    htl = column(attrs["handle_type_left"].data, "value", 1, np.int8) if "handle_type_left" in attrs else None
+    htr = column(attrs["handle_type_right"].data, "value", 1, np.int8) if "handle_type_right" in attrs else None
+    ctypes = column(attrs["curve_type"].data, "value", 1, np.int8) if "curve_type" in attrs else np.ones(n_curves, dtype=np.int8)
+    cyclics = column(attrs["cyclic"].data, "value", 1, np.bool_) if "cyclic" in attrs else np.zeros(n_curves, dtype=np.bool_)
+    res = column(attrs["resolution"].data, "value", 1, np.int32) if "resolution" in attrs else np.full(n_curves, 12, dtype=np.int32)
+    orders = column(attrs["nurbs_order"].data, "value", 1, np.int8) if "nurbs_order" in attrs else None
+    kmodes = column(attrs["knots_mode"].data, "value", 1, np.int8) if "knots_mode" in attrs else None
+    weights = column(attrs["nurbs_weight"].data, "value", 1) if "nurbs_weight" in attrs else None
+
+    splines = []
+    for ci in range(n_curves):
+        s, e = int(offsets[ci]), int(offsets[ci + 1])
+        ctype = CURVE_TYPES.get(int(ctypes[ci]), "POLY")
+        bezier = ctype == "BEZIER"
+        nurbs = ctype == "NURBS"
+        pts = []
+        for pi in range(s, e):
+            co = pos[pi].tolist()
+            rec = {
+                "co": co,
+                "handle_left": hl[pi].tolist() if (bezier and hl is not None) else co,
+                "handle_right": hr[pi].tolist() if (bezier and hr is not None) else co,
+                "radius": float(rad[pi]),
+                "tilt": float(tilt[pi]),
+            }
+            if bezier:
+                rec["handle_left_type"] = HANDLE_TYPES.get(int(htl[pi]), "FREE") if htl is not None else "FREE"
+                rec["handle_right_type"] = HANDLE_TYPES.get(int(htr[pi]), "FREE") if htr is not None else "FREE"
+            pts.append(rec)
+        entry = {
+            "spline_type": ctype,
+            "resolution_u": int(res[ci]) if (bezier or nurbs or ctype == "CATMULL_ROM") else 1,
+            "cyclic": bool(cyclics[ci]),
+            "points": pts,
+        }
+        if nurbs:
+            entry["order_u"] = int(orders[ci]) if orders is not None else 4
+            entry["knots_mode"] = KNOTS_MODES.get(int(kmodes[ci]), "NORMAL") if kmodes is not None else "NORMAL"
+            entry["weights"] = [float(weights[pi]) for pi in range(s, e)] if weights is not None else [1.0] * (e - s)
+        splines.append(entry)
+    return splines
+
+
+def grease_pencil_object(obj, gp_data=None):
+    """Extract Grease Pencil layers, strokes, layer transforms and attributes."""
+    gp = gp_data if gp_data is not None else obj.data
+    layers = []
+    for layer in gp.layers:
+        frame = layer.current_frame()
+        drawing = frame.drawing if frame else None
+        splines = _gp_drawing_splines(drawing) if drawing else []
+        attrs = _gp_attr_list(drawing, GP_STRUCTURAL_ATTRS) if drawing else []
+        layers.append({
+            "name": layer.name,
+            "opacity": float(layer.opacity),
+            "local_transform": [float(v) for col in layer.matrix_local.col for v in col],
+            "splines": splines,
+            "attributes": attrs,
+        })
+    depth_order = "3D" if getattr(gp, "stroke_depth_order", "2D") == "3D" else "2D"
+    return {
+        "name": obj.name,
+        "depth_order": depth_order,
+        "layers": layers,
+        "attributes": _gp_attr_list(gp, set()),
+    }
 
 
 def packed_string(value):

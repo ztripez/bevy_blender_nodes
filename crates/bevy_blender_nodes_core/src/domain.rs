@@ -367,7 +367,7 @@ impl PointTable {
             AttrDomainIr::Edge => self.edges.len(),
             AttrDomainIr::Face => self.face_count(),
             AttrDomainIr::Corner => self.face_corners.len(),
-            AttrDomainIr::Instance | AttrDomainIr::Curve => 0,
+            AttrDomainIr::Instance | AttrDomainIr::Curve | AttrDomainIr::Layer => 0,
         }
     }
 
@@ -623,10 +623,14 @@ pub struct GeoData {
     pub curves: Option<Arc<EvaluatedCurve>>,
     /// Placed instances component.
     pub instances: Vec<PlacedInstance>,
+    /// Grease Pencil layers and drawings component.
+    pub grease_pencil: Option<Arc<crate::grease_pencil::GreasePencilData>>,
     /// Named sparse voxel volume grids (`GeometryNodeStoreNamedGrid` / `MeshToVolume`).
     pub named_grids: BTreeMap<String, Arc<crate::volume::VolumeGrid>>,
     /// Optional geometry bundle payload (`GeometryNodeSetGeometryBundle`).
     pub bundle: Option<Arc<crate::volume::GeoBundle>>,
+    /// Optional geometry set name (`GeometryNodeSetGeometryName` / Grease Pencil layer name).
+    pub name: String,
 }
 
 impl GeoData {
@@ -733,6 +737,10 @@ impl GeoData {
             self.instances.len()
         } else if domain == AttrDomainIr::Curve {
             self.curves.as_ref().map_or(0, |curve| curve.splines.len())
+        } else if domain == AttrDomainIr::Layer {
+            self.grease_pencil
+                .as_deref()
+                .map_or(0, |gp| gp.layer_count())
         } else {
             self.points.domain_len(domain)
         }
@@ -793,6 +801,9 @@ impl GeoData {
             for spline in &mut Arc::make_mut(curve).splines {
                 *spline = spline.transformed(matrix);
             }
+        }
+        if let Some(gp) = &self.grease_pencil {
+            self.grease_pencil = Some(Arc::new(gp.transformed(matrix)));
         }
         self
     }
@@ -939,18 +950,21 @@ impl GeoData {
             }
         }
         if let Some(curve) = &self.curves {
-            let splines = curve
-                .splines
-                .iter()
-                .map(|sp| {
-                    sp.transformed(Mat4::from_scale_rotation_translation(
-                        scale,
-                        euler_xyz_to_quat(rotation_euler_xyz),
-                        translation,
-                    ))
-                })
-                .collect();
+            let mat = Mat4::from_scale_rotation_translation(
+                scale,
+                euler_xyz_to_quat(rotation_euler_xyz),
+                translation,
+            );
+            let splines = curve.splines.iter().map(|sp| sp.transformed(mat)).collect();
             self.curves = Some(Arc::new(EvaluatedCurve { splines }));
+        }
+        if let Some(gp) = &self.grease_pencil {
+            let mat = Mat4::from_scale_rotation_translation(
+                scale,
+                euler_xyz_to_quat(rotation_euler_xyz),
+                translation,
+            );
+            self.grease_pencil = Some(Arc::new(gp.transformed(mat)));
         }
         for inst in &mut self.instances {
             inst.place_in(translation, rotation_euler_xyz, scale);
@@ -994,6 +1008,9 @@ impl GeoData {
                 .collect();
             self.curves = Some(Arc::new(EvaluatedCurve { splines }));
         }
+        if let Some(gp) = &self.grease_pencil {
+            self.grease_pencil = Some(Arc::new(gp.transformed(matrix)));
+        }
         let (translation, mut rotation, mut scale) = crate::matrix_ops::separate_transform(matrix);
         if m3.determinant() < 0.0 {
             let c0 = -m3.x_axis.normalize_or_zero();
@@ -1029,6 +1046,10 @@ impl GeoData {
         if domain == AttrDomainIr::Instance {
             for (i, inst) in self.instances.iter_mut().enumerate() {
                 inst.attributes.insert(name_s.clone(), col.get(i));
+            }
+        } else if domain == AttrDomainIr::Layer {
+            if let Some(gp) = self.grease_pencil.as_mut() {
+                Arc::make_mut(gp).store_layer_attr(name_s, col);
             }
         } else if domain == AttrDomainIr::Curve
             || (domain == AttrDomainIr::Point && self.points.is_empty() && self.curves.is_some())
@@ -1077,6 +1098,17 @@ impl GeoData {
             table.attributes.retain(|(_, k), _| !matches(k));
             if table.is_point_cloud && matches("radius") {
                 table.radii.clear();
+            }
+        }
+        if let Some(gp) = &mut self.grease_pencil {
+            let gp_mut = Arc::make_mut(gp);
+            gp_mut.attributes.retain(|k, _| !matches(k));
+            for layer in &mut gp_mut.layers {
+                if let Some(strokes) = &mut layer.strokes {
+                    for spline in &mut Arc::make_mut(strokes).splines {
+                        spline.attributes.retain(|(_, k), _| !matches(k));
+                    }
+                }
             }
         }
         for inst in &mut self.instances {

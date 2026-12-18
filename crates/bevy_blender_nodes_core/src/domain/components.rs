@@ -17,6 +17,8 @@ pub enum GeometryComponent {
     Curve,
     /// Unexpanded instance references.
     Instances,
+    /// Grease Pencil layers and strokes.
+    GreasePencil,
 }
 
 impl GeoData {
@@ -75,6 +77,9 @@ impl GeoData {
             }
             GeometryComponent::Curve => result.curves.clone_from(&self.curves),
             GeometryComponent::Instances => result.instances.clone_from(&self.instances),
+            GeometryComponent::GreasePencil => {
+                result.grease_pencil.clone_from(&self.grease_pencil);
+            }
         }
         result
     }
@@ -258,11 +263,15 @@ impl GeoData {
             }
         }
         let mut splines = Vec::new();
+        let mut gp_parts: Vec<&crate::grease_pencil::GreasePencilData> = Vec::new();
         let mut bundles: Vec<&crate::volume::GeoBundle> = Vec::new();
         for input in inputs {
             result.instances.extend_from_slice(&input.instances);
             if let Some(curve) = &input.curves {
                 splines.extend_from_slice(&curve.splines);
+            }
+            if let Some(gp) = &input.grease_pencil {
+                gp_parts.push(gp.as_ref());
             }
             for (name, grid) in &input.named_grids {
                 result
@@ -276,6 +285,11 @@ impl GeoData {
         }
         if !splines.is_empty() {
             result.curves = Some(Arc::new(EvaluatedCurve { splines }));
+        }
+        if !gp_parts.is_empty() {
+            result.grease_pencil = Some(Arc::new(crate::grease_pencil::GreasePencilData::join(
+                &gp_parts,
+            )));
         }
         if !bundles.is_empty() {
             result.bundle = Some(Arc::new(crate::volume::GeoBundle::join(&bundles)));

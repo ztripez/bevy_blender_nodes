@@ -4,6 +4,7 @@ pub mod blender_hash;
 pub mod curve_mesh;
 pub mod curves;
 pub mod domain;
+pub mod grease_pencil;
 pub mod grid;
 pub mod importers;
 pub mod math_ops;
@@ -33,6 +34,10 @@ pub use domain::{
     TransferDomainIds, TransferPatternMode, UvPackMethod, UvTangentMethod, UvUnwrapMethod,
     convex_hull, convex_hull_points, set_mesh_normal_free, set_mesh_normal_sharpness,
     set_mesh_normal_tangent_space,
+};
+pub use grease_pencil::{
+    GreasePencilColorMode, GreasePencilData, GreasePencilDepthOrder, GreasePencilLayer,
+    MergeLayersMode,
 };
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,

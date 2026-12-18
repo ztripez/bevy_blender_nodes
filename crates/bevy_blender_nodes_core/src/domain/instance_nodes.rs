@@ -51,6 +51,9 @@ impl GeoData {
             GeometryComponent::PointCloud => self.cloud_points().is_some_and(|p| !p.is_empty()),
             GeometryComponent::Curve => self.curves.is_some(),
             GeometryComponent::Instances => !self.instances.is_empty(),
+            GeometryComponent::GreasePencil => {
+                self.grease_pencil.as_deref().is_some_and(|gp| !gp.is_empty())
+            }
         }
     }
 
@@ -71,6 +74,7 @@ impl GeoData {
             }
             GeometryComponent::Curve => self.curves = None,
             GeometryComponent::Instances => self.instances.clear(),
+            GeometryComponent::GreasePencil => self.grease_pencil = None,
         }
         self
     }
@@ -93,12 +97,13 @@ impl GeoData {
         group_id: impl Fn(&Self, usize) -> i32,
         id_attribute: &str,
     ) -> Self {
-        use GeometryComponent::{Curve, Instances, Mesh, PointCloud};
+        use GeometryComponent::{Curve, GreasePencil, Instances, Mesh, PointCloud};
         let components: &[GeometryComponent] = match domain {
             Domain::Point => &[Mesh, PointCloud, Curve],
             Domain::Edge | Domain::Face => &[Mesh],
             Domain::Curve => &[Curve],
             Domain::Instance => &[Instances],
+            Domain::Layer => &[GreasePencil],
             Domain::Corner => &[],
         };
         let mut groups = BTreeMap::<i32, Vec<Self>>::new();

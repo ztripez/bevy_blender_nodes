@@ -6,7 +6,7 @@ use bevy_math::{Mat4, Quat, Vec3, Vec4};
 impl AttrColumn {
     /// Average numeric columns across neighboring elements. Mesh selection flags
     /// instead propagate to all touched points, or to fully selected edges/faces.
-    pub(super) fn adapted_value(
+    pub(crate) fn adapted_value(
         &self,
         target: Domain,
         indices: impl Iterator<Item = usize>,

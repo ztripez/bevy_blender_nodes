@@ -72,6 +72,7 @@ fn domain_str(domain: AttrDomainIr) -> &'static str {
         AttrDomainIr::Corner => "CORNER",
         AttrDomainIr::Curve => "CURVE",
         AttrDomainIr::Instance => "INSTANCE",
+        AttrDomainIr::Layer => "LAYER",
     }
 }
 

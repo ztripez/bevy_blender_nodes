@@ -882,6 +882,12 @@ impl GeoData {
     /// Reads attribute `name` evaluated on `domain` at `idx`, performing full Blender-compatible
     /// cross-domain interpolation across all mesh, curve, point-cloud, and instance domains.
     pub fn attr_on_domain_full(&self, domain: AttrDomainIr, name: &str, idx: usize) -> AttrValue {
+        if domain == AttrDomainIr::Layer {
+            return self
+                .grease_pencil
+                .as_deref()
+                .map_or(AttrValue::Float(0.0), |gp| gp.layer_attr(name, idx));
+        }
         if domain == AttrDomainIr::Instance {
             if name == "position" {
                 return AttrValue::Vec3(
@@ -975,6 +981,12 @@ impl GeoData {
             || name.starts_with("_cap_")
         {
             return false;
+        }
+        if domain == AttrDomainIr::Layer {
+            return self
+                .grease_pencil
+                .as_deref()
+                .is_some_and(|gp| !gp.is_empty() && gp.has_layer_attr(name));
         }
         if domain == AttrDomainIr::Instance {
             if self.instances.is_empty() {
@@ -1364,7 +1376,7 @@ impl GeoData {
                 AttrDomainIr::Face => 2,
                 AttrDomainIr::Corner => 3,
                 AttrDomainIr::Curve => 4,
-                AttrDomainIr::Instance => 5,
+                AttrDomainIr::Instance | AttrDomainIr::Layer => 5,
             };
             domain_ids[idx]
         };
@@ -2171,6 +2183,16 @@ impl GeoData {
                 }
                 g
             }),
+            AttrDomainIr::Layer => self.map_inline_geometry(|mut g| {
+                if let Some(gp) = g.grease_pencil.as_deref() {
+                    let keep: Vec<bool> = (0..gp.layer_count())
+                        .map(|i| !delete_mask(&g, i))
+                        .collect();
+                    let filtered = gp.filter_layers(&keep);
+                    g.grease_pencil = (!filtered.is_empty()).then(|| Arc::new(filtered));
+                }
+                g
+            }),
             AttrDomainIr::Corner => self,
         }
     }
@@ -2471,7 +2493,7 @@ fn retain_mesh_elements(pt: &mut PointTable, keep_v: &[bool], keep_e: &[bool], k
             AttrDomainIr::Edge => keep_e,
             AttrDomainIr::Face => keep_f,
             AttrDomainIr::Corner => &keep_corner,
-            AttrDomainIr::Instance | AttrDomainIr::Curve => continue,
+            AttrDomainIr::Instance | AttrDomainIr::Curve | AttrDomainIr::Layer => continue,
         };
         new_attrs.insert((*dom, name.clone()), col.filter_keep(mask));
     }
