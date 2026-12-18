@@ -1873,6 +1873,8 @@ pub enum GeoInstr {
     MeshTopo(mesh_ops::MeshTopoInstr),
     /// Volume and grid nodes.
     VolumeOp(volume_ops::VolumeOpInstr),
+    /// Grid field outputs that produce values instead of geometry.
+    VolumeField(volume_ops::VolumeFieldInstr),
     /// Spatial proximity, raycast, and surface-sampling field queries.
     SpatialQuery(spatial_queries::SpatialQueryInstr),
 }
@@ -2810,6 +2812,7 @@ impl GeoInstr {
             Self::CurveNode(op) => op.operand_regs(),
             Self::InstanceNode(op) => op.operand_regs(),
             Self::VolumeOp(op) => op.operand_regs(),
+            Self::VolumeField(op) => op.operand_regs(),
             Self::MeshTopo(op) => op.operand_regs(),
             Self::SpatialQuery(op) => op.operand_regs(),
             _ => matrices_utils::operand_regs(self),
@@ -3290,7 +3293,8 @@ pub(super) fn eval_geo_node_out(
         | "GeometryNodeOffsetPointInCurve"
         | "GeometryNodeSeparateComponents"
         | "GeometryNodeMenuSwitch"
-        | "GeometryNodeInputSceneTime" => out_ident,
+        | "GeometryNodeInputSceneTime"
+        | "GeometryNodeFieldToGrid" => out_ident,
         _ => output.name.as_str(),
     };
     let reg = lower_resolved_node(node, out_ident, out_name, scope, ctx, depth);

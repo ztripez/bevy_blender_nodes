@@ -4,7 +4,14 @@ use super::{Case, case, node, sock, two_quads, value};
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
-    vec![volume_sphere(), named_grid_sphere()]
+    vec![
+        volume_sphere(),
+        named_grid_sphere(),
+        points_to_sdf_and_volume(),
+        mesh_to_sdf_density_and_volume(),
+        cube_field_grid_to_points(),
+        distribute_in_volume_and_grid(),
+    ]
 }
 
 /// Nodes and links producing a sphere-shaped density in a Volume Cube called `Cube`.
@@ -138,4 +145,348 @@ fn named_grid_sphere() -> Case {
         ("Mesh.Mesh", "Out.Geometry"),
     ]);
     case("named_grid_sphere", two_quads(vec![]), nodes, &wires)
+}
+
+/// Points -> SDF Grid -> Grid to Mesh joined with Points -> Volume -> Volume to Mesh.
+fn points_to_sdf_and_volume() -> Case {
+    let nodes = vec![
+        node(
+            "Pts",
+            "GeometryNodePoints",
+            &[],
+            vec![
+                value("Count", SocketValue::Int(2)),
+                value("Position", SocketValue::Vec3([0.0, 0.0, 0.0])),
+                value("Radius", SocketValue::Float(0.6)),
+            ],
+            vec![sock("Points", "Geometry")],
+        ),
+        node(
+            "PtsSdf",
+            "GeometryNodePointsToSDFGrid",
+            &[],
+            vec![
+                sock("Points", "Geometry"),
+                value("Radius", SocketValue::Float(0.6)),
+                value("Voxel Size", SocketValue::Float(0.15)),
+            ],
+            vec![sock("SDF Grid", "Float")],
+        ),
+        node(
+            "SdfMesh",
+            "GeometryNodeGridToMesh",
+            &[],
+            vec![
+                sock("Grid", "Float"),
+                value("Threshold", SocketValue::Float(0.0)),
+                value("Adaptivity", SocketValue::Float(0.0)),
+            ],
+            vec![sock("Mesh", "Geometry")],
+        ),
+        node(
+            "PtsVol",
+            "GeometryNodePointsToVolume",
+            &[],
+            vec![
+                sock("Points", "Geometry"),
+                value("Density", SocketValue::Float(1.0)),
+                value("Resolution Mode", SocketValue::Str("VOXEL_SIZE".into())),
+                value("Voxel Size", SocketValue::Float(0.15)),
+                value("Radius", SocketValue::Float(0.6)),
+            ],
+            vec![sock("Volume", "Geometry")],
+        ),
+        node(
+            "VolMesh",
+            "GeometryNodeVolumeToMesh",
+            &[],
+            vec![
+                sock("Volume", "Geometry"),
+                value("Resolution Mode", SocketValue::Str("GRID".into())),
+                value("Threshold", SocketValue::Float(0.2)),
+                value("Adaptivity", SocketValue::Float(0.0)),
+            ],
+            vec![sock("Mesh", "Geometry")],
+        ),
+        node(
+            "Join",
+            "GeometryNodeJoinGeometry",
+            &[],
+            vec![sock("Geometry", "Geometry")],
+            vec![sock("Geometry", "Geometry")],
+        ),
+    ];
+    let wires = vec![
+        ("Pts.Points", "PtsSdf.Points"),
+        ("PtsSdf.SDF Grid", "SdfMesh.Grid"),
+        ("Pts.Points", "PtsVol.Points"),
+        ("PtsVol.Volume", "VolMesh.Volume"),
+        ("SdfMesh.Mesh", "Join.Geometry"),
+        ("VolMesh.Mesh", "Join.Geometry"),
+        ("Join.Geometry", "Out.Geometry"),
+    ];
+    case("points_to_sdf_and_volume", two_quads(vec![]), nodes, &wires)
+}
+
+fn grid_to_mesh_node(name: &str, threshold: f32) -> GraphNodeIr {
+    node(
+        name,
+        "GeometryNodeGridToMesh",
+        &[],
+        vec![
+            sock("Grid", "Float"),
+            value("Threshold", SocketValue::Float(threshold)),
+            value("Adaptivity", SocketValue::Float(0.0)),
+        ],
+        vec![sock("Mesh", "Geometry")],
+    )
+}
+
+/// Cube mesh -> SDF Grid, Density Grid, and Volume, each meshed and joined.
+fn mesh_to_sdf_density_and_volume() -> Case {
+    let nodes = vec![
+        node(
+            "Cube",
+            "GeometryNodeMeshCube",
+            &[],
+            vec![
+                value("Size", SocketValue::Vec3([1.2, 1.2, 1.2])),
+                value("Vertices X", SocketValue::Int(2)),
+                value("Vertices Y", SocketValue::Int(2)),
+                value("Vertices Z", SocketValue::Int(2)),
+            ],
+            vec![sock("Mesh", "Geometry")],
+        ),
+        node(
+            "ToSdf",
+            "GeometryNodeMeshToSDFGrid",
+            &[],
+            vec![
+                sock("Mesh", "Geometry"),
+                value("Voxel Size", SocketValue::Float(0.2)),
+                value("Band Width", SocketValue::Int(3)),
+            ],
+            vec![sock("SDF Grid", "Float")],
+        ),
+        grid_to_mesh_node("SdfMesh", 0.0),
+        node(
+            "ToDen",
+            "GeometryNodeMeshToDensityGrid",
+            &[],
+            vec![
+                sock("Mesh", "Geometry"),
+                value("Density", SocketValue::Float(1.0)),
+                value("Voxel Size", SocketValue::Float(0.2)),
+                value("Gradient Width", SocketValue::Float(0.2)),
+            ],
+            vec![sock("Density Grid", "Float")],
+        ),
+        grid_to_mesh_node("DenMesh", 0.1),
+        node(
+            "ToVol",
+            "GeometryNodeMeshToVolume",
+            &[],
+            vec![
+                sock("Mesh", "Geometry"),
+                value("Density", SocketValue::Float(1.0)),
+                value("Resolution Mode", SocketValue::Str("VOXEL_AMOUNT".into())),
+                value("Voxel Amount", SocketValue::Float(10.0)),
+                value("Interior Band Width", SocketValue::Float(0.2)),
+            ],
+            vec![sock("Volume", "Geometry")],
+        ),
+        node(
+            "VolMesh",
+            "GeometryNodeVolumeToMesh",
+            &[],
+            vec![
+                sock("Volume", "Geometry"),
+                value("Resolution Mode", SocketValue::Str("GRID".into())),
+                value("Threshold", SocketValue::Float(0.1)),
+                value("Adaptivity", SocketValue::Float(0.0)),
+            ],
+            vec![sock("Mesh", "Geometry")],
+        ),
+        node(
+            "Join",
+            "GeometryNodeJoinGeometry",
+            &[],
+            vec![sock("Geometry", "Geometry")],
+            vec![sock("Geometry", "Geometry")],
+        ),
+    ];
+    let wires = vec![
+        ("Cube.Mesh", "ToSdf.Mesh"),
+        ("ToSdf.SDF Grid", "SdfMesh.Grid"),
+        ("Cube.Mesh", "ToDen.Mesh"),
+        ("ToDen.Density Grid", "DenMesh.Grid"),
+        ("Cube.Mesh", "ToVol.Mesh"),
+        ("ToVol.Volume", "VolMesh.Volume"),
+        ("SdfMesh.Mesh", "Join.Geometry"),
+        ("DenMesh.Mesh", "Join.Geometry"),
+        ("VolMesh.Mesh", "Join.Geometry"),
+        ("Join.Geometry", "Out.Geometry"),
+    ];
+    case(
+        "mesh_to_sdf_density_and_volume",
+        two_quads(vec![]),
+        nodes,
+        &wires,
+    )
+}
+
+/// Cube Grid Topology -> Field to Grid (using Position + Voxel Index) -> Grid to Points.
+fn cube_field_grid_to_points() -> Case {
+    let nodes = vec![
+        node(
+            "Topo",
+            "GeometryNodeCubeGridTopology",
+            &[],
+            vec![
+                value("Bounds Min", SocketValue::Vec3([-1.0, -1.0, -1.0])),
+                value("Bounds Max", SocketValue::Vec3([1.0, 1.0, 1.0])),
+                value("Resolution X", SocketValue::Int(6)),
+                value("Resolution Y", SocketValue::Int(6)),
+                value("Resolution Z", SocketValue::Int(6)),
+                value("Min X", SocketValue::Int(0)),
+                value("Min Y", SocketValue::Int(0)),
+                value("Min Z", SocketValue::Int(0)),
+            ],
+            vec![sock("Topology", "Bool")],
+        ),
+        node(
+            "VIdx",
+            "GeometryNodeInputVoxelIndex",
+            &[],
+            vec![],
+            vec![
+                sock("X", "Int"),
+                sock("Y", "Int"),
+                sock("Z", "Int"),
+                sock("Is Tile", "Bool"),
+                sock("Extent X", "Int"),
+            ],
+        ),
+        node(
+            "AddX",
+            "ShaderNodeMath",
+            &[("operation", "ADD")],
+            vec![sock("Value", "Float"), sock("Value_001", "Float")],
+            vec![sock("Value", "Float")],
+        ),
+        node(
+            "F2G",
+            "GeometryNodeFieldToGrid",
+            &[("data_type", "BOOLEAN")],
+            vec![sock("Topology", "Bool"), sock("Field_0", "Float")],
+            vec![sock("Grid_0", "Float")],
+        ),
+        node(
+            "G2P",
+            "GeometryNodeGridToPoints",
+            &[("data_type", "FLOAT")],
+            vec![sock("Grid", "Float")],
+            vec![
+                sock("Points", "Geometry"),
+                sock("Value", "Float"),
+                sock("X", "Int"),
+                sock("Is Tile", "Bool"),
+                sock("Extent", "Int"),
+            ],
+        ),
+        node(
+            "StoreVal",
+            "GeometryNodeStoreNamedAttribute",
+            &[("data_type", "FLOAT"), ("domain", "POINT")],
+            vec![
+                sock("Geometry", "Geometry"),
+                value("Selection", SocketValue::Bool(true)),
+                value("Name", SocketValue::Str("grid_val".into())),
+                sock("Value", "Float"),
+            ],
+            vec![sock("Geometry", "Geometry")],
+        ),
+    ];
+    let wires = vec![
+        ("VIdx.X", "AddX.Value"),
+        ("VIdx.Extent X", "AddX.Value_001"),
+        ("Topo.Topology", "F2G.Topology"),
+        ("AddX.Value", "F2G.Field_0"),
+        ("F2G.Grid_0", "G2P.Grid"),
+        ("G2P.Points", "StoreVal.Geometry"),
+        ("G2P.Value", "StoreVal.Value"),
+        ("StoreVal.Geometry", "Out.Geometry"),
+    ];
+    case(
+        "cube_field_grid_to_points",
+        two_quads(vec![]),
+        nodes,
+        &wires,
+    )
+}
+
+/// Volume Cube -> Distribute Points in Volume + Distribute Points in Grid.
+fn distribute_in_volume_and_grid() -> Case {
+    let (mut nodes, mut wires) = sphere_cube();
+    nodes.extend([
+        node(
+            "Get",
+            "GeometryNodeGetNamedGrid",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Volume", "Geometry"),
+                value("Name", SocketValue::Str("density".into())),
+                value("Remove", SocketValue::Bool(false)),
+            ],
+            vec![sock("Volume", "Geometry"), sock("Grid", "Float")],
+        ),
+        node(
+            "DistVol",
+            "GeometryNodeDistributePointsInVolume",
+            &[],
+            vec![
+                sock("Volume", "Geometry"),
+                value("Mode", SocketValue::Str("DENSITY_RANDOM".into())),
+                value("Density", SocketValue::Float(5.0)),
+                value("Seed", SocketValue::Int(7)),
+                value("Spacing", SocketValue::Vec3([0.5, 0.5, 0.5])),
+                value("Threshold", SocketValue::Float(0.1)),
+            ],
+            vec![sock("Points", "Geometry")],
+        ),
+        node(
+            "DistGrid",
+            "GeometryNodeDistributePointsInGrid",
+            &[("mode", "DENSITY_GRID")],
+            vec![
+                sock("Grid", "Float"),
+                value("Density", SocketValue::Float(5.0)),
+                value("Seed", SocketValue::Int(7)),
+                value("Spacing", SocketValue::Vec3([0.5, 0.5, 0.5])),
+                value("Threshold", SocketValue::Float(0.1)),
+            ],
+            vec![sock("Points", "Geometry")],
+        ),
+        node(
+            "Join",
+            "GeometryNodeJoinGeometry",
+            &[],
+            vec![sock("Geometry", "Geometry")],
+            vec![sock("Geometry", "Geometry")],
+        ),
+    ]);
+    wires.extend([
+        ("Cube.Volume", "Get.Volume"),
+        ("Get.Volume", "DistVol.Volume"),
+        ("Get.Grid", "DistGrid.Grid"),
+        ("DistVol.Points", "Join.Geometry"),
+        ("DistGrid.Points", "Join.Geometry"),
+        ("Join.Geometry", "Out.Geometry"),
+    ]);
+    case(
+        "distribute_in_volume_and_grid",
+        two_quads(vec![]),
+        nodes,
+        &wires,
+    )
 }

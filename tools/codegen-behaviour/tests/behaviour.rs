@@ -321,3 +321,27 @@ fn uv_nodes_agree() {
     assert_eq!(tans.len(), 8);
     assert!(tans.iter().all(|v| v.length() > 0.9 && v.z.abs() < 1e-4));
 }
+
+#[test]
+fn points_to_sdf_and_volume_mesh_cleanly() {
+    let geo = both("points_to_sdf_and_volume");
+    assert!(geo.points.face_count() > 0);
+}
+
+#[test]
+fn mesh_to_sdf_density_and_volume_mesh_cleanly() {
+    let geo = both("mesh_to_sdf_density_and_volume");
+    assert!(geo.points.face_count() > 0);
+}
+
+#[test]
+fn cube_topology_field_to_grid_and_grid_to_points_agree() {
+    let geo = both("cube_field_grid_to_points");
+    assert_eq!(geo.points.positions.len(), 216);
+}
+
+#[test]
+fn distribute_points_in_volume_and_grid_agree() {
+    let geo = both("distribute_in_volume_and_grid");
+    assert!(!geo.points.positions.is_empty());
+}

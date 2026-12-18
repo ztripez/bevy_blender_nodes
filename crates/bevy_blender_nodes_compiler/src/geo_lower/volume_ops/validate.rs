@@ -72,13 +72,19 @@ pub(in crate::geo_lower) fn validate(
     for (index, instr) in prog.instructions.iter().enumerate() {
         let accepted = match instr {
             GeoInstr::VolumeOp(op) => op.grid_operands(),
+            GeoInstr::VolumeField(op) => op.grid_operands(),
             GeoInstr::SwitchGeometry {
                 if_false, if_true, ..
             } if grids[index] => vec![*if_false, *if_true],
             _ => Vec::new(),
         };
-        if let GeoInstr::VolumeOp(op) = instr
-            && op.grid_operands().iter().any(|r| !is_grid(r.0))
+        let grid_op_operands = match instr {
+            GeoInstr::VolumeOp(op) => Some(op.grid_operands()),
+            GeoInstr::VolumeField(op) => Some(op.grid_operands()),
+            _ => None,
+        };
+        if let Some(ops) = grid_op_operands
+            && ops.iter().any(|r| !is_grid(r.0))
         {
             report(
                 tree,

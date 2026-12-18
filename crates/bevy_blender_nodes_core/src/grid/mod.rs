@@ -3,14 +3,33 @@
 //! Grids follow the `OpenVDB` conventions Blender relies on: integer coordinates, an
 //! index-to-object transform, a background value and per-voxel active states.
 
+mod convert;
 mod dense;
 pub mod mesher;
+mod ops;
+mod points;
 mod resample;
 mod sockets;
 mod surface;
 pub mod tree;
 
+pub use convert::{
+    mesh_to_density_grid, mesh_to_sdf_grid, mesh_to_volume, points_to_sdf_grid, points_to_volume,
+    voxel_size_valid,
+};
 pub use dense::{copy_from_dense, volume_cube, volume_cube_context, volume_cube_positions};
+pub use ops::{
+    GridInterpolation, GridPruneMode, GridScalar, grid_clip, grid_info, grid_prune, grid_voxelize,
+    is_valid_grid_transform, sample_grid, sample_grid_index, set_grid_background,
+    set_grid_transform, world_to_index,
+};
+pub use points::{
+    DistributeVolumeMode, FieldGridPlan, GridToPointsAttrs, VOXEL_EXTENT_X_ATTR,
+    VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,
+    VOXEL_Z_ATTR, cube_grid_topology, distribute_points_in_grid, distribute_points_in_volume,
+    field_to_grid_bool, field_to_grid_context, field_to_grid_float, field_to_grid_int,
+    field_to_grid_vec3, grid_to_points,
+};
 pub use sockets::{
     grid_value, named_grid, remove_named_grid, socket_grid, socket_grid_to_mesh, store_named_grid,
 };

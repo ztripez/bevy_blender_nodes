@@ -72,7 +72,7 @@ pub fn named_grid(volume: &GeoData, name: &str, value_type: GridValueType) -> Ge
     grid_value(Arc::new(VolumeGrid {
         class: grid.class,
         transform: grid.transform,
-        data: convert(&grid.data, value_type),
+        data: convert_storage(&grid.data, value_type),
     }))
 }
 
@@ -86,7 +86,7 @@ fn empty_storage(value_type: GridValueType) -> GridStorage {
 }
 
 /// A voxel value that Blender converts implicitly between socket types.
-trait Voxel: Copy {
+pub(super) trait Voxel: Copy {
     fn to_vec3(self) -> Vec3;
     fn to_float(self) -> f32;
     fn to_int(self) -> i32;
@@ -153,7 +153,7 @@ impl Voxel for Vec3 {
     }
 }
 
-fn convert(data: &GridStorage, value_type: GridValueType) -> GridStorage {
+pub(super) fn convert_storage(data: &GridStorage, value_type: GridValueType) -> GridStorage {
     with_tree!(data, tree => match value_type {
         GridValueType::Float => GridStorage::Float(tree.map(Voxel::to_float)),
         GridValueType::Int => GridStorage::Int(tree.map(Voxel::to_int)),

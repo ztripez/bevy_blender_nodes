@@ -1866,6 +1866,9 @@ pub(crate) fn eval_field(state: &InterpState<'_>, reg: GeoReg, ectx: EvalContext
     {
         return v;
     }
+    if let GeoInstr::VolumeField(op) = instr {
+        return crate::geo_lower::volume_ops::fields::eval_field_val_pub(state, op, ectx);
+    }
     if let Some(v) = eval_field_leaf_or_query(state, instr, ectx) {
         return v;
     }
