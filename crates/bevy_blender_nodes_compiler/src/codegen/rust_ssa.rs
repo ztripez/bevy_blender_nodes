@@ -478,6 +478,7 @@ pub(crate) fn domain_tokens(d: AttrDomainIr) -> &'static str {
         AttrDomainIr::Corner => "AttrDomainIr::Corner",
         AttrDomainIr::Instance => "AttrDomainIr::Instance",
         AttrDomainIr::Curve => "AttrDomainIr::Curve",
+        AttrDomainIr::Layer => "AttrDomainIr::Layer",
     }
 }
 

@@ -155,9 +155,11 @@ fn emit_element_bindings(out: &mut String, kinds: &[RustValKind], run: &ForeachR
 fn emit_element_outputs(out: &mut String, kinds: &[RustValKind], run: &ForeachRun<'_>) {
     let slot = run.slot;
     let element_domain = match run.domain {
-        AttrDomainIr::Edge | AttrDomainIr::Face | AttrDomainIr::Curve | AttrDomainIr::Instance => {
-            run.domain
-        }
+        AttrDomainIr::Edge
+        | AttrDomainIr::Face
+        | AttrDomainIr::Curve
+        | AttrDomainIr::Instance
+        | AttrDomainIr::Layer => run.domain,
         AttrDomainIr::Point | AttrDomainIr::Corner => AttrDomainIr::Point,
     };
     let element_domain = rust_ssa::domain_tokens(element_domain);
