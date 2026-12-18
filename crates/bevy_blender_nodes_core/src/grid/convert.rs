@@ -527,7 +527,7 @@ fn fill_interior_blocks(
             let Some(hits) = cols.get(&(by * LEAF_DIM, bz * LEAF_DIM)) else {
                 continue;
             };
-            for pair in hits.chunks_exact(2) {
+            for pair in hits.as_chunks::<2>().0 {
                 let bx0 = (pair[0].ceil() as i32).div_euclid(LEAF_DIM);
                 let bx1 = (pair[1].floor() as i32).div_euclid(LEAF_DIM);
                 for bx in bx0..=bx1 {
