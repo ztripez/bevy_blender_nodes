@@ -1,6 +1,6 @@
 //! CPU interpreter evaluation.
 
-use super::{VolumeMeshMode, VolumeOpInstr};
+use super::{VolumeMeshMode, VolumeOpInstr, fields};
 use crate::geo_lower::GeoReg;
 use crate::interpreter::{
     EvalContext, InterpState, eval_field, eval_geo_reg, eval_scalar, prewarm_geo_deps,
@@ -258,7 +258,10 @@ fn eval_points_and_topo(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Opti
 
 /// Evaluates a [`VolumeOpInstr`].
 pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
-    if let Some(out) = eval_convert(state, op).or_else(|| eval_points_and_topo(state, op)) {
+    if let Some(out) = eval_convert(state, op)
+        .or_else(|| eval_grid_op(state, op))
+        .or_else(|| eval_points_and_topo(state, op))
+    {
         return out;
     }
     match op {
@@ -321,6 +324,97 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::FieldToGrid { .. }
         | VolumeOpInstr::GridToPoints { .. }
         | VolumeOpInstr::DistributePointsInVolume { .. }
-        | VolumeOpInstr::DistributePointsInGrid { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::DistributePointsInGrid { .. }
+        | VolumeOpInstr::SetGridBackground { .. }
+        | VolumeOpInstr::SetGridTransform { .. }
+        | VolumeOpInstr::GridClip { .. }
+        | VolumeOpInstr::GridVoxelize { .. }
+        | VolumeOpInstr::GridPrune { .. } => unreachable!("handled in helper"),
+    }
+}
+
+fn grid_of(state: &mut InterpState<'_>, reg: GeoReg) -> Option<std::sync::Arc<grid::VolumeGrid>> {
+    let _ = eval_geo_reg(state, reg);
+    fields::grid_reg(state, reg)
+}
+
+fn scalar_from_field(value: crate::interpreter::FieldVal, ty: grid::GridValueType) -> grid::GridScalar {
+    match ty {
+        grid::GridValueType::Float => grid::GridScalar::Float(value.as_f32()),
+        grid::GridValueType::Int => grid::GridScalar::Int(value.as_i32()),
+        grid::GridValueType::Bool => grid::GridScalar::Bool(value.as_bool()),
+        grid::GridValueType::Vec3 => grid::GridScalar::Vec3(value.as_vec3()),
+    }
+}
+
+fn eval_grid_op(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoData> {
+    match op {
+        VolumeOpInstr::SetGridBackground {
+            grid,
+            background,
+            update_inactive,
+            value_type,
+        } => {
+            let grid_arc = grid_of(state, *grid);
+            let update = eval_scalar(state, *update_inactive).as_bool();
+            let bg = scalar_from_field(eval_scalar(state, *background), *value_type);
+            Some(match grid_arc {
+                Some(g) => grid::grid_value(std::sync::Arc::new(grid::set_grid_background(
+                    &g, bg, update,
+                ))),
+                None => GeoData::default(),
+            })
+        }
+        VolumeOpInstr::SetGridTransform { grid, transform } => {
+            let grid_arc = grid_of(state, *grid);
+            let transform = eval_scalar(state, *transform).as_mat4();
+            Some(match grid_arc {
+                Some(g) => {
+                    let (_, updated) = grid::set_grid_transform(&g, transform);
+                    grid::grid_value(std::sync::Arc::new(updated))
+                }
+                None => GeoData::default(),
+            })
+        }
+        VolumeOpInstr::GridClip { grid, min, max } => {
+            let grid_arc = grid_of(state, *grid);
+            let min = bevy_math::IVec3::new(
+                int(state, min[0]),
+                int(state, min[1]),
+                int(state, min[2]),
+            );
+            let max = bevy_math::IVec3::new(
+                int(state, max[0]),
+                int(state, max[1]),
+                int(state, max[2]),
+            );
+            Some(match grid_arc {
+                Some(g) => grid::grid_value(std::sync::Arc::new(grid::grid_clip(&g, min, max))),
+                None => GeoData::default(),
+            })
+        }
+        VolumeOpInstr::GridVoxelize { grid } => {
+            let grid_arc = grid_of(state, *grid);
+            Some(match grid_arc {
+                Some(g) => grid::grid_value(std::sync::Arc::new(grid::grid_voxelize(&g))),
+                None => GeoData::default(),
+            })
+        }
+        VolumeOpInstr::GridPrune {
+            grid,
+            mode,
+            threshold,
+            value_type,
+        } => {
+            let grid_arc = grid_of(state, *grid);
+            let threshold = scalar_from_field(eval_scalar(state, *threshold), *value_type);
+            Some(match grid_arc {
+                Some(g) => grid::grid_value(std::sync::Arc::new(grid::grid_prune(
+                    &g, *mode, threshold,
+                ))),
+                None => GeoData::default(),
+            })
+        }
+        _ => None,
     }
 }

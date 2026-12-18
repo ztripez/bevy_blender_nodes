@@ -93,6 +93,47 @@ impl LeafMask {
     pub fn count(&self) -> usize {
         self.0.iter().map(|w| w.count_ones() as usize).sum()
     }
+
+    /// Whether no voxels are set.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.0[0] == 0
+            && self.0[1] == 0
+            && self.0[2] == 0
+            && self.0[3] == 0
+            && self.0[4] == 0
+            && self.0[5] == 0
+            && self.0[6] == 0
+            && self.0[7] == 0
+    }
+
+    /// Whether all 512 voxels are set.
+    #[must_use]
+    pub const fn is_full(&self) -> bool {
+        self.0[0] == u64::MAX
+            && self.0[1] == u64::MAX
+            && self.0[2] == u64::MAX
+            && self.0[3] == u64::MAX
+            && self.0[4] == u64::MAX
+            && self.0[5] == u64::MAX
+            && self.0[6] == u64::MAX
+            && self.0[7] == u64::MAX
+    }
+
+    /// Bitwise union of two leaf masks.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self([
+            self.0[0] | other.0[0],
+            self.0[1] | other.0[1],
+            self.0[2] | other.0[2],
+            self.0[3] | other.0[3],
+            self.0[4] | other.0[4],
+            self.0[5] | other.0[5],
+            self.0[6] | other.0[6],
+            self.0[7] | other.0[7],
+        ])
+    }
 }
 
 /// Dense `8^3` block of values with per-voxel active states.
@@ -301,11 +342,98 @@ impl<T: Copy> Tree<T> {
         self.background = background;
     }
 
+    /// Sets the value of all inactive voxels and tiles without changing active states.
+    pub fn set_inactive_values(&mut self, value: T) {
+        for leaf in self.leaves.values_mut() {
+            for offset in 0..LEAF_SIZE {
+                if !leaf.active.get(offset) {
+                    leaf.values[offset] = value;
+                }
+            }
+        }
+        for tile in self.tiles.values_mut() {
+            if !tile.active {
+                tile.value = value;
+            }
+        }
+    }
+
+    /// Sets the active state of voxel `c`, expanding a tile or background block if needed.
+    pub fn set_active_state(&mut self, c: IVec3, active: bool) {
+        let key = BlockKey::of(c);
+        if !active
+            && !self.leaves.contains_key(&key)
+            && self.tiles.get(&key).is_none_or(|t| !t.active)
+        {
+            return;
+        }
+        let offset = voxel_offset(c);
+        self.leaf_mut(c).active.set(offset, active);
+    }
+
+    /// Removes the leaf block containing `origin`, if present.
+    pub fn remove_leaf(&mut self, origin: IVec3) {
+        self.leaves.remove(&BlockKey::of(origin));
+    }
+
+    /// Removes the tile block containing `origin`, if present.
+    pub fn remove_tile(&mut self, origin: IVec3) {
+        self.tiles.remove(&BlockKey::of(origin));
+    }
+
+    /// Removes all leaves and tiles, keeping the background value.
+    pub fn clear(&mut self) {
+        self.leaves.clear();
+        self.tiles.clear();
+    }
+
+    /// Number of active tiles.
+    #[must_use]
+    pub fn active_tile_count(&self) -> usize {
+        self.tiles.values().filter(|t| t.active).count()
+    }
+
+    /// Whether the tree contains no active voxels or active tiles.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.leaves.values().all(|l| l.active.is_empty())
+            && self.tiles.values().all(|t| !t.active)
+    }
+
+    /// Expands all active tiles into dense active leaves.
+    pub fn voxelize_active_tiles(&mut self) {
+        let active_origins: Vec<(BlockKey, Tile<T>)> = self
+            .tiles
+            .iter()
+            .filter(|(_, t)| t.active)
+            .map(|(&k, &t)| (k, t))
+            .collect();
+        for (key, tile) in active_origins {
+            self.tiles.remove(&key);
+            self.leaves
+                .insert(key, Leaf::filled(tile.origin, tile.value, true));
+        }
+    }
+
+    /// Removes inactive tiles and leaves that have zero active voxels.
+    pub fn prune_inactive(&mut self) {
+        self.leaves.retain(|_, l| !l.active.is_empty());
+        self.tiles.retain(|_, t| t.active);
+    }
+
+    /// Returns a boolean topology mask containing the active voxels and active tiles of `self`.
+    #[must_use]
+    pub fn topology_mask(&self) -> Tree<bool> {
+        let mut mask = Tree::new(false);
+        mask.union_topology(self);
+        mask
+    }
+
     /// Number of active voxels, counting the voxels of active tiles.
     #[must_use]
     pub fn active_voxel_count(&self) -> usize {
         let leaves: usize = self.leaves.values().map(|l| l.active.count()).sum();
-        leaves + LEAF_SIZE * self.tiles.values().filter(|t| t.active).count()
+        leaves + LEAF_SIZE * self.active_tile_count()
     }
 
     /// Inclusive bounds of all active voxels.
@@ -326,5 +454,32 @@ impl<T: Copy> Tree<T> {
             grow(tile.origin, tile.origin + IVec3::splat(LEAF_DIM - 1));
         }
         bounds
+    }
+}
+
+impl Tree<bool> {
+    /// Unions the active voxel and tile topology of `other` into this mask tree.
+    pub fn union_topology<U: Copy>(&mut self, other: &Tree<U>) {
+        for leaf in other.leaves() {
+            if leaf.active.is_empty() {
+                continue;
+            }
+            let key = BlockKey::of(leaf.origin);
+            if self.tiles.get(&key).is_some_and(|t| t.active) {
+                continue;
+            }
+            let dst = self.leaf_mut(leaf.origin);
+            dst.active = dst.active.union(leaf.active);
+            for offset in dst.active.iter() {
+                dst.values[offset] = true;
+            }
+        }
+        for tile in other.tiles().filter(|t| t.active) {
+            self.insert_tile(Tile {
+                origin: tile.origin,
+                value: true,
+                active: true,
+            });
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! Node to instruction lowering.
 
-use super::{VolumeMeshMode, VolumeOpInstr};
+use super::{VolumeFieldInstr, VolumeMeshMode, VolumeOpInstr, fields};
 use crate::geo_lower::{
     AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope,
     eval_geo_socket, eval_geo_socket_in, has_incoming_link, node_prop_str, strings,
@@ -24,6 +24,10 @@ struct Node<'n, 's, 'c, 't, 'p> {
 impl Node<'_, '_, '_, '_, '_> {
     fn push(&mut self, op: VolumeOpInstr) -> GeoReg {
         self.ctx.prog.push(GeoInstr::VolumeOp(op))
+    }
+
+    fn push_field(&mut self, op: VolumeFieldInstr) -> GeoReg {
+        self.ctx.prog.push(GeoInstr::VolumeField(op))
     }
 
     fn input(&mut self, name: &str) -> GeoReg {
@@ -394,6 +398,109 @@ fn get_named_grid(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<Ge
     Some(n.push(op))
 }
 
+fn grid_info(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<GeoReg> {
+    let Some(value_type) = grid_type(n.source) else {
+        return n.unsupported("grid data type");
+    };
+    let grid = n.grid("Grid");
+    match out_name {
+        "Transform" => Some(n.push_field(VolumeFieldInstr::GridTransform { grid })),
+        "Background Value" => Some(n.push_field(VolumeFieldInstr::GridBackground {
+            grid,
+            value_type,
+        })),
+        other => n.unsupported(other),
+    }
+}
+
+fn set_grid_transform(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<GeoReg> {
+    let grid = n.grid("Grid");
+    let transform = n.input("Transform");
+    match out_name {
+        "Grid" => Some(n.push(VolumeOpInstr::SetGridTransform { grid, transform })),
+        "Is Valid" => Some(n.push_field(VolumeFieldInstr::TransformIsValid { grid, transform })),
+        other => n.unsupported(other),
+    }
+}
+
+fn set_grid_background(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let value_type = grid_type(n.source)?;
+    let op = VolumeOpInstr::SetGridBackground {
+        grid: n.grid("Grid"),
+        background: n.input("Background"),
+        update_inactive: n.input("Update Inactive"),
+        value_type,
+    };
+    Some(n.push(op))
+}
+
+fn grid_clip(n: &mut Node<'_, '_, '_, '_, '_>) -> GeoReg {
+    let op = VolumeOpInstr::GridClip {
+        grid: n.grid("Grid"),
+        min: [n.input("Min X"), n.input("Min Y"), n.input("Min Z")],
+        max: [n.input("Max X"), n.input("Max Y"), n.input("Max Z")],
+    };
+    n.push(op)
+}
+
+fn grid_prune(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let Some(value_type) = grid_type(n.source) else {
+        return n.unsupported("grid data type");
+    };
+    let Some(mode) = fields::prune_mode(&n.menu("Mode", "mode", "THRESHOLD")?) else {
+        return n.unsupported("Mode");
+    };
+    let threshold = if sockets::input(n.source, "Threshold").is_some() {
+        n.input("Threshold")
+    } else {
+        n.ctx.prog.push(GeoInstr::ConstBool(false))
+    };
+    let op = VolumeOpInstr::GridPrune {
+        grid: n.grid("Grid"),
+        mode,
+        threshold,
+        value_type,
+    };
+    Some(n.push(op))
+}
+
+fn sample_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let Some(value_type) = grid_type(n.source) else {
+        return n.unsupported("grid data type");
+    };
+    let Some(interpolation) =
+        fields::interpolation(&n.menu("Interpolation", "interpolation", "TRILINEAR")?)
+    else {
+        return n.unsupported("Interpolation");
+    };
+    let position = if n.linked("Position") {
+        n.input("Position")
+    } else {
+        n.ctx.prog.push(GeoInstr::FieldPosition)
+    };
+    let op = VolumeFieldInstr::SampleGrid {
+        grid: n.grid("Grid"),
+        position,
+        value_type,
+        interpolation,
+    };
+    Some(n.push_field(op))
+}
+
+fn sample_grid_index(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let Some(value_type) = grid_type(n.source) else {
+        return n.unsupported("grid data type");
+    };
+    let op = VolumeFieldInstr::SampleGridIndex {
+        grid: n.grid("Grid"),
+        x: n.input("X"),
+        y: n.input("Y"),
+        z: n.input("Z"),
+        value_type,
+    };
+    Some(n.push_field(op))
+}
+
 /// Lowers a volume or grid node, or returns `None` for other nodes.
 pub(in crate::geo_lower) fn lower(
     node: &GraphNodeIr,
@@ -459,6 +566,17 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeGridToPoints" => grid_to_points(n, out_name),
         "GeometryNodeDistributePointsInVolume" => distribute_in_volume(n),
         "GeometryNodeDistributePointsInGrid" => distribute_in_grid(n),
+        "GeometryNodeGridInfo" => grid_info(n, out_name),
+        "GeometryNodeSetGridTransform" => set_grid_transform(n, out_name),
+        "GeometryNodeSetGridBackground" => set_grid_background(n),
+        "GeometryNodeGridClip" => Some(grid_clip(n)),
+        "GeometryNodeGridVoxelize" => {
+            let grid = n.grid("Grid");
+            Some(n.push(VolumeOpInstr::GridVoxelize { grid }))
+        }
+        "GeometryNodeGridPrune" => grid_prune(n),
+        "GeometryNodeSampleGrid" => sample_grid(n),
+        "GeometryNodeSampleGridIndex" => sample_grid_index(n),
         _ => None,
     }
 }

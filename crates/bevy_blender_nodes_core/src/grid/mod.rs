@@ -6,6 +6,7 @@
 mod convert;
 mod dense;
 pub mod mesher;
+mod ops;
 mod points;
 mod resample;
 mod sockets;
@@ -17,6 +18,11 @@ pub use convert::{
     voxel_size_valid,
 };
 pub use dense::{copy_from_dense, volume_cube, volume_cube_context, volume_cube_positions};
+pub use ops::{
+    GridInterpolation, GridPruneMode, GridScalar, grid_clip, grid_info, grid_prune, grid_voxelize,
+    is_valid_grid_transform, sample_grid, sample_grid_index, set_grid_background,
+    set_grid_transform, world_to_index,
+};
 pub use points::{
     DistributeVolumeMode, FieldGridPlan, GridToPointsAttrs, VOXEL_EXTENT_X_ATTR,
     VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,

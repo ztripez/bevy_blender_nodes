@@ -1,6 +1,6 @@
 //! Rust code generation, mirroring the interpreter through the same core functions.
 
-use super::{VolumeMeshMode, VolumeOpInstr};
+use super::{VolumeMeshMode, VolumeOpInstr, fields};
 use crate::codegen::rust_ssa::{RustValKind, call_field_as, call_scalar_as};
 use bevy_blender_nodes_core::grid::GridValueType;
 
@@ -227,8 +227,77 @@ fn emit_points_and_topo(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<Str
 }
 
 /// Emits a Rust expression producing `Arc<GeoData>` for `op`.
+fn type_tokens(ty: GridValueType) -> &'static str {
+    fields::value_type_tokens(ty)
+}
+
+fn emit_grid_op(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
+    let select = |grid: GeoReg, apply: &str| {
+        format!(
+            "match {GRID}::socket_grid(&reg_{}) {{ Some(g) => Arc::new({GRID}::grid_value(Arc::new({apply}))), None => Arc::new(GeoData::default()) }}",
+            grid.0
+        )
+    };
+    match op {
+        VolumeOpInstr::SetGridBackground {
+            grid,
+            background,
+            update_inactive,
+            value_type,
+        } => {
+            let ty = type_tokens(*value_type);
+            let bg = call_field_as(*background, kinds, fields::rust_kind(*value_type), "&empty_geo", "AttrDomainIr::Point", "0");
+            let bg_scalar = format!("match ({bg}) {{ v => {GRID}::GridScalar::{ty}(v) }}");
+            let update = call_scalar_as(*update_inactive, kinds, RustValKind::Bool);
+            Some(select(
+                *grid,
+                &format!("{GRID}::set_grid_background(&**g, {bg_scalar}, {update})"),
+            ))
+        }
+        VolumeOpInstr::SetGridTransform { grid, transform } => {
+            let t = call_scalar_as(*transform, kinds, RustValKind::Mat4);
+            Some(select(
+                *grid,
+                &format!("{GRID}::set_grid_transform(&**g, {t}).1"),
+            ))
+        }
+        VolumeOpInstr::GridClip { grid, min, max } => {
+            let i = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Int);
+            let min3 = format!("bevy_math::IVec3::new({}, {}, {})", i(min[0]), i(min[1]), i(min[2]));
+            let max3 = format!("bevy_math::IVec3::new({}, {}, {})", i(max[0]), i(max[1]), i(max[2]));
+            Some(select(*grid, &format!("{GRID}::grid_clip(&**g, {min3}, {max3})")))
+        }
+        VolumeOpInstr::GridVoxelize { grid } => {
+            Some(select(*grid, &format!("{GRID}::grid_voxelize(&**g)")))
+        }
+        VolumeOpInstr::GridPrune {
+            grid,
+            mode,
+            threshold,
+            value_type,
+        } => {
+            let mode_tok = match mode {
+                bevy_blender_nodes_core::grid::GridPruneMode::Inactive => "Inactive",
+                bevy_blender_nodes_core::grid::GridPruneMode::Threshold => "Threshold",
+                bevy_blender_nodes_core::grid::GridPruneMode::Sdf => "Sdf",
+            };
+            let ty = type_tokens(*value_type);
+            let th = call_field_as(*threshold, kinds, fields::rust_kind(*value_type), "&empty_geo", "AttrDomainIr::Point", "0");
+            let th_scalar = format!("{GRID}::GridScalar::{ty}({th})");
+            Some(select(
+                *grid,
+                &format!("{GRID}::grid_prune(&**g, {GRID}::GridPruneMode::{mode_tok}, {th_scalar})"),
+            ))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
-    if let Some(expr) = emit_convert(kinds, op).or_else(|| emit_points_and_topo(kinds, op)) {
+    if let Some(expr) = emit_convert(kinds, op)
+        .or_else(|| emit_grid_op(kinds, op))
+        .or_else(|| emit_points_and_topo(kinds, op))
+    {
         return expr;
     }
     let float = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Float);
@@ -298,7 +367,12 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::FieldToGrid { .. }
         | VolumeOpInstr::GridToPoints { .. }
         | VolumeOpInstr::DistributePointsInVolume { .. }
-        | VolumeOpInstr::DistributePointsInGrid { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::DistributePointsInGrid { .. }
+        | VolumeOpInstr::SetGridBackground { .. }
+        | VolumeOpInstr::SetGridTransform { .. }
+        | VolumeOpInstr::GridClip { .. }
+        | VolumeOpInstr::GridVoxelize { .. }
+        | VolumeOpInstr::GridPrune { .. } => unreachable!("handled in helper"),
     }
 }
 

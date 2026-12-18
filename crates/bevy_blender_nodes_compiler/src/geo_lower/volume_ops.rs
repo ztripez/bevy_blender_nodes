@@ -6,16 +6,20 @@
 
 mod emit;
 mod eval;
+pub(crate) mod fields;
 mod lower;
 mod validate;
 
 pub(crate) use emit::emit;
 pub(crate) use eval::eval;
+pub(crate) use fields::{emit_field, infer_kind};
 pub(super) use lower::lower;
 pub(super) use validate::validate;
 
 use super::GeoReg;
-use bevy_blender_nodes_core::grid::{DistributeVolumeMode, GridValueType};
+use bevy_blender_nodes_core::grid::{
+    DistributeVolumeMode, GridInterpolation, GridPruneMode, GridValueType,
+};
 use serde::{Deserialize, Serialize};
 
 /// Resolution mode of Volume to Mesh.
@@ -222,6 +226,124 @@ pub enum VolumeOpInstr {
         /// `Threshold`.
         threshold: GeoReg,
     },
+    /// `GeometryNodeSetGridBackground`.
+    SetGridBackground {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Background`.
+        background: GeoReg,
+        /// `Update Inactive`.
+        update_inactive: GeoReg,
+        /// Output grid value type.
+        value_type: GridValueType,
+    },
+    /// `GeometryNodeSetGridTransform`.
+    SetGridTransform {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Transform`.
+        transform: GeoReg,
+    },
+    /// `GeometryNodeGridClip`.
+    GridClip {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Min X`, `Y` and `Z`.
+        min: [GeoReg; 3],
+        /// `Max X`, `Y` and `Z`.
+        max: [GeoReg; 3],
+    },
+    /// `GeometryNodeGridVoxelize`.
+    GridVoxelize {
+        /// `Grid`.
+        grid: GeoReg,
+    },
+    /// `GeometryNodeGridPrune`.
+    GridPrune {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Mode`.
+        mode: GridPruneMode,
+        /// `Threshold`.
+        threshold: GeoReg,
+        /// Output grid value type.
+        value_type: GridValueType,
+    },
+}
+
+/// Grid field instructions producing scalar, vector, boolean or matrix values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VolumeFieldInstr {
+    /// Transform output of `GeometryNodeGridInfo`.
+    GridTransform {
+        /// `Grid`.
+        grid: GeoReg,
+    },
+    /// Background value output of `GeometryNodeGridInfo`.
+    GridBackground {
+        /// `Grid`.
+        grid: GeoReg,
+        /// Output grid value type.
+        value_type: GridValueType,
+    },
+    /// `GeometryNodeSetGridTransform` validity output.
+    TransformIsValid {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Transform`.
+        transform: GeoReg,
+    },
+    /// `GeometryNodeSampleGrid`.
+    SampleGrid {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Position`.
+        position: GeoReg,
+        /// Output grid value type.
+        value_type: GridValueType,
+        /// `Interpolation`.
+        interpolation: GridInterpolation,
+    },
+    /// `GeometryNodeSampleGridIndex`.
+    SampleGridIndex {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `X`.
+        x: GeoReg,
+        /// `Y`.
+        y: GeoReg,
+        /// `Z`.
+        z: GeoReg,
+        /// Output grid value type.
+        value_type: GridValueType,
+    },
+}
+
+impl VolumeFieldInstr {
+    /// Grid operands that must be grid socket values.
+    pub fn grid_operands(&self) -> Vec<GeoReg> {
+        match self {
+            Self::GridTransform { grid }
+            | Self::GridBackground { grid, .. }
+            | Self::TransformIsValid { grid, .. }
+            | Self::SampleGrid { grid, .. }
+            | Self::SampleGridIndex { grid, .. } => vec![*grid],
+        }
+    }
+
+    /// All SSA registers referenced as operands.
+    pub fn operand_regs(&self) -> Vec<GeoReg> {
+        match self {
+            Self::GridTransform { grid } | Self::GridBackground { grid, .. } => vec![*grid],
+            Self::TransformIsValid { grid, transform } => vec![*grid, *transform],
+            Self::SampleGrid {
+                grid, position, ..
+            } => vec![*grid, *position],
+            Self::SampleGridIndex {
+                grid, x, y, z, ..
+            } => vec![*grid, *x, *y, *z],
+        }
+    }
 }
 
 impl VolumeOpInstr {
@@ -268,6 +390,11 @@ impl VolumeOpInstr {
                 | Self::MeshToDensityGrid { .. }
                 | Self::CubeGridTopology { .. }
                 | Self::FieldToGrid { .. }
+                | Self::SetGridBackground { .. }
+                | Self::SetGridTransform { .. }
+                | Self::GridClip { .. }
+                | Self::GridVoxelize { .. }
+                | Self::GridPrune { .. }
         )
     }
 
@@ -278,7 +405,12 @@ impl VolumeOpInstr {
             Self::GridToMesh { grid, .. }
             | Self::StoreNamedGrid { grid, .. }
             | Self::GridToPoints { grid, .. }
-            | Self::DistributePointsInGrid { grid, .. } => vec![*grid],
+            | Self::DistributePointsInGrid { grid, .. }
+            | Self::SetGridBackground { grid, .. }
+            | Self::SetGridTransform { grid, .. }
+            | Self::GridClip { grid, .. }
+            | Self::GridVoxelize { grid }
+            | Self::GridPrune { grid, .. } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
@@ -367,6 +499,24 @@ impl VolumeOpInstr {
                 threshold,
                 ..
             } => vec![*grid, *density, *seed, *spacing, *threshold],
+            Self::SetGridBackground {
+                grid,
+                background,
+                update_inactive,
+                ..
+            } => vec![*grid, *background, *update_inactive],
+            Self::SetGridTransform { grid, transform } => vec![*grid, *transform],
+            Self::GridClip {
+                grid,
+                min: [min_x, min_y, min_z],
+                max: [max_x, max_y, max_z],
+            } => vec![
+                *grid, *min_x, *min_y, *min_z, *max_x, *max_y, *max_z,
+            ],
+            Self::GridVoxelize { grid } => vec![*grid],
+            Self::GridPrune {
+                grid, threshold, ..
+            } => vec![*grid, *threshold],
         }
     }
 }

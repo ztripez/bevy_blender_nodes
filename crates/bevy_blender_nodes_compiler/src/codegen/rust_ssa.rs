@@ -118,6 +118,7 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
             .copied()
             .unwrap_or(RustValKind::Float),
         GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::infer_rust_kind(zv, kinds),
+        GeoInstr::VolumeField(op) => crate::geo_lower::volume_ops::infer_kind(op),
         GeoInstr::MeshTopo(op) => op.val_kind(),
         GeoInstr::SpatialQuery(op) => op.val_kind(),
         GeoInstr::CurveNode(op) => op.val_kind(),
@@ -1995,6 +1996,15 @@ fn emit_field_instr_rust(
             has_dynamic,
         )
     {
+        return;
+    }
+    if let GeoInstr::VolumeField(op) = instr {
+        let body = crate::geo_lower::volume_ops::emit_field(kinds, op);
+        let ty = kind.rust_type_str();
+        let _ = writeln!(
+            out,
+            "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
+        );
         return;
     }
 
