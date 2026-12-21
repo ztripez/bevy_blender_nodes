@@ -249,6 +249,15 @@ pub fn cmd_eval(
 #[derive(Deserialize)]
 struct ShaderProbeRequest {
     probes: Vec<ShaderProbePoint>,
+    #[serde(default)]
+    images: BTreeMap<String, ProbeImageBuffer>,
+}
+
+#[derive(Deserialize)]
+struct ProbeImageBuffer {
+    width: u32,
+    height: u32,
+    pixels: Vec<f32>,
 }
 
 #[derive(Deserialize)]
@@ -302,6 +311,128 @@ struct EvalShaderSample {
     base_height: f32,
 }
 
+fn decode_probe_images(
+    raw: &BTreeMap<String, ProbeImageBuffer>,
+) -> BTreeMap<String, openpbr_core::image_sample::SampledImage2d> {
+    raw.iter()
+        .map(|(name, buf)| {
+            let pixels = buf.pixels.as_chunks::<4>().0.to_vec();
+            (
+                name.clone(),
+                openpbr_core::image_sample::SampledImage2d {
+                    width: buf.width,
+                    height: buf.height,
+                    pixels,
+                },
+            )
+        })
+        .collect()
+}
+
+fn material_image_map(
+    proj: &ProjectIr,
+    mat_name: &str,
+    base: &BTreeMap<String, openpbr_core::image_sample::SampledImage2d>,
+) -> BTreeMap<String, openpbr_core::image_sample::SampledImage2d> {
+    let mut map = base.clone();
+    if base.is_empty() {
+        return map;
+    }
+    let mut bind_tree = |tree: &bevy_blender_nodes_ir::RawShaderTreeIr| {
+        for node in &tree.nodes {
+            if let Some(img_name) = node
+                .properties
+                .get("image_name")
+                .and_then(bevy_blender_nodes_ir::SocketValue::as_str)
+                && let Some(img) = base.get(img_name)
+            {
+                map.insert(node.name.clone(), img.clone());
+            }
+        }
+    };
+    for tree in proj.shader_groups.values() {
+        bind_tree(tree);
+    }
+    if let Some(mat_ir) = proj.materials.iter().find(|m| m.name == mat_name)
+        && let Some(tree) = &mat_ir.raw_blender_tree
+    {
+        bind_tree(tree);
+    }
+    map
+}
+
+fn eval_single_material_probes(
+    mat: &bevy_blender_nodes_compiler::CompiledMaterialEntry,
+    probes: &[ShaderProbePoint],
+    params: &BTreeMap<String, f32>,
+    mat_images: &BTreeMap<String, openpbr_core::image_sample::SampledImage2d>,
+) -> EvalMaterialOutput {
+    let baked_map: BTreeMap<&str, ExprId> = mat
+        .baked_textures
+        .iter()
+        .map(|b| (b.slot_name.as_str(), b.source_expr))
+        .collect();
+    let eval_vec3 = |port: &Input<[f32; 3]>, ctx: &SurfaceSampleCtx| -> [f32; 3] {
+        if let Input::Texture(tex) = port
+            && let Some(&expr) = baked_map.get(tex.slot_name.as_str())
+        {
+            return eval_expr_vec3(expr, &mat.expressions, ctx).to_array();
+        }
+        eval_input_vec3(port, &mat.expressions, ctx).to_array()
+    };
+    let eval_f32 = |port: &Input<f32>, ctx: &SurfaceSampleCtx| -> f32 {
+        if let Input::Texture(tex) = port
+            && let Some(&expr) = baked_map.get(tex.slot_name.as_str())
+        {
+            return eval_expr_vec3(expr, &mat.expressions, ctx).x;
+        }
+        eval_input_f32(port, &mat.expressions, ctx)
+    };
+    let surf = &mat.surface;
+    let samples = probes
+        .iter()
+        .map(|probe| {
+            let mut ctx = SurfaceSampleCtx {
+                uv: Vec2::from_array(probe.uv),
+                object_position: Vec3::from_array(probe.object_position),
+                generated_position: probe.generated_position.map(Vec3::from_array),
+                world_position: Vec3::from_array(probe.world_position),
+                world_normal: Vec3::from_array(probe.world_normal),
+                up_vector: Vec3::Z,
+                ndotv: probe.ndotv.unwrap_or(1.0),
+                backfacing: probe.backfacing,
+                baked_ao: probe.baked_ao.unwrap_or(1.0),
+                object_random: probe.object_random,
+                params: params.clone(),
+                images: mat_images.clone(),
+                ..SurfaceSampleCtx::default()
+            };
+            for (k, v) in &probe.vec_attributes {
+                ctx.vec_attributes.insert(k.clone(), Vec3::from_array(*v));
+            }
+            EvalShaderSample {
+                base_color: eval_vec3(&surf.base_color, &ctx),
+                roughness: eval_f32(&surf.specular_roughness, &ctx),
+                metallic: eval_f32(&surf.base_metalness, &ctx),
+                coat_weight: eval_f32(&surf.coat_weight, &ctx),
+                alpha: eval_f32(&surf.geometry_opacity, &ctx),
+                transmission_color: eval_vec3(&surf.transmission_color, &ctx),
+                transmission_weight: eval_f32(&surf.transmission_weight, &ctx),
+                subsurface_weight: eval_f32(&surf.subsurface_weight, &ctx),
+                specular_ior: eval_f32(&surf.specular_ior, &ctx),
+                anisotropy: eval_f32(&surf.specular_roughness_anisotropy, &ctx),
+                emission_color: eval_vec3(&surf.emission_color, &ctx),
+                emission_luminance: eval_f32(&surf.emission_luminance, &ctx),
+                base_height: eval_f32(&surf.base_height, &ctx),
+            }
+        })
+        .collect();
+    EvalMaterialOutput {
+        name: mat.name.clone(),
+        samples,
+    }
+}
+
 pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> anyhow::Result<()> {
     let proj = ProjectIr::load_json(ir_path)?;
     let bundle = analyze_project(&proj);
@@ -323,75 +454,19 @@ pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> a
     let req_bytes = fs::read(probes_path)
         .with_context(|| format!("reading probes file {}", probes_path.display()))?;
     let req: ShaderProbeRequest = serde_json::from_slice(&req_bytes)?;
+    let sampled_images = decode_probe_images(&req.images);
     let params = default_param_map(&proj);
     let vertex_wesl = emit_vertex_wesl(&bundle, "ParityAsset");
     let fragment_wesl = emit_fragment_wesl(&bundle, "ParityAsset");
 
-    let mut materials = Vec::with_capacity(bundle.materials.len());
-    for mat in &bundle.materials {
-        let baked_map: BTreeMap<&str, ExprId> = mat
-            .baked_textures
-            .iter()
-            .map(|b| (b.slot_name.as_str(), b.source_expr))
-            .collect();
-        let eval_vec3 = |port: &Input<[f32; 3]>, ctx: &SurfaceSampleCtx| -> [f32; 3] {
-            if let Input::Texture(tex) = port
-                && let Some(&expr) = baked_map.get(tex.slot_name.as_str())
-            {
-                return eval_expr_vec3(expr, &mat.expressions, ctx).to_array();
-            }
-            eval_input_vec3(port, &mat.expressions, ctx).to_array()
-        };
-        let eval_f32 = |port: &Input<f32>, ctx: &SurfaceSampleCtx| -> f32 {
-            if let Input::Texture(tex) = port
-                && let Some(&expr) = baked_map.get(tex.slot_name.as_str())
-            {
-                return eval_expr_vec3(expr, &mat.expressions, ctx).x;
-            }
-            eval_input_f32(port, &mat.expressions, ctx)
-        };
-
-        let mut samples = Vec::with_capacity(req.probes.len());
-        for probe in &req.probes {
-            let mut ctx = SurfaceSampleCtx {
-                uv: Vec2::from_array(probe.uv),
-                object_position: Vec3::from_array(probe.object_position),
-                generated_position: probe.generated_position.map(Vec3::from_array),
-                world_position: Vec3::from_array(probe.world_position),
-                world_normal: Vec3::from_array(probe.world_normal),
-                up_vector: Vec3::Z,
-                ndotv: probe.ndotv.unwrap_or(1.0),
-                backfacing: probe.backfacing,
-                baked_ao: probe.baked_ao.unwrap_or(1.0),
-                object_random: probe.object_random,
-                params: params.clone(),
-                ..SurfaceSampleCtx::default()
-            };
-            for (k, v) in &probe.vec_attributes {
-                ctx.vec_attributes.insert(k.clone(), Vec3::from_array(*v));
-            }
-            let surf = &mat.surface;
-            samples.push(EvalShaderSample {
-                base_color: eval_vec3(&surf.base_color, &ctx),
-                roughness: eval_f32(&surf.specular_roughness, &ctx),
-                metallic: eval_f32(&surf.base_metalness, &ctx),
-                coat_weight: eval_f32(&surf.coat_weight, &ctx),
-                alpha: eval_f32(&surf.geometry_opacity, &ctx),
-                transmission_color: eval_vec3(&surf.transmission_color, &ctx),
-                transmission_weight: eval_f32(&surf.transmission_weight, &ctx),
-                subsurface_weight: eval_f32(&surf.subsurface_weight, &ctx),
-                specular_ior: eval_f32(&surf.specular_ior, &ctx),
-                anisotropy: eval_f32(&surf.specular_roughness_anisotropy, &ctx),
-                emission_color: eval_vec3(&surf.emission_color, &ctx),
-                emission_luminance: eval_f32(&surf.emission_luminance, &ctx),
-                base_height: eval_f32(&surf.base_height, &ctx),
-            });
-        }
-        materials.push(EvalMaterialOutput {
-            name: mat.name.clone(),
-            samples,
-        });
-    }
+    let materials = bundle
+        .materials
+        .iter()
+        .map(|mat| {
+            let mat_images = material_image_map(&proj, &mat.name, &sampled_images);
+            eval_single_material_probes(mat, &req.probes, &params, &mat_images)
+        })
+        .collect();
 
     let output = EvalShaderOutput {
         asset_name: proj.asset_name,

@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "blender"))
 
 from bevy_blender_nodes_exporter.graphs import shader_tree, walk_trees  # noqa: E402
+from bevy_blender_nodes_exporter import occlusion  # noqa: E402
 
 TILE = 8
 PROBES_UV = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
@@ -34,6 +35,11 @@ def minimal_shader_project(asset_name: str, materials: list, out_dir: Path) -> d
         for sub in walk_trees(tree):
             if sub != tree and sub.name not in shader_groups:
                 shader_groups[sub.name] = shader_tree(sub, None, {})
+        raw_tree = shader_tree(tree, None, {})
+        if occlusion.material_bake(mat) is not None:
+            for node_rec in raw_tree["nodes"]:
+                if node_rec["bl_idname"] == "ShaderNodeAmbientOcclusion":
+                    node_rec["properties"]["bbn_baked_ao"] = True
         mat_records.append(
             {
                 "name": mat.name,
@@ -43,7 +49,7 @@ def minimal_shader_project(asset_name: str, materials: list, out_dir: Path) -> d
                 "roughness": 0.5,
                 "metallic": 0.0,
                 "textures": [],
-                "raw_blender_tree": shader_tree(tree, None, {}),
+                "raw_blender_tree": raw_tree,
             }
         )
 
@@ -758,8 +764,12 @@ def run(jobs: list[dict], out_path: Path) -> None:
         surface_mats = [
             m for m in mats if find_active_output(m.node_tree).inputs["Surface"].is_linked
         ]
-        if surface_mats:
-            mats = surface_mats
+        if not surface_mats:
+            record["stage"] = "SKIP_NON_MATERIAL"
+            record["detail"] = "volume-only shader scene (no surface material with linked Surface output)"
+            results.append(record)
+            continue
+        mats = surface_mats
 
         # In Cycles render scenes, prefer Principled BSDF test materials over studio backdrop
         # planes (e.g. Diffuse floor / Emission light cards) when both coexist.
@@ -822,6 +832,23 @@ def run(jobs: list[dict], out_path: Path) -> None:
                     for u, v in PROBES_UV
                 ]
             }
+        exported_images: dict[str, dict] = {}
+        for m in mats:
+            for t in walk_trees(m.node_tree):
+                for n in t.nodes:
+                    img = getattr(n, "image", None)
+                    if img is not None and img.name not in exported_images:
+                        w, h = int(img.size[0]), int(img.size[1])
+                        if w > 0 and h > 0:
+                            px = list(img.pixels)
+                            if len(px) == w * h * 4:
+                                exported_images[img.name] = {
+                                    "width": w,
+                                    "height": h,
+                                    "pixels": px,
+                                }
+        if exported_images:
+            probes_payload["images"] = exported_images
         probes_path.parent.mkdir(parents=True, exist_ok=True)
         probes_path.write_text(json.dumps(probes_payload))
         ref_path.parent.mkdir(parents=True, exist_ok=True)

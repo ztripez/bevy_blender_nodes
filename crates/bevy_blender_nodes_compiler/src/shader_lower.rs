@@ -15,6 +15,8 @@
 #[path = "shader_lower/bsdf.rs"]
 mod bsdf;
 mod cie;
+mod hair_volume;
+mod image_normal;
 mod inputs;
 mod lobes;
 mod math;
@@ -291,14 +293,25 @@ fn lower_material_output(
             .find(|l| l.to_node == output.name && l.to_socket == socket.identifier)
             .and_then(|l| find_node(tree, &l.from_node))
     };
-    lower_surface(output, "Surface", &mut env, ctx, surface, 0);
-    if let Some(volume) = source("Volume") {
+    let has_surface = sockets::input(output, "Surface").is_some_and(|s| {
+        tree.links
+            .iter()
+            .any(|l| l.to_node == output.name && l.to_socket == s.identifier)
+    });
+    if has_surface {
+        lower_surface(output, "Surface", &mut env, ctx, surface, 0);
+        if source("Volume").is_some() {
+            hair_volume::lower_output_volume(output, "Volume", &mut env, ctx, surface, 0);
+        }
+    } else if let Some(volume) = source("Volume") {
         shader_error(
             ctx,
             tree,
             volume,
             "volumetric shading is outside the surface-material profile",
         );
+    } else {
+        lower_surface(output, "Surface", &mut env, ctx, surface, 0);
     }
     if let Some(disp) = source("Displacement") {
         lower_material_displacement_socket(disp, &mut env, ctx, surface);
@@ -1283,7 +1296,21 @@ fn lower_shader_io_or_texture_node(
             ctx,
             depth,
         )),
-        "ShaderNodeTexImage" => Some(lower_tex_image_node(node, out_sock_ident, env, ctx, depth)),
+        "ShaderNodeTexImage" => Some(image_normal::lower_tex_image(
+            node,
+            out_sock_ident,
+            env,
+            ctx,
+            depth,
+        )),
+        "ShaderNodeTexEnvironment" => Some(image_normal::lower_tex_environment(
+            node,
+            out_sock_ident,
+            env,
+            ctx,
+            depth,
+        )),
+        "ShaderNodeTexSky" => Some(image_normal::lower_tex_sky(node, env, ctx, depth)),
         _ => {
             lower_shader_geometry_or_attr_node(node, out_sock_ident, out_sock_name, env, ctx, depth)
         }
@@ -1473,108 +1500,6 @@ fn lower_shader_view_weight_node(
         }
         _ => None,
     }
-}
-
-fn lower_tex_image_node(
-    node: &GraphNodeIr,
-    out_sock_name: &str,
-    env: &mut ScopeEnv<'_>,
-    ctx: &mut LowerCtx<'_>,
-    depth: usize,
-) -> ExprId {
-    let slot_meta = ctx
-        .mat_textures
-        .iter()
-        .find(|t| t.node_name == node.name)
-        .or_else(|| {
-            let img_prop = node
-                .properties
-                .get("image_name")
-                .and_then(SocketValue::as_str)?;
-            ctx.mat_textures.iter().find(|t| t.image_name == img_prop)
-        });
-
-    let (slot_name, relative_path, is_srgb, wrap) = if let Some(meta) = slot_meta {
-        (
-            meta.node_name.clone(),
-            Some(meta.relative_path.clone()),
-            meta.is_srgb,
-            meta.wrap,
-        )
-    } else {
-        let cs = node
-            .properties
-            .get("colorspace")
-            .and_then(SocketValue::as_str)
-            .unwrap_or("sRGB");
-        let ext = node
-            .properties
-            .get("extension")
-            .and_then(SocketValue::as_str)
-            .unwrap_or("REPEAT");
-        let w = match ext {
-            "EXTEND" | "CLIP" => WrapMode::Clamp,
-            "MIRROR" => WrapMode::Mirror,
-            _ => WrapMode::Periodic,
-        };
-        (
-            node.name.clone(),
-            None,
-            !cs.eq_ignore_ascii_case("Non-Color") && !cs.eq_ignore_ascii_case("Raw"),
-            w,
-        )
-    };
-
-    let mut uv_scale = [1.0_f32, 1.0];
-    let mut uv_offset = [0.0_f32, 0.0];
-    if let Some(v_sock) = sockets::input(node, "Vector")
-        && env
-            .tree
-            .links
-            .iter()
-            .any(|l| l.to_node == node.name && l.to_socket == v_sock.identifier)
-    {
-        let vec_id = eval_socket(node, v_sock, env, ctx, depth + 1);
-        match ctx.graph.get(vec_id) {
-            Some(&ExprNode::UvMapping {
-                location,
-                rotation,
-                scale,
-                ..
-            }) if rotation.iter().all(|angle| angle.abs() <= f32::EPSILON) => {
-                uv_scale = [scale[0], scale[1]];
-                uv_offset = [location[0], location[1]];
-            }
-            Some(ExprNode::UvMapping { .. } | ExprNode::VectorMapping { .. }) => shader_error(
-                ctx,
-                env.tree,
-                node,
-                "Image Texture supports only a constant Point mapping without rotation",
-            ),
-            _ => {}
-        }
-    }
-
-    let swizzle = if out_sock_name == "Alpha" {
-        TextureSwizzle::A
-    } else {
-        TextureSwizzle::Rgb
-    };
-    let encoding = if is_srgb {
-        TextureEncoding::Srgb
-    } else {
-        TextureEncoding::Linear
-    };
-
-    ctx.graph.push(ExprNode::Texture(TextureBinding {
-        slot_name,
-        relative_path,
-        encoding,
-        wrap,
-        swizzle,
-        uv_scale,
-        uv_offset,
-    }))
 }
 
 fn lower_shader_math_or_color_node(
@@ -1913,32 +1838,7 @@ fn lower_shader_normal_or_ao_node(
     depth: usize,
 ) -> Option<ExprId> {
     match node.bl_idname.as_str() {
-        "ShaderNodeNormalMap" => {
-            let space = node
-                .properties
-                .get("space")
-                .and_then(SocketValue::as_str)
-                .unwrap_or("TANGENT");
-            let uv = node
-                .properties
-                .get("uv_map")
-                .and_then(SocketValue::as_str)
-                .unwrap_or("");
-            if space != "TANGENT" || !uv.is_empty() {
-                shader_error(
-                    ctx,
-                    env.tree,
-                    node,
-                    "Normal Map supports tangent space on the active UV map",
-                );
-            }
-            let color = eval_socket_in(node, "Color", 1, env, ctx, depth + 1);
-            let strength = eval_socket_in(node, "Strength", 0, env, ctx, depth + 1);
-            Some(
-                ctx.graph
-                    .push(ExprNode::TangentNormalMap { color, strength }),
-            )
-        }
+        "ShaderNodeNormalMap" => Some(image_normal::lower_normal_map(node, env, ctx, depth)),
         "ShaderNodeBump" => {
             let strength = eval_socket_in(node, "Strength", 0, env, ctx, depth + 1);
             let distance = eval_socket_in(node, "Distance", 1, env, ctx, depth + 1);

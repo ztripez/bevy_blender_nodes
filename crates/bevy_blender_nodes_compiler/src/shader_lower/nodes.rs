@@ -33,6 +33,9 @@ pub(super) fn lower(
             ctx.graph.push(ExprNode::Blackbody { temperature })
         }
         "ShaderNodeWavelength" => wavelength(node, env, ctx, depth),
+        "ShaderNodeShaderToRGB" => {
+            super::hair_volume::lower_shader_to_rgb(node, output, env, ctx, depth)
+        }
         "ShaderNodeRadialTiling" => radial_tiling::lower(node, output, env, ctx, depth),
         _ => return super::inputs::lower(node, output, env, ctx, depth),
     })

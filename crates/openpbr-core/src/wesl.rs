@@ -16,6 +16,8 @@ use std::{collections::BTreeSet, fmt::Write};
 const OPENPBR_WESL_LIBRARY: &str = concat!(
     include_str!("wesl_library_head.wgsl"),
     include_str!("wesl_procedural.wgsl"),
+    "\n",
+    include_str!("wesl_sky.wgsl"),
     include_str!("wesl_patterns.wgsl"),
     "\n",
     include_str!("wesl_library_bump.wgsl"),
@@ -73,6 +75,26 @@ pub trait WeslBindingResolver {
         } else {
             "vec3<f32>(0.0, 0.0, 1.0)".to_string()
         }
+    }
+
+    /// Resolves a texture sample at an arbitrary Bevy-space `vec2<f32>` UV expression.
+    fn resolve_texture_at_uv(&self, tex: &TextureBinding, bevy_uv_wgsl: &str) -> String {
+        let mut probe = tex.clone();
+        probe.uv_scale = [0.0, 0.0];
+        probe.uv_offset = [0.0, 0.0];
+        let raw = if probe.swizzle == TextureSwizzle::Rgb {
+            self.resolve_texture_vec3(&probe)
+        } else {
+            format!("vec3<f32>({})", self.resolve_texture_scalar(&probe))
+        };
+        raw.replace(
+            "vec2<f32>(frag_uv0.x * 0.0 + 0.0, 1.0 - ((1.0 - frag_uv0.y) * 0.0 + 0.0))",
+            bevy_uv_wgsl,
+        )
+        .replace(
+            "vec2<f32>(v_uv0.x * 0.0 + 0.0, 1.0 - ((1.0 - v_uv0.y) * 0.0 + 0.0))",
+            bevy_uv_wgsl,
+        )
     }
 }
 
@@ -203,16 +225,12 @@ pub fn emit_expr_ssa_bindings(
                 );
             }
             ExprNode::TangentNormalMap { color, strength } => {
-                let rgb = vref(*color);
-                let weight = sref(*strength);
-                let n = resolver.resolve_geometry(GeometryInput::WorldNormal);
-                let _ = writeln!(
-                    out,
-                    "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, {rgb} * 2.0 - vec3<f32>(1.0));"
-                );
-                let _ = writeln!(
-                    out,
-                    "    let {var} = normalize(mix({n}, vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y), max({weight}, 0.0)));"
+                emit_tangent_normal_ssa_wgsl(
+                    &mut out,
+                    &var,
+                    &vref(*color),
+                    &sref(*strength),
+                    resolver,
                 );
             }
             other => emit_expr_node_wgsl(&mut out, &var, other, var_prefix, resolver),
@@ -220,6 +238,33 @@ pub fn emit_expr_ssa_bindings(
     }
 
     out
+}
+
+fn emit_tangent_normal_ssa_wgsl(
+    out: &mut String,
+    var: &str,
+    rgb: &str,
+    weight: &str,
+    resolver: &dyn WeslBindingResolver,
+) {
+    let n = resolver.resolve_geometry(GeometryInput::WorldNormal);
+    let _ = writeln!(out, "    let {var}_raw = {rgb} * 2.0 - vec3<f32>(1.0);");
+    let _ = writeln!(
+        out,
+        "    let {var}_ts = vec3<f32>({var}_raw.x * ({weight}), {var}_raw.y * ({weight}), mix(1.0, {var}_raw.z, clamp({weight}, 0.0, 1.0)));"
+    );
+    let _ = writeln!(
+        out,
+        "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, {var}_ts);"
+    );
+    let _ = writeln!(
+        out,
+        "    let {var}_wn = vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y);"
+    );
+    let _ = writeln!(
+        out,
+        "    let {var} = select({n}, normalize({var}_wn), dot({var}_wn, {var}_wn) > 1e-16);"
+    );
 }
 
 /// Emits the unary vector operation for a named vector in either shader stage.
@@ -891,6 +936,15 @@ fn emit_blender_tex_wgsl(
                 *kind as u32
             );
         }
+        ExprNode::ImageSample {
+            binding,
+            vector,
+            box_blend,
+            ..
+        } => emit_image_sample_wgsl(out, var, binding, &vref(*vector), *box_blend, resolver),
+        ExprNode::SkyTexture { vector, params } => {
+            emit_sky_texture_wgsl(out, var, &vref(*vector), params);
+        }
         ExprNode::BlenderNoise {
             vector,
             w,
@@ -1087,6 +1141,131 @@ fn emit_pattern_tex_wgsl(
         _ => return emit_checker_tex_wgsl(out, var, node, var_prefix, resolver),
     };
     let _ = writeln!(out, "    let {var}: vec3<f32> = {call};");
+}
+
+fn emit_image_sample_wgsl(
+    out: &mut String,
+    var: &str,
+    binding: &TextureBinding,
+    co_expr: &str,
+    box_blend: Option<f32>,
+    resolver: &dyn WeslBindingResolver,
+) {
+    if let Some(blend) = box_blend {
+        let wn = resolver.resolve_geometry(GeometryInput::WorldNormal);
+        let obj_m = resolver.resolve_object_matrix();
+        let view_m = resolver.resolve_view_matrix();
+        let _ = writeln!(
+            out,
+            "    let {var}_sn = openpbr_space_transform({wn}, {obj_m}, {view_m}, 0u, 1u, 2u);"
+        );
+        let _ = writeln!(
+            out,
+            "    let {var}_w = openpbr_box_weights({var}_sn, {blend:?});"
+        );
+        let _ = writeln!(
+            out,
+            "    let {var}_ux = vec2<f32>(select({co_expr}.y, 1.0 - {co_expr}.y, {var}_sn.x < 0.0), 1.0 - {co_expr}.z);"
+        );
+        let _ = writeln!(
+            out,
+            "    let {var}_uy = vec2<f32>(select({co_expr}.x, 1.0 - {co_expr}.x, {var}_sn.y > 0.0), 1.0 - {co_expr}.z);"
+        );
+        let _ = writeln!(
+            out,
+            "    let {var}_uz = vec2<f32>(select({co_expr}.y, 1.0 - {co_expr}.y, {var}_sn.z > 0.0), 1.0 - {co_expr}.x);"
+        );
+        let sx = resolver.resolve_texture_at_uv(binding, &format!("{var}_ux"));
+        let sy = resolver.resolve_texture_at_uv(binding, &format!("{var}_uy"));
+        let sz = resolver.resolve_texture_at_uv(binding, &format!("{var}_uz"));
+        let _ = writeln!(
+            out,
+            "    let {var}: vec3<f32> = {var}_w.x * ({sx}) + {var}_w.y * ({sy}) + {var}_w.z * ({sz});"
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "    let {var}_uv = vec2<f32>({co_expr}.x, 1.0 - {co_expr}.y);"
+        );
+        let sampled = resolver.resolve_texture_at_uv(binding, &format!("{var}_uv"));
+        let _ = writeln!(out, "    let {var}: vec3<f32> = {sampled};");
+    }
+}
+
+fn fmt_vec4(s: &[f32]) -> String {
+    format!("vec4<f32>({:?}, {:?}, {:?}, {:?})", s[0], s[1], s[2], s[3])
+}
+
+fn emit_sky_texture_wgsl(
+    out: &mut String,
+    var: &str,
+    dir_expr: &str,
+    params: &crate::sky::SkyModelParams,
+) {
+    match params {
+        crate::sky::SkyModelParams::Preetham {
+            sunphi,
+            suntheta,
+            radiance: [rx, ry, rz],
+            config_x: cx,
+            config_y: cy,
+            config_z: cz,
+        } => {
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = openpbr_sky_preetham({dir_expr}, {sunphi:?}, {suntheta:?}, vec3<f32>({rx:?}, {ry:?}, {rz:?}), {}, {:?}, {}, {:?}, {}, {:?});",
+                fmt_vec4(&cx[..4]),
+                cx[4],
+                fmt_vec4(&cy[..4]),
+                cy[4],
+                fmt_vec4(&cz[..4]),
+                cz[4]
+            );
+        }
+        crate::sky::SkyModelParams::HosekWilkie {
+            sunphi,
+            suntheta,
+            radiance: [rx, ry, rz],
+            config_x: cx,
+            config_y: cy,
+            config_z: cz,
+        } => {
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = openpbr_sky_hosek({dir_expr}, {sunphi:?}, {suntheta:?}, vec3<f32>({rx:?}, {ry:?}, {rz:?}), {}, {}, {:?}, {}, {}, {:?}, {}, {}, {:?});",
+                fmt_vec4(&cx[..4]),
+                fmt_vec4(&cx[4..8]),
+                cx[8],
+                fmt_vec4(&cy[..4]),
+                fmt_vec4(&cy[4..8]),
+                cy[8],
+                fmt_vec4(&cz[..4]),
+                fmt_vec4(&cz[4..8]),
+                cz[8]
+            );
+        }
+        crate::sky::SkyModelParams::Nishita(n) => {
+            let [bx, by, bz] = n.pixel_bottom;
+            let [tx, ty, tz] = n.pixel_top;
+            let sun_v = fmt_vec4(&[
+                n.sun_elevation,
+                n.sun_rotation,
+                n.angular_diameter,
+                n.sun_intensity,
+            ]);
+            let atmo_v = fmt_vec4(&[
+                n.altitude_km,
+                n.air_density,
+                n.aerosol_density,
+                n.ozone_density,
+            ]);
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = openpbr_sky_nishita({dir_expr}, {}, {sun_v}, {:?}, vec3<f32>({bx:?}, {by:?}, {bz:?}), vec3<f32>({tx:?}, {ty:?}, {tz:?}), {atmo_v});",
+                n.multiple_scattering, n.earth_intersection_angle
+            );
+        }
+    }
 }
 
 fn emit_checker_tex_wgsl(

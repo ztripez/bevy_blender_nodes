@@ -907,3 +907,43 @@ fn openpbr_blender_voronoi(
     if out_kind == 3u { return vec3<f32>(acc_p.w); }
     return vec3<f32>(0.0);
 }
+
+fn openpbr_box_weights(n_obj: vec3<f32>, blend: f32) -> vec3<f32> {
+    var n = abs(n_obj);
+    let sum = n.x + n.y + n.z;
+    if sum <= 1e-12 {
+        return vec3<f32>(1.0, 0.0, 0.0);
+    }
+    n = n / sum;
+    let lim = 0.5 * (1.0 + blend);
+    if n.x > lim * (n.x + n.y) && n.x > lim * (n.x + n.z) {
+        return vec3<f32>(1.0, 0.0, 0.0);
+    }
+    if n.y > lim * (n.x + n.y) && n.y > lim * (n.y + n.z) {
+        return vec3<f32>(0.0, 1.0, 0.0);
+    }
+    if n.z > lim * (n.x + n.z) && n.z > lim * (n.y + n.z) {
+        return vec3<f32>(0.0, 0.0, 1.0);
+    }
+    if blend > 0.0 {
+        if n.z < (1.0 - lim) * (n.y + n.x) {
+            let wx = clamp((n.x / (n.x + n.y) - 0.5 * (1.0 - blend)) / blend, 0.0, 1.0);
+            return vec3<f32>(wx, 1.0 - wx, 0.0);
+        }
+        if n.x < (1.0 - lim) * (n.y + n.z) {
+            let wy = clamp((n.y / (n.y + n.z) - 0.5 * (1.0 - blend)) / blend, 0.0, 1.0);
+            return vec3<f32>(0.0, wy, 1.0 - wy);
+        }
+        if n.y < (1.0 - lim) * (n.x + n.z) {
+            let wx = clamp((n.x / (n.x + n.z) - 0.5 * (1.0 - blend)) / blend, 0.0, 1.0);
+            return vec3<f32>(wx, 0.0, 1.0 - wx);
+        }
+        let denom = 2.0 * lim - 1.0;
+        return vec3<f32>(
+            ((2.0 - lim) * n.x + (lim - 1.0)) / denom,
+            ((2.0 - lim) * n.y + (lim - 1.0)) / denom,
+            ((2.0 - lim) * n.z + (lim - 1.0)) / denom
+        );
+    }
+    return vec3<f32>(1.0, 0.0, 0.0);
+}

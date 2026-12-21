@@ -4,11 +4,15 @@ pub mod blackbody;
 pub mod curve;
 pub mod cycles;
 pub mod expr;
+pub mod image_sample;
 pub mod layers;
 pub mod materialx;
 pub mod math;
 pub mod patterns;
 pub(crate) mod procedural;
+pub mod sky;
+pub(crate) mod sky_hosek_data;
+pub mod sky_nishita;
 pub mod textures;
 pub mod wesl;
 
@@ -515,6 +519,8 @@ pub struct SurfaceSampleCtx {
     pub textures_rgb: BTreeMap<String, Vec3>,
     /// Sampled raw alpha channel values keyed by texture `slot_name`.
     pub textures_alpha: BTreeMap<String, f32>,
+    /// Full 2D RGBA image buffers keyed by Blender image name or texture `slot_name`.
+    pub images: BTreeMap<String, image_sample::SampledImage2d>,
 }
 
 impl Default for SurfaceSampleCtx {
@@ -545,6 +551,7 @@ impl SurfaceSampleCtx {
             attribute_alpha: BTreeMap::new(),
             textures_rgb: BTreeMap::new(),
             textures_alpha: BTreeMap::new(),
+            images: BTreeMap::new(),
         }
     }
 }
