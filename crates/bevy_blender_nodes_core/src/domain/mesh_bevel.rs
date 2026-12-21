@@ -58,7 +58,11 @@ pub fn sample_profile_curve(curve_geo: &GeoData) -> Vec<Vec2> {
     if spline.polyline.len() < 2 {
         return Vec::new();
     }
-    spline.polyline.iter().map(|p| Vec2::new(p.x, p.y)).collect()
+    spline
+        .polyline
+        .iter()
+        .map(|p| Vec2::new(p.x, p.y))
+        .collect()
 }
 
 /// Evaluates the Blender-exact beveled profile point between `p0` and `p1` around `corner`.
@@ -140,7 +144,11 @@ impl MeshTopo {
             for i in 0..verts.len() {
                 let a = verts[i];
                 let b = verts[(i + 1) % verts.len()];
-                let (key, dir) = if a < b { ([a, b], true) } else { ([b, a], false) };
+                let (key, dir) = if a < b {
+                    ([a, b], true)
+                } else {
+                    ([b, a], false)
+                };
                 let ei = *edge_map.entry(key).or_insert_with(|| {
                     let id = edges.len();
                     edges.push(key);
@@ -245,13 +253,7 @@ fn compute_face_normal(positions: &[Vec3], verts: &[u32]) -> Vec3 {
     n.normalize_or_zero()
 }
 
-fn line_intersect_in_plane(
-    p0: Vec3,
-    d0: Vec3,
-    p1: Vec3,
-    d1: Vec3,
-    normal: Vec3,
-) -> Option<Vec3> {
+fn line_intersect_in_plane(p0: Vec3, d0: Vec3, p1: Vec3, d1: Vec3, normal: Vec3) -> Option<Vec3> {
     let cross = d0.cross(d1);
     let denom = cross.dot(normal);
     if denom.abs() < 1e-6 {
@@ -292,6 +294,7 @@ struct BevelOut {
     face_is_edge: Vec<bool>,
     outer_edges: BTreeSet<[u32; 2]>,
     mid_edges: BTreeSet<[u32; 2]>,
+    edge_src: BTreeMap<[u32; 2], usize>,
     vert_src: Vec<u32>,
     face_materials: Vec<u16>,
     face_smooth: Vec<bool>,
@@ -307,10 +310,16 @@ impl BevelOut {
             face_is_edge: Vec::new(),
             outer_edges: BTreeSet::new(),
             mid_edges: BTreeSet::new(),
+            edge_src: BTreeMap::new(),
             vert_src: (0..src_pt.positions.len() as u32).collect(),
             face_materials: Vec::new(),
             face_smooth: Vec::new(),
         }
+    }
+
+    fn record_edge_src(&mut self, a: u32, b: u32, src_ei: usize) {
+        let key = if a < b { [a, b] } else { [b, a] };
+        self.edge_src.entry(key).or_insert(src_ei);
     }
 
     fn add_vert(&mut self, pos: Vec3, src_v: u32) -> u32 {
@@ -639,10 +648,14 @@ fn compute_corner_bound_pos(
         )
     } else if prev_bev {
         let off_p = edge_offset_for_face(offsets, topo, e_prev, v, f);
-        Some(slide_along_edge_for_offset(v_pos, d_prev, d_next, fnrm, off_p))
+        Some(slide_along_edge_for_offset(
+            v_pos, d_prev, d_next, fnrm, off_p,
+        ))
     } else {
         let off_n = edge_offset_for_face(offsets, topo, e_next, v, f);
-        Some(slide_along_edge_for_offset(v_pos, d_next, d_prev, fnrm, off_n))
+        Some(slide_along_edge_for_offset(
+            v_pos, d_next, d_prev, fnrm, off_n,
+        ))
     }
 }
 
@@ -660,7 +673,8 @@ fn emit_edge_bevel_strips(
             continue;
         }
         let [va, vb] = topo.edges[ei];
-        let (Some(arc_a), Some(arc_b)) = (edge_end_arcs.get(&(ei, va)), edge_end_arcs.get(&(ei, vb)))
+        let (Some(arc_a), Some(arc_b)) =
+            (edge_end_arcs.get(&(ei, va)), edge_end_arcs.get(&(ei, vb)))
         else {
             continue;
         };
@@ -668,6 +682,7 @@ fn emit_edge_bevel_strips(
             .first()
             .and_then(|he| pt.face_materials.get(he.face).copied())
             .unwrap_or(0);
+        let src_face = topo.edge_faces[ei].first().map(|he| he.face);
         let smooth = topo.edge_faces[ei]
             .first()
             .and_then(|he| pt.face_smooth.get(he.face).copied())
@@ -675,10 +690,12 @@ fn emit_edge_bevel_strips(
         for s in 0..segs {
             let quad = vec![arc_a[s], arc_b[s], arc_b[s + 1], arc_a[s + 1]];
             let fidx = out.faces.len();
-            out.add_face(quad, None, mat, smooth);
+            out.add_face(quad, src_face, mat, smooth);
             if fidx < out.face_is_edge.len() {
                 out.face_is_edge[fidx] = true;
             }
+            out.record_edge_src(arc_a[s], arc_b[s], ei);
+            out.record_edge_src(arc_a[s + 1], arc_b[s + 1], ei);
         }
         BevelOut::mark_edge(&mut out.outer_edges, arc_a[0], arc_b[0]);
         BevelOut::mark_edge(&mut out.outer_edges, arc_a[segs], arc_b[segs]);
@@ -734,11 +751,14 @@ fn rebuild_original_faces(
         let fe = &topo.face_edges[f];
         let n = fv.len();
         let mut new_verts = Vec::with_capacity(n + segs);
+        let mut corner_last: Vec<u32> = Vec::with_capacity(n);
+        let mut corner_first: Vec<u32> = Vec::with_capacity(n);
         for (i, &v) in fv.iter().enumerate() {
             let e_prev = fe[(i + n - 1) % n];
             let e_next = fe[i];
             let prev_bev = edge_end_arcs.contains_key(&(e_prev, v));
             let next_bev = edge_end_arcs.contains_key(&(e_next, v));
+            let start_idx = new_verts.len();
             if !prev_bev && !next_bev {
                 if let Some(arc) = find_arc_for_unbeveled_corner(
                     topo,
@@ -759,6 +779,15 @@ fn rebuild_original_faces(
                 new_verts.push(bv);
             } else {
                 new_verts.push(v);
+            }
+            corner_first.push(new_verts[start_idx]);
+            corner_last.push(*new_verts.last().unwrap_or(&v));
+        }
+        for (i, &orig_ei) in fe.iter().enumerate() {
+            let a = corner_last[i];
+            let b = corner_first[(i + 1) % n];
+            if a != b {
+                out.record_edge_src(a, b, orig_ei);
             }
         }
         let mat = pt.face_materials.get(f).copied().unwrap_or(0);
@@ -835,8 +864,14 @@ fn bevel_edges_mode(
         if !sel || topo.edge_faces[ei].len() < 2 {
             continue;
         }
-        let f_l = topo.edge_faces[ei].iter().find(|he| he.dir).map(|he| he.face);
-        let f_r = topo.edge_faces[ei].iter().find(|he| !he.dir).map(|he| he.face);
+        let f_l = topo.edge_faces[ei]
+            .iter()
+            .find(|he| he.dir)
+            .map(|he| he.face);
+        let f_r = topo.edge_faces[ei]
+            .iter()
+            .find(|he| !he.dir)
+            .map(|he| he.face);
         let (Some(fl), Some(fr)) = (f_l, f_r) else {
             continue;
         };
@@ -977,6 +1012,17 @@ fn compact_and_build_pt(src_pt: &PointTable, out: BevelOut, params: &BevelParams
         face_corners.extend(mapped);
         face_offsets.push(face_corners.len() as u32);
     }
+    let remap_edge_src: BTreeMap<[u32; 2], usize> = out
+        .edge_src
+        .iter()
+        .filter_map(|(&[a, b], &ei)| {
+            if !used[a as usize] || !used[b as usize] {
+                return None;
+            }
+            let (ra, rb) = (remap[a as usize], remap[b as usize]);
+            Some((if ra < rb { [ra, rb] } else { [rb, ra] }, ei))
+        })
+        .collect();
     let mut pt = PointTable {
         positions,
         normals: vec![Vec3::Z; vert_src.len()],
@@ -987,7 +1033,7 @@ fn compact_and_build_pt(src_pt: &PointTable, out: BevelOut, params: &BevelParams
         face_smooth: out.face_smooth,
         ..PointTable::default()
     };
-    copy_bevel_attrs(src_pt, &out.face_src, &vert_src, &mut pt);
+    copy_bevel_attrs(src_pt, &out.face_src, &vert_src, &remap_edge_src, &mut pt);
     if let Some(name) = &params.attrs.vertex_face {
         pt.attributes.insert(
             (AttrDomainIr::Face, name.clone()),
@@ -1027,10 +1073,40 @@ fn compact_and_build_pt(src_pt: &PointTable, out: BevelOut, params: &BevelParams
     pt
 }
 
+fn sample_face_corner_val(src_pt: &PointTable, col: &AttrColumn, f: usize, pos: Vec3) -> AttrValue {
+    let s = src_pt.face_offsets[f] as usize;
+    let e = src_pt.face_offsets[f + 1] as usize;
+    if s >= e {
+        return AttrValue::Float(0.0);
+    }
+    let mut sum_v = Vec3::ZERO;
+    let mut sum_f = 0.0_f32;
+    let mut tw = 0.0_f32;
+    for c in s..e {
+        let p = src_pt.positions[src_pt.face_corners[c] as usize];
+        let d = p.distance(pos);
+        if d < 1e-4 {
+            return col.get(c);
+        }
+        let w = 1.0 / d.max(1e-6);
+        let v = col.get(c);
+        sum_v += v.as_vec3() * w;
+        sum_f += v.as_f32() * w;
+        tw += w;
+    }
+    let inv = if tw > 1e-12 { 1.0 / tw } else { 0.0 };
+    match col {
+        AttrColumn::Float(_) => AttrValue::Float(sum_f * inv),
+        AttrColumn::Vec3(_) => AttrValue::Vec3(sum_v * inv),
+        _ => col.get(s),
+    }
+}
+
 fn copy_bevel_attrs(
     src_pt: &PointTable,
     face_src: &[Option<usize>],
     vert_src: &[u32],
+    edge_src: &BTreeMap<[u32; 2], usize>,
     dst_pt: &mut PointTable,
 ) {
     let vert_indices: Vec<usize> = vert_src.iter().map(|&v| v as usize).collect();
@@ -1049,8 +1125,48 @@ fn copy_bevel_attrs(
                 }
                 dst_pt.attributes.insert((dom, name.clone()), out_col);
             }
+            AttrDomainIr::Edge => {
+                let mut out_col = col.zeros_like(0);
+                for e in &dst_pt.edges {
+                    let key = if e[0] < e[1] { *e } else { [e[1], e[0]] };
+                    let v = edge_src
+                        .get(&key)
+                        .map_or_else(|| default_zero_like(col), |&ei| col.get(ei));
+                    push_col_val(&mut out_col, v);
+                }
+                dst_pt.attributes.insert((dom, name.clone()), out_col);
+            }
+            AttrDomainIr::Corner => {
+                let mut out_col = col.zeros_like(0);
+                for (fi, sf) in face_src.iter().enumerate() {
+                    let s = dst_pt.face_offsets[fi] as usize;
+                    let e = dst_pt.face_offsets[fi + 1] as usize;
+                    for c in s..e {
+                        let vi = dst_pt.face_corners[c] as usize;
+                        let pos = dst_pt.positions[vi];
+                        let v = sf.map_or_else(
+                            || default_zero_like(col),
+                            |f| sample_face_corner_val(src_pt, col, f, pos),
+                        );
+                        push_col_val(&mut out_col, v);
+                    }
+                }
+                dst_pt.attributes.insert((dom, name.clone()), out_col);
+            }
             _ => {}
         }
+    }
+}
+
+fn default_zero_like(col: &AttrColumn) -> AttrValue {
+    match col {
+        AttrColumn::Float(_) => AttrValue::Float(0.0),
+        AttrColumn::Int(_) => AttrValue::Int(0),
+        AttrColumn::Bool(_) => AttrValue::Bool(false),
+        AttrColumn::Vec3(_) => AttrValue::Vec3(Vec3::ZERO),
+        AttrColumn::Color(_) => AttrValue::Color([0.0; 4]),
+        AttrColumn::Quat(_) => AttrValue::Quat(bevy_math::Quat::IDENTITY),
+        AttrColumn::Mat4(_) => AttrValue::Mat4(bevy_math::Mat4::IDENTITY),
     }
 }
 
@@ -1092,7 +1208,13 @@ pub fn mesh_bevel(
                 return geo;
             }
             let offs: Vec<f32> = (0..nv)
-                .map(|v| if sel[v] { vert_offset(&geo, v).max(0.0) } else { 0.0 })
+                .map(|v| {
+                    if sel[v] {
+                        vert_offset(&geo, v).max(0.0)
+                    } else {
+                        0.0
+                    }
+                })
                 .collect();
             bevel_vertices_mode(&geo.points, &topo, &sel, &offs, params)
         }
@@ -1103,7 +1225,13 @@ pub fn mesh_bevel(
                 return geo;
             }
             let offs: Vec<[f32; 4]> = (0..ne)
-                .map(|e| if sel[e] { edge_offsets(&geo, e) } else { [0.0; 4] })
+                .map(|e| {
+                    if sel[e] {
+                        edge_offsets(&geo, e)
+                    } else {
+                        [0.0; 4]
+                    }
+                })
                 .collect();
             bevel_edges_mode(&geo.points, &topo, &sel, &offs, params)
         }

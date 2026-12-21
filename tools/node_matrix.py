@@ -139,7 +139,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeRotateInstances": "Requires literal `Pivot Point=(0,0,0)` and `Local Space=true`.",
     "GeometryNodeSampleCurve": "Rotation and matrix `Value` types rejected; colors drop alpha.",
     "GeometryNodeSampleIndex": "No Grease Pencil `LAYER` domain; colors drop alpha.",
-    "GeometryNodeMeshBevel": "Blender 5.2 `Edges` and `Vertices` modes with per-edge 4 offsets, `Segments`, superellipse `Shape`, custom `Profile` curve sampling, and selection outputs (`Vertex Face`, `Edge Face`, `Outer Edge`, `Mid Edge`). Per-corner `Miter`/`Spread` arc overrides and corner/edge attribute interpolation are not yet modeled.",
+    "GeometryNodeMeshBevel": "Blender 5.2 `Edges` and `Vertices` modes with per-edge 4 offsets, `Segments`, superellipse `Shape`, custom `Profile` curve sampling, `Point`/`Edge`/`Face`/`Corner` attribute propagation, and selection outputs (`Vertex Face`, `Edge Face`, `Outer Edge`, `Mid Edge`). Per-corner `Miter`/`Spread` arc overrides are not yet modeled.",
     "GeometryNodeMeshBoolean": "Pure-Rust polygon-preserving CSG for `INTERSECT`, `UNION`, and `DIFFERENCE` (including multi-input `Mesh 2` and `Intersecting Edges`). `Self Intersection`, `Hole Tolerant`, and non-manifold solver errors are accepted as parameters without specialized handling.",
     "GeometryNodeScaleElements": "Supports `FACE` and `EDGE` domains, `UNIFORM` and `SINGLE_AXIS` modes, and arbitrary `Center`/`Axis` fields (defaulting unlinked `Center` to element `Position`).",
     "GeometryNodeScaleInstances": "Requires literal `Center=(0,0,0)` and `Local Space=true`.",
