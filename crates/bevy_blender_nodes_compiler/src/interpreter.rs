@@ -15,7 +15,7 @@ use bevy_blender_nodes_core::{
     AccumulateMode, AttrColumn, EvaluatedCurve, FieldStatOp, FieldValueType, GeoData, PointTable,
     TransferDomainIds, TransferPatternMode, align_euler_to_vector, align_rotation_to_vector,
     axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix, combine_transform,
-    curve_to_mesh, curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat,
+    curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat,
     eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
     eval_integer_math, flip_faces, hash_value_color, hash_value_float, hash_value_int,
     hash_value_mat4, hash_value_quat, hash_value_string, hash_value_vec3, invert_matrix,
@@ -1635,10 +1635,7 @@ fn eval_geo_curve_value_or_convert_ops(
             let prof_geo = profile_curve.map(|pr| eval_geo_reg(state, pr));
             let prof_c = prof_geo.as_ref().and_then(|g| g.curves.as_deref());
             let base = eval_geo_reg(state, *curves);
-            let Some(c) = &base.curves else {
-                return Some(GeoData::default());
-            };
-            Some(curve_to_mesh(c, prof_c, sc, *fill_caps))
+            Some((*base).clone().curve_to_mesh_in_instances(prof_c, sc, *fill_caps))
         }
         GeoInstr::CurveToPoints {
             curves,

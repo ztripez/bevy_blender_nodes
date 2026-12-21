@@ -1797,7 +1797,7 @@ fn emit_geo_curve_value_or_convert_expr(kinds: &[RustValKind], instr: &GeoInstr)
             );
             let sc = call_scalar_as(*scale, kinds, RustValKind::Float);
             Some(format!(
-                "Arc::new(reg_{}.curves.as_ref().map_or_else(GeoData::default, |c| curve_to_mesh(c, {prof}, {sc}, {fill_caps})))",
+                "Arc::new((*reg_{}).clone().curve_to_mesh_in_instances({prof}, {sc}, {fill_caps}))",
                 curves.0
             ))
         }
