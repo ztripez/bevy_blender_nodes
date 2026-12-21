@@ -362,7 +362,11 @@ fn mesh_w4_scale_boolean_and_bevel_agree() {
     );
 
     let boolean = both("mesh_w4_boolean");
-    assert_eq!(boolean.points.face_count(), 9, "cube - corner cube = 9 faces");
+    assert_eq!(
+        boolean.points.face_count(),
+        9,
+        "cube - corner cube = 9 faces"
+    );
     assert_eq!(boolean.points.positions.len(), 14);
     assert_eq!(boolean.points.edges.len(), 21);
 

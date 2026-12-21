@@ -20,9 +20,7 @@ use crate::{
 };
 use bevy_blender_nodes_core::domain::{
     GeoData,
-    mesh_bevel::{
-        BevelAffect, BevelAttrNames, BevelParams, mesh_bevel, sample_profile_curve,
-    },
+    mesh_bevel::{BevelAffect, BevelAttrNames, BevelParams, mesh_bevel, sample_profile_curve},
     mesh_boolean::{BooleanOperation, BooleanParams, BooleanSolver, mesh_boolean},
     mesh_ops::{ScaleElementsDomain, ScaleElementsMode, scale_elements},
 };
@@ -243,8 +241,8 @@ fn lower_mesh_bevel(
     let edge_face_attr = opt_attr_name(scope, node, "Edge Face", "eface", uid, out_name);
     let outer_edge_attr = opt_attr_name(scope, node, "Outer Edge", "oedge", uid, out_name);
     let mid_edge_attr = opt_attr_name(scope, node, "Mid Edge", "medge", uid, out_name);
-    ctx.prog
-        .push(GeoInstr::MeshOp(MeshOpInstr::W4(MeshOpW4Instr::MeshBevel {
+    ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::W4(
+        MeshOpW4Instr::MeshBevel {
             mesh,
             affect,
             selection,
@@ -257,7 +255,8 @@ fn lower_mesh_bevel(
             edge_face_attr,
             outer_edge_attr,
             mid_edge_attr,
-        })))
+        },
+    )))
 }
 
 fn lower_mesh_boolean(
@@ -304,14 +303,14 @@ fn lower_mesh_boolean(
     let self_intersection = sock_bool(node, "Self Intersection", false, scope, ctx, depth + 1);
     let hole_tolerant = sock_bool(node, "Hole Tolerant", false, scope, ctx, depth + 1);
     let uid = ctx.prog.instructions.len();
-    let intersecting_edges_attr = if matches!(solver, BooleanSolver::Exact | BooleanSolver::Manifold)
-    {
-        opt_attr_name(scope, node, "Intersecting Edges", "ie", uid, out_name)
-    } else {
-        None
-    };
-    ctx.prog
-        .push(GeoInstr::MeshOp(MeshOpInstr::W4(MeshOpW4Instr::MeshBoolean {
+    let intersecting_edges_attr =
+        if matches!(solver, BooleanSolver::Exact | BooleanSolver::Manifold) {
+            opt_attr_name(scope, node, "Intersecting Edges", "ie", uid, out_name)
+        } else {
+            None
+        };
+    ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::W4(
+        MeshOpW4Instr::MeshBoolean {
             base,
             others,
             operation,
@@ -319,7 +318,8 @@ fn lower_mesh_boolean(
             self_intersection,
             hole_tolerant,
             intersecting_edges_attr,
-        })))
+        },
+    )))
 }
 
 fn parse_scale_mode(node: &GraphNodeIr) -> ScaleElementsMode {
@@ -365,8 +365,8 @@ fn lower_scale_elements(
         ctx.prog.push(GeoInstr::FieldPosition)
     };
     let axis = sock_vec3(node, "Axis", [1.0, 0.0, 0.0], scope, ctx, depth + 1);
-    ctx.prog
-        .push(GeoInstr::MeshOp(MeshOpInstr::W4(MeshOpW4Instr::ScaleElements {
+    ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::W4(
+        MeshOpW4Instr::ScaleElements {
             mesh,
             domain,
             mode,
@@ -374,7 +374,8 @@ fn lower_scale_elements(
             scale,
             center,
             axis,
-        })))
+        },
+    )))
 }
 
 /// Evaluates a [`MeshOpW4Instr`] inside the CPU interpreter.
@@ -494,17 +495,40 @@ fn eval_mesh_bevel(state: &mut InterpState<'_>, op: &MeshOpW4Instr) -> GeoData {
         |g, i| {
             selection.is_none_or(|sr| eval_field(state, sr, EvalContext::on(g, dom, i)).as_bool())
         },
-        |g, i| eval_field(state, *vert_offset, EvalContext::on(g, AttrDomainIr::Point, i)).as_f32(),
+        |g, i| {
+            eval_field(
+                state,
+                *vert_offset,
+                EvalContext::on(g, AttrDomainIr::Point, i),
+            )
+            .as_f32()
+        },
         |g, i| {
             [
-                eval_field(state, edge_offsets[0], EvalContext::on(g, AttrDomainIr::Edge, i))
-                    .as_f32(),
-                eval_field(state, edge_offsets[1], EvalContext::on(g, AttrDomainIr::Edge, i))
-                    .as_f32(),
-                eval_field(state, edge_offsets[2], EvalContext::on(g, AttrDomainIr::Edge, i))
-                    .as_f32(),
-                eval_field(state, edge_offsets[3], EvalContext::on(g, AttrDomainIr::Edge, i))
-                    .as_f32(),
+                eval_field(
+                    state,
+                    edge_offsets[0],
+                    EvalContext::on(g, AttrDomainIr::Edge, i),
+                )
+                .as_f32(),
+                eval_field(
+                    state,
+                    edge_offsets[1],
+                    EvalContext::on(g, AttrDomainIr::Edge, i),
+                )
+                .as_f32(),
+                eval_field(
+                    state,
+                    edge_offsets[2],
+                    EvalContext::on(g, AttrDomainIr::Edge, i),
+                )
+                .as_f32(),
+                eval_field(
+                    state,
+                    edge_offsets[3],
+                    EvalContext::on(g, AttrDomainIr::Edge, i),
+                )
+                .as_f32(),
             ]
         },
     )
@@ -609,10 +633,38 @@ fn emit_mesh_bevel_expr(kinds: &[RustValKind], op: &MeshOpW4Instr) -> String {
         "AttrDomainIr::Point",
         "i",
     );
-    let e0 = call_field_as(edge_offsets[0], kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "i");
-    let e1 = call_field_as(edge_offsets[1], kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "i");
-    let e2 = call_field_as(edge_offsets[2], kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "i");
-    let e3 = call_field_as(edge_offsets[3], kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "i");
+    let e0 = call_field_as(
+        edge_offsets[0],
+        kinds,
+        RustValKind::Float,
+        "g",
+        "AttrDomainIr::Edge",
+        "i",
+    );
+    let e1 = call_field_as(
+        edge_offsets[1],
+        kinds,
+        RustValKind::Float,
+        "g",
+        "AttrDomainIr::Edge",
+        "i",
+    );
+    let e2 = call_field_as(
+        edge_offsets[2],
+        kinds,
+        RustValKind::Float,
+        "g",
+        "AttrDomainIr::Edge",
+        "i",
+    );
+    let e3 = call_field_as(
+        edge_offsets[3],
+        kinds,
+        RustValKind::Float,
+        "g",
+        "AttrDomainIr::Edge",
+        "i",
+    );
     let segs = call_scalar_as(*segments, kinds, RustValKind::Int);
     let sh = call_scalar_as(*shape, kinds, RustValKind::Float);
     let prof = profile.map_or_else(

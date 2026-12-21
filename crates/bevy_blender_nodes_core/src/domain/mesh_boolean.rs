@@ -893,7 +893,10 @@ fn copy_attributes_and_uvs(
         }
     }
     if let Some(attr_name) = &params.intersecting_edges_attr
-        && matches!(params.solver, BooleanSolver::Exact | BooleanSolver::Manifold)
+        && matches!(
+            params.solver,
+            BooleanSolver::Exact | BooleanSolver::Manifold
+        )
     {
         let flags = compute_intersecting_edges(faces, &out_pt.edges);
         out_pt.attributes.insert(

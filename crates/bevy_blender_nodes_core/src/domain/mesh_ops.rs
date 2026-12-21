@@ -220,7 +220,12 @@ fn cube_3d_shell(size: Vec3, vx: u32, vy: u32, vz: u32, uv_attr: Option<&str>) -
         pt.face_offsets.push(pt.face_corners.len() as u32);
         pt.corner_uvs.extend_from_slice(&uvs);
         // Match Blender 5.2's MeshCube edge insertion order: closing edge (v3, v0) first.
-        for [a, b] in [[vs[3], vs[0]], [vs[0], vs[1]], [vs[1], vs[2]], [vs[2], vs[3]]] {
+        for [a, b] in [
+            [vs[3], vs[0]],
+            [vs[0], vs[1]],
+            [vs[1], vs[2]],
+            [vs[2], vs[3]],
+        ] {
             let key = if a < b { [a, b] } else { [b, a] };
             if edge_seen.insert(key) {
                 pt.edges.push(key);

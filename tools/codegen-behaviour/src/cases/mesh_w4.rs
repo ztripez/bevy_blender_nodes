@@ -87,10 +87,7 @@ fn mesh_boolean_case() -> Case {
             value("Self Intersection", SocketValue::Bool(false)),
             value("Hole Tolerant", SocketValue::Bool(false)),
         ],
-        vec![
-            sock("Mesh", "Geometry"),
-            sock("Intersecting Edges", "Bool"),
-        ],
+        vec![sock("Mesh", "Geometry"), sock("Intersecting Edges", "Bool")],
     );
     let store_ie = store("is_inter", "EDGE", "BOOLEAN", "Bool");
     case(
@@ -160,5 +157,9 @@ fn mesh_bevel_case() -> Case {
 }
 
 pub(super) fn all() -> Vec<Case> {
-    vec![scale_elements_case(), mesh_boolean_case(), mesh_bevel_case()]
+    vec![
+        scale_elements_case(),
+        mesh_boolean_case(),
+        mesh_bevel_case(),
+    ]
 }

@@ -468,6 +468,7 @@ impl MeshOpInstr {
                 | Self::MeshIcoSphere { .. }
                 | Self::MeshCircle { .. }
                 | Self::ConvexHull { .. }
+                | Self::W4(_)
         )
     }
 
