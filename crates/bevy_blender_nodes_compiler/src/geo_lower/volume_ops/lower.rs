@@ -3,18 +3,19 @@
 use super::{VolumeFieldInstr, VolumeMeshMode, VolumeOpInstr, fields};
 use crate::geo_lower::{
     AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope,
-    eval_geo_socket, eval_geo_socket_in, has_incoming_link, node_prop_str, strings,
-    unsupported_operation,
+    eval_geo_node_out, eval_geo_socket, eval_geo_socket_in, has_incoming_link, node_prop_str,
+    strings, unsupported_operation,
 };
 use crate::sockets;
 use bevy_blender_nodes_core::grid::{
-    DistributeVolumeMode, GridValueType, VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR,
-    VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR, VOXEL_Z_ATTR,
+    Connectivity, DistributeVolumeMode, GridValueType, TilePolicy, VOXEL_EXTENT_X_ATTR,
+    VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,
+    VOXEL_Z_ATTR,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 
 /// Everything one node needs while lowering.
-struct Node<'n, 's, 'c, 't, 'p> {
+pub(super) struct Node<'n, 's, 'c, 't, 'p> {
     source: &'n GraphNodeIr,
     scope: &'s mut TreeScope<'t>,
     ctx: &'c mut GeoLowerCtx<'p>,
@@ -22,7 +23,11 @@ struct Node<'n, 's, 'c, 't, 'p> {
 }
 
 impl Node<'_, '_, '_, '_, '_> {
-    fn push(&mut self, op: VolumeOpInstr) -> GeoReg {
+    pub(super) const fn source(&self) -> &GraphNodeIr {
+        self.source
+    }
+
+    pub(super) fn push(&mut self, op: VolumeOpInstr) -> GeoReg {
         self.ctx.prog.push(GeoInstr::VolumeOp(op))
     }
 
@@ -30,7 +35,7 @@ impl Node<'_, '_, '_, '_, '_> {
         self.ctx.prog.push(GeoInstr::VolumeField(op))
     }
 
-    fn input(&mut self, name: &str) -> GeoReg {
+    pub(super) fn input(&mut self, name: &str) -> GeoReg {
         eval_geo_socket_in(
             self.source,
             name,
@@ -41,7 +46,7 @@ impl Node<'_, '_, '_, '_, '_> {
         )
     }
 
-    fn linked(&self, name: &str) -> bool {
+    pub(super) fn linked(&self, name: &str) -> bool {
         sockets::input(self.source, name)
             .is_some_and(|s| has_incoming_link(self.scope.tree, &self.source.name, &s.identifier))
     }
@@ -56,12 +61,39 @@ impl Node<'_, '_, '_, '_, '_> {
     }
 
     /// A Grid input, empty when unconnected.
-    fn grid(&mut self, name: &str) -> GeoReg {
+    pub(super) fn grid(&mut self, name: &str) -> GeoReg {
         if self.linked(name) {
             self.input(name)
         } else {
             self.push(VolumeOpInstr::EmptyGrid)
         }
+    }
+
+    pub(super) fn multi_grids(&mut self, name: &str) -> Vec<GeoReg> {
+        let Some(sock) = sockets::input(self.source, name) else {
+            return Vec::new();
+        };
+        let mut links: Vec<_> = self
+            .scope
+            .tree
+            .links
+            .iter()
+            .filter(|l| l.to_node == self.source.name && l.to_socket == sock.identifier)
+            .cloned()
+            .collect();
+        links.sort_by_key(|l| l.multi_input_sort_id);
+        links
+            .into_iter()
+            .map(|link| {
+                eval_geo_node_out(
+                    &link.from_node,
+                    &link.from_socket,
+                    self.scope,
+                    self.ctx,
+                    self.depth + 1,
+                )
+            })
+            .collect()
     }
 
     fn unsupported<T>(&mut self, what: &str) -> Option<T> {
@@ -76,7 +108,7 @@ impl Node<'_, '_, '_, '_, '_> {
     }
 
     /// Identifier chosen on an unconnected Menu input or enum property.
-    fn menu(&mut self, socket: &str, property: &str, default: &str) -> Option<String> {
+    pub(super) fn menu(&mut self, socket: &str, property: &str, default: &str) -> Option<String> {
         if self.linked(socket) {
             return self.unsupported(&format!("linked {socket}"));
         }
@@ -442,6 +474,28 @@ fn grid_clip(n: &mut Node<'_, '_, '_, '_, '_>) -> GeoReg {
     n.push(op)
 }
 
+fn grid_dilate_erode(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let connectivity = match n.menu("Connectivity", "connectivity", "FACE")?.as_str() {
+        "FACE" => Connectivity::Face,
+        "FACE_EDGE" | "EDGE" => Connectivity::FaceEdge,
+        "FACE_EDGE_VERTEX" | "VERTEX" => Connectivity::FaceEdgeVertex,
+        other => return n.unsupported(other),
+    };
+    let tiles = match n.menu("Tiles", "tiles", "PRESERVE")?.as_str() {
+        "IGNORE" => TilePolicy::Ignore,
+        "EXPAND" => TilePolicy::Expand,
+        "PRESERVE" => TilePolicy::Preserve,
+        other => return n.unsupported(other),
+    };
+    let op = VolumeOpInstr::GridDilateErode {
+        grid: n.grid("Grid"),
+        steps: n.input("Steps"),
+        connectivity,
+        tiles,
+    };
+    Some(n.push(op))
+}
+
 fn grid_prune(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     let Some(value_type) = grid_type(n.source) else {
         return n.unsupported("grid data type");
@@ -569,6 +623,7 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeSetGridTransform" => set_grid_transform(n, out_name),
         "GeometryNodeSetGridBackground" => set_grid_background(n),
         "GeometryNodeGridClip" => Some(grid_clip(n)),
+        "GeometryNodeGridDilateAndErode" => grid_dilate_erode(n),
         "GeometryNodeGridVoxelize" => {
             let grid = n.grid("Grid");
             Some(n.push(VolumeOpInstr::GridVoxelize { grid }))
@@ -576,6 +631,6 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeGridPrune" => grid_prune(n),
         "GeometryNodeSampleGrid" => sample_grid(n),
         "GeometryNodeSampleGridIndex" => sample_grid_index(n),
-        _ => None,
+        _ => super::filters::lower(n),
     }
 }

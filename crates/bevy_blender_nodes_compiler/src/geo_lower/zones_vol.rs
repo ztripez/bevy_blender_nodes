@@ -368,6 +368,7 @@ fn foreach_zone_operand_regs(
 pub(crate) struct LowerExt {
     next_zone_slot: u32,
     sim_stack: Vec<(u32, f32)>,
+    pub(super) grid_items: BTreeSet<(u32, usize)>,
     pub(super) cb: super::closures_bundles::CbLower,
 }
 
@@ -478,9 +479,13 @@ fn dyn_type_is_capturable(ty: &DynType) -> bool {
     )
 }
 
+fn is_geo_or_grid(ty: &DynType) -> bool {
+    matches!(ty, DynType::Geometry | DynType::Grid(_))
+}
+
 fn dyn_type_to_rust_kind(ty: &DynType) -> RustValKind {
     match ty {
-        DynType::Geometry => RustValKind::Geo,
+        DynType::Geometry | DynType::Grid(_) => RustValKind::Geo,
         DynType::Float => RustValKind::Float,
         DynType::Int | DynType::Menu => RustValKind::Int,
         DynType::Bool => RustValKind::Bool,
@@ -975,6 +980,20 @@ fn lower_repeat_zone(
         .iter()
         .map(|s| eval_geo_socket(repeat_in, s, scope, ctx, depth + 1))
         .collect();
+    for (idx, &reg) in init_regs.iter().enumerate() {
+        if super::volume_ops::is_grid_reg(ctx.prog, &ctx.zones_vol.grid_items, reg) {
+            let vt = match items[idx].dyn_type {
+                DynType::Int => bevy_blender_nodes_core::grid::GridValueType::Int,
+                DynType::Bool => bevy_blender_nodes_core::grid::GridValueType::Bool,
+                DynType::Vec3 | DynType::Color => {
+                    bevy_blender_nodes_core::grid::GridValueType::Vec3
+                }
+                _ => bevy_blender_nodes_core::grid::GridValueType::Float,
+            };
+            items[idx].dyn_type = DynType::Grid(vt);
+            ctx.zones_vol.grid_items.insert((slot, idx));
+        }
+    }
 
     let in_body = collect_zone_body_nodes(scope.tree, &repeat_in.name, &repeat_out.name, false);
     let mut body_scope = prepare_zone_body_scope(
@@ -996,7 +1015,7 @@ fn lower_repeat_zone(
         .memo
         .insert((repeat_in.name.clone(), "Iteration".to_string()), loop_iter);
     for (idx, item) in items.iter().enumerate() {
-        let reg = if item.dyn_type == DynType::Geometry {
+        let reg = if is_geo_or_grid(&item.dyn_type) {
             ctx.prog
                 .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ZoneInputGeo {
                     slot,
@@ -1122,7 +1141,7 @@ fn lower_simulation_zone(
         .insert((sim_in.name.clone(), "Delta Time".to_string()), dt_reg);
 
     for (idx, item) in items.iter().enumerate() {
-        let reg = if item.dyn_type == DynType::Geometry {
+        let reg = if is_geo_or_grid(&item.dyn_type) {
             ctx.prog
                 .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ZoneInputGeo {
                     slot,
@@ -1529,7 +1548,7 @@ fn cache_zone_outputs(
 ) -> GeoReg {
     let mut requested_reg = None;
     for (idx, item) in items.iter().enumerate() {
-        let ext = if item.dyn_type == DynType::Geometry {
+        let ext = if is_geo_or_grid(&item.dyn_type) {
             ctx.prog.push(GeoInstr::ZonesVol(Box::new(
                 ZonesVolInstr::ZoneExtractGeo {
                     zone_run,
@@ -2062,7 +2081,7 @@ fn capture_zone_field_items(
     if let Some(ref g0) = primary_geo {
         let mut captured_per_item: Vec<Option<AttrColumn>> = Vec::with_capacity(items.len());
         for (idx, item) in items.iter().enumerate() {
-            if item.dyn_type == DynType::Geometry || !dyn_type_is_capturable(&item.dyn_type) {
+            if is_geo_or_grid(&item.dyn_type) || !dyn_type_is_capturable(&item.dyn_type) {
                 captured_per_item.push(None);
                 continue;
             }
@@ -2559,7 +2578,7 @@ fn run_sim_zone_interp(
 
 pub(super) fn coerce_dyn_result(v: DynamicVal, ty: &DynType) -> DynamicVal {
     match ty {
-        DynType::Geometry => DynamicVal::Geometry(v.as_geo()),
+        DynType::Geometry | DynType::Grid(_) => DynamicVal::Geometry(v.as_geo()),
         DynType::Float => DynamicVal::Float(v.as_f32()),
         DynType::Int => DynamicVal::Int(v.as_i32()),
         DynType::Bool => DynamicVal::Bool(v.as_bool()),
@@ -2888,11 +2907,11 @@ fn emit_rust_zone_loop(
 ) {
     let _ = writeln!(out, "        let val_{id}: DynamicVal = {{");
     let _ = writeln!(out, "{steps_setup}");
-    let has_geo = items.iter().any(|i| i.dyn_type == DynType::Geometry);
+    let has_geo = items.iter().any(|i| is_geo_or_grid(&i.dyn_type));
     let needs_mut = if has_geo {
         items
             .iter()
-            .any(|it| it.dyn_type != DynType::Geometry && dyn_type_is_capturable(&it.dyn_type))
+            .any(|it| !is_geo_or_grid(&it.dyn_type) && dyn_type_is_capturable(&it.dyn_type))
     } else {
         body_out_regs.iter().any(|r| {
             matches!(
@@ -2905,7 +2924,7 @@ fn emit_rust_zone_loop(
     let _ = writeln!(out, "            let mut cur_vals: Vec<DynamicVal> = vec![");
     for (idx, item) in items.iter().enumerate() {
         let ir = init_regs[idx];
-        let expr = if item.dyn_type == DynType::Geometry {
+        let expr = if is_geo_or_grid(&item.dyn_type) {
             format!("DynamicVal::Geometry(Arc::clone(&reg_{}))", ir.0)
         } else {
             rust_ssa::call_scalar_as(ir, kinds, RustValKind::Dyn)
@@ -2933,7 +2952,7 @@ fn emit_rust_zone_loop(
         "                let zone_{slot}_frame: f32 = {frame_expr};"
     );
     for (idx, item) in items.iter().enumerate() {
-        if item.dyn_type == DynType::Geometry {
+        if is_geo_or_grid(&item.dyn_type) {
             let _ = writeln!(
                 out,
                 "                let zone_{slot}_in_{idx}_geo: Arc<GeoData> = cur_vals[{idx}].as_geo();"
@@ -2969,7 +2988,7 @@ fn emit_rust_zone_loop(
     );
     for (idx, item) in items.iter().enumerate() {
         let br = body_out_regs[idx];
-        let expr = if item.dyn_type == DynType::Geometry {
+        let expr = if is_geo_or_grid(&item.dyn_type) {
             format!("DynamicVal::Geometry(Arc::clone(&reg_{}))", br.0)
         } else {
             rust_ssa::call_scalar_as(br, kinds, RustValKind::Dyn)
@@ -3032,11 +3051,11 @@ fn emit_rust_capture_block(
     vec_var: &str,
     indent: &str,
 ) {
-    let has_geo = items.iter().any(|i| i.dyn_type == DynType::Geometry);
+    let has_geo = items.iter().any(|i| is_geo_or_grid(&i.dyn_type));
     if !has_geo {
         // Handle `FieldAttrRef` passthrough for attribute-only repeat zones (`anonymous_attribute_border_link_output`).
         for (idx, item) in items.iter().enumerate() {
-            if item.dyn_type == DynType::Geometry {
+            if is_geo_or_grid(&item.dyn_type) {
                 continue;
             }
             if let Some(GeoInstr::FieldNamedAttribute { name, domain, .. }) =
@@ -3058,7 +3077,7 @@ fn emit_rust_capture_block(
     let capturable: Vec<(usize, &ZoneItemDesc)> = items
         .iter()
         .enumerate()
-        .filter(|(_, it)| it.dyn_type != DynType::Geometry && dyn_type_is_capturable(&it.dyn_type))
+        .filter(|(_, it)| !is_geo_or_grid(&it.dyn_type) && dyn_type_is_capturable(&it.dyn_type))
         .collect();
     if capturable.is_empty() {
         return;

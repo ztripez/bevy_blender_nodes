@@ -1,10 +1,15 @@
 //! Sparse grid construction and meshing against geometry evaluated by Blender 5.2.0.
 
 use bevy_blender_nodes_core::{
-    GeoData,
-    grid::{VolumeResolution, volume_cube, volume_cube_positions, volume_to_mesh},
+    GeoData, PointTable,
+    grid::{
+        Connectivity, TilePolicy, VolumeResolution, grid_dilate_erode, grid_value,
+        mesh_to_sdf_grid, socket_grid, socket_grid_to_mesh, volume_cube, volume_cube_positions,
+        volume_to_mesh,
+    },
 };
 use bevy_math::Vec3;
+use std::sync::Arc;
 
 /// Vertex positions and polygons of a golden mesh.
 struct Golden {
@@ -118,4 +123,50 @@ fn voxel_size_resamples_like_blender() {
     };
     let mesh = volume_to_mesh(&cube.geo(sphere), VolumeResolution::Size(0.7), 0.1, 0.0);
     assert_mesh(&mesh, include_str!("fixtures/volume/sphere_size.txt"));
+}
+
+#[test]
+fn erosion_matches_blender() {
+    let corners = [(-0.6, -0.5), (0.6, -0.5), (0.6, 0.5), (-0.6, 0.5)];
+    let positions: Vec<Vec3> = [-0.4, 0.4]
+        .into_iter()
+        .flat_map(|z| corners.map(|(x, y)| Vec3::new(x, y, z)))
+        .collect();
+    let faces: &[&[u32]] = &[
+        &[0, 3, 2, 1],
+        &[4, 5, 6, 7],
+        &[0, 1, 5, 4],
+        &[1, 2, 6, 5],
+        &[2, 3, 7, 6],
+        &[3, 0, 4, 7],
+    ];
+    let mut face_offsets = vec![0];
+    let mut face_corners = Vec::new();
+    for face in faces {
+        face_corners.extend_from_slice(face);
+        face_offsets.push(face_corners.len() as u32);
+    }
+    let cube_mesh = GeoData {
+        points: PointTable {
+            positions,
+            face_offsets,
+            face_corners,
+            ..PointTable::default()
+        },
+        ..GeoData::default()
+    };
+    let grid = mesh_to_sdf_grid(&cube_mesh, 0.17, 3);
+    let Some(vg) = socket_grid(&grid) else {
+        panic!("expected sdf grid");
+    };
+    let eroded = grid_dilate_erode(vg, -2, Connectivity::Face, TilePolicy::Preserve);
+    assert_mesh(
+        &socket_grid_to_mesh(&grid_value(Arc::new(eroded)), 0.0, 0.0),
+        include_str!("fixtures/volume/erode2.txt"),
+    );
+    let eroded = grid_dilate_erode(vg, -3, Connectivity::FaceEdgeVertex, TilePolicy::Expand);
+    assert_mesh(
+        &socket_grid_to_mesh(&grid_value(Arc::new(eroded)), 0.0, 0.0),
+        include_str!("fixtures/volume/erode3v.txt"),
+    );
 }

@@ -50,10 +50,24 @@ fn wrap_volume_density(grid: VolumeGrid) -> GeoData {
     geo
 }
 
-fn sdf_to_fog_tree(sdf: &Tree<f32>, gradient_width: f32, density: f32) -> Tree<f32> {
+fn sdf_min_value(sdf: &Tree<f32>) -> f32 {
+    let mut min_val = 0.0_f32;
+    for tile in sdf.tiles() {
+        min_val = min_val.min(tile.value);
+    }
+    for leaf in sdf.leaves() {
+        for &v in &leaf.values {
+            min_val = min_val.min(v);
+        }
+    }
+    min_val
+}
+
+fn sdf_to_fog_tree(sdf: &Tree<f32>, cutoff_world: f32, density: f32) -> Tree<f32> {
     let mut fog = Tree::new(0.0_f32);
-    let inv_width = if gradient_width > 0.0 {
-        1.0 / gradient_width
+    let max_depth = (-sdf_min_value(sdf)).min(cutoff_world);
+    let inv_width = if max_depth > 0.0 {
+        1.0 / max_depth
     } else {
         f32::INFINITY
     };
@@ -141,7 +155,7 @@ pub(super) fn compact_float_leaf(tree: &mut Tree<f32>, leaf: Leaf<f32>) {
 }
 
 fn points_sdf_tree(positions: &[Vec3], radii: &[f32], voxel_size: f32) -> Tree<f32> {
-    let background = DEFAULT_SDF_HALF_WIDTH * voxel_size;
+    let background = 1.0_f32;
     let mut tree = Tree::new(background);
     let block_half_diag = 3.5_f32 * 3.0_f32.sqrt() + 0.5_f32;
     let inv_vs = 1.0 / voxel_size;
@@ -155,7 +169,7 @@ fn points_sdf_tree(positions: &[Vec3], radii: &[f32], voxel_size: f32) -> Tree<f
         }
         let c = pos * inv_vs;
         let r_idx = rad * inv_vs;
-        let outer = r_idx + DEFAULT_SDF_HALF_WIDTH + 1.0;
+        let outer = r_idx + background + 1.0;
         let lo = (c - Vec3::splat(outer))
             .floor()
             .as_ivec3()
@@ -177,10 +191,10 @@ fn points_sdf_tree(positions: &[Vec3], radii: &[f32], voxel_size: f32) -> Tree<f
                     }
                     let center = (b * LEAF_DIM).as_vec3() + Vec3::splat(3.5);
                     let dist = (center - c).length();
-                    if dist - block_half_diag > r_idx + DEFAULT_SDF_HALF_WIDTH {
+                    if dist - block_half_diag > r_idx + background {
                         continue;
                     }
-                    if dist + block_half_diag < r_idx - DEFAULT_SDF_HALF_WIDTH {
+                    if dist + block_half_diag < r_idx - background {
                         interior_blocks.insert(bk);
                         band_points.remove(&bk);
                     } else {
@@ -204,11 +218,13 @@ fn points_sdf_tree(positions: &[Vec3], radii: &[f32], voxel_size: f32) -> Tree<f
         let mut leaf = Leaf::filled(origin, background, false);
         for offset in 0..leaf.values.len() {
             let ijk = origin + offset_coord(offset);
-            let wp = ijk.as_vec3() * voxel_size;
+            let p_idx = ijk.as_vec3();
             let mut best = background;
             let mut hit = false;
             for &pi in &indices {
-                let d = (wp - positions[pi]).length() - radii[pi];
+                let c = positions[pi] * inv_vs;
+                let r_idx = radii[pi] * inv_vs;
+                let d = (p_idx - c).length() - r_idx;
                 if !hit || d < best {
                     best = d;
                     hit = true;
@@ -511,44 +527,30 @@ fn fill_interior_blocks(
     touched_blocks: &BTreeSet<[i32; 3]>,
     background: f32,
 ) {
-    let (mut min_y, mut max_y) = (i32::MAX, i32::MIN);
-    let (mut min_z, mut max_z) = (i32::MAX, i32::MIN);
-    for &(y, z) in cols.keys() {
-        min_y = min_y.min(y);
-        max_y = max_y.max(y);
-        min_z = min_z.min(z);
-        max_z = max_z.max(z);
+    for &block in touched_blocks {
+        let origin = IVec3::from(block) * LEAF_DIM;
+        let leaf = tree.leaf_mut(origin);
+        for offset in 0..leaf.values.len() {
+            if !leaf.active.get(offset) && is_inside_scanline(cols, origin + offset_coord(offset)) {
+                leaf.values[offset] = -background;
+            }
+        }
     }
-    if min_y > max_y {
-        return;
-    }
-    for by in min_y.div_euclid(LEAF_DIM)..=max_y.div_euclid(LEAF_DIM) {
-        for bz in min_z.div_euclid(LEAF_DIM)..=max_z.div_euclid(LEAF_DIM) {
-            let Some(hits) = cols.get(&(by * LEAF_DIM, bz * LEAF_DIM)) else {
-                continue;
-            };
-            for pair in hits.as_chunks::<2>().0 {
-                let bx0 = (pair[0].ceil() as i32).div_euclid(LEAF_DIM);
-                let bx1 = (pair[1].floor() as i32).div_euclid(LEAF_DIM);
-                for bx in bx0..=bx1 {
-                    let block = IVec3::new(bx, by, bz);
-                    let origin = block * LEAF_DIM;
-                    if touched_blocks.contains(&block.to_array()) {
-                        let leaf = tree.leaf_mut(origin);
-                        for offset in 0..leaf.values.len() {
-                            if !leaf.active.get(offset)
-                                && is_inside_scanline(cols, origin + offset_coord(offset))
-                            {
-                                leaf.values[offset] = -background;
-                            }
-                        }
-                    } else if is_inside_scanline(cols, origin) {
-                        tree.insert_tile(Tile {
-                            origin,
-                            value: -background,
-                            active: false,
-                        });
-                    }
+    let mut interior_blocks = BTreeSet::new();
+    for (&(y, z), hits) in cols {
+        let by = y.div_euclid(LEAF_DIM);
+        let bz = z.div_euclid(LEAF_DIM);
+        for pair in hits.as_chunks::<2>().0 {
+            let bx0 = (pair[0].ceil() as i32).div_euclid(LEAF_DIM);
+            let bx1 = (pair[1].floor() as i32).div_euclid(LEAF_DIM);
+            for bx in bx0..=bx1 {
+                let block = [bx, by, bz];
+                if !touched_blocks.contains(&block) && interior_blocks.insert(block) {
+                    tree.insert_tile(Tile {
+                        origin: IVec3::from(block) * LEAF_DIM,
+                        value: -background,
+                        active: false,
+                    });
                 }
             }
         }
@@ -618,11 +620,12 @@ pub fn mesh_to_density_grid(
         return GeoData::default();
     };
     let grad = gradient_width.max(1.0e-4);
-    let band_voxels = (grad / voxel_size.max(1.0e-4)).ceil().max(2.0) + 1.0;
-    let Some(sdf) = mesh_sdf_tree(mesh, voxel_size, band_voxels) else {
+    let interior_voxels = (grad / voxel_size.max(1.0e-4)).max(1.0);
+    let Some(sdf) = mesh_sdf_tree(mesh, voxel_size, interior_voxels) else {
         return GeoData::default();
     };
-    let fog = sdf_to_fog_tree(&sdf, grad, density);
+    let cutoff_world = interior_voxels * voxel_size;
+    let fog = sdf_to_fog_tree(&sdf, cutoff_world, density);
     let transform = DMat4::from_scale(DVec3::splat(f64::from(voxel_size)));
     grid_value(Arc::new(VolumeGrid::float(
         fog,
@@ -657,7 +660,7 @@ pub fn mesh_to_volume(
                     lo = lo.min(p);
                     hi = hi.max(p);
                 }
-                let extent = (hi - lo).max_element();
+                let extent = (hi - lo).length();
                 if extent <= 0.0 {
                     return GeoData::default();
                 }
@@ -666,11 +669,12 @@ pub fn mesh_to_volume(
             VolumeResolution::Grid => return GeoData::default(),
         };
         let grad = interior_band_width.max(1.0e-4);
-        let band_voxels = (grad / voxel_size.max(1.0e-4)).ceil().max(2.0) + 1.0;
-        let Some(sdf) = mesh_sdf_tree(mesh, voxel_size, band_voxels) else {
+        let interior_voxels = (grad / voxel_size.max(1.0e-4)).max(1.0);
+        let Some(sdf) = mesh_sdf_tree(mesh, voxel_size, interior_voxels) else {
             return GeoData::default();
         };
-        let fog = sdf_to_fog_tree(&sdf, grad, density);
+        let cutoff_world = interior_voxels * voxel_size;
+        let fog = sdf_to_fog_tree(&sdf, cutoff_world, density);
         let transform = DMat4::from_scale(DVec3::splat(f64::from(voxel_size)));
         wrap_volume_density(VolumeGrid::float(fog, transform, GridClass::FogVolume))
     })

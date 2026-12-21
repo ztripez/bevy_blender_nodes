@@ -107,11 +107,7 @@ pub fn cube_grid_topology(
                 let origin = IVec3::new(bx, by, bz) * LEAF_DIM;
                 let block_max = origin + IVec3::splat(LEAF_DIM - 1);
                 if origin.cmpge(min_ijk).all() && block_max.cmple(max_ijk).all() {
-                    tree.insert_tile(Tile {
-                        origin,
-                        value: true,
-                        active: true,
-                    });
+                    tree.insert_leaf(Leaf::filled(origin, true, true));
                 } else {
                     let mut leaf = Leaf::filled(origin, false, false);
                     for offset in 0..leaf.values.len() {
@@ -174,8 +170,8 @@ fn collect_topology_items<T: Copy>(
         is_tile.push(true);
         tile_origins.push(tile.origin);
     }
-    // Background sample evaluated once at the end.
-    positions.push(transform.transform_point3(DVec3::ZERO).as_vec3());
+    // Background sample evaluated once at the end (`CoordBBox::inf().getCenter() == (-0.5, -0.5, -0.5)`).
+    positions.push(transform.transform_point3(DVec3::splat(-0.5)).as_vec3());
     vx.push(0);
     vy.push(0);
     vz.push(0);
@@ -330,6 +326,128 @@ pub fn field_to_grid_vec3(plan: &FieldGridPlan, values: &[Vec3]) -> GeoData {
         transform: plan.transform,
         data: GridStorage::Vec3(tree),
     }))
+}
+
+fn scalar_as_f32(s: super::GridScalar) -> f32 {
+    match s {
+        super::GridScalar::Float(v) => v,
+        super::GridScalar::Int(v) => v as f32,
+        super::GridScalar::Bool(v) => f32::from(u8::from(v)),
+        super::GridScalar::Vec3(v) => (v.x + v.y + v.z) / 3.0,
+    }
+}
+
+fn scalar_as_vec3(s: super::GridScalar) -> Vec3 {
+    match s {
+        super::GridScalar::Vec3(v) => v,
+        super::GridScalar::Float(v) => Vec3::splat(v),
+        super::GridScalar::Int(v) => Vec3::splat(v as f32),
+        super::GridScalar::Bool(v) => Vec3::splat(f32::from(u8::from(v))),
+    }
+}
+
+fn sample_topology_column<T: Copy>(
+    plan: &FieldGridPlan,
+    tree: &Tree<T>,
+    conv: impl Fn(T) -> super::GridScalar,
+    ty: GridValueType,
+) -> AttrColumn {
+    let n = plan.sample_count();
+    let mut vals = Vec::with_capacity(n);
+    for &(origin, offset) in &plan.voxel_entries {
+        let v = tree
+            .leaf(origin)
+            .map_or_else(|| tree.background(), |l| l.values[offset]);
+        vals.push(conv(v));
+    }
+    for &origin in &plan.tile_origins {
+        vals.push(conv(tree.probe(origin).0));
+    }
+    vals.push(conv(tree.background()));
+    scalars_to_column(&vals, ty)
+}
+
+fn scalars_to_column(vals: &[super::GridScalar], ty: GridValueType) -> AttrColumn {
+    match ty {
+        GridValueType::Float => {
+            AttrColumn::Float(vals.iter().copied().map(scalar_as_f32).collect())
+        }
+        GridValueType::Int => AttrColumn::Int(
+            vals.iter()
+                .copied()
+                .map(|s| scalar_as_f32(s) as i32)
+                .collect(),
+        ),
+        GridValueType::Bool => AttrColumn::Bool(
+            vals.iter()
+                .copied()
+                .map(|s| scalar_as_f32(s) != 0.0)
+                .collect(),
+        ),
+        GridValueType::Vec3 => AttrColumn::Vec3(vals.iter().copied().map(scalar_as_vec3).collect()),
+    }
+}
+
+/// Builds a [`FieldGridPlan`] populated with sampled input grid attributes for math-on-grid ops.
+#[must_use]
+pub fn grid_expr_context(
+    topology: &GeoData,
+    inputs: &[(&str, &GeoData, GridValueType)],
+) -> FieldGridPlan {
+    let mut plan = field_to_grid_context(topology);
+    if plan.is_null() {
+        return plan;
+    }
+    let Some(topo_grid) = socket_grid(topology) else {
+        return plan;
+    };
+    for &(name, grid_geo, ty) in inputs {
+        let Some(grid) = socket_grid(grid_geo) else {
+            continue;
+        };
+        let col = if Arc::ptr_eq(grid, topo_grid) {
+            match &grid.data {
+                GridStorage::Float(t) => {
+                    sample_topology_column(&plan, t, super::GridScalar::Float, ty)
+                }
+                GridStorage::Int(t) => sample_topology_column(&plan, t, super::GridScalar::Int, ty),
+                GridStorage::Bool(t) => {
+                    sample_topology_column(&plan, t, super::GridScalar::Bool, ty)
+                }
+                GridStorage::Vec3(t) => {
+                    sample_topology_column(&plan, t, super::GridScalar::Vec3, ty)
+                }
+            }
+        } else {
+            let vals: Vec<super::GridScalar> = plan
+                .context
+                .points
+                .positions
+                .iter()
+                .map(|&p| super::sample_grid(grid, p, super::GridInterpolation::Trilinear))
+                .collect();
+            scalars_to_column(&vals, ty)
+        };
+        plan.context
+            .points
+            .attributes
+            .insert((AttrDomainIr::Point, name.to_string()), col);
+    }
+    plan
+}
+
+/// Copies the [`GridClass`] of `topology` onto `grid_geo`.
+#[must_use]
+pub fn preserve_grid_class(topology: &GeoData, grid_geo: GeoData) -> GeoData {
+    let (Some(src), Some(dst)) = (socket_grid(topology), socket_grid(&grid_geo)) else {
+        return grid_geo;
+    };
+    if src.class == dst.class {
+        return grid_geo;
+    }
+    let mut updated = (**dst).clone();
+    updated.class = src.class;
+    grid_value(Arc::new(updated))
 }
 
 trait PushAttr: Voxel {

@@ -7,7 +7,7 @@ use bevy_blender_nodes_core::grid::GridValueType;
 use crate::geo_lower::GeoReg;
 
 /// Path of the core grid module in generated code.
-const GRID: &str = "bevy_blender_nodes::core::grid";
+pub(super) const GRID: &str = "bevy_blender_nodes::core::grid";
 
 fn volume_cube(
     kinds: &[RustValKind],
@@ -113,7 +113,7 @@ fn emit_convert(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
                 float(*interior_band_width)
             ))
         }
-        _ => None,
+        _ => super::filters::emit_filter_op(kinds, op),
     }
 }
 
@@ -222,7 +222,7 @@ fn emit_points_and_topo(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<Str
             vec3(*spacing),
             float(*threshold)
         )),
-        _ => None,
+        _ => super::filters::emit_filter_op(kinds, op),
     }
 }
 
@@ -231,13 +231,14 @@ fn type_tokens(ty: GridValueType) -> &'static str {
     fields::value_type_tokens(ty)
 }
 
+pub(super) fn select_grid(grid: GeoReg, apply: &str) -> String {
+    format!(
+        "match {GRID}::socket_grid(&reg_{}) {{ Some(g) => Arc::new({GRID}::grid_value(Arc::new({apply}))), None => Arc::new(GeoData::default()) }}",
+        grid.0
+    )
+}
+
 fn emit_grid_op(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
-    let select = |grid: GeoReg, apply: &str| {
-        format!(
-            "match {GRID}::socket_grid(&reg_{}) {{ Some(g) => Arc::new({GRID}::grid_value(Arc::new({apply}))), None => Arc::new(GeoData::default()) }}",
-            grid.0
-        )
-    };
     match op {
         VolumeOpInstr::SetGridBackground {
             grid,
@@ -256,14 +257,14 @@ fn emit_grid_op(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
             );
             let bg_scalar = format!("match ({bg}) {{ v => {GRID}::GridScalar::{ty}(v) }}");
             let update = call_scalar_as(*update_inactive, kinds, RustValKind::Bool);
-            Some(select(
+            Some(select_grid(
                 *grid,
                 &format!("{GRID}::set_grid_background(&**g, {bg_scalar}, {update})"),
             ))
         }
         VolumeOpInstr::SetGridTransform { grid, transform } => {
             let t = call_scalar_as(*transform, kinds, RustValKind::Mat4);
-            Some(select(
+            Some(select_grid(
                 *grid,
                 &format!("{GRID}::set_grid_transform(&**g, {t}).1"),
             ))
@@ -282,13 +283,13 @@ fn emit_grid_op(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
                 i(max[1]),
                 i(max[2])
             );
-            Some(select(
+            Some(select_grid(
                 *grid,
                 &format!("{GRID}::grid_clip(&**g, {min3}, {max3})"),
             ))
         }
         VolumeOpInstr::GridVoxelize { grid } => {
-            Some(select(*grid, &format!("{GRID}::grid_voxelize(&**g)")))
+            Some(select_grid(*grid, &format!("{GRID}::grid_voxelize(&**g)")))
         }
         VolumeOpInstr::GridPrune {
             grid,
@@ -311,14 +312,28 @@ fn emit_grid_op(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
                 "0",
             );
             let th_scalar = format!("{GRID}::GridScalar::{ty}({th})");
-            Some(select(
+            Some(select_grid(
                 *grid,
                 &format!(
                     "{GRID}::grid_prune(&**g, {GRID}::GridPruneMode::{mode_tok}, {th_scalar})"
                 ),
             ))
         }
-        _ => None,
+        VolumeOpInstr::GridDilateErode {
+            grid,
+            steps,
+            connectivity,
+            tiles,
+        } => {
+            let steps_tok = call_scalar_as(*steps, kinds, RustValKind::Int);
+            Some(select_grid(
+                *grid,
+                &format!(
+                    "{GRID}::grid_dilate_erode(&**g, {steps_tok}, {GRID}::Connectivity::{connectivity:?}, {GRID}::TilePolicy::{tiles:?})"
+                ),
+            ))
+        }
+        _ => super::filters::emit_filter_op(kinds, op),
     }
 }
 
@@ -401,7 +416,23 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::SetGridTransform { .. }
         | VolumeOpInstr::GridClip { .. }
         | VolumeOpInstr::GridVoxelize { .. }
-        | VolumeOpInstr::GridPrune { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::GridPrune { .. }
+        | VolumeOpInstr::GridDilateErode { .. }
+        | VolumeOpInstr::GridMean { .. }
+        | VolumeOpInstr::GridMedian { .. }
+        | VolumeOpInstr::GridAdvect { .. }
+        | VolumeOpInstr::GridCurl { .. }
+        | VolumeOpInstr::GridDivergence { .. }
+        | VolumeOpInstr::GridGradient { .. }
+        | VolumeOpInstr::GridLaplacian { .. }
+        | VolumeOpInstr::SdfGridBoolean { .. }
+        | VolumeOpInstr::SdfGridFillet { .. }
+        | VolumeOpInstr::SdfGridLaplacian { .. }
+        | VolumeOpInstr::SdfGridMean { .. }
+        | VolumeOpInstr::SdfGridMeanCurvature { .. }
+        | VolumeOpInstr::SdfGridMedian { .. }
+        | VolumeOpInstr::SdfGridOffset { .. }
+        | VolumeOpInstr::GridExpr { .. } => unreachable!("handled in helper"),
     }
 }
 

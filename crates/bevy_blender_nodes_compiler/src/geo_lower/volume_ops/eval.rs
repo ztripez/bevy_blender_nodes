@@ -9,11 +9,11 @@ use bevy_blender_nodes_core::{GeoData, grid};
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
 
-fn float(state: &mut InterpState<'_>, reg: GeoReg) -> f32 {
+pub(super) fn float(state: &mut InterpState<'_>, reg: GeoReg) -> f32 {
     eval_scalar(state, reg).as_f32()
 }
 
-fn int(state: &mut InterpState<'_>, reg: GeoReg) -> i32 {
+pub(super) fn int(state: &mut InterpState<'_>, reg: GeoReg) -> i32 {
     eval_scalar(state, reg).as_i32()
 }
 
@@ -329,11 +329,30 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::SetGridTransform { .. }
         | VolumeOpInstr::GridClip { .. }
         | VolumeOpInstr::GridVoxelize { .. }
-        | VolumeOpInstr::GridPrune { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::GridPrune { .. }
+        | VolumeOpInstr::GridDilateErode { .. }
+        | VolumeOpInstr::GridMean { .. }
+        | VolumeOpInstr::GridMedian { .. }
+        | VolumeOpInstr::GridAdvect { .. }
+        | VolumeOpInstr::GridCurl { .. }
+        | VolumeOpInstr::GridDivergence { .. }
+        | VolumeOpInstr::GridGradient { .. }
+        | VolumeOpInstr::GridLaplacian { .. }
+        | VolumeOpInstr::SdfGridBoolean { .. }
+        | VolumeOpInstr::SdfGridFillet { .. }
+        | VolumeOpInstr::SdfGridLaplacian { .. }
+        | VolumeOpInstr::SdfGridMean { .. }
+        | VolumeOpInstr::SdfGridMeanCurvature { .. }
+        | VolumeOpInstr::SdfGridMedian { .. }
+        | VolumeOpInstr::SdfGridOffset { .. }
+        | VolumeOpInstr::GridExpr { .. } => unreachable!("handled in helper"),
     }
 }
 
-fn grid_of(state: &mut InterpState<'_>, reg: GeoReg) -> Option<std::sync::Arc<grid::VolumeGrid>> {
+pub(super) fn grid_of(
+    state: &mut InterpState<'_>,
+    reg: GeoReg,
+) -> Option<std::sync::Arc<grid::VolumeGrid>> {
     let _ = eval_geo_reg(state, reg);
     fields::grid_reg(state, reg)
 }
@@ -412,6 +431,24 @@ fn eval_grid_op(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoDa
                 None => GeoData::default(),
             })
         }
-        _ => None,
+        VolumeOpInstr::GridDilateErode {
+            grid,
+            steps,
+            connectivity,
+            tiles,
+        } => {
+            let grid_arc = grid_of(state, *grid);
+            let steps = int(state, *steps);
+            Some(match grid_arc {
+                Some(g) => grid::grid_value(std::sync::Arc::new(grid::grid_dilate_erode(
+                    &g,
+                    steps,
+                    *connectivity,
+                    *tiles,
+                ))),
+                None => GeoData::default(),
+            })
+        }
+        _ => super::filters::eval_filter_op(state, op),
     }
 }

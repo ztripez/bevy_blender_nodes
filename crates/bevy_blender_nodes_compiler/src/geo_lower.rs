@@ -4799,6 +4799,12 @@ fn lower_math_or_rotation_node(
             let a = eval_geo_idx(node, 0, scope, ctx, depth + 1);
             let b = eval_geo_idx(node, 1, scope, ctx, depth + 1);
             let c = eval_geo_idx(node, 2, scope, ctx, depth + 1);
+            if [a, b, c]
+                .into_iter()
+                .any(|r| volume_ops::is_grid_reg(ctx.prog, &ctx.zones_vol.grid_items, r))
+            {
+                return Some(volume_ops::lower_grid_math(op, [a, b, c], clamp, ctx));
+            }
             Some(ctx.prog.push(GeoInstr::Math { op, a, b, c, clamp }))
         }
         "FunctionNodeBooleanMath" => {
@@ -5057,6 +5063,17 @@ fn lower_vector_and_rotation_node(
             let b = eval_geo_idx(node, 1, scope, ctx, depth + 1);
             let c = eval_geo_idx(node, 2, scope, ctx, depth + 1);
             let scale = eval_geo_socket_in(node, "Scale", 3, scope, ctx, depth + 1);
+            if [a, b, c, scale]
+                .into_iter()
+                .any(|r| volume_ops::is_grid_reg(ctx.prog, &ctx.zones_vol.grid_items, r))
+            {
+                return Some(volume_ops::lower_grid_vec_math(
+                    op,
+                    [a, b, c, scale],
+                    out_name == "Value",
+                    ctx,
+                ));
+            }
             if out_name == "Value" {
                 Some(ctx.prog.push(GeoInstr::VecMathValue { op, a, b, c, scale }))
             } else {
@@ -5266,7 +5283,10 @@ fn lower_gradient_or_switch_node(
             let cond = eval_geo_socket_in(node, "Switch", 0, scope, ctx, depth + 1);
             let if_false = eval_geo_socket_in(node, "False", 1, scope, ctx, depth + 1);
             let if_true = eval_geo_socket_in(node, "True", 2, scope, ctx, depth + 1);
-            if input_type == "GEOMETRY" {
+            if input_type == "GEOMETRY"
+                || (volume_ops::is_grid_reg(ctx.prog, &ctx.zones_vol.grid_items, if_false)
+                    && volume_ops::is_grid_reg(ctx.prog, &ctx.zones_vol.grid_items, if_true))
+            {
                 Some(ctx.prog.push(GeoInstr::SwitchGeometry {
                     cond,
                     if_false,
@@ -5294,7 +5314,12 @@ fn lower_gradient_or_switch_node(
             {
                 branches.push(eval_geo_socket(node, socket, scope, ctx, depth + 1));
             }
-            if dt == "GEOMETRY" {
+            if dt == "GEOMETRY"
+                || (!branches.is_empty()
+                    && branches
+                        .iter()
+                        .all(|&b| volume_ops::is_grid_reg(ctx.prog, &ctx.zones_vol.grid_items, b)))
+            {
                 Some(
                     ctx.prog
                         .push(GeoInstr::IndexSwitchGeometry { index, branches }),

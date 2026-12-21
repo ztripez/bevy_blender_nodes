@@ -5,10 +5,14 @@
 
 mod convert;
 mod dense;
+mod filter;
 pub mod mesher;
+mod morphology;
+mod operators;
 mod ops;
 mod points;
 mod resample;
+mod sdf;
 mod sockets;
 mod surface;
 pub mod tree;
@@ -18,6 +22,9 @@ pub use convert::{
     voxel_size_valid,
 };
 pub use dense::{copy_from_dense, volume_cube, volume_cube_context, volume_cube_positions};
+pub use filter::{AdvectLimiter, AdvectScheme, grid_advect, grid_mean, grid_median};
+pub use morphology::{Connectivity, TilePolicy, grid_dilate_erode};
+pub use operators::{grid_curl, grid_divergence, grid_gradient, grid_laplacian};
 pub use ops::{
     GridInterpolation, GridPruneMode, GridScalar, grid_clip, grid_info, grid_prune, grid_voxelize,
     is_valid_grid_transform, sample_grid, sample_grid_index, set_grid_background,
@@ -28,7 +35,11 @@ pub use points::{
     VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,
     VOXEL_Z_ATTR, cube_grid_topology, distribute_points_in_grid, distribute_points_in_volume,
     field_to_grid_bool, field_to_grid_context, field_to_grid_float, field_to_grid_int,
-    field_to_grid_vec3, grid_to_points,
+    field_to_grid_vec3, grid_expr_context, grid_to_points, preserve_grid_class,
+};
+pub use sdf::{
+    SdfBooleanOp, sdf_grid_boolean, sdf_grid_fillet, sdf_grid_laplacian, sdf_grid_mean,
+    sdf_grid_mean_curvature, sdf_grid_median, sdf_grid_offset,
 };
 pub use sockets::{
     grid_value, named_grid, remove_named_grid, socket_grid, socket_grid_to_mesh, store_named_grid,

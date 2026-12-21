@@ -7,18 +7,21 @@
 mod emit;
 mod eval;
 pub(crate) mod fields;
+mod filters;
 mod lower;
 mod validate;
 
 pub(crate) use emit::emit;
 pub(crate) use eval::eval;
 pub(crate) use fields::{emit_field, infer_kind};
+pub(super) use filters::{is_grid_reg, lower_grid_math, lower_grid_vec_math};
 pub(super) use lower::lower;
 pub(super) use validate::validate;
 
 use super::GeoReg;
 use bevy_blender_nodes_core::grid::{
-    DistributeVolumeMode, GridInterpolation, GridPruneMode, GridValueType,
+    AdvectLimiter, AdvectScheme, Connectivity, DistributeVolumeMode, GridInterpolation,
+    GridPruneMode, GridValueType, SdfBooleanOp, TilePolicy,
 };
 use serde::{Deserialize, Serialize};
 
@@ -269,6 +272,136 @@ pub enum VolumeOpInstr {
         /// Output grid value type.
         value_type: GridValueType,
     },
+    /// `GeometryNodeGridDilateAndErode`.
+    GridDilateErode {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Steps`.
+        steps: GeoReg,
+        /// `Connectivity`.
+        connectivity: Connectivity,
+        /// `Tiles`.
+        tiles: TilePolicy,
+    },
+    /// `GeometryNodeGridMean`.
+    GridMean {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Width`.
+        width: GeoReg,
+        /// `Iterations`.
+        iterations: GeoReg,
+    },
+    /// `GeometryNodeGridMedian`.
+    GridMedian {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Width`.
+        width: GeoReg,
+        /// `Iterations`.
+        iterations: GeoReg,
+    },
+    /// `GeometryNodeGridAdvect`.
+    GridAdvect {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Velocity`.
+        velocity: GeoReg,
+        /// `Time Step`.
+        time_step: GeoReg,
+        /// `Integration Scheme`.
+        scheme: AdvectScheme,
+        /// `Limiter`.
+        limiter: AdvectLimiter,
+    },
+    /// `GeometryNodeGridCurl`.
+    GridCurl {
+        /// `Grid`.
+        grid: GeoReg,
+    },
+    /// `GeometryNodeGridDivergence`.
+    GridDivergence {
+        /// `Grid`.
+        grid: GeoReg,
+    },
+    /// `GeometryNodeGridGradient`.
+    GridGradient {
+        /// `Grid`.
+        grid: GeoReg,
+    },
+    /// `GeometryNodeGridLaplacian`.
+    GridLaplacian {
+        /// `Grid`.
+        grid: GeoReg,
+    },
+    /// `GeometryNodeSDFGridBoolean`.
+    SdfGridBoolean {
+        /// Boolean CSG operation.
+        op: SdfBooleanOp,
+        /// Ordered SDF grid operands.
+        grids: Vec<GeoReg>,
+    },
+    /// `GeometryNodeSDFGridFillet`.
+    SdfGridFillet {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Iterations`.
+        iterations: GeoReg,
+    },
+    /// `GeometryNodeSDFGridLaplacian`.
+    SdfGridLaplacian {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Iterations`.
+        iterations: GeoReg,
+    },
+    /// `GeometryNodeSDFGridMean`.
+    SdfGridMean {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Width`.
+        width: GeoReg,
+        /// `Iterations`.
+        iterations: GeoReg,
+    },
+    /// `GeometryNodeSDFGridMeanCurvature`.
+    SdfGridMeanCurvature {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Iterations`.
+        iterations: GeoReg,
+    },
+    /// `GeometryNodeSDFGridMedian`.
+    SdfGridMedian {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Width`.
+        width: GeoReg,
+        /// `Iterations`.
+        iterations: GeoReg,
+    },
+    /// `GeometryNodeSDFGridOffset`.
+    SdfGridOffset {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Distance`.
+        distance: GeoReg,
+    },
+    /// Element-wise math or field expression over a grid topology.
+    GridExpr {
+        /// Topology grid whose active voxels/tiles/background define output structure.
+        topology: GeoReg,
+        /// Input grid registers sampled into `__grid_op_*` attributes.
+        grids: Vec<GeoReg>,
+        /// Attribute names corresponding 1-to-1 with `grids`.
+        attr_names: Vec<String>,
+        /// Attribute storage types corresponding 1-to-1 with `grids`.
+        attr_types: Vec<GridValueType>,
+        /// Field expression using those attributes.
+        expr: GeoReg,
+        /// Output grid value type.
+        value_type: GridValueType,
+    },
 }
 
 /// Grid field instructions producing scalar, vector, boolean or matrix values.
@@ -391,6 +524,22 @@ impl VolumeOpInstr {
                 | Self::GridClip { .. }
                 | Self::GridVoxelize { .. }
                 | Self::GridPrune { .. }
+                | Self::GridDilateErode { .. }
+                | Self::GridMean { .. }
+                | Self::GridMedian { .. }
+                | Self::GridAdvect { .. }
+                | Self::GridCurl { .. }
+                | Self::GridDivergence { .. }
+                | Self::GridGradient { .. }
+                | Self::GridLaplacian { .. }
+                | Self::SdfGridBoolean { .. }
+                | Self::SdfGridFillet { .. }
+                | Self::SdfGridLaplacian { .. }
+                | Self::SdfGridMean { .. }
+                | Self::SdfGridMeanCurvature { .. }
+                | Self::SdfGridMedian { .. }
+                | Self::SdfGridOffset { .. }
+                | Self::GridExpr { .. }
         )
     }
 
@@ -406,7 +555,22 @@ impl VolumeOpInstr {
             | Self::SetGridTransform { grid, .. }
             | Self::GridClip { grid, .. }
             | Self::GridVoxelize { grid }
-            | Self::GridPrune { grid, .. } => vec![*grid],
+            | Self::GridPrune { grid, .. }
+            | Self::GridDilateErode { grid, .. }
+            | Self::GridMean { grid, .. }
+            | Self::GridMedian { grid, .. }
+            | Self::GridCurl { grid }
+            | Self::GridDivergence { grid }
+            | Self::GridGradient { grid }
+            | Self::GridLaplacian { grid }
+            | Self::SdfGridFillet { grid, .. }
+            | Self::SdfGridLaplacian { grid, .. }
+            | Self::SdfGridMean { grid, .. }
+            | Self::SdfGridMeanCurvature { grid, .. }
+            | Self::SdfGridMedian { grid, .. }
+            | Self::SdfGridOffset { grid, .. } => vec![*grid],
+            Self::GridAdvect { grid, velocity, .. } => vec![*grid, *velocity],
+            Self::SdfGridBoolean { grids, .. } | Self::GridExpr { grids, .. } => grids.clone(),
             Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
@@ -415,6 +579,9 @@ impl VolumeOpInstr {
     /// Returns all SSA registers referenced as operands by this instruction.
     #[must_use]
     pub fn operand_regs(&self) -> Vec<GeoReg> {
+        if let Some(regs) = filters::filter_operand_regs(self) {
+            return regs;
+        }
         match self {
             Self::EmptyVolume | Self::EmptyGrid => Vec::new(),
             Self::VolumeCube {
@@ -478,7 +645,7 @@ impl VolumeOpInstr {
             Self::FieldToGrid {
                 topology, field, ..
             } => vec![*topology, *field],
-            Self::GridToPoints { grid, .. } | Self::GridVoxelize { grid } => vec![*grid],
+            Self::GridToPoints { grid, .. } => vec![*grid],
             Self::DistributePointsInVolume {
                 volume,
                 density,
@@ -495,21 +662,7 @@ impl VolumeOpInstr {
                 threshold,
                 ..
             } => vec![*grid, *density, *seed, *spacing, *threshold],
-            Self::SetGridBackground {
-                grid,
-                background,
-                update_inactive,
-                ..
-            } => vec![*grid, *background, *update_inactive],
-            Self::SetGridTransform { grid, transform } => vec![*grid, *transform],
-            Self::GridClip {
-                grid,
-                min: [min_x, min_y, min_z],
-                max: [max_x, max_y, max_z],
-            } => vec![*grid, *min_x, *min_y, *min_z, *max_x, *max_y, *max_z],
-            Self::GridPrune {
-                grid, threshold, ..
-            } => vec![*grid, *threshold],
+            _ => unreachable!("filter operand_regs handled above"),
         }
     }
 }
