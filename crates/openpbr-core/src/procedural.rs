@@ -225,7 +225,9 @@ fn hash_pcg4d(mut v: [i32; 4]) -> [i32; 4] {
 
 #[inline]
 fn fade(t: f32) -> f32 {
-    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+    let a = t.mul_add(6.0, -15.0);
+    let b = t.mul_add(a, 10.0);
+    (t * t) * (t * b)
 }
 
 #[inline]
@@ -235,9 +237,16 @@ fn floorfrac(x: f32) -> (i32, f32) {
 }
 
 #[inline]
-fn wrap_noise_coord(p: f32) -> f32 {
+fn wrap_noise_coord_1d(p: f32) -> f32 {
     let corr = if p.abs() >= 1_000_000.0 { 0.5 } else { 0.0 };
     (p % 100_000.0) + corr
+}
+
+#[inline]
+fn wrap_noise_coord_nd(p: f32) -> f32 {
+    let corr = if p.abs() >= 1_000_000.0 { 0.5 } else { 0.0 };
+    let iq = (p * (1.0_f32 / 100_000.0_f32)).trunc();
+    (p - iq * 100_000.0_f32) + corr
 }
 
 #[inline]
@@ -277,11 +286,11 @@ fn grad4(hash: u32, x: f32, y: f32, z: f32, w: f32) -> f32 {
 
 #[inline]
 fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
+    (b - a).mul_add(t, a)
 }
 
 fn snoise_1d(px: f32) -> f32 {
-    let (xi, fx) = floorfrac(wrap_noise_coord(px));
+    let (xi, fx) = floorfrac(wrap_noise_coord_1d(px));
     let u = fade(fx);
     let x0 = xi as u32;
     let x1 = xi.wrapping_add(1) as u32;
@@ -293,8 +302,8 @@ fn snoise_1d(px: f32) -> f32 {
 }
 
 fn snoise_2d(px: f32, py: f32) -> f32 {
-    let (xi, fx) = floorfrac(wrap_noise_coord(px));
-    let (yi, fy) = floorfrac(wrap_noise_coord(py));
+    let (xi, fx) = floorfrac(wrap_noise_coord_nd(px));
+    let (yi, fy) = floorfrac(wrap_noise_coord_nd(py));
     let (u, v) = (fade(fx), fade(fy));
     let (x0, x1) = (xi as u32, xi.wrapping_add(1) as u32);
     let (y0, y1) = (yi as u32, yi.wrapping_add(1) as u32);
@@ -312,9 +321,9 @@ fn snoise_2d(px: f32, py: f32) -> f32 {
 }
 
 fn snoise_3d(px: f32, py: f32, pz: f32) -> f32 {
-    let (xi, fx) = floorfrac(wrap_noise_coord(px));
-    let (yi, fy) = floorfrac(wrap_noise_coord(py));
-    let (zi, fz) = floorfrac(wrap_noise_coord(pz));
+    let (xi, fx) = floorfrac(wrap_noise_coord_nd(px));
+    let (yi, fy) = floorfrac(wrap_noise_coord_nd(py));
+    let (zi, fz) = floorfrac(wrap_noise_coord_nd(pz));
     let (u, v, w) = (fade(fx), fade(fy), fade(fz));
     let mut c = [0.0_f32; 8];
     for dz in 0..=1_i32 {
@@ -336,10 +345,10 @@ fn snoise_3d(px: f32, py: f32, pz: f32) -> f32 {
 }
 
 fn snoise_4d(p: Vec4) -> f32 {
-    let (xi, fx) = floorfrac(wrap_noise_coord(p.x));
-    let (yi, fy) = floorfrac(wrap_noise_coord(p.y));
-    let (zi, fz) = floorfrac(wrap_noise_coord(p.z));
-    let (wi, fw) = floorfrac(wrap_noise_coord(p.w));
+    let (xi, fx) = floorfrac(wrap_noise_coord_nd(p.x));
+    let (yi, fy) = floorfrac(wrap_noise_coord_nd(p.y));
+    let (zi, fz) = floorfrac(wrap_noise_coord_nd(p.z));
+    let (wi, fw) = floorfrac(wrap_noise_coord_nd(p.w));
     let (u, v, t, s) = (fade(fx), fade(fy), fade(fz), fade(fw));
     let mut w_acc = [0.0_f32; 2];
     for dw in 0..=1_i32 {
@@ -394,25 +403,25 @@ pub(crate) fn noise_fbm(
     let mut sum = 0.0_f32;
     let n = detail as i32;
     for _ in 0..=n {
-        sum += snoise_dim(dims, p * fscale) * amp;
+        sum = snoise_dim(dims, p * fscale).mul_add(amp, sum);
         maxamp += amp;
         amp *= roughness;
         fscale *= lacunarity;
     }
     let rmd = detail - detail.floor();
     if rmd != 0.0 {
-        let sum2 = sum + snoise_dim(dims, p * fscale) * amp;
+        let sum2 = snoise_dim(dims, p * fscale).mul_add(amp, sum);
         if normalize {
             lerp_f(
-                0.5 * sum / maxamp + 0.5,
-                0.5 * sum2 / (maxamp + amp) + 0.5,
+                0.5_f32.mul_add(sum / maxamp, 0.5),
+                0.5_f32.mul_add(sum2 / (maxamp + amp), 0.5),
                 rmd,
             )
         } else {
             lerp_f(sum, sum2, rmd)
         }
     } else if normalize {
-        0.5 * sum / maxamp + 0.5
+        0.5_f32.mul_add(sum / maxamp, 0.5)
     } else {
         sum
     }
@@ -506,13 +515,18 @@ fn noise_select(
 #[inline]
 fn random_offset(dims: u8, seed: f32) -> Vec4 {
     if dims == 1 {
-        Vec4::new(0.0, 0.0, 0.0, 100.0 + hash_float_to_float(seed) * 100.0)
+        Vec4::new(
+            0.0,
+            0.0,
+            0.0,
+            hash_float_to_float(seed).mul_add(100.0, 100.0),
+        )
     } else {
         Vec4::new(
-            100.0 + hash_float2_to_float(seed, 0.0) * 100.0,
-            100.0 + hash_float2_to_float(seed, 1.0) * 100.0,
-            100.0 + hash_float2_to_float(seed, 2.0) * 100.0,
-            100.0 + hash_float2_to_float(seed, 3.0) * 100.0,
+            hash_float2_to_float(seed, 0.0).mul_add(100.0, 100.0),
+            hash_float2_to_float(seed, 1.0).mul_add(100.0, 100.0),
+            hash_float2_to_float(seed, 2.0).mul_add(100.0, 100.0),
+            hash_float2_to_float(seed, 3.0).mul_add(100.0, 100.0),
         )
     }
 }
@@ -543,15 +557,19 @@ pub(crate) fn eval_blender_noise(
     if distortion != 0.0 {
         let orig = p;
         if dimensions == 1 {
-            p.w += snoise_dim(1, orig + random_offset(1, 0.0)) * distortion;
+            p.w = snoise_dim(1, orig + random_offset(1, 0.0)).mul_add(distortion, p.w);
         } else {
-            p.x += snoise_dim(dimensions, orig + random_offset(dimensions, 0.0)) * distortion;
-            p.y += snoise_dim(dimensions, orig + random_offset(dimensions, 1.0)) * distortion;
+            p.x = snoise_dim(dimensions, orig + random_offset(dimensions, 0.0))
+                .mul_add(distortion, p.x);
+            p.y = snoise_dim(dimensions, orig + random_offset(dimensions, 1.0))
+                .mul_add(distortion, p.y);
             if dimensions >= 3 {
-                p.z += snoise_dim(dimensions, orig + random_offset(dimensions, 2.0)) * distortion;
+                p.z = snoise_dim(dimensions, orig + random_offset(dimensions, 2.0))
+                    .mul_add(distortion, p.z);
             }
             if dimensions >= 4 {
-                p.w += snoise_dim(dimensions, orig + random_offset(dimensions, 3.0)) * distortion;
+                p.w = snoise_dim(dimensions, orig + random_offset(dimensions, 3.0))
+                    .mul_add(distortion, p.w);
             }
         }
     }
@@ -812,7 +830,13 @@ fn voronoi_octave_fx(cfg: &VoronoiCfg, coord: Vec4) -> VoronoiOut {
             s_dist = lerp_f(s_dist, d, h) - corr;
             let corr_cp = corr / (1.0 + 3.0 * cfg.smoothness);
             s_col = s_col.lerp(col, h) - Vec3::splat(corr_cp);
-            s_pos = s_pos.lerp(pt, h) - Vec4::splat(corr_cp);
+            let pos_corr = match cfg.dims {
+                1 => Vec4::new(0.0, 0.0, 0.0, corr_cp),
+                2 => Vec4::new(corr_cp, corr_cp, 0.0, 0.0),
+                3 => Vec4::new(corr_cp, corr_cp, corr_cp, 0.0),
+                _ => Vec4::splat(corr_cp),
+            };
+            s_pos = s_pos.lerp(pt, h) - pos_corr;
         });
         return VoronoiOut {
             distance: s_dist,

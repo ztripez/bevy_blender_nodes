@@ -188,9 +188,14 @@ fn openpbr_fade_f(t: f32) -> f32 {
     return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
-fn openpbr_wrap_noise(p: f32) -> f32 {
+fn openpbr_wrap_noise_1d(p: f32) -> f32 {
     let corr = select(0.0, 0.5, abs(p) >= 1000000.0);
     return (p - 100000.0 * trunc(p / 100000.0)) + corr;
+}
+
+fn openpbr_wrap_noise_nd(p: f32) -> f32 {
+    let corr = select(0.0, 0.5, abs(p) >= 1000000.0);
+    return (p - 100000.0 * trunc(p * 0.00001)) + corr;
 }
 
 fn openpbr_grad1(h_in: u32, x: f32) -> f32 {
@@ -225,7 +230,7 @@ fn openpbr_grad4(h_in: u32, x: f32, y: f32, z: f32, w: f32) -> f32 {
 }
 
 fn openpbr_snoise_1d(px_in: f32) -> f32 {
-    let px = openpbr_wrap_noise(px_in);
+    let px = openpbr_wrap_noise_1d(px_in);
     let xf = floor(px);
     let xi = i32(xf);
     let fx = px - xf;
@@ -238,8 +243,8 @@ fn openpbr_snoise_1d(px_in: f32) -> f32 {
 }
 
 fn openpbr_snoise_2d(px_in: f32, py_in: f32) -> f32 {
-    let px = openpbr_wrap_noise(px_in);
-    let py = openpbr_wrap_noise(py_in);
+    let px = openpbr_wrap_noise_nd(px_in);
+    let py = openpbr_wrap_noise_nd(py_in);
     let xf = floor(px);
     let yf = floor(py);
     let xi = i32(xf);
@@ -258,9 +263,9 @@ fn openpbr_snoise_2d(px_in: f32, py_in: f32) -> f32 {
 }
 
 fn openpbr_snoise_3d(p_in: vec3<f32>) -> f32 {
-    let px = openpbr_wrap_noise(p_in.x);
-    let py = openpbr_wrap_noise(p_in.y);
-    let pz = openpbr_wrap_noise(p_in.z);
+    let px = openpbr_wrap_noise_nd(p_in.x);
+    let py = openpbr_wrap_noise_nd(p_in.y);
+    let pz = openpbr_wrap_noise_nd(p_in.z);
     let xf = floor(px);
     let yf = floor(py);
     let zf = floor(pz);
@@ -292,10 +297,10 @@ fn openpbr_snoise_3d(p_in: vec3<f32>) -> f32 {
 }
 
 fn openpbr_snoise_4d(p_in: vec4<f32>) -> f32 {
-    let px = openpbr_wrap_noise(p_in.x);
-    let py = openpbr_wrap_noise(p_in.y);
-    let pz = openpbr_wrap_noise(p_in.z);
-    let pw = openpbr_wrap_noise(p_in.w);
+    let px = openpbr_wrap_noise_nd(p_in.x);
+    let py = openpbr_wrap_noise_nd(p_in.y);
+    let pz = openpbr_wrap_noise_nd(p_in.z);
+    let pw = openpbr_wrap_noise_nd(p_in.w);
     let xf = floor(px);
     let yf = floor(py);
     let zf = floor(pz);
@@ -759,7 +764,11 @@ fn openpbr_voronoi_oct_fx(
                         sd = mix(sd, d, h) - corr;
                         let corr_cp = corr / (1.0 + 3.0 * sm_val);
                         sc = mix(sc, c.col, h) - vec3<f32>(corr_cp);
-                        sp = mix(sp, pt, h) - vec4<f32>(corr_cp);
+                        var pos_corr = vec4<f32>(corr_cp);
+                        if dims == 1u { pos_corr = vec4<f32>(0.0, 0.0, 0.0, corr_cp); }
+                        else if dims == 2u { pos_corr = vec4<f32>(corr_cp, corr_cp, 0.0, 0.0); }
+                        else if dims == 3u { pos_corr = vec4<f32>(corr_cp, corr_cp, corr_cp, 0.0); }
+                        sp = mix(sp, pt, h) - pos_corr;
                     }
                 }
             }
