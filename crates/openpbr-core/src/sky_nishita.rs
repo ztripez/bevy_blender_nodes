@@ -83,13 +83,9 @@ fn ray_sphere_intersect(pos: Vec3, dir: Vec3, radius: f32) -> f32 {
 }
 
 #[inline]
-fn collision_coeffs(
-    h_km: f32,
-    air: f32,
-    aerosol: f32,
-    ozone: f32,
-) -> (Vec4, Vec4, Vec4) {
-    let aer_d = AEROSOL_BASE_DENSITY * ((-h_km / AEROSOL_HEIGHT_SCALE).exp() + AEROSOL_BG_RATIO) * aerosol;
+fn collision_coeffs(h_km: f32, air: f32, aerosol: f32, ozone: f32) -> (Vec4, Vec4, Vec4) {
+    let aer_d =
+        AEROSOL_BASE_DENSITY * ((-h_km / AEROSOL_HEIGHT_SCALE).exp() + AEROSOL_BG_RATIO) * aerosol;
     let aer_abs = AEROSOL_ABS_CS * aer_d;
     let aer_scat = AEROSOL_SCAT_CS * aer_d;
     let log_h = h_km.max(1e-4).ln();
@@ -117,7 +113,12 @@ fn sun_transmittance(cos_theta: f32, norm_alt: f32, air: f32, aerosol: f32, ozon
         let (_, _, ext) = collision_coeffs(alt, air, aerosol, ozone);
         acc += ext * dt;
     }
-    Vec4::new((-acc.x).exp(), (-acc.y).exp(), (-acc.z).exp(), (-acc.w).exp())
+    Vec4::new(
+        (-acc.x).exp(),
+        (-acc.y).exp(),
+        (-acc.z).exp(),
+        (-acc.w).exp(),
+    )
 }
 
 #[inline]
@@ -166,10 +167,14 @@ impl NishitaParams {
                 return [0.0; 3];
             }
             let cos_z = (FRAC_PI_2 - el).cos();
-            let tr = sun_transmittance(cos_z, norm_alt, air_density, aerosol_density, ozone_density);
+            let tr =
+                sun_transmittance(cos_z, norm_alt, air_density, aerosol_density, ozone_density);
             spectral_to_xyz(SUN_IRRADIANCE * tr / solid_angle).to_array()
         };
-        let earth_angle = FRAC_PI_2 - (EARTH_RADIUS_KM / (EARTH_RADIUS_KM + alt_km)).clamp(-1.0, 1.0).asin();
+        let earth_angle = FRAC_PI_2
+            - (EARTH_RADIUS_KM / (EARTH_RADIUS_KM + alt_km))
+                .clamp(-1.0, 1.0)
+                .asin();
         Self {
             multiple_scattering,
             sun_elevation: elev,
@@ -187,7 +192,11 @@ impl NishitaParams {
     }
 
     fn eval_sky_inscattering(&self, azimuth: f32, elev: f32) -> Vec3 {
-        let ray_dir = Vec3::new(elev.cos() * azimuth.cos(), elev.cos() * azimuth.sin(), elev.sin());
+        let ray_dir = Vec3::new(
+            elev.cos() * azimuth.cos(),
+            elev.cos() * azimuth.sin(),
+            elev.sin(),
+        );
         let cos_sun_z = (FRAC_PI_2 - self.sun_elevation).cos();
         let sin_sun_z = (1.0 - (cos_sun_z * cos_sun_z).min(1.0)).sqrt();
         let sun_dir = Vec3::new(-sin_sun_z, 0.0, cos_sun_z);
@@ -207,7 +216,13 @@ impl NishitaParams {
         let mut l_acc = Vec4::ZERO;
         let mut tr = Vec4::ONE;
         let t_zenith0 = if self.multiple_scattering {
-            sun_transmittance(1.0, 0.0, self.air_density, self.aerosol_density, self.ozone_density)
+            sun_transmittance(
+                1.0,
+                0.0,
+                self.air_density,
+                self.aerosol_density,
+                self.ozone_density,
+            )
         } else {
             Vec4::ZERO
         };
@@ -217,8 +232,12 @@ impl NishitaParams {
             let alt = (d - EARTH_RADIUS_KM).max(0.0);
             let norm_h = (alt / ATMOS_THICKNESS_KM).clamp(0.0, 1.0);
             let s_cos = (x_t / d).dot(sun_dir);
-            let (mol_s, aer_s, ext) =
-                collision_coeffs(alt, self.air_density, self.aerosol_density, self.ozone_density);
+            let (mol_s, aer_s, ext) = collision_coeffs(
+                alt,
+                self.air_density,
+                self.aerosol_density,
+                self.ozone_density,
+            );
             let t_sun = sun_transmittance(
                 s_cos,
                 norm_h,
@@ -244,8 +263,12 @@ impl NishitaParams {
                     self.ozone_density,
                 )
                 .max(Vec4::splat(1e-6));
-                let l_gnd =
-                    PHASE_ISOTROPIC * omega * (0.3 * FRAC_1_PI) * t_gnd * (t_zenith0 / t_zen_h) * s_cos.max(0.0);
+                let l_gnd = PHASE_ISOTROPIC
+                    * omega
+                    * (0.3 * FRAC_1_PI)
+                    * t_gnd
+                    * (t_zenith0 / t_zen_h)
+                    * s_cos.max(0.0);
                 let l_ms = 0.02
                     * Vec4::new(0.217, 0.347, 0.594, 1.0)
                     * (1.0 / (1.0 + 5.0 * (-17.92 * s_cos).exp()));
@@ -278,10 +301,7 @@ impl NishitaParams {
             let sp = self.sun_rotation - FRAC_PI_2;
             let sun_dir = Vec3::new(st.sin() * sp.cos(), st.sin() * sp.sin(), st.cos());
             let unit_dir = dir.try_normalize().unwrap_or(Vec3::Z);
-            let sun_angle = 2.0
-                * ((unit_dir - sun_dir).length() * 0.5)
-                    .clamp(0.0, 1.0)
-                    .asin();
+            let sun_angle = 2.0 * ((unit_dir - sun_dir).length() * 0.5).clamp(0.0, 1.0).asin();
             let half_ang = self.angular_diameter * 0.5;
             if sun_angle < half_ang {
                 let y = ((dir_elev - self.sun_elevation) / self.angular_diameter) + 0.5;

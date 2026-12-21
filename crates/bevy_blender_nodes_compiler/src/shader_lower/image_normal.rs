@@ -276,8 +276,8 @@ pub(super) fn lower_tex_image(
         }
     }
 
-    let base_co = linked_vec
-        .unwrap_or_else(|| ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0)));
+    let base_co =
+        linked_vec.unwrap_or_else(|| ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0)));
     let co = apply_builtin_tex_mapping(node, base_co, ctx.graph);
     let (vector, box_blend) = match proj {
         "TUBE" => (
@@ -327,7 +327,9 @@ pub(super) fn lower_tex_sky(
         .get("sun_direction")
         .map_or([0.0, 0.0, 1.0], SocketValue::as_vec3);
     let params = match sky_type {
-        "PREETHAM" => openpbr_core::sky::SkyModelParams::preetham(sun_dir, prop_f("turbidity", 2.2)),
+        "PREETHAM" => {
+            openpbr_core::sky::SkyModelParams::preetham(sun_dir, prop_f("turbidity", 2.2))
+        }
         "HOSEK_WILKIE" => openpbr_core::sky::SkyModelParams::hosek_wilkie(
             sun_dir,
             prop_f("turbidity", 2.2),
@@ -444,7 +446,9 @@ pub(super) fn lower_normal_map(
                 z: cz,
             });
         }
-        return ctx.graph.push(ExprNode::TangentNormalMap { color, strength });
+        return ctx
+            .graph
+            .push(ExprNode::TangentNormalMap { color, strength });
     }
 
     lower_non_tangent_normal_map(ctx.graph, color, strength, space, invert_green)
