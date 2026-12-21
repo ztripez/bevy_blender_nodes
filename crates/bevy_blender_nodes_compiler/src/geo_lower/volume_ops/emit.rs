@@ -431,7 +431,8 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::SdfGridMean { .. }
         | VolumeOpInstr::SdfGridMeanCurvature { .. }
         | VolumeOpInstr::SdfGridMedian { .. }
-        | VolumeOpInstr::SdfGridOffset { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::SdfGridOffset { .. }
+        | VolumeOpInstr::GridExpr { .. } => unreachable!("handled in helper"),
     }
 }
 

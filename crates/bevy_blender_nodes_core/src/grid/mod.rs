@@ -35,7 +35,7 @@ pub use points::{
     VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,
     VOXEL_Z_ATTR, cube_grid_topology, distribute_points_in_grid, distribute_points_in_volume,
     field_to_grid_bool, field_to_grid_context, field_to_grid_float, field_to_grid_int,
-    field_to_grid_vec3, grid_to_points,
+    field_to_grid_vec3, grid_expr_context, grid_to_points, preserve_grid_class,
 };
 pub use sdf::{
     SdfBooleanOp, sdf_grid_boolean, sdf_grid_fillet, sdf_grid_laplacian, sdf_grid_mean,

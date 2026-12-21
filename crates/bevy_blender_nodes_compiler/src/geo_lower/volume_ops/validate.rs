@@ -1,7 +1,12 @@
 //! Grid values may only connect to grid inputs.
 
 use super::VolumeOpInstr;
-use crate::geo_lower::{CompilerDiagnostic, DiagnosticSeverity, GeoInstr, GeoReg, GeoSsaProgram};
+use crate::geo_lower::{
+    CompilerDiagnostic, DiagnosticSeverity, GeoInstr, GeoReg, GeoSsaProgram,
+    zones_vol::ZonesVolInstr,
+};
+use bevy_blender_nodes_core::volume::DynType;
+use std::collections::BTreeSet;
 
 fn report(tree: &str, message: &str, diagnostics: &mut Vec<CompilerDiagnostic>) {
     let diagnostic = CompilerDiagnostic {
@@ -16,8 +21,25 @@ fn report(tree: &str, message: &str, diagnostics: &mut Vec<CompilerDiagnostic>) 
     }
 }
 
-/// Which registers hold a grid value: grid outputs and switches between them.
-fn grid_registers(prog: &GeoSsaProgram) -> Vec<bool> {
+fn zone_grid_items(prog: &GeoSsaProgram) -> BTreeSet<(u32, usize)> {
+    let mut set = BTreeSet::new();
+    for instr in &prog.instructions {
+        if let GeoInstr::ZonesVol(zv) = instr
+            && let ZonesVolInstr::RepeatZoneRun { slot, items, .. }
+            | ZonesVolInstr::SimulationZoneRun { slot, items, .. } = zv.as_ref()
+        {
+            for (idx, item) in items.iter().enumerate() {
+                if matches!(item.dyn_type, DynType::Grid(_)) {
+                    set.insert((*slot, idx));
+                }
+            }
+        }
+    }
+    set
+}
+
+/// Which registers hold a grid value: grid outputs and switches/zones between them.
+fn grid_registers(prog: &GeoSsaProgram, grid_items: &BTreeSet<(u32, usize)>) -> Vec<bool> {
     let mut grids: Vec<bool> = Vec::with_capacity(prog.instructions.len());
     for instr in &prog.instructions {
         let is_grid = |r: &GeoReg| grids.get(r.0 as usize) == Some(&true);
@@ -26,11 +48,59 @@ fn grid_registers(prog: &GeoSsaProgram) -> Vec<bool> {
             GeoInstr::SwitchGeometry {
                 if_false, if_true, ..
             } => is_grid(if_false) && is_grid(if_true),
+            GeoInstr::IndexSwitchGeometry { branches, .. } => {
+                !branches.is_empty() && branches.iter().all(is_grid)
+            }
+            GeoInstr::ZonesVol(zv) => match zv.as_ref() {
+                ZonesVolInstr::ZoneInputGeo { slot, item_idx } => {
+                    grid_items.contains(&(*slot, *item_idx))
+                }
+                ZonesVolInstr::ZoneExtractGeo { zone_run, item_idx } => matches!(
+                    prog.instructions.get(zone_run.0 as usize),
+                    Some(GeoInstr::ZonesVol(inner)) if matches!(
+                        inner.as_ref(),
+                        ZonesVolInstr::RepeatZoneRun { slot, .. }
+                            | ZonesVolInstr::SimulationZoneRun { slot, .. }
+                            if grid_items.contains(&(*slot, *item_idx))
+                    )
+                ),
+                _ => false,
+            },
             _ => false,
         };
         grids.push(yields);
     }
     grids
+}
+
+fn zone_accepted_grid_regs(zv: &ZonesVolInstr) -> Vec<GeoReg> {
+    let (ZonesVolInstr::RepeatZoneRun {
+        items,
+        init_regs,
+        body_out_regs,
+        ..
+    }
+    | ZonesVolInstr::SimulationZoneRun {
+        items,
+        init_regs,
+        body_out_regs,
+        ..
+    }) = zv
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        if matches!(item.dyn_type, DynType::Grid(_)) {
+            if let Some(&r) = init_regs.get(idx) {
+                out.push(r);
+            }
+            if let Some(&r) = body_out_regs.get(idx) {
+                out.push(r);
+            }
+        }
+    }
+    out
 }
 
 /// Whether volume data can reach `output` without being meshed.
@@ -55,6 +125,7 @@ fn reaches_volume(prog: &GeoSsaProgram, output: GeoReg) -> bool {
             GeoInstr::SwitchGeometry {
                 if_false, if_true, ..
             } => pending.extend([*if_false, *if_true]),
+            GeoInstr::IndexSwitchGeometry { branches, .. } => pending.extend(branches),
             _ => {}
         }
     }
@@ -67,7 +138,8 @@ pub(in crate::geo_lower) fn validate(
     tree: &str,
     diagnostics: &mut Vec<CompilerDiagnostic>,
 ) {
-    let grids = grid_registers(prog);
+    let grid_items = zone_grid_items(prog);
+    let grids = grid_registers(prog, &grid_items);
     let is_grid = |index: u32| grids.get(index as usize) == Some(&true);
     for (index, instr) in prog.instructions.iter().enumerate() {
         let accepted = match instr {
@@ -76,6 +148,8 @@ pub(in crate::geo_lower) fn validate(
             GeoInstr::SwitchGeometry {
                 if_false, if_true, ..
             } if grids[index] => vec![*if_false, *if_true],
+            GeoInstr::IndexSwitchGeometry { branches, .. } if grids[index] => branches.clone(),
+            GeoInstr::ZonesVol(zv) => zone_accepted_grid_regs(zv),
             _ => Vec::new(),
         };
         let grid_op_operands = match instr {

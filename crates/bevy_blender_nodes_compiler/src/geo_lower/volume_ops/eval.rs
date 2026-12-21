@@ -344,7 +344,8 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::SdfGridMean { .. }
         | VolumeOpInstr::SdfGridMeanCurvature { .. }
         | VolumeOpInstr::SdfGridMedian { .. }
-        | VolumeOpInstr::SdfGridOffset { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::SdfGridOffset { .. }
+        | VolumeOpInstr::GridExpr { .. } => unreachable!("handled in helper"),
     }
 }
 

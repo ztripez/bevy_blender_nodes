@@ -14,6 +14,7 @@ mod validate;
 pub(crate) use emit::emit;
 pub(crate) use eval::eval;
 pub(crate) use fields::{emit_field, infer_kind};
+pub(super) use filters::{is_grid_reg, lower_grid_math, lower_grid_vec_math};
 pub(super) use lower::lower;
 pub(super) use validate::validate;
 
@@ -386,6 +387,21 @@ pub enum VolumeOpInstr {
         /// `Distance`.
         distance: GeoReg,
     },
+    /// Element-wise math or field expression over a grid topology.
+    GridExpr {
+        /// Topology grid whose active voxels/tiles/background define output structure.
+        topology: GeoReg,
+        /// Input grid registers sampled into `__grid_op_*` attributes.
+        grids: Vec<GeoReg>,
+        /// Attribute names corresponding 1-to-1 with `grids`.
+        attr_names: Vec<String>,
+        /// Attribute storage types corresponding 1-to-1 with `grids`.
+        attr_types: Vec<GridValueType>,
+        /// Field expression using those attributes.
+        expr: GeoReg,
+        /// Output grid value type.
+        value_type: GridValueType,
+    },
 }
 
 /// Grid field instructions producing scalar, vector, boolean or matrix values.
@@ -523,6 +539,7 @@ impl VolumeOpInstr {
                 | Self::SdfGridMeanCurvature { .. }
                 | Self::SdfGridMedian { .. }
                 | Self::SdfGridOffset { .. }
+                | Self::GridExpr { .. }
         )
     }
 
@@ -553,7 +570,7 @@ impl VolumeOpInstr {
             | Self::SdfGridMedian { grid, .. }
             | Self::SdfGridOffset { grid, .. } => vec![*grid],
             Self::GridAdvect { grid, velocity, .. } => vec![*grid, *velocity],
-            Self::SdfGridBoolean { grids, .. } => grids.clone(),
+            Self::SdfGridBoolean { grids, .. } | Self::GridExpr { grids, .. } => grids.clone(),
             Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
