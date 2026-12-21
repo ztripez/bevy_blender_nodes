@@ -381,3 +381,50 @@ fn mesh_w4_scale_boolean_and_bevel_agree() {
         Some(AttrColumn::Bool(flags)) if flags.iter().any(|&b| b)
     ));
 }
+
+#[test]
+fn grid_dilate_and_erode_agree() {
+    let geo = both("grid_dilate_erode");
+    assert!(geo.points.face_count() > 0);
+}
+
+#[test]
+fn grid_mean_and_median_agree() {
+    assert!(both("grid_mean").points.face_count() > 0);
+    assert!(both("grid_median").points.face_count() > 0);
+}
+
+#[test]
+fn grid_advect_agrees() {
+    let geo = both("grid_advect");
+    assert!(geo.points.face_count() > 0);
+}
+
+#[test]
+fn grid_differential_ops_agree() {
+    assert_ne!(both("grid_gradient").points.positions, [] as [Vec3; 0]);
+    assert_ne!(both("grid_laplacian").points.positions, [] as [Vec3; 0]);
+    assert_ne!(both("grid_divergence").points.positions, [] as [Vec3; 0]);
+    let curl = both("grid_curl");
+    assert_ne!(curl.points.positions, [] as [Vec3; 0]);
+}
+
+#[test]
+fn sdf_grid_boolean_agrees() {
+    let geo = both("sdf_grid_boolean");
+    assert!(geo.points.face_count() > 0);
+}
+
+#[test]
+fn sdf_grid_filters_agree() {
+    for name in [
+        "sdf_grid_fillet",
+        "sdf_grid_laplacian",
+        "sdf_grid_mean",
+        "sdf_grid_mean_curvature",
+        "sdf_grid_median",
+        "sdf_grid_offset",
+    ] {
+        assert!(both(name).points.face_count() > 0, "{name}");
+    }
+}
