@@ -155,7 +155,7 @@ pub(super) fn compact_float_leaf(tree: &mut Tree<f32>, leaf: Leaf<f32>) {
 }
 
 fn points_sdf_tree(positions: &[Vec3], radii: &[f32], voxel_size: f32) -> Tree<f32> {
-    let background = DEFAULT_SDF_HALF_WIDTH * voxel_size;
+    let background = 1.0_f32;
     let mut tree = Tree::new(background);
     let block_half_diag = 3.5_f32 * 3.0_f32.sqrt() + 0.5_f32;
     let inv_vs = 1.0 / voxel_size;
@@ -169,7 +169,7 @@ fn points_sdf_tree(positions: &[Vec3], radii: &[f32], voxel_size: f32) -> Tree<f
         }
         let c = pos * inv_vs;
         let r_idx = rad * inv_vs;
-        let outer = r_idx + DEFAULT_SDF_HALF_WIDTH + 1.0;
+        let outer = r_idx + background + 1.0;
         let lo = (c - Vec3::splat(outer))
             .floor()
             .as_ivec3()
@@ -191,10 +191,10 @@ fn points_sdf_tree(positions: &[Vec3], radii: &[f32], voxel_size: f32) -> Tree<f
                     }
                     let center = (b * LEAF_DIM).as_vec3() + Vec3::splat(3.5);
                     let dist = (center - c).length();
-                    if dist - block_half_diag > r_idx + DEFAULT_SDF_HALF_WIDTH {
+                    if dist - block_half_diag > r_idx + background {
                         continue;
                     }
-                    if dist + block_half_diag < r_idx - DEFAULT_SDF_HALF_WIDTH {
+                    if dist + block_half_diag < r_idx - background {
                         interior_blocks.insert(bk);
                         band_points.remove(&bk);
                     } else {
@@ -218,11 +218,13 @@ fn points_sdf_tree(positions: &[Vec3], radii: &[f32], voxel_size: f32) -> Tree<f
         let mut leaf = Leaf::filled(origin, background, false);
         for offset in 0..leaf.values.len() {
             let ijk = origin + offset_coord(offset);
-            let wp = ijk.as_vec3() * voxel_size;
+            let p_idx = ijk.as_vec3();
             let mut best = background;
             let mut hit = false;
             for &pi in &indices {
-                let d = (wp - positions[pi]).length() - radii[pi];
+                let c = positions[pi] * inv_vs;
+                let r_idx = radii[pi] * inv_vs;
+                let d = (p_idx - c).length() - r_idx;
                 if !hit || d < best {
                     best = d;
                     hit = true;
