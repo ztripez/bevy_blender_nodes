@@ -53,11 +53,14 @@ pub(super) fn compare(
         }
         let read = |id| super::strings::input(scope.tree, node, id);
         if let (Ok(a), Ok(b)) = (read("A"), read("B")) {
-            return Some(ctx.prog.push(GeoInstr::ConstBool(if op == CompareOp::Equal {
-                a == b
-            } else {
-                a != b
-            })));
+            return Some(
+                ctx.prog
+                    .push(GeoInstr::ConstBool(if op == CompareOp::Equal {
+                        a == b
+                    } else {
+                        a != b
+                    })),
+            );
         }
         let a = eval_geo_socket_in(node, "A", 0, scope, ctx, depth + 1);
         let b = eval_geo_socket_in(node, "B", 1, scope, ctx, depth + 1);

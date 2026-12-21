@@ -1964,12 +1964,20 @@ fn eval_dyn_readonly(
                 av,
                 bv,
                 |cg, k| {
-                    crate::interpreter::eval_field(state, *a, EvalContext::on(cg, AttrDomainIr::Point, k))
-                        .as_i32()
+                    crate::interpreter::eval_field(
+                        state,
+                        *a,
+                        EvalContext::on(cg, AttrDomainIr::Point, k),
+                    )
+                    .as_i32()
                 },
                 |cg, k| {
-                    crate::interpreter::eval_field(state, *b, EvalContext::on(cg, AttrDomainIr::Point, k))
-                        .as_i32()
+                    crate::interpreter::eval_field(
+                        state,
+                        *b,
+                        EvalContext::on(cg, AttrDomainIr::Point, k),
+                    )
+                    .as_i32()
                 },
             )
         }
@@ -1997,8 +2005,12 @@ fn eval_dyn_readonly(
                 &names,
                 &vals,
                 |cg, k| {
-                    eval_dyn_reg_readonly(state, *format, EvalContext::on(cg, AttrDomainIr::Point, k))
-                        .as_string()
+                    eval_dyn_reg_readonly(
+                        state,
+                        *format,
+                        EvalContext::on(cg, AttrDomainIr::Point, k),
+                    )
+                    .as_string()
                 },
                 |j, cg, k| {
                     eval_dyn_reg_readonly(
@@ -3339,8 +3351,22 @@ fn rust_string_expr(kinds: &[RustValKind], out_kind: RustValKind, zv: &ZonesVolI
             let v = rust_ssa::call_field_as(*value, kinds, RustValKind::Dyn, "g", "dom", "i");
             let ae = rust_ssa::call_field_as(*a, kinds, RustValKind::Int, "g", "dom", "i");
             let be = rust_ssa::call_field_as(*b, kinds, RustValKind::Int, "g", "dom", "i");
-            let ak = rust_ssa::call_field_as(*a, kinds, RustValKind::Int, "cg", "AttrDomainIr::Point", "k");
-            let bk = rust_ssa::call_field_as(*b, kinds, RustValKind::Int, "cg", "AttrDomainIr::Point", "k");
+            let ak = rust_ssa::call_field_as(
+                *a,
+                kinds,
+                RustValKind::Int,
+                "cg",
+                "AttrDomainIr::Point",
+                "k",
+            );
+            let bk = rust_ssa::call_field_as(
+                *b,
+                kinds,
+                RustValKind::Int,
+                "cg",
+                "AttrDomainIr::Point",
+                "k",
+            );
             let raw = format!(
                 "bevy_blender_nodes::core::domain::scene_inputs::eval_value_to_string_maybe_list({is_int}, &({v}), {ae}, {be}, |cg, k| {ak}, |cg, k| {bk})"
             );
@@ -3373,44 +3399,52 @@ fn rust_string_expr(kinds: &[RustValKind], out_kind: RustValKind, zv: &ZonesVolI
             format,
             item_names,
             item_regs,
-        } => {
-            let tpl = rust_ssa::call_field_as(*format, kinds, RustValKind::Dyn, "g", "dom", "i");
-            let tpl_k = rust_ssa::call_field_as(
-                *format,
+        } => rust_format_string_expr(kinds, out_kind, *format, item_names, item_regs),
+        _ => out_kind.default_expr_str().to_string(),
+    }
+}
+
+fn rust_format_string_expr(
+    kinds: &[RustValKind],
+    out_kind: RustValKind,
+    format: GeoReg,
+    item_names: &[String],
+    item_regs: &[GeoReg],
+) -> String {
+    let tpl = rust_ssa::call_field_as(format, kinds, RustValKind::Dyn, "g", "dom", "i");
+    let tpl_k = rust_ssa::call_field_as(
+        format,
+        kinds,
+        RustValKind::Dyn,
+        "cg",
+        "AttrDomainIr::Point",
+        "k",
+    );
+    let arg_vals: Vec<String> = item_regs
+        .iter()
+        .map(|r| rust_ssa::call_field_as(*r, kinds, RustValKind::Dyn, "g", "dom", "i"))
+        .collect();
+    let names: Vec<String> = item_names.iter().map(|n| format!("{n:?}")).collect();
+    let arms: Vec<String> = item_regs
+        .iter()
+        .enumerate()
+        .map(|(idx, r)| {
+            let rk = rust_ssa::call_field_as(
+                *r,
                 kinds,
                 RustValKind::Dyn,
                 "cg",
                 "AttrDomainIr::Point",
                 "k",
             );
-            let arg_vals: Vec<String> = item_regs
-                .iter()
-                .map(|r| rust_ssa::call_field_as(*r, kinds, RustValKind::Dyn, "g", "dom", "i"))
-                .collect();
-            let names: Vec<String> = item_names.iter().map(|n| format!("{n:?}")).collect();
-            let arms: Vec<String> = item_regs
-                .iter()
-                .enumerate()
-                .map(|(idx, r)| {
-                    let rk = rust_ssa::call_field_as(
-                        *r,
-                        kinds,
-                        RustValKind::Dyn,
-                        "cg",
-                        "AttrDomainIr::Point",
-                        "k",
-                    );
-                    format!("{idx} => {rk},")
-                })
-                .collect();
-            let raw = format!(
-                "{{ let vals: Vec<DynamicVal> = vec![{}]; bevy_blender_nodes::core::domain::scene_inputs::eval_format_string_maybe_list(&({tpl}), &[{}], &vals, |cg, k| ({tpl_k}).as_string(), |j, cg, k| match j {{ {} _ => DynamicVal::Empty }}) }}",
-                arg_vals.join(", "),
-                names.join(", "),
-                arms.join(" ")
-            );
-            rust_ssa::coerce_expr(&raw, RustValKind::Dyn, out_kind)
-        }
-        _ => out_kind.default_expr_str().to_string(),
-    }
+            format!("{idx} => {rk},")
+        })
+        .collect();
+    let raw = format!(
+        "{{ let vals: Vec<DynamicVal> = vec![{}]; bevy_blender_nodes::core::domain::scene_inputs::eval_format_string_maybe_list(&({tpl}), &[{}], &vals, |cg, k| ({tpl_k}).as_string(), |j, cg, k| match j {{ {} _ => DynamicVal::Empty }}) }}",
+        arg_vals.join(", "),
+        names.join(", "),
+        arms.join(" ")
+    );
+    rust_ssa::coerce_expr(&raw, RustValKind::Dyn, out_kind)
 }

@@ -156,7 +156,10 @@ impl Options<'_> {
     }
 
     fn object_info(&self, out: &str) -> Result<(), String> {
-        output(out, &["Transform", "Location", "Rotation", "Scale", "Geometry"])?;
+        output(
+            out,
+            &["Transform", "Location", "Rotation", "Scale", "Geometry"],
+        )?;
         self.property("transform_space", "ORIGINAL", &["ORIGINAL", "RELATIVE"])?;
         if crate::sockets::input(self.node, "Object").is_none()
             && !self.node.properties.contains_key("object_name")

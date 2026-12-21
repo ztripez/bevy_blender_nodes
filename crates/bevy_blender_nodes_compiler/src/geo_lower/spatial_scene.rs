@@ -349,7 +349,10 @@ impl SpatialSceneInstr {
                 | Self::ConstImage(_)
                 | Self::ConstMaterial(_)
                 | Self::ConstFont(_)
-                | Self::ImageTexture { want_alpha: false, .. }
+                | Self::ImageTexture {
+                    want_alpha: false,
+                    ..
+                }
                 | Self::CollectionChildren { .. }
                 | Self::StringToCurvesRemainder { .. }
         )
@@ -504,11 +507,15 @@ impl SpatialSceneInstr {
             | Self::ConstImage(_)
             | Self::ConstMaterial(_)
             | Self::ConstFont(_)
-            | Self::ImageTexture { want_alpha: false, .. }
+            | Self::ImageTexture {
+                want_alpha: false, ..
+            }
             | Self::CollectionChildren { .. }
             | Self::StringToCurvesRemainder { .. } => RustValKind::Dyn,
             Self::SeparateColor { .. }
-            | Self::ImageTexture { want_alpha: true, .. }
+            | Self::ImageTexture {
+                want_alpha: true, ..
+            }
             | Self::BoneInfo {
                 out: BoneInfoOut::RestLength,
                 ..
@@ -666,9 +673,9 @@ pub(super) fn intercept_node(
         "FunctionNodeReplaceString" => Some(lower_replace_string(node, scope, ctx, depth)),
         "GeometryNodeGetAttributeNames" => Some(lower_get_attribute_names(node, scope, ctx, depth)),
         "FunctionNodeCombineColor" => Some(lower_combine_color(node, scope, ctx, depth)),
-        "FunctionNodeSeparateColor" => {
-            Some(lower_separate_color(node, out_ident, out_name, scope, ctx, depth))
-        }
+        "FunctionNodeSeparateColor" => Some(lower_separate_color(
+            node, out_ident, out_name, scope, ctx, depth,
+        )),
         "GeometryNodeRotateInstances" => Some(lower_rotate_instances(node, scope, ctx, depth)),
         "GeometryNodeScaleInstances" => Some(lower_scale_instances(node, scope, ctx, depth)),
         "GeometryNodeObjectInfo" => Some(lower_object_info(node, out_name, scope, ctx, depth)),
@@ -727,13 +734,15 @@ fn default_fallback_for_type(data_type: &str, ctx: &mut GeoLowerCtx<'_>) -> GeoR
             )))),
         "OBJECT" => ctx.prog.push(GeoInstr::ConstObject(None)),
         "COLLECTION" => ctx.prog.push(GeoInstr::ConstCollection(None)),
-        "BUNDLE" => ctx.prog.push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::Cb(
-            Box::new(super::closures_bundles::CbInstr::CombineBundle {
-                names: Vec::new(),
-                regs: Vec::new(),
-                tys: Vec::new(),
-            }),
-        )))),
+        "BUNDLE" => ctx
+            .prog
+            .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::Cb(Box::new(
+                super::closures_bundles::CbInstr::CombineBundle {
+                    names: Vec::new(),
+                    regs: Vec::new(),
+                    tys: Vec::new(),
+                },
+            ))))),
         _ => ctx.prog.push(GeoInstr::ConstFloat(0.0)),
     }
 }
@@ -841,7 +850,11 @@ fn lower_string_length(
     push(ctx, SpatialSceneInstr::StringLength { string })
 }
 
-fn literal_menu_norm(node: &GraphNodeIr, tree: &bevy_blender_nodes_ir::GeoTreeIr, id: &str) -> Option<String> {
+fn literal_menu_norm(
+    node: &GraphNodeIr,
+    tree: &bevy_blender_nodes_ir::GeoTreeIr,
+    id: &str,
+) -> Option<String> {
     let sock = sockets::input(node, id)?;
     if has_incoming_link(tree, &node.name, &sock.identifier) {
         return None;
@@ -968,10 +981,24 @@ fn lower_trim_string(
     depth: usize,
 ) -> GeoReg {
     let string = eval_geo_socket_in(node, "String", 0, scope, ctx, depth + 1);
-    let characters = eval_geo_socket_in(node, "Characters", 1, scope, ctx, depth + 1);
-    let whitespace = eval_geo_socket_in(node, "Whitespace", 2, scope, ctx, depth + 1);
-    let start = eval_geo_socket_in(node, "Start", 3, scope, ctx, depth + 1);
-    let end = eval_geo_socket_in(node, "End", 4, scope, ctx, depth + 1);
+    let characters = if let Some(s) = sockets::input(node, "Characters") {
+        eval_geo_socket(node, s, scope, ctx, depth + 1)
+    } else {
+        ctx.prog
+            .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ConstString(
+                String::new(),
+            ))))
+    };
+    let bool_or_true = |name: &str, scope: &mut TreeScope<'_>, ctx: &mut GeoLowerCtx<'_>| {
+        if let Some(s) = sockets::input(node, name) {
+            eval_geo_socket(node, s, scope, ctx, depth + 1)
+        } else {
+            ctx.prog.push(GeoInstr::ConstBool(true))
+        }
+    };
+    let whitespace = bool_or_true("Whitespace", scope, ctx);
+    let start = bool_or_true("Start", scope, ctx);
+    let end = bool_or_true("End", scope, ctx);
     push(
         ctx,
         SpatialSceneInstr::TrimString {
@@ -1529,7 +1556,9 @@ fn lower_image_texture(
     };
     if !ctx.project.referenced_images.contains_key(&image_name) {
         node_error(
-            format!("Image Texture requires exported image `{image_name}`. Re-export the Blender asset with the current exporter."),
+            format!(
+                "Image Texture requires exported image `{image_name}`. Re-export the Blender asset with the current exporter."
+            ),
             node,
             scope,
             ctx,
@@ -1603,7 +1632,11 @@ fn lower_bone_info(
             return ctx.prog.push(GeoInstr::ConstMat4(IDENTITY_MAT4));
         }
     };
-    if !ctx.project.referenced_armatures.contains_key(&armature_name) {
+    if !ctx
+        .project
+        .referenced_armatures
+        .contains_key(&armature_name)
+    {
         node_error(
             format!("Bone Info requires exported armature `{armature_name}`"),
             node,
@@ -1796,8 +1829,8 @@ fn stc_inputs(
     TextPivotMode,
     TextOverflowMode,
 )> {
-    let font_reg = sockets::input(node, "Font")
-        .map(|s| eval_geo_socket(node, s, scope, ctx, depth + 1));
+    let font_reg =
+        sockets::input(node, "Font").map(|s| eval_geo_socket(node, s, scope, ctx, depth + 1));
     let font_opt = match font_reg {
         Some(r) => match resolve_const_font(ctx.prog, r) {
             Ok(v) => v,
@@ -1811,7 +1844,9 @@ fn stc_inputs(
     let font_name = font_opt.unwrap_or_else(|| "Bfont Regular".to_owned());
     if !ctx.project.referenced_fonts.contains_key(&font_name) {
         node_error(
-            format!("String to Curves requires exported font `{font_name}`. Re-export the Blender asset with the current exporter."),
+            format!(
+                "String to Curves requires exported font `{font_name}`. Re-export the Blender asset with the current exporter."
+            ),
             node,
             scope,
             ctx,
@@ -1825,7 +1860,9 @@ fn stc_inputs(
     let line_spacing = eval_geo_socket_in(node, "Line Spacing", 4, scope, ctx, depth + 1);
     let textbox_width = eval_geo_socket_in(node, "Text Box Width", 5, scope, ctx, depth + 1);
     let textbox_height = eval_geo_socket_in(node, "Text Box Height", 6, scope, ctx, depth + 1);
-    let align_x = parse_text_align_x(&stc_menu_str(node, scope.tree, "Align X", "align_x", "LEFT"));
+    let align_x = parse_text_align_x(&stc_menu_str(
+        node, scope.tree, "Align X", "align_x", "LEFT",
+    ));
     let align_y = parse_text_align_y(&stc_menu_str(
         node,
         scope.tree,
@@ -1841,11 +1878,7 @@ fn stc_inputs(
         "BOTTOM_LEFT",
     ));
     let overflow = parse_text_overflow(&stc_menu_str(
-        node,
-        scope.tree,
-        "Overflow",
-        "overflow",
-        "OVERFLOW",
+        node, scope.tree, "Overflow", "overflow", "OVERFLOW",
     ));
     Some((
         font_name,
@@ -2172,7 +2205,10 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &SpatialSceneInstr) -
     }
 }
 
-fn eval_string_to_curves(state: &mut InterpState<'_>, instr: &SpatialSceneInstr) -> Option<GeoData> {
+fn eval_string_to_curves(
+    state: &mut InterpState<'_>,
+    instr: &SpatialSceneInstr,
+) -> Option<GeoData> {
     let SpatialSceneInstr::StringToCurves {
         text,
         font_name,
@@ -2356,7 +2392,14 @@ fn eval_field_color_or_scene(
             bone_name,
             geom_transform,
             out,
-        } => eval_bone_info_field(state, armature_name, *bone_name, *geom_transform, *out, ectx),
+        } => eval_bone_info_field(
+            state,
+            armature_name,
+            *bone_name,
+            *geom_transform,
+            *out,
+            ectx,
+        ),
         _ => return None,
     })
 }
@@ -3041,7 +3084,11 @@ fn emit_string_query_body(
                 )
             };
             coerce_expr(
-                &format!("{SI}::match_string(&{}, &{}, {op_expr})", s(*string), s(*key)),
+                &format!(
+                    "{SI}::match_string(&{}, &{}, {op_expr})",
+                    s(*string),
+                    s(*key)
+                ),
                 RustValKind::Bool,
                 out_kind,
             )
@@ -3088,15 +3135,33 @@ fn emit_string_compare_body(
     let op = if not_equal { "!=" } else { "==" };
     if !is_list {
         return coerce_expr(
-            &format!("({} {op} {})", dyn_str_expr(a, kinds), dyn_str_expr(b, kinds)),
+            &format!(
+                "({} {op} {})",
+                dyn_str_expr(a, kinds),
+                dyn_str_expr(b, kinds)
+            ),
             RustValKind::Bool,
             out_kind,
         );
     }
     let da = call_field_as(a, kinds, RustValKind::Dyn, "g", "dom", "i");
     let db = call_field_as(b, kinds, RustValKind::Dyn, "g", "dom", "i");
-    let fa = call_field_as(a, kinds, RustValKind::Dyn, "&ctx_geo", "AttrDomainIr::Point", "k");
-    let fb = call_field_as(b, kinds, RustValKind::Dyn, "&ctx_geo", "AttrDomainIr::Point", "k");
+    let fa = call_field_as(
+        a,
+        kinds,
+        RustValKind::Dyn,
+        "&ctx_geo",
+        "AttrDomainIr::Point",
+        "k",
+    );
+    let fb = call_field_as(
+        b,
+        kinds,
+        RustValKind::Dyn,
+        "&ctx_geo",
+        "AttrDomainIr::Point",
+        "k",
+    );
     coerce_expr(
         &format!(
             "{{ let va = {da}; let vb = {db}; let n = match (&va, &vb) {{ (DynamicVal::List(la), DynamicVal::List(lb)) => la.items.len().min(lb.items.len()), (DynamicVal::List(l), _) | (_, DynamicVal::List(l)) => l.items.len(), _ => 0 }}; let ctx_geo = volume::index_context_geo(n); let items = (0..n).map(|k| {{ let sa = if let DynamicVal::List(ref la) = va {{ la.get_item(k as i32).as_string() }} else {{ ({fa}).as_string() }}; let sb = if let DynamicVal::List(ref lb) = vb {{ lb.get_item(k as i32).as_string() }} else {{ ({fb}).as_string() }}; DynamicVal::Bool(sa {op} sb) }}).collect(); DynamicVal::List(Arc::new(GeoList {{ elem_type: DynType::Bool, items }})) }}"

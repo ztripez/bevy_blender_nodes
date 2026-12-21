@@ -73,6 +73,8 @@ mod shader_zones;
 mod socket_identity;
 #[path = "cases/spatial_queries.rs"]
 mod spatial_queries;
+#[path = "cases/spatial_scene.rs"]
+mod spatial_scene;
 #[path = "cases/time_sort.rs"]
 mod time_sort;
 #[path = "cases/unsupported_inputs.rs"]
@@ -1307,25 +1309,25 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
             vec![sock(out, "NodeSocketGeometry", None)],
         )
     };
-    let mut cases = vec![(op("GeometryNodeObjectInfo", "Location"), None, "Location")];
-    let mut relative = op("GeometryNodeObjectInfo", "Geometry");
-    relative.properties.insert(
+    let mut cases = Vec::new();
+    let mut relative_col = op("GeometryNodeCollectionInfo", "Instances");
+    relative_col.properties.insert(
         "transform_space".into(),
         SocketValue::Str("RELATIVE".into()),
     );
-    cases.push((relative, None, "RELATIVE"));
-    let mut rotate = op("GeometryNodeRotateInstances", "Instances");
-    rotate.inputs.push(sock(
-        "Pivot Point",
+    cases.push((relative_col, None, "RELATIVE"));
+    let mut scale_elem = op("GeometryNodeScaleElements", "Geometry");
+    scale_elem.inputs.push(sock(
+        "Center",
         "NodeSocketVector",
         Some(SocketValue::Vec3([1.0; 3])),
     ));
-    cases.push((rotate, None, "Pivot Point"));
-    let mut scale = op("GeometryNodeScaleInstances", "Instances");
-    scale
+    cases.push((scale_elem, None, "Center"));
+    let mut translate = op("GeometryNodeTranslateInstances", "Instances");
+    translate
         .inputs
         .push(sock("Local Space", "NodeSocketBool", None));
-    cases.push((scale, Some("Local Space"), "linked `Local Space`"));
+    cases.push((translate, Some("Local Space"), "linked `Local Space`"));
 
     for (operation, linked_socket, diagnostic) in cases {
         let mut project = ProjectIr::new("GeometryModes", "Main");

@@ -15,18 +15,17 @@ use bevy_blender_nodes_core::{
     AccumulateMode, AttrColumn, EvaluatedCurve, FieldStatOp, FieldValueType, GeoData, PointTable,
     TransferDomainIds, TransferPatternMode, align_euler_to_vector, align_rotation_to_vector,
     axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix, combine_transform,
-    curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat,
-    eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
-    eval_integer_math, flip_faces, hash_value_color, hash_value_float, hash_value_int,
-    hash_value_mat4, hash_value_quat, hash_value_string, hash_value_vec3, invert_matrix,
-    matrix_determinant, matrix_multiply, matrix_svd, mesh_circle, mesh_cone, mesh_cube,
-    mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere,
-    primitives::extrude_faces_with_offset, project_point, quat_to_euler_xyz,
-    quaternion_to_rotation, radial_tiling, random_value_bool, random_value_float, random_value_int,
-    random_value_vec3, rotate_euler, rotate_rotation, rotation_to_axis_angle,
-    rotation_to_quaternion_elem, scale_elements_faces, separate_matrix_element, separate_transform,
-    set_material_index, set_shade_smooth, subdivide_mesh, transform_direction, transform_point,
-    transpose_matrix, vector_rotate,
+    curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat, eval_blender_math,
+    eval_blender_vec_math, eval_boolean_math, eval_compare_f32, eval_integer_math, flip_faces,
+    hash_value_color, hash_value_float, hash_value_int, hash_value_mat4, hash_value_quat,
+    hash_value_string, hash_value_vec3, invert_matrix, matrix_determinant, matrix_multiply,
+    matrix_svd, mesh_circle, mesh_cone, mesh_cube, mesh_cylinder, mesh_grid, mesh_ico_sphere,
+    mesh_line, mesh_uv_sphere, primitives::extrude_faces_with_offset, project_point,
+    quat_to_euler_xyz, quaternion_to_rotation, radial_tiling, random_value_bool,
+    random_value_float, random_value_int, random_value_vec3, rotate_euler, rotate_rotation,
+    rotation_to_axis_angle, rotation_to_quaternion_elem, scale_elements_faces,
+    separate_matrix_element, separate_transform, set_material_index, set_shade_smooth,
+    subdivide_mesh, transform_direction, transform_point, transpose_matrix, vector_rotate,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
 use bevy_math::{Mat4, Quat, Vec3};
@@ -627,9 +626,8 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
                 prewarm_geo_deps(state, r);
             }
             let base = (*eval_geo_reg(state, *geo)).clone();
-            Some(base.set_position_with_domain_fields(
-                &state.project.collections,
-                |g, dom, i| {
+            Some(
+                base.set_position_with_domain_fields(&state.project.collections, |g, dom, i| {
                     let context = EvalContext::on(g, dom, i);
                     let current = if dom == AttrDomainIr::Instance {
                         g.instances.get(i).map_or(Vec3::ZERO, |inst| {
@@ -643,8 +641,8 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
                     }
                     position.map_or(current, |r| eval_field(state, r, context).as_vec3())
                         + offset.map_or(Vec3::ZERO, |r| eval_field(state, r, context).as_vec3())
-                },
-            ))
+                }),
+            )
         }
         GeoInstr::TransformGeometry {
             geo,
@@ -1635,7 +1633,11 @@ fn eval_geo_curve_value_or_convert_ops(
             let prof_geo = profile_curve.map(|pr| eval_geo_reg(state, pr));
             let prof_c = prof_geo.as_ref().and_then(|g| g.curves.as_deref());
             let base = eval_geo_reg(state, *curves);
-            Some((*base).clone().curve_to_mesh_in_instances(prof_c, sc, *fill_caps))
+            Some(
+                (*base)
+                    .clone()
+                    .curve_to_mesh_in_instances(prof_c, sc, *fill_caps),
+            )
         }
         GeoInstr::CurveToPoints {
             curves,

@@ -1,9 +1,7 @@
 //! Pure-Rust helpers for string operations, color space conversions, instance pivot
 //! transforms, and scene/image/bone inputs.
 
-use bevy_blender_nodes_ir::{
-    ArmatureBoneIr, GeoImageIr, PrototypeCollectionIr, PrototypePivotIr,
-};
+use bevy_blender_nodes_ir::{ArmatureBoneIr, GeoImageIr, PrototypeCollectionIr, PrototypePivotIr};
 use bevy_math::{EulerRot, Mat3, Mat4, Quat, Vec3, Vec4};
 use std::{
     cmp::Ordering,
@@ -98,11 +96,8 @@ pub fn eval_format_string_maybe_list(
         }
     }
     let Some(n) = list_len else {
-        let pairs: Vec<(&str, &DynamicVal)> = item_names
-            .iter()
-            .copied()
-            .zip(item_vals.iter())
-            .collect();
+        let pairs: Vec<(&str, &DynamicVal)> =
+            item_names.iter().copied().zip(item_vals.iter()).collect();
         return DynamicVal::String(crate::volume::eval_format_string(
             &tpl_val.as_string(),
             &pairs,
@@ -127,8 +122,7 @@ pub fn eval_format_string_maybe_list(
                 }
             })
             .collect();
-        let pairs: Vec<(&str, &DynamicVal)> =
-            item_names.iter().copied().zip(row.iter()).collect();
+        let pairs: Vec<(&str, &DynamicVal)> = item_names.iter().copied().zip(row.iter()).collect();
         items.push(DynamicVal::String(crate::volume::eval_format_string(
             &tpl, &pairs,
         )));
@@ -236,7 +230,11 @@ pub fn string_to_float(s: &str) -> (f32, i32) {
     if let Some(end) = match_special_float(bytes, pos) {
         let is_neg = bytes.first() == Some(&b'-');
         let slice = &s[pos..end];
-        let val = if slice.as_bytes().first().is_some_and(|b| b.eq_ignore_ascii_case(&b'n')) {
+        let val = if slice
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.eq_ignore_ascii_case(&b'n'))
+        {
             if is_neg { -f32::NAN } else { f32::NAN }
         } else if is_neg {
             f32::NEG_INFINITY
@@ -577,7 +575,8 @@ pub fn scale_instance_matrix(m: Mat4, scale: Vec3, center: Vec3, local_space: bo
         let m2 = rescale(m1, scale);
         m2 * Mat4::from_translation(-center)
     } else {
-        let s_mat = rescale(Mat4::from_translation(center), scale) * Mat4::from_translation(-center);
+        let s_mat =
+            rescale(Mat4::from_translation(center), scale) * Mat4::from_translation(-center);
         s_mat * m
     }
 }
@@ -971,9 +970,7 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
                 return ord;
             }
         } else {
-            let ord = ab[i]
-                .to_ascii_lowercase()
-                .cmp(&bb[j].to_ascii_lowercase());
+            let ord = ab[i].to_ascii_lowercase().cmp(&bb[j].to_ascii_lowercase());
             if ord != Ordering::Equal {
                 return ord;
             }

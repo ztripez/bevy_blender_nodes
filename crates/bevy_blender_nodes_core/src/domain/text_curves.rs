@@ -253,14 +253,11 @@ fn apply_align_y(
             TextAlignY::TopBaseline => 0.0,
             TextAlignY::Top => tb_y_origin - ascent,
             TextAlignY::Middle => {
-                (f32::midpoint(em_ratio, ((lines - 1) as f32) * linedist) - ascent)
-                    - (tb_h * 0.5)
+                (f32::midpoint(em_ratio, ((lines - 1) as f32) * linedist) - ascent) - (tb_h * 0.5)
                     + tb_y_origin
             }
             TextAlignY::BottomBaseline => tb_y_origin + ((lines - 1) as f32) * linedist - tb_h,
-            TextAlignY::Bottom => {
-                tb_y_origin + ((lines - 1) as f32) * linedist - tb_h + descent
-            }
+            TextAlignY::Bottom => tb_y_origin + ((lines - 1) as f32) * linedist - tb_h + descent,
         }
     };
     for c in ct.iter_mut() {
@@ -311,6 +308,51 @@ fn try_word_wrap(
     }
 }
 
+#[derive(Default)]
+struct LineState {
+    offset: Vec2,
+    cnr: i32,
+    lnr: i32,
+    wsnr: i32,
+    last_line: i32,
+    cur_line_len: f32,
+    longest_line_len: f32,
+}
+
+fn finish_line(
+    st: &mut LineState,
+    ct_i: &mut CharTrans,
+    lineinfo: &mut [LineInfo],
+    params: &TextLayoutParams,
+    tb_w: f32,
+    tb_h: f32,
+    twidth: f32,
+) {
+    let linedist = params.line_spacing;
+    st.offset.y -= linedist;
+    lineinfo[st.lnr as usize] = LineInfo {
+        x_min: st.offset.x - xtrax_for(params.char_spacing, twidth),
+        x_max: tb_w,
+        char_nr: st.cnr,
+        wspace_nr: st.wsnr,
+    };
+    if tb_h != 0.0 && -st.offset.y > (tb_h - linedist) && st.last_line == -1 {
+        st.last_line = st.lnr + 1;
+        ct_i.is_overflow = true;
+    }
+    st.cur_line_len += st.offset.x;
+    if ct_i.do_break {
+        st.cur_line_len += twidth;
+    } else {
+        st.longest_line_len = st.longest_line_len.max(st.cur_line_len);
+        st.cur_line_len = 0.0;
+    }
+    st.offset.x = 0.0;
+    st.lnr += 1;
+    st.cnr = 0;
+    st.wsnr = 0;
+}
+
 fn layout_pass(
     atlas: &FontAtlasIr,
     mem: &[char],
@@ -319,20 +361,24 @@ fn layout_pass(
 ) -> (Vec<CharTrans>, f32) {
     let slen = mem.len() - 1;
     let font_size = params.size.max(0.0) * iter.scale_to_fit;
-    let inv_size = if font_size == 0.0 { 0.0 } else { 1.0 / font_size };
+    let inv_size = if font_size == 0.0 {
+        0.0
+    } else {
+        1.0 / font_size
+    };
     let tb_w = params.textbox_width * inv_size;
     let mut tb_h = if params.overflow == TextOverflowMode::Overflow {
         0.0
     } else {
         params.textbox_height * inv_size
     };
-    let linedist = params.line_spacing;
     let mut ct = vec![CharTrans::default(); slen + 1];
     let mut lineinfo = vec![LineInfo::default(); slen * 2 + 2];
-    let mut offset = Vec2::ZERO;
-    let (mut cnr, mut lnr, mut wsnr, mut wnr) = (0_i32, 0_i32, 0_i32, 0_i32);
-    let mut last_line = -1_i32;
-    let (mut cur_line_len, mut longest_line_len) = (0.0_f32, 0.0_f32);
+    let mut st = LineState {
+        last_line: -1,
+        ..LineState::default()
+    };
+    let mut wnr = 0_i32;
     let mut in_space = true;
     let mut i = 0_usize;
     let mut twidth = 0.0_f32;
@@ -348,72 +394,68 @@ fn layout_pass(
         if tb_w != 0.0
             && !ct[i].do_break
             && iter.word_wrap
-            && (offset.x + twidth) > tb_w
+            && (st.offset.x + twidth) > tb_w
             && try_word_wrap(
                 mem,
                 &mut ct,
                 &mut i,
-                &mut cnr,
-                &mut wsnr,
+                &mut st.cnr,
+                &mut st.wsnr,
                 &mut wnr,
-                &mut offset.x,
+                &mut st.offset.x,
                 &mut tb_h,
             )
         {
             continue;
         }
+        ct[i].offset = st.offset;
+        ct[i].linenr = st.lnr;
+        ct[i].charnr = st.cnr;
         if ch == '\n' || ch == '\0' || ct[i].do_break {
-            ct[i].offset = offset;
-            ct[i].linenr = lnr;
-            ct[i].charnr = cnr;
-            offset.y -= linedist;
-            lineinfo[lnr as usize] = LineInfo {
-                x_min: offset.x - xtrax_for(params.char_spacing, twidth),
-                x_max: tb_w,
-                char_nr: cnr,
-                wspace_nr: wsnr,
-            };
-            if tb_h != 0.0 && -offset.y > (tb_h - linedist) && last_line == -1 {
-                last_line = lnr + 1;
-                ct[i].is_overflow = true;
-            }
-            cur_line_len += offset.x;
-            if ct[i].do_break {
-                cur_line_len += twidth;
-            } else {
-                longest_line_len = longest_line_len.max(cur_line_len);
-                cur_line_len = 0.0;
-            }
-            offset.x = 0.0;
-            lnr += 1;
-            cnr = 0;
-            wsnr = 0;
+            finish_line(
+                &mut st,
+                &mut ct[i],
+                &mut lineinfo,
+                params,
+                tb_w,
+                tb_h,
+                twidth,
+            );
         } else if ch == '\t' {
-            ct[i].offset = offset;
-            ct[i].linenr = lnr;
-            ct[i].charnr = cnr;
-            cnr += 1;
-            offset.x = 2.0 * f32::midpoint(offset.x, 0.01).ceil();
+            st.cnr += 1;
+            st.offset.x = 2.0 * f32::midpoint(st.offset.x, 0.01).ceil();
         } else {
-            ct[i].offset = offset;
-            ct[i].linenr = lnr;
-            ct[i].charnr = cnr;
-            cnr += 1;
+            st.cnr += 1;
             let wsfac = if ch == ' ' {
-                wsnr += 1;
+                st.wsnr += 1;
                 params.word_spacing
             } else {
                 1.0
             };
-            offset.x += twidth * wsfac + xtrax_for(params.char_spacing, twidth);
+            st.offset.x += twidth * wsfac + xtrax_for(params.char_spacing, twidth);
         }
         i += 1;
     }
-    cur_line_len += offset.x + twidth;
-    longest_line_len = longest_line_len.max(cur_line_len);
-    apply_align_x(params, mem, &mut ct, &mut lineinfo, lnr as usize, tb_w != 0.0);
-    apply_align_y(atlas, params, &mut ct, tb_h, lnr, last_line);
-    update_scale_to_fit(params, iter, tb_w, tb_h, lnr, last_line, longest_line_len);
+    st.cur_line_len += st.offset.x + twidth;
+    st.longest_line_len = st.longest_line_len.max(st.cur_line_len);
+    apply_align_x(
+        params,
+        mem,
+        &mut ct,
+        &mut lineinfo,
+        st.lnr as usize,
+        tb_w != 0.0,
+    );
+    apply_align_y(atlas, params, &mut ct, tb_h, st.lnr, st.last_line);
+    update_scale_to_fit(
+        params,
+        iter,
+        tb_w,
+        tb_h,
+        st.lnr,
+        st.last_line,
+        st.longest_line_len,
+    );
     (ct, font_size)
 }
 
@@ -476,7 +518,11 @@ fn update_scale_to_fit(
     }
 }
 
-fn compute_layout(atlas: &FontAtlasIr, text: &str, params: &TextLayoutParams) -> Option<LayoutResult> {
+fn compute_layout(
+    atlas: &FontAtlasIr,
+    text: &str,
+    params: &TextLayoutParams,
+) -> Option<LayoutResult> {
     if text.is_empty() {
         return None;
     }
