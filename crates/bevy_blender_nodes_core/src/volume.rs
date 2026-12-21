@@ -7,7 +7,6 @@ use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 /// Runtime storage/socket classification for dynamic values flowing through lists, bundles, and zones.
@@ -700,21 +699,36 @@ fn format_arg_with_spec(out: &mut String, val: &DynamicVal, spec: &str) {
         out.push_str(&val.as_string());
         return;
     }
-    let zero_pad = spec.starts_with('0');
-    let last = spec.chars().last().unwrap_or('\0');
-    let width: usize = spec
-        .trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.')
-        .split('.')
-        .next()
-        .and_then(|w| {
-            w.trim_start_matches(['<', '>', '^', '+', '-', ' ', '0'])
-                .parse()
-                .ok()
-        })
-        .unwrap_or(0);
-    let prec: Option<usize> = spec
-        .split_once('.')
-        .and_then(|(_, p)| p.trim_end_matches(char::is_alphabetic).parse().ok());
+    let chars: Vec<char> = spec.chars().collect();
+    let (fill, align, mut idx) = if chars.len() >= 2 && matches!(chars[1], '<' | '>' | '^') {
+        (Some(chars[0]), Some(chars[1]), 2)
+    } else if !chars.is_empty() && matches!(chars[0], '<' | '>' | '^') {
+        (None, Some(chars[0]), 1)
+    } else {
+        (None, None, 0)
+    };
+    if idx < chars.len() && matches!(chars[idx], '+' | '-' | ' ') {
+        idx += 1;
+    }
+    let zero_pad = idx < chars.len() && chars[idx] == '0';
+    if zero_pad {
+        idx += 1;
+    }
+    let rest: String = chars[idx..].iter().collect();
+    let last = rest.chars().last().unwrap_or('\0');
+    let has_type = last.is_ascii_alphabetic();
+    let num_part = if has_type {
+        &rest[..rest.len() - last.len_utf8()]
+    } else {
+        rest.as_str()
+    };
+    let (w_str, p_str) = num_part.split_once('.').unwrap_or((num_part, ""));
+    let width: usize = w_str.parse().unwrap_or(0);
+    let prec: Option<usize> = if p_str.is_empty() {
+        None
+    } else {
+        p_str.parse().ok()
+    };
 
     let raw = match last {
         'd' | 'b' | 'x' | 'X' | 'o' => {
@@ -744,13 +758,38 @@ fn format_arg_with_spec(out: &mut String, val: &DynamicVal, spec: &str) {
             }
         }
     };
-    if raw.len() < width {
-        let pad_char = if zero_pad { '0' } else { ' ' };
-        for _ in raw.len()..width {
-            out.push(pad_char);
+    let raw_len = raw.chars().count();
+    if raw_len >= width {
+        out.push_str(&raw);
+        return;
+    }
+    let pad = width - raw_len;
+    let pad_char = fill.unwrap_or(if zero_pad { '0' } else { ' ' });
+    match align {
+        Some('<') => {
+            out.push_str(&raw);
+            for _ in 0..pad {
+                out.push(pad_char);
+            }
+        }
+        Some('^') => {
+            let left = pad / 2;
+            let right = pad - left;
+            for _ in 0..left {
+                out.push(pad_char);
+            }
+            out.push_str(&raw);
+            for _ in 0..right {
+                out.push(pad_char);
+            }
+        }
+        _ => {
+            for _ in 0..pad {
+                out.push(pad_char);
+            }
+            out.push_str(&raw);
         }
     }
-    let _ = write!(out, "{raw}");
 }
 
 /// Combines translation, rotation, and scale into a TRS [`Mat4`] (`FunctionNodeCombineTransform`).

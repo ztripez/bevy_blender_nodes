@@ -275,6 +275,51 @@ pub fn replace_string(text: &str, find: &str, replace: &str) -> String {
     }
 }
 
+/// Color model mode for `FunctionNodeCombineColor` and `FunctionNodeSeparateColor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ColorMode {
+    /// Linear RGB + Alpha.
+    Rgb,
+    /// Hue, Saturation, Value + Alpha.
+    Hsv,
+    /// Hue, Saturation, Lightness + Alpha.
+    Hsl,
+}
+
+/// Combines 4 channels into linear RGBA according to `mode`.
+#[must_use]
+pub fn combine_color(mode: ColorMode, c0: f32, c1: f32, c2: f32, alpha: f32) -> [f32; 4] {
+    match mode {
+        ColorMode::Rgb => [c0, c1, c2, alpha],
+        ColorMode::Hsv => {
+            let rgb = hsv_to_rgb(c0, c1, c2);
+            [rgb.x, rgb.y, rgb.z, alpha]
+        }
+        ColorMode::Hsl => {
+            let rgb = hsl_to_rgb(c0, c1, c2);
+            [rgb.x, rgb.y, rgb.z, alpha]
+        }
+    }
+}
+
+/// Extracts channel `0..=3` from linear RGBA according to `mode`.
+#[must_use]
+pub fn separate_color(mode: ColorMode, rgba: [f32; 4], channel: u8) -> f32 {
+    if channel == 3 {
+        return rgba[3];
+    }
+    let v = match mode {
+        ColorMode::Rgb => Vec3::new(rgba[0], rgba[1], rgba[2]),
+        ColorMode::Hsv => rgb_to_hsv(Vec3::new(rgba[0], rgba[1], rgba[2])),
+        ColorMode::Hsl => rgb_to_hsl(Vec3::new(rgba[0], rgba[1], rgba[2])),
+    };
+    match channel {
+        0 => v.x,
+        1 => v.y,
+        _ => v.z,
+    }
+}
+
 /// Converts HSV to RGB matching Blender's `hsv_to_rgb` (`BLI_math_color.h`).
 #[must_use]
 pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Vec3 {

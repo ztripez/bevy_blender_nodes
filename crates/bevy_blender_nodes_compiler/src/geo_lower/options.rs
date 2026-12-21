@@ -227,13 +227,22 @@ impl Options<'_> {
             "GeometryNodeMeshLine" if node_prop_str(self.node, "mode", "") == "END_POINTS" => {
                 self.property("count_mode", "TOTAL", &["TOTAL"])
             }
-            "FunctionNodeCombineColor" => {
-                self.property("mode", "RGB", &["RGB"])?;
-                self.fixed("Alpha", &SocketValue::Float(1.0))
-            }
+            "FunctionNodeCombineColor" => self.property("mode", "RGB", &["RGB", "HSV", "HSL"]),
             "FunctionNodeSeparateColor" => {
-                self.property("mode", "RGB", &["RGB"])?;
-                output(out, &["Red", "Green", "Blue"])
+                self.property("mode", "RGB", &["RGB", "HSV", "HSL"])?;
+                output(
+                    out,
+                    &[
+                        "Red",
+                        "Green",
+                        "Blue",
+                        "Hue",
+                        "Saturation",
+                        "Value",
+                        "Lightness",
+                        "Alpha",
+                    ],
+                )
             }
             "GeometryNodeCurveSpiral" => self.literal("Reverse").map(drop),
             "GeometryNodeCurveToMesh" => self.literal("Fill Caps").map(drop),

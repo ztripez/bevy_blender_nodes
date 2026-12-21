@@ -2006,7 +2006,7 @@ fn emit_field_instr_rust(
         let ty = kind.rust_type_str();
         let _ = writeln!(
             out,
-            "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
+            "        let reg_{id}: &dyn Fn(&GeoData, AttrDomainIr, usize) -> {ty} = &|g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
         );
         return;
     }
@@ -2085,7 +2085,7 @@ fn emit_field_instr_rust(
 
     let _ = writeln!(
         out,
-        "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
+        "        let reg_{id}: &dyn Fn(&GeoData, AttrDomainIr, usize) -> {ty} = &|g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
     );
 }
 

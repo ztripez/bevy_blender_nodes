@@ -10,10 +10,11 @@ use super::{
 };
 use crate::codegen::rust_ssa::{self, RustValKind, call_field_as, coerce_expr, domain_tokens};
 use crate::interpreter::{EvalContext, FieldVal, InterpState, eval_field, eval_geo_reg};
-use bevy_blender_nodes_core::domain::scene_inputs::{self, StringMatchOp};
+use bevy_blender_nodes_core::domain::scene_inputs::{self, ColorMode, StringMatchOp};
 use bevy_blender_nodes_core::volume::{self, DynType, DynamicVal, GeoList};
 use bevy_blender_nodes_core::{AttributeFilterSpec, GeoData, menu_tag};
 use bevy_blender_nodes_ir::AttrDomainIr;
+use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -137,6 +138,30 @@ pub enum SpatialSceneInstr {
         /// Attribute domain to filter by.
         domain: AttrDomainIr,
     },
+    /// Constant 4-channel linear RGBA color literal.
+    ConstColor([f32; 4]),
+    /// `FunctionNodeCombineColor` (`RGB`, `HSV`, `HSL` + `Alpha`).
+    CombineColor {
+        /// Color model.
+        mode: ColorMode,
+        /// Red / Hue channel.
+        c0: GeoReg,
+        /// Green / Saturation channel.
+        c1: GeoReg,
+        /// Blue / Value / Lightness channel.
+        c2: GeoReg,
+        /// Alpha channel.
+        alpha: GeoReg,
+    },
+    /// `FunctionNodeSeparateColor` (`RGB`, `HSV`, `HSL` + `Alpha`).
+    SeparateColor {
+        /// Color model.
+        mode: ColorMode,
+        /// Source color register.
+        color: GeoReg,
+        /// Output channel index (`0..=3`, where `3` is `Alpha`).
+        channel: u8,
+    },
 }
 
 impl SpatialSceneInstr {
@@ -166,6 +191,8 @@ impl SpatialSceneInstr {
                 | Self::ReverseString { .. }
                 | Self::ReplaceString { .. }
                 | Self::GetAttributeNames { .. }
+                | Self::ConstColor(_)
+                | Self::CombineColor { .. }
         )
     }
 
@@ -231,6 +258,11 @@ impl SpatialSceneInstr {
                 filter_domain,
                 ..
             } => vec![*geo, *filter_data_type, *filter_domain],
+            Self::ConstColor(_) => Vec::new(),
+            Self::CombineColor {
+                c0, c1, c2, alpha, ..
+            } => vec![*c0, *c1, *c2, *alpha],
+            Self::SeparateColor { color, .. } => vec![*color],
         }
     }
 
@@ -245,7 +277,10 @@ impl SpatialSceneInstr {
             | Self::TrimString { .. }
             | Self::ReverseString { .. }
             | Self::ReplaceString { .. }
-            | Self::GetAttributeNames { .. } => RustValKind::Dyn,
+            | Self::GetAttributeNames { .. }
+            | Self::ConstColor(_)
+            | Self::CombineColor { .. } => RustValKind::Dyn,
+            Self::SeparateColor { .. } => RustValKind::Float,
             Self::StringToValue {
                 is_int,
                 want_length,
@@ -298,6 +333,10 @@ pub(super) fn intercept_node(
         "FunctionNodeReverseString" => Some(lower_reverse_string(node, scope, ctx, depth)),
         "FunctionNodeReplaceString" => Some(lower_replace_string(node, scope, ctx, depth)),
         "GeometryNodeGetAttributeNames" => Some(lower_get_attribute_names(node, scope, ctx, depth)),
+        "FunctionNodeCombineColor" => Some(lower_combine_color(node, scope, ctx, depth)),
+        "FunctionNodeSeparateColor" => {
+            Some(lower_separate_color(node, out_ident, out_name, scope, ctx, depth))
+        }
         _ => None,
     }
 }
@@ -657,6 +696,69 @@ fn lower_get_attribute_names(
     )
 }
 
+fn parse_color_mode(node: &GraphNodeIr) -> ColorMode {
+    match node_prop_str(node, "mode", "RGB") {
+        "HSV" => ColorMode::Hsv,
+        "HSL" => ColorMode::Hsl,
+        _ => ColorMode::Rgb,
+    }
+}
+
+fn lower_combine_color(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let mode = parse_color_mode(node);
+    let c0 = eval_geo_socket_in(node, "Red", 0, scope, ctx, depth + 1);
+    let c1 = eval_geo_socket_in(node, "Green", 1, scope, ctx, depth + 1);
+    let c2 = eval_geo_socket_in(node, "Blue", 2, scope, ctx, depth + 1);
+    let alpha = eval_geo_socket_in(node, "Alpha", 3, scope, ctx, depth + 1);
+    push(
+        ctx,
+        SpatialSceneInstr::CombineColor {
+            mode,
+            c0,
+            c1,
+            c2,
+            alpha,
+        },
+    )
+}
+
+fn lower_separate_color(
+    node: &GraphNodeIr,
+    out_ident: &str,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let mode = parse_color_mode(node);
+    let color = eval_geo_socket_in(node, "Color", 0, scope, ctx, depth + 1);
+    let channel = match out_ident {
+        "Red" | "Hue" => 0,
+        "Green" | "Saturation" => 1,
+        "Blue" | "Value" | "Lightness" => 2,
+        "Alpha" => 3,
+        _ => match out_name {
+            "Red" | "Hue" => 0,
+            "Green" | "Saturation" => 1,
+            "Blue" | "Value" | "Lightness" => 2,
+            _ => 3,
+        },
+    };
+    push(
+        ctx,
+        SpatialSceneInstr::SeparateColor {
+            mode,
+            color,
+            channel,
+        },
+    )
+}
+
 fn normalize_attr_type(s: &str) -> String {
     match s.to_ascii_uppercase().replace(' ', "_").as_str() {
         "INT" | "INTEGER" => "INT".to_owned(),
@@ -875,6 +977,31 @@ pub(crate) fn eval_field_val(
                 *want_count,
             ))
         }
+        SpatialSceneInstr::ConstColor(c) => FieldVal::Vec3(Vec3::new(c[0], c[1], c[2])),
+        SpatialSceneInstr::CombineColor {
+            mode,
+            c0,
+            c1,
+            c2,
+            alpha,
+        } => {
+            let rgba = scene_inputs::combine_color(
+                *mode,
+                eval_field(state, *c0, ectx).as_f32(),
+                eval_field(state, *c1, ectx).as_f32(),
+                eval_field(state, *c2, ectx).as_f32(),
+                eval_field(state, *alpha, ectx).as_f32(),
+            );
+            FieldVal::Vec3(Vec3::new(rgba[0], rgba[1], rgba[2]))
+        }
+        SpatialSceneInstr::SeparateColor {
+            mode,
+            color,
+            channel,
+        } => {
+            let rgba = eval_dyn_reg_readonly(state, *color, ectx).as_color();
+            FieldVal::Float(scene_inputs::separate_color(*mode, rgba, *channel))
+        }
         _ => return None,
     })
 }
@@ -965,6 +1092,20 @@ pub(crate) fn eval_dyn_readonly(
                 items: names.into_iter().map(DynamicVal::String).collect(),
             }))
         }
+        SpatialSceneInstr::ConstColor(c) => DynamicVal::Color(*c),
+        SpatialSceneInstr::CombineColor {
+            mode,
+            c0,
+            c1,
+            c2,
+            alpha,
+        } => DynamicVal::Color(scene_inputs::combine_color(
+            *mode,
+            eval_field(state, *c0, ectx).as_f32(),
+            eval_field(state, *c1, ectx).as_f32(),
+            eval_field(state, *c2, ectx).as_f32(),
+            eval_field(state, *alpha, ectx).as_f32(),
+        )),
         _ => return None,
     })
 }
@@ -983,24 +1124,52 @@ pub(crate) fn eval_dyn_mut_instr(
         domain,
     } = instr
     {
-        let g = eval_geo_reg(state, *geo);
-        let f_dt = eval_field(state, *filter_data_type, ectx).as_bool();
-        let f_dom = eval_field(state, *filter_domain, ectx).as_bool();
-        let filter = AttributeFilterSpec {
-            filter_data_type: f_dt,
-            data_type: f_dt.then(|| data_type.clone()),
-            filter_domain: f_dom,
-            domain: f_dom.then_some(*domain),
-        };
-        let names = g.attribute_names(&filter);
-        return Some(DynamicVal::List(Arc::new(GeoList {
-            elem_type: DynType::String,
-            items: names.into_iter().map(DynamicVal::String).collect(),
-        })));
+        return Some(eval_get_attribute_names_mut(
+            state,
+            *geo,
+            *filter_data_type,
+            data_type,
+            *filter_domain,
+            *domain,
+            ectx,
+        ));
     }
     if !instr.is_dyn() {
         return None;
     }
+    eval_dyn_mut_string_or_color(state, instr, ectx)
+}
+
+fn eval_get_attribute_names_mut(
+    state: &mut InterpState<'_>,
+    geo: GeoReg,
+    filter_data_type: GeoReg,
+    data_type: &str,
+    filter_domain: GeoReg,
+    domain: AttrDomainIr,
+    ectx: EvalContext<'_>,
+) -> DynamicVal {
+    let g = eval_geo_reg(state, geo);
+    let f_dt = eval_field(state, filter_data_type, ectx).as_bool();
+    let f_dom = eval_field(state, filter_domain, ectx).as_bool();
+    let filter = AttributeFilterSpec {
+        filter_data_type: f_dt,
+        data_type: f_dt.then(|| data_type.to_owned()),
+        filter_domain: f_dom,
+        domain: f_dom.then_some(domain),
+    };
+    let names = g.attribute_names(&filter);
+    DynamicVal::List(Arc::new(GeoList {
+        elem_type: DynType::String,
+        items: names.into_iter().map(DynamicVal::String).collect(),
+    }))
+}
+
+fn eval_dyn_mut_string_or_color(
+    state: &mut InterpState<'_>,
+    instr: &SpatialSceneInstr,
+    ectx: EvalContext<'_>,
+) -> Option<DynamicVal> {
     let mut read_str = |r: GeoReg| eval_dyn_mut(state, r, ectx).as_string();
     Some(match instr {
         SpatialSceneInstr::SplitString { string, separator } => {
@@ -1063,6 +1232,20 @@ pub(crate) fn eval_dyn_mut_instr(
             let rep = read_str(*replace);
             DynamicVal::String(scene_inputs::replace_string(&s, &f, &rep))
         }
+        SpatialSceneInstr::ConstColor(c) => DynamicVal::Color(*c),
+        SpatialSceneInstr::CombineColor {
+            mode,
+            c0,
+            c1,
+            c2,
+            alpha,
+        } => DynamicVal::Color(scene_inputs::combine_color(
+            *mode,
+            eval_field(state, *c0, ectx).as_f32(),
+            eval_field(state, *c1, ectx).as_f32(),
+            eval_field(state, *c2, ectx).as_f32(),
+            eval_field(state, *alpha, ectx).as_f32(),
+        )),
         _ => return None,
     })
 }
@@ -1093,7 +1276,55 @@ pub(crate) fn emit_field_body(
     if let Some(code) = emit_string_query_body(kinds, out_kind, instr) {
         return code;
     }
+    if let Some(code) = emit_color_body(kinds, out_kind, instr) {
+        return code;
+    }
     emit_string_transform_body(kinds, out_kind, instr)
+}
+
+fn emit_color_body(
+    kinds: &[RustValKind],
+    out_kind: RustValKind,
+    instr: &SpatialSceneInstr,
+) -> Option<String> {
+    let dynv = |raw: &str| coerce_expr(raw, RustValKind::Dyn, out_kind);
+    Some(match instr {
+        SpatialSceneInstr::ConstColor(c) => dynv(&format!(
+            "DynamicVal::Color([{:?}_f32, {:?}_f32, {:?}_f32, {:?}_f32])",
+            c[0], c[1], c[2], c[3]
+        )),
+        SpatialSceneInstr::CombineColor {
+            mode,
+            c0,
+            c1,
+            c2,
+            alpha,
+        } => {
+            let ff = |r: GeoReg| call_field_as(r, kinds, RustValKind::Float, "g", "dom", "i");
+            dynv(&format!(
+                "DynamicVal::Color({SI}::combine_color({SI}::ColorMode::{mode:?}, {}, {}, {}, {}))",
+                ff(*c0),
+                ff(*c1),
+                ff(*c2),
+                ff(*alpha)
+            ))
+        }
+        SpatialSceneInstr::SeparateColor {
+            mode,
+            color,
+            channel,
+        } => {
+            let col = call_field_as(*color, kinds, RustValKind::Dyn, "g", "dom", "i");
+            coerce_expr(
+                &format!(
+                    "{SI}::separate_color({SI}::ColorMode::{mode:?}, ({col}).as_color(), {channel})"
+                ),
+                RustValKind::Float,
+                out_kind,
+            )
+        }
+        _ => return None,
+    })
 }
 
 fn emit_string_query_body(
