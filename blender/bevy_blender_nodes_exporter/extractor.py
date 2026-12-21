@@ -736,6 +736,7 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "active_camera": active_camera_name,
         "referenced_fonts": referenced_fonts,
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
+        "modifier_outputs": graphs.modifier_outputs(root_tree, modifier),
     }
     out_json_path.write_text(json.dumps(project, indent=2, allow_nan=False), encoding="utf-8")
     return project

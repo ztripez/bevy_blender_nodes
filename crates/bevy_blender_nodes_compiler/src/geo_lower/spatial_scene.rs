@@ -541,6 +541,54 @@ impl SpatialSceneInstr {
     }
 }
 
+/// Applies root modifier output attribute bindings (`ProjectIr::modifier_outputs`) onto `geo`.
+pub(super) fn apply_modifier_outputs(
+    mut geo: GeoReg,
+    sink: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    use bevy_blender_nodes_ir::ValueType;
+    let outs = ctx.project.modifier_outputs.clone();
+    for out in outs {
+        let Some(sock) = sink
+            .inputs
+            .iter()
+            .find(|s| s.identifier == out.socket_identifier)
+        else {
+            continue;
+        };
+        let val = eval_geo_socket(sink, sock, scope, ctx, depth + 1);
+        if out.attribute_name == "position" {
+            geo = ctx.prog.push(GeoInstr::SetPosition {
+                geo,
+                selection: None,
+                position: Some(val),
+                offset: None,
+            });
+            continue;
+        }
+        let ty = match out.value_type {
+            ValueType::Int | ValueType::Menu => AttrStorageType::Int,
+            ValueType::Bool => AttrStorageType::Bool,
+            ValueType::Vec3 | ValueType::Color => AttrStorageType::Vec3,
+            ValueType::Rotation => AttrStorageType::Quat,
+            ValueType::Matrix => AttrStorageType::Mat4,
+            _ => AttrStorageType::Float,
+        };
+        geo = ctx.prog.push(GeoInstr::StoreNamedAttribute {
+            geo,
+            domain: out.domain,
+            selection: None,
+            name: out.attribute_name,
+            value: val,
+            ty,
+        });
+    }
+    geo
+}
+
 /// Lowers static modifier inputs (datablocks, strings, and rotations) on the root tree.
 pub(super) fn lower_static_modifier_input(
     inp: &bevy_blender_nodes_ir::AssetInputIr,

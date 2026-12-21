@@ -420,6 +420,19 @@ pub struct FontAtlasIr {
     pub glyphs: BTreeMap<String, FontGlyphIr>,
 }
 
+/// One modifier output attribute binding (`NodeGroupOutput` non-geometry socket written to a named attribute).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModifierOutputAttrIr {
+    /// Output socket identifier on the root `NodeGroupOutput` (e.g. `"Output_2"`).
+    pub socket_identifier: String,
+    /// Target attribute name configured on the modifier (e.g. `"position"`, `"p"`, `"c"`).
+    pub attribute_name: String,
+    /// Target attribute domain configured on the interface socket.
+    pub domain: AttrDomainIr,
+    /// Value type of the output socket.
+    pub value_type: crate::ValueType,
+}
+
 /// Top-level `bevy_blender_nodes` project IR bundle (`.bbn.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectIr {
@@ -487,6 +500,9 @@ pub struct ProjectIr {
     /// F-Curve drivers feeding root Geometry Nodes modifier sockets.
     #[serde(default)]
     pub modifier_drivers: Vec<ModifierInputDriverIr>,
+    /// Root modifier non-geometry outputs bound to named mesh/point attributes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifier_outputs: Vec<ModifierOutputAttrIr>,
     /// Named preset parameter overrides.
     #[serde(default)]
     pub variants: BTreeMap<String, BTreeMap<String, SocketValue>>,
@@ -519,6 +535,7 @@ impl ProjectIr {
             collections: BTreeMap::new(),
             root_drivers: Vec::new(),
             modifier_drivers: Vec::new(),
+            modifier_outputs: Vec::new(),
             variants: BTreeMap::new(),
         }
     }

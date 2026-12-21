@@ -101,6 +101,39 @@ def tree_inputs(tree, modifier=None):
     return result
 
 
+def modifier_outputs(tree, modifier):
+    """Extract non-geometry modifier outputs bound to named attributes."""
+    p_outs = getattr(getattr(modifier, "properties", None), "outputs", None)
+    if p_outs is None:
+        return []
+    dom_map = {
+        "POINT": "Point", "EDGE": "Edge", "FACE": "Face",
+        "CORNER": "Corner", "CURVE": "Curve", "INSTANCE": "Instance", "LAYER": "Layer",
+    }
+    result = []
+    for item in tree.interface.items_tree:
+        if item.item_type != "SOCKET" or item.in_out != "OUTPUT" or item.socket_type == "NodeSocketGeometry":
+            continue
+        po = p_outs.get(item.identifier)
+        if po is None:
+            continue
+        aname = po.get("attribute_name", "") if hasattr(po, "get") else getattr(po, "attribute_name", "")
+        if not aname:
+            continue
+        try:
+            kind = socket_type(item)
+        except ValueError:
+            continue
+        dom = dom_map.get(getattr(item, "attribute_domain", "POINT"), "Point")
+        result.append({
+            "socket_identifier": item.identifier,
+            "attribute_name": str(aname),
+            "domain": dom,
+            "value_type": kind,
+        })
+    return result
+
+
 def socket_record(socket):
     """Preserve the socket identifier, display name, Blender type and literal."""
     return {"identifier": socket.identifier, "name": socket.name,

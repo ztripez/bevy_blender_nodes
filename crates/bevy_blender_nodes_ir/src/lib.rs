@@ -23,6 +23,6 @@ pub use project::{
     BezierPointIr, BezierSplineIr, CameraInfoIr, CompilerDiagnostic, CurveObjectIr,
     DiagnosticSeverity, DirectionalOcclusion, FontAtlasIr, FontGlyphIr, GeoImageIr,
     GreasePencilLayerIr, GreasePencilObjectIr, MaterialIr, MaterialTextureSlotIr, MeshIr,
-    NamedAttributeIr, ProjectIr, PrototypeCollectionIr, PrototypeEntryIr, PrototypePartIr,
-    PrototypePivotIr,
+    ModifierOutputAttrIr, NamedAttributeIr, ProjectIr, PrototypeCollectionIr, PrototypeEntryIr,
+    PrototypePartIr, PrototypePivotIr,
 };

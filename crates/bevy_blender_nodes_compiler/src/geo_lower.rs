@@ -2998,7 +2998,7 @@ fn lower_tree_output(
             .find(|s| s.bl_idname == "NodeSocketGeometry"),
     };
     ctx.active_groups.insert(tree.name.clone());
-    let reg = if let Some(target) = target {
+    let mut reg = if let Some(target) = target {
         eval_geo_socket(sink, target, &mut scope, ctx, depth)
     } else {
         ctx.diagnostics.push(CompilerDiagnostic {
@@ -3010,6 +3010,9 @@ fn lower_tree_output(
         });
         ctx.prog.push(GeoInstr::InputGeometry)
     };
+    if requested_out_id.is_none() && depth == 0 && !ctx.project.modifier_outputs.is_empty() {
+        reg = spatial_scene::apply_modifier_outputs(reg, sink, &mut scope, ctx, depth);
+    }
     ctx.active_groups.remove(&tree.name);
     reg
 }

@@ -159,15 +159,26 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
 
     # Align material slot list so material_index values map cleanly.
     exp_mats = list(expected_mesh.materials)
+    geo_mats = list(geo.get("materials", []))
+    mat_remap = None
     if exp_mats:
         for mat in exp_mats:
             mesh.materials.append(mat)
+        if geo_mats:
+            exp_name_to_idx = {
+                m.name: idx for idx, m in enumerate(exp_mats) if m is not None
+            }
+            mat_remap = [exp_name_to_idx.get(name, idx) for idx, name in enumerate(geo_mats)]
     else:
-        for mat_name in geo.get("materials", []):
+        for mat_name in geo_mats:
             mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(mat_name)
             mesh.materials.append(mat)
 
     face_materials = mesh_data.get("face_materials", [])
+    if mat_remap is not None:
+        face_materials = [
+            mat_remap[m] if 0 <= m < len(mat_remap) else m for m in face_materials
+        ]
     if len(face_materials) == len(mesh.polygons) and len(mesh.polygons) > 0:
         if any(m != 0 for m in face_materials) or "material_index" in expected_mesh.attributes:
             mesh.polygons.foreach_set("material_index", face_materials)
