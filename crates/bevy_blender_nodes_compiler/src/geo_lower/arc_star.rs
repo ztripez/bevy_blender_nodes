@@ -12,7 +12,7 @@ pub(super) fn star(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
-    let key = |id| format!("_star_outer_{id}");
+    let key = |id| format!("_cap_star_outer_{id}");
     let geo = if let Some(&geo) = scope.node_primary_geo.get(&node.name) {
         geo
     } else {
