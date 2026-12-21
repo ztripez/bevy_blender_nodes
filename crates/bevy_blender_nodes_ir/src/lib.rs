@@ -19,9 +19,9 @@ pub use pack::{
     load_mesh_pack, save_mesh_pack,
 };
 pub use project::{
-    AlphaModeIr, AttrDomainIr, AttributeValuesIr, BLENDER_NODES_IR_VERSION, BezierPointIr,
-    BezierSplineIr, CompilerDiagnostic, CurveObjectIr, DiagnosticSeverity, DirectionalOcclusion,
-    GreasePencilLayerIr, GreasePencilObjectIr, MaterialIr, MaterialTextureSlotIr, MeshIr,
-    NamedAttributeIr, ProjectIr, PrototypeCollectionIr, PrototypeEntryIr, PrototypePartIr,
-    PrototypePivotIr,
+    AlphaModeIr, ArmatureBoneIr, AttrDomainIr, AttributeValuesIr, BLENDER_NODES_IR_VERSION,
+    BezierPointIr, BezierSplineIr, CameraInfoIr, CompilerDiagnostic, CurveObjectIr,
+    DiagnosticSeverity, DirectionalOcclusion, GeoImageIr, GreasePencilLayerIr, GreasePencilObjectIr,
+    MaterialIr, MaterialTextureSlotIr, MeshIr, NamedAttributeIr, ProjectIr, PrototypeCollectionIr,
+    PrototypeEntryIr, PrototypePartIr, PrototypePivotIr,
 };

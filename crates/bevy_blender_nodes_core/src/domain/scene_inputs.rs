@@ -1,9 +1,15 @@
 //! Pure-Rust helpers for string operations, color space conversions, instance pivot
 //! transforms, and scene/image/bone inputs.
 
-use bevy_blender_nodes_ir::PrototypeCollectionIr;
-use bevy_math::{EulerRot, Mat3, Mat4, Quat, Vec3};
-use std::{collections::BTreeMap, sync::Arc};
+use bevy_blender_nodes_ir::{
+    ArmatureBoneIr, GeoImageIr, PrototypeCollectionIr, PrototypePivotIr,
+};
+use bevy_math::{EulerRot, Mat3, Mat4, Quat, Vec3, Vec4};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use super::{GeoData, InstanceSource, PlacedInstance};
 use crate::matrix_ops::separate_transform;
@@ -565,5 +571,341 @@ impl GeoData {
             }],
             ..Self::default()
         }
+    }
+}
+
+/// Interpolation mode for `GeometryNodeImageTexture`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ImageInterp {
+    /// Nearest-neighbor lookup (`Closest`).
+    Closest,
+    /// Bilinear interpolation (`Linear`).
+    Linear,
+    /// Bicubic B-spline interpolation (`Cubic` / `Smart`).
+    Cubic,
+}
+
+/// Extension / wrap mode for `GeometryNodeImageTexture`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ImageExtension {
+    /// Periodic tile wrap (`REPEAT`).
+    Repeat,
+    /// Clamp to edge texels (`EXTEND`).
+    Extend,
+    /// Transparent black outside `[0, 1]` (`CLIP`).
+    Clip,
+    /// Mirrored repeat (`MIRROR`).
+    Mirror,
+}
+
+fn wrap_periodic(x: i32, width: i32) -> i32 {
+    x.rem_euclid(width)
+}
+
+fn wrap_clamp(x: i32, width: i32) -> i32 {
+    x.clamp(0, width - 1)
+}
+
+fn wrap_mirror(x: i32, width: i32) -> i32 {
+    let m = (x + i32::from(x < 0)).abs() % (2 * width);
+    if m >= width { 2 * width - m - 1 } else { m }
+}
+
+fn pixel_lookup(img: &GeoImageIr, px: i32, py: i32) -> Vec4 {
+    let w = img.width as i32;
+    let h = img.height as i32;
+    if px < 0 || py < 0 || px >= w || py >= h {
+        return Vec4::ZERO;
+    }
+    let base = ((py as usize) * (img.width as usize) + (px as usize)) * 4;
+    if base + 4 > img.pixels_rgba.len() {
+        return Vec4::ZERO;
+    }
+    Vec4::new(
+        img.pixels_rgba[base],
+        img.pixels_rgba[base + 1],
+        img.pixels_rgba[base + 2],
+        img.pixels_rgba[base + 3],
+    )
+}
+
+fn frac_i32(x: f32) -> (i32, f32) {
+    let i = x.floor() as i32;
+    (i, x - (i as f32))
+}
+
+fn wrap_coord(v: i32, size: i32, ext: ImageExtension) -> i32 {
+    match ext {
+        ImageExtension::Repeat => wrap_periodic(v, size),
+        ImageExtension::Extend => wrap_clamp(v, size),
+        ImageExtension::Mirror => wrap_mirror(v, size),
+        ImageExtension::Clip => v,
+    }
+}
+
+fn sample_closest(img: &GeoImageIr, px: f32, py: f32, ext: ImageExtension) -> Vec4 {
+    let (w, h) = (img.width as i32, img.height as i32);
+    let (ix, tx) = frac_i32(px * (w as f32));
+    let (iy, ty) = frac_i32(py * (h as f32));
+    if ext == ImageExtension::Clip
+        && (tx < 0.0 || ty < 0.0 || tx > 1.0 || ty > 1.0 || ix < 0 || iy < 0 || ix >= w || iy >= h)
+    {
+        return Vec4::ZERO;
+    }
+    pixel_lookup(img, wrap_coord(ix, w, ext), wrap_coord(iy, h, ext))
+}
+
+fn sample_linear(img: &GeoImageIr, px: f32, py: f32, ext: ImageExtension) -> Vec4 {
+    let (w, h) = (img.width as i32, img.height as i32);
+    let (pix, nfx) = frac_i32(px * (w as f32) - 0.5);
+    let (piy, nfy) = frac_i32(py * (h as f32) - 0.5);
+    let nix = wrap_coord(pix + 1, w, ext);
+    let niy = wrap_coord(piy + 1, h, ext);
+    let pix = wrap_coord(pix, w, ext);
+    let piy = wrap_coord(piy, h, ext);
+    let ptx = 1.0 - nfx;
+    let pty = 1.0 - nfy;
+    pixel_lookup(img, pix, piy) * (ptx * pty)
+        + pixel_lookup(img, nix, piy) * (nfx * pty)
+        + pixel_lookup(img, pix, niy) * (ptx * nfy)
+        + pixel_lookup(img, nix, niy) * (nfx * nfy)
+}
+
+fn sample_cubic(img: &GeoImageIr, px: f32, py: f32, ext: ImageExtension) -> Vec4 {
+    let (w, h) = (img.width as i32, img.height as i32);
+    let (pix0, tx) = frac_i32(px * (w as f32) - 0.5);
+    let (piy0, ty) = frac_i32(py * (h as f32) - 0.5);
+    let xc = [
+        wrap_coord(pix0 - 1, w, ext),
+        wrap_coord(pix0, w, ext),
+        wrap_coord(pix0 + 1, w, ext),
+        wrap_coord(pix0 + 2, w, ext),
+    ];
+    let yc = [
+        wrap_coord(piy0 - 1, h, ext),
+        wrap_coord(piy0, h, ext),
+        wrap_coord(piy0 + 1, h, ext),
+        wrap_coord(piy0 + 2, h, ext),
+    ];
+    let bspline = |t: f32| -> [f32; 4] {
+        [
+            (((-1.0 / 6.0) * t + 0.5) * t - 0.5) * t + (1.0 / 6.0),
+            ((0.5 * t - 1.0) * t) * t + (2.0 / 3.0),
+            ((-0.5 * t + 0.5) * t + 0.5) * t + (1.0 / 6.0),
+            (1.0 / 6.0) * t * t * t,
+        ]
+    };
+    let u = bspline(tx);
+    let v = bspline(ty);
+    let mut sum = Vec4::ZERO;
+    for (yi, &wy) in v.iter().enumerate() {
+        let mut row = Vec4::ZERO;
+        for (xi, &wx) in u.iter().enumerate() {
+            row += pixel_lookup(img, xc[xi], yc[yi]) * wx;
+        }
+        sum += row * wy;
+    }
+    sum
+}
+
+/// Samples a [`GeoImageIr`] at `uv` matching Blender 5.2's `GeometryNodeImageTexture`.
+#[must_use]
+pub fn sample_image_texture(
+    img: &GeoImageIr,
+    uv: Vec3,
+    interp: ImageInterp,
+    ext: ImageExtension,
+) -> [f32; 4] {
+    if img.width == 0 || img.height == 0 || img.pixels_rgba.is_empty() {
+        return [0.0; 4];
+    }
+    let mut c = match interp {
+        ImageInterp::Closest => sample_closest(img, uv.x, uv.y, ext),
+        ImageInterp::Linear => sample_linear(img, uv.x, uv.y, ext),
+        ImageInterp::Cubic => sample_cubic(img, uv.x, uv.y, ext),
+    };
+    if !img.is_data {
+        match img.alpha_mode.as_str() {
+            "STRAIGHT" => {
+                c.x *= c.w;
+                c.y *= c.w;
+                c.z *= c.w;
+            }
+            "NONE" => {
+                c.w = 1.0;
+            }
+            _ => {}
+        }
+    }
+    c.to_array()
+}
+
+/// Output selector for `GeometryNodeBoneInfo`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum BoneInfoOut {
+    /// Evaluated bone pose matrix (`Pose`).
+    Pose,
+    /// Difference between pose and rest pose relative to parent (`Local Pose`).
+    LocalPose,
+    /// Local bone transform properties matrix (`Transform Pose`).
+    TransformPose,
+    /// Original rest pose matrix (`Rest Pose`).
+    RestPose,
+    /// Original rest bone length (`Rest Length`).
+    RestLength,
+    /// Whether the bone exists (`Exists`).
+    Exists,
+}
+
+/// Evaluates one of the matrix outputs of `GeometryNodeBoneInfo`.
+#[must_use]
+pub fn eval_bone_info_mat(
+    armature: Option<&BTreeMap<String, ArmatureBoneIr>>,
+    bone_name: &str,
+    geom_transform: [f32; 16],
+    out: BoneInfoOut,
+) -> Mat4 {
+    let Some(bone) = armature.and_then(|bones| bones.get(bone_name)) else {
+        return Mat4::IDENTITY;
+    };
+    let g = Mat4::from_cols_array(&geom_transform);
+    let pose = g * Mat4::from_cols_array(&bone.pose_mat);
+    let rest_pose = g * Mat4::from_cols_array(&bone.rest_mat);
+    match out {
+        BoneInfoOut::Pose => pose,
+        BoneInfoOut::RestPose => rest_pose,
+        BoneInfoOut::TransformPose => Mat4::from_cols_array(&bone.transform_pose),
+        BoneInfoOut::LocalPose => {
+            let parent_pose = Mat4::from_cols_array(&bone.parent_pose_mat);
+            let parent_rest = Mat4::from_cols_array(&bone.parent_rest_mat);
+            rest_pose.inverse() * parent_rest * parent_pose.inverse() * pose
+        }
+        BoneInfoOut::RestLength | BoneInfoOut::Exists => Mat4::IDENTITY,
+    }
+}
+
+/// Evaluates `Rest Length` of `GeometryNodeBoneInfo`.
+#[must_use]
+pub fn eval_bone_info_length(
+    armature: Option<&BTreeMap<String, ArmatureBoneIr>>,
+    bone_name: &str,
+) -> f32 {
+    armature
+        .and_then(|bones| bones.get(bone_name))
+        .map_or(0.0, |b| b.rest_length)
+}
+
+/// Evaluates `Exists` of `GeometryNodeBoneInfo`.
+#[must_use]
+pub fn eval_bone_info_exists(
+    armature: Option<&BTreeMap<String, ArmatureBoneIr>>,
+    bone_name: &str,
+) -> bool {
+    !bone_name.is_empty() && armature.is_some_and(|bones| bones.contains_key(bone_name))
+}
+
+fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    while i < ab.len() && j < bb.len() {
+        if ab[i].is_ascii_digit() && bb[j].is_ascii_digit() {
+            let (si, sj) = (i, j);
+            while i < ab.len() && ab[i].is_ascii_digit() {
+                i += 1;
+            }
+            while j < bb.len() && bb[j].is_ascii_digit() {
+                j += 1;
+            }
+            let na = &a[si..i].trim_start_matches('0');
+            let nb = &b[sj..j].trim_start_matches('0');
+            let ord = na.len().cmp(&nb.len()).then_with(|| na.cmp(nb));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        } else {
+            let ord = ab[i]
+                .to_ascii_lowercase()
+                .cmp(&bb[j].to_ascii_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    ab.len().cmp(&bb.len())
+}
+
+/// Evaluates `GeometryNodeCollectionChildren` (`Collections` or `Objects` list).
+#[must_use]
+pub fn collection_children_list(
+    collections: &BTreeMap<String, PrototypeCollectionIr>,
+    name: &str,
+    recursive: bool,
+    want_objects: bool,
+) -> GeoList {
+    let Some(root) = collections.get(name) else {
+        return GeoList {
+            elem_type: if want_objects {
+                DynType::Object
+            } else {
+                DynType::Collection
+            },
+            items: Vec::new(),
+        };
+    };
+    let mut child_cols = Vec::new();
+    let mut visited = BTreeSet::new();
+    visited.insert(name.to_owned());
+    let mut stack = vec![root];
+    while let Some(col) = stack.pop() {
+        for entry in &col.entries {
+            if matches!(entry.pivot, Some(PrototypePivotIr::Collection(_)))
+                && visited.insert(entry.name.clone())
+            {
+                child_cols.push(entry.name.clone());
+                if recursive && let Some(sub) = collections.get(&entry.name) {
+                    stack.push(sub);
+                }
+            }
+        }
+        if !recursive {
+            break;
+        }
+    }
+    child_cols.sort_by(|a, b| natural_cmp(a, b));
+    if !want_objects {
+        return GeoList {
+            elem_type: DynType::Collection,
+            items: child_cols
+                .into_iter()
+                .map(|c| DynamicVal::Collection(Some(c)))
+                .collect(),
+        };
+    }
+    let mut obj_seen = BTreeSet::new();
+    let mut objs = Vec::new();
+    let mut search_cols = vec![name.to_owned()];
+    if recursive {
+        search_cols.extend(child_cols);
+    }
+    for cname in &search_cols {
+        if let Some(col) = collections.get(cname) {
+            for entry in &col.entries {
+                if !matches!(entry.pivot, Some(PrototypePivotIr::Collection(_)))
+                    && obj_seen.insert(entry.name.clone())
+                {
+                    objs.push(entry.name.clone());
+                }
+            }
+        }
+    }
+    objs.sort_by(|a, b| natural_cmp(a, b));
+    GeoList {
+        elem_type: DynType::Object,
+        items: objs
+            .into_iter()
+            .map(|o| DynamicVal::Object(Some(o)))
+            .collect(),
     }
 }

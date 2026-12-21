@@ -19,9 +19,9 @@ use bevy_blender_nodes_core::{
     TriangulatedMeshPart, blender_mat4_to_bevy_trs, zup_trs_to_mat4,
 };
 use bevy_blender_nodes_ir::{
-    AlphaModeIr, CurveObjectIr, GreasePencilObjectIr, MeshIr, ObjectTransformDriverIr,
-    PrototypeCollectionIr, PrototypePartIr, PrototypePivotIr, TransformChannelIr,
-    pack::decode_mesh_pack,
+    AlphaModeIr, ArmatureBoneIr, CameraInfoIr, CurveObjectIr, GeoImageIr, GreasePencilObjectIr,
+    MeshIr, ObjectTransformDriverIr, PrototypeCollectionIr, PrototypePartIr, PrototypePivotIr,
+    TransformChannelIr, pack::decode_mesh_pack,
 };
 use bevy_math::{Mat4, Vec3};
 use openpbr_core::WrapMode;
@@ -150,6 +150,15 @@ pub struct EmbeddedStaticPayload {
     /// External `GREASEPENCIL` objects referenced by `GeometryNodeObjectInfo`.
     #[serde(default)]
     pub referenced_grease_pencils: BTreeMap<String, GreasePencilObjectIr>,
+    /// Exported 2D images referenced by Geometry Nodes (`ImageTexture` / `ImageInfo`).
+    #[serde(default)]
+    pub referenced_images: BTreeMap<String, GeoImageIr>,
+    /// Exported armature bone tables (`BoneInfo`).
+    #[serde(default)]
+    pub referenced_armatures: BTreeMap<String, BTreeMap<String, ArmatureBoneIr>>,
+    /// Exported camera parameters (`CameraInfo`).
+    #[serde(default)]
+    pub referenced_cameras: BTreeMap<String, CameraInfoIr>,
     /// Root modifier's base input mesh (`NodeGroupInput.Geometry`).
     #[serde(default)]
     pub input_mesh: Option<MeshIr>,
@@ -174,6 +183,12 @@ pub struct StaticAssetContext {
     pub referenced_meshes: BTreeMap<String, MeshIr>,
     /// Referenced `GREASEPENCIL` objects keyed by Blender object name.
     pub referenced_grease_pencils: BTreeMap<String, GreasePencilObjectIr>,
+    /// Referenced 2D images keyed by Blender image name.
+    pub referenced_images: BTreeMap<String, GeoImageIr>,
+    /// Referenced armature bone tables keyed by armature name.
+    pub referenced_armatures: BTreeMap<String, BTreeMap<String, ArmatureBoneIr>>,
+    /// Referenced camera info records keyed by camera object name.
+    pub referenced_cameras: BTreeMap<String, CameraInfoIr>,
     /// Root object base mesh feeding `NodeGroupInput.Geometry`.
     pub input_mesh: Option<MeshIr>,
     /// Prototype collections keyed by Blender collection name.
@@ -201,6 +216,9 @@ impl StaticAssetContext {
             referenced_curves,
             referenced_meshes: payload.referenced_meshes,
             referenced_grease_pencils: payload.referenced_grease_pencils,
+            referenced_images: payload.referenced_images,
+            referenced_armatures: payload.referenced_armatures,
+            referenced_cameras: payload.referenced_cameras,
             input_mesh: payload.input_mesh,
             collections: payload.collections,
             materials_meta: payload.materials_meta,

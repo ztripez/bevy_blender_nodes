@@ -12,7 +12,9 @@ use crate::codegen::rust_ssa::{self, RustValKind, call_field_as, coerce_expr, do
 use crate::interpreter::{
     EvalContext, FieldVal, InterpState, eval_field, eval_geo_reg, prewarm_geo_deps,
 };
-use bevy_blender_nodes_core::domain::scene_inputs::{self, ColorMode, StringMatchOp};
+use bevy_blender_nodes_core::domain::scene_inputs::{
+    self, BoneInfoOut, ColorMode, ImageExtension, ImageInterp, StringMatchOp,
+};
 use bevy_blender_nodes_core::volume::{self, DynType, DynamicVal, GeoList};
 use bevy_blender_nodes_core::{AttributeFilterSpec, GeoData, menu_tag};
 use bevy_blender_nodes_ir::AttrDomainIr;
@@ -198,6 +200,45 @@ pub enum SpatialSceneInstr {
         /// Optional column-major relative transform applied to the instance.
         transform: Option<[f32; 16]>,
     },
+    /// Constant image datablock reference (`GeometryNodeInputImage` / `NodeSocketImage`).
+    ConstImage(Option<String>),
+    /// Constant material datablock reference (`GeometryNodeInputMaterial` / `NodeSocketMaterial`).
+    ConstMaterial(Option<String>),
+    /// Constant font datablock reference (`GeometryNodeInputFont` / `NodeSocketFont`).
+    ConstFont(Option<String>),
+    /// `GeometryNodeImageTexture` (`Color` or `Alpha`).
+    ImageTexture {
+        /// Exported image datablock name.
+        image_name: String,
+        /// Optional UV vector field (defaults to `Position` when `None`).
+        vector: Option<GeoReg>,
+        /// Interpolation filter.
+        interp: ImageInterp,
+        /// Extension / wrap mode.
+        ext: ImageExtension,
+        /// `true` for `Alpha` output, `false` for `Color`.
+        want_alpha: bool,
+    },
+    /// `GeometryNodeBoneInfo` reading from `referenced_armatures`.
+    BoneInfo {
+        /// Exported armature object name.
+        armature_name: String,
+        /// Bone name string register.
+        bone_name: GeoReg,
+        /// Armature-to-host transform (`IDENTITY` for `ORIGINAL`).
+        geom_transform: [f32; 16],
+        /// Requested output socket.
+        out: BoneInfoOut,
+    },
+    /// `GeometryNodeCollectionChildren` (`Collections` or `Objects` list).
+    CollectionChildren {
+        /// Exported collection name.
+        collection_name: String,
+        /// Recursive traversal flag.
+        recursive: GeoReg,
+        /// `true` for `Objects` output, `false` for `Collections`.
+        want_objects: bool,
+    },
 }
 
 impl SpatialSceneInstr {
@@ -239,6 +280,11 @@ impl SpatialSceneInstr {
                 | Self::GetAttributeNames { .. }
                 | Self::ConstColor(_)
                 | Self::CombineColor { .. }
+                | Self::ConstImage(_)
+                | Self::ConstMaterial(_)
+                | Self::ConstFont(_)
+                | Self::ImageTexture { want_alpha: false, .. }
+                | Self::CollectionChildren { .. }
         )
     }
 
@@ -304,7 +350,10 @@ impl SpatialSceneInstr {
                 filter_domain,
                 ..
             } => vec![*geo, *filter_data_type, *filter_domain],
-            Self::ConstColor(_) => Vec::new(),
+            Self::ConstColor(_)
+            | Self::ConstImage(_)
+            | Self::ConstMaterial(_)
+            | Self::ConstFont(_) => Vec::new(),
             Self::CombineColor {
                 c0, c1, c2, alpha, ..
             } => vec![*c0, *c1, *c2, *alpha],
@@ -334,6 +383,9 @@ impl SpatialSceneInstr {
                 v
             }
             Self::ObjectAsInstance { geo, .. } => vec![*geo],
+            Self::ImageTexture { vector, .. } => vector.iter().copied().collect(),
+            Self::BoneInfo { bone_name, .. } => vec![*bone_name],
+            Self::CollectionChildren { recursive, .. } => vec![*recursive],
         }
     }
 
@@ -350,8 +402,23 @@ impl SpatialSceneInstr {
             | Self::ReplaceString { .. }
             | Self::GetAttributeNames { .. }
             | Self::ConstColor(_)
-            | Self::CombineColor { .. } => RustValKind::Dyn,
-            Self::SeparateColor { .. } => RustValKind::Float,
+            | Self::CombineColor { .. }
+            | Self::ConstImage(_)
+            | Self::ConstMaterial(_)
+            | Self::ConstFont(_)
+            | Self::ImageTexture { want_alpha: false, .. }
+            | Self::CollectionChildren { .. } => RustValKind::Dyn,
+            Self::SeparateColor { .. }
+            | Self::ImageTexture { want_alpha: true, .. }
+            | Self::BoneInfo {
+                out: BoneInfoOut::RestLength,
+                ..
+            } => RustValKind::Float,
+            Self::BoneInfo {
+                out: BoneInfoOut::Exists,
+                ..
+            } => RustValKind::Bool,
+            Self::BoneInfo { .. } => RustValKind::Mat4,
             Self::RotateInstances { .. }
             | Self::ScaleInstances { .. }
             | Self::ObjectAsInstance { .. } => RustValKind::Geo,
@@ -414,6 +481,24 @@ pub(super) fn intercept_node(
         "GeometryNodeRotateInstances" => Some(lower_rotate_instances(node, scope, ctx, depth)),
         "GeometryNodeScaleInstances" => Some(lower_scale_instances(node, scope, ctx, depth)),
         "GeometryNodeObjectInfo" => Some(lower_object_info(node, out_name, scope, ctx, depth)),
+        "GeometryNodeInputImage" => Some(lower_input_image(node, ctx)),
+        "GeometryNodeImageInfo" => Some(lower_image_info(node, out_name, scope, ctx, depth)),
+        "GeometryNodeImageTexture" => Some(lower_image_texture(node, out_name, scope, ctx, depth)),
+        "GeometryNodeInputMaterial" => Some(lower_input_material(node, ctx)),
+        "GeometryNodeInputFont" => Some(lower_input_font(node, ctx)),
+        "GeometryNodeInputActiveCamera" => Some(
+            ctx.prog
+                .push(GeoInstr::ConstObject(ctx.project.active_camera.clone())),
+        ),
+        "GeometryNodeSelfObject" => Some(
+            ctx.prog
+                .push(GeoInstr::ConstObject(Some(ctx.project.asset_name.clone()))),
+        ),
+        "GeometryNodeCameraInfo" => Some(lower_camera_info(node, out_name, scope, ctx, depth)),
+        "GeometryNodeBoneInfo" => Some(lower_bone_info(node, out_name, scope, ctx, depth)),
+        "GeometryNodeCollectionChildren" => {
+            Some(lower_collection_children(node, out_name, scope, ctx, depth))
+        }
         _ => None,
     }
 }
@@ -1146,6 +1231,295 @@ fn specialize_object_geo(
     Ok(reg)
 }
 
+fn lower_input_image(node: &GraphNodeIr, ctx: &mut GeoLowerCtx<'_>) -> GeoReg {
+    let name = node_prop_str(node, "image", node_prop_str(node, "image_name", ""));
+    push(
+        ctx,
+        SpatialSceneInstr::ConstImage((!name.is_empty()).then(|| name.to_owned())),
+    )
+}
+
+fn lower_input_material(node: &GraphNodeIr, ctx: &mut GeoLowerCtx<'_>) -> GeoReg {
+    let name = node_prop_str(node, "material", "");
+    push(
+        ctx,
+        SpatialSceneInstr::ConstMaterial((!name.is_empty()).then(|| name.to_owned())),
+    )
+}
+
+fn lower_input_font(node: &GraphNodeIr, ctx: &mut GeoLowerCtx<'_>) -> GeoReg {
+    let name = node_prop_str(node, "font", "Bfont Regular");
+    push(
+        ctx,
+        SpatialSceneInstr::ConstFont((!name.is_empty()).then(|| name.to_owned())),
+    )
+}
+
+fn resolve_const_image(prog: &GeoSsaProgram, reg: GeoReg) -> Result<Option<String>, String> {
+    match prog.instructions.get(reg.0 as usize) {
+        Some(GeoInstr::SpatialScene(op)) => match op.as_ref() {
+            SpatialSceneInstr::ConstImage(opt) => Ok(opt.clone()),
+            _ => Err("Image socket requires an exported image datablock".into()),
+        },
+        Some(GeoInstr::ZonesVol(zv)) => match zv.as_ref() {
+            ZonesVolInstr::ConstString(s) => Ok((!s.is_empty()).then(|| s.clone())),
+            _ => Err("Image socket requires an exported image datablock".into()),
+        },
+        Some(GeoInstr::ConstFloat(_)) => Ok(None),
+        _ => Err("Image socket requires an exported image datablock".into()),
+    }
+}
+
+fn lower_image_info(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let img_reg = eval_geo_socket_in(node, "Image", 0, scope, ctx, depth + 1);
+    let image_name = match resolve_const_image(ctx.prog, img_reg) {
+        Ok(Some(name)) => name,
+        Ok(None) => {
+            return match out_name {
+                "Has Alpha" => ctx.prog.push(GeoInstr::ConstBool(false)),
+                "FPS" => ctx.prog.push(GeoInstr::ConstFloat(0.0)),
+                _ => ctx.prog.push(GeoInstr::ConstInt(0)),
+            };
+        }
+        Err(msg) => {
+            node_error(msg, node, scope, ctx);
+            return ctx.prog.push(GeoInstr::ConstInt(0));
+        }
+    };
+    let Some(img) = ctx.project.referenced_images.get(&image_name) else {
+        node_error(
+            format!("Image Info requires exported image `{image_name}`"),
+            node,
+            scope,
+            ctx,
+        );
+        return ctx.prog.push(GeoInstr::ConstInt(0));
+    };
+    match out_name {
+        "Width" => ctx.prog.push(GeoInstr::ConstInt(img.width as i32)),
+        "Height" => ctx.prog.push(GeoInstr::ConstInt(img.height as i32)),
+        "Has Alpha" => ctx.prog.push(GeoInstr::ConstBool(img.has_alpha)),
+        "Frame Count" => ctx.prog.push(GeoInstr::ConstInt(1)),
+        "FPS" => ctx.prog.push(GeoInstr::ConstFloat(0.0)),
+        _ => ctx.prog.push(GeoInstr::ConstInt(0)),
+    }
+}
+
+fn lower_image_texture(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let img_reg = eval_geo_socket_in(node, "Image", 0, scope, ctx, depth + 1);
+    let image_name = match resolve_const_image(ctx.prog, img_reg) {
+        Ok(Some(name)) => name,
+        Ok(None) => {
+            return if out_name == "Alpha" {
+                ctx.prog.push(GeoInstr::ConstFloat(0.0))
+            } else {
+                push(ctx, SpatialSceneInstr::ConstColor([0.0; 4]))
+            };
+        }
+        Err(msg) => {
+            node_error(msg, node, scope, ctx);
+            return ctx.prog.push(GeoInstr::ConstFloat(0.0));
+        }
+    };
+    if !ctx.project.referenced_images.contains_key(&image_name) {
+        node_error(
+            format!("Image Texture requires exported image `{image_name}`. Re-export the Blender asset with the current exporter."),
+            node,
+            scope,
+            ctx,
+        );
+        return ctx.prog.push(GeoInstr::ConstFloat(0.0));
+    }
+    let vector = eval_geo_socket_optional(node, "Vector", scope, ctx, depth + 1);
+    let interp = match node_prop_str(node, "interpolation", "Linear")
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "CLOSEST" => ImageInterp::Closest,
+        "CUBIC" | "SMART" => ImageInterp::Cubic,
+        _ => ImageInterp::Linear,
+    };
+    let ext = match node_prop_str(node, "extension", "REPEAT")
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "EXTEND" => ImageExtension::Extend,
+        "CLIP" => ImageExtension::Clip,
+        "MIRROR" => ImageExtension::Mirror,
+        _ => ImageExtension::Repeat,
+    };
+    push(
+        ctx,
+        SpatialSceneInstr::ImageTexture {
+            image_name,
+            vector,
+            interp,
+            ext,
+            want_alpha: out_name == "Alpha",
+        },
+    )
+}
+
+fn lower_bone_info(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let out = match out_name {
+        "Local Pose" => BoneInfoOut::LocalPose,
+        "Transform Pose" => BoneInfoOut::TransformPose,
+        "Rest Pose" => BoneInfoOut::RestPose,
+        "Rest Length" => BoneInfoOut::RestLength,
+        "Exists" => BoneInfoOut::Exists,
+        _ => BoneInfoOut::Pose,
+    };
+    let arm_reg = eval_geo_socket_in(node, "Armature", 0, scope, ctx, depth + 1);
+    let bone_name = eval_geo_socket_in(node, "Bone Name", 1, scope, ctx, depth + 1);
+    let relative = node_prop_str(node, "transform_space", "ORIGINAL") == "RELATIVE";
+    let armature_name = match ctx.prog.instructions.get(arm_reg.0 as usize).cloned() {
+        Some(GeoInstr::ConstObject(None)) => {
+            return match out {
+                BoneInfoOut::RestLength => ctx.prog.push(GeoInstr::ConstFloat(0.0)),
+                BoneInfoOut::Exists => ctx.prog.push(GeoInstr::ConstBool(false)),
+                _ => ctx.prog.push(GeoInstr::ConstMat4(IDENTITY_MAT4)),
+            };
+        }
+        Some(GeoInstr::ConstObject(Some(name))) => name,
+        _ => {
+            node_error(
+                "Bone Info requires a static exported Armature object binding".into(),
+                node,
+                scope,
+                ctx,
+            );
+            return ctx.prog.push(GeoInstr::ConstMat4(IDENTITY_MAT4));
+        }
+    };
+    if !ctx.project.referenced_armatures.contains_key(&armature_name) {
+        node_error(
+            format!("Bone Info requires exported armature `{armature_name}`"),
+            node,
+            scope,
+            ctx,
+        );
+        return ctx.prog.push(GeoInstr::ConstMat4(IDENTITY_MAT4));
+    }
+    let geom_transform = if relative {
+        match object_matrix(ctx.project, &armature_name, true) {
+            Ok(m) => m,
+            Err(msg) => {
+                node_error(msg, node, scope, ctx);
+                return ctx.prog.push(GeoInstr::ConstMat4(IDENTITY_MAT4));
+            }
+        }
+    } else {
+        IDENTITY_MAT4
+    };
+    push(
+        ctx,
+        SpatialSceneInstr::BoneInfo {
+            armature_name,
+            bone_name,
+            geom_transform,
+            out,
+        },
+    )
+}
+
+fn lower_camera_info(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let cam_reg = eval_geo_socket_in(node, "Camera", 0, scope, ctx, depth + 1);
+    let default_out = |ctx: &mut GeoLowerCtx<'_>| match out_name {
+        "Projection Matrix" => ctx.prog.push(GeoInstr::ConstMat4(IDENTITY_MAT4)),
+        "Sensor" | "Shift" => ctx.prog.push(GeoInstr::ConstVec3([0.0; 3])),
+        "Is Orthographic" => ctx.prog.push(GeoInstr::ConstBool(false)),
+        _ => ctx.prog.push(GeoInstr::ConstFloat(0.0)),
+    };
+    let cam_name = match ctx.prog.instructions.get(cam_reg.0 as usize).cloned() {
+        Some(GeoInstr::ConstObject(None)) => return default_out(ctx),
+        Some(GeoInstr::ConstObject(Some(name))) => name,
+        _ => {
+            node_error(
+                "Camera Info requires an exported Camera object binding".into(),
+                node,
+                scope,
+                ctx,
+            );
+            return default_out(ctx);
+        }
+    };
+    let Some(cam) = ctx.project.referenced_cameras.get(&cam_name) else {
+        return default_out(ctx);
+    };
+    match out_name {
+        "Projection Matrix" => ctx.prog.push(GeoInstr::ConstMat4(cam.projection_matrix)),
+        "Focal Length" => ctx.prog.push(GeoInstr::ConstFloat(cam.focal_length)),
+        "Sensor" => ctx
+            .prog
+            .push(GeoInstr::ConstVec3([cam.sensor[0], cam.sensor[1], 0.0])),
+        "Shift" => ctx
+            .prog
+            .push(GeoInstr::ConstVec3([cam.shift[0], cam.shift[1], 0.0])),
+        "Clip Start" => ctx.prog.push(GeoInstr::ConstFloat(cam.clip_start)),
+        "Clip End" => ctx.prog.push(GeoInstr::ConstFloat(cam.clip_end)),
+        "Focus Distance" => ctx.prog.push(GeoInstr::ConstFloat(cam.focus_distance)),
+        "Is Orthographic" => ctx.prog.push(GeoInstr::ConstBool(cam.is_orthographic)),
+        "Orthographic Scale" => ctx.prog.push(GeoInstr::ConstFloat(cam.orthographic_scale)),
+        _ => default_out(ctx),
+    }
+}
+
+fn lower_collection_children(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let col_reg = eval_geo_socket_in(node, "Collection", 0, scope, ctx, depth + 1);
+    let recursive = eval_geo_socket_in(node, "Recursive", 1, scope, ctx, depth + 1);
+    let collection_name = match ctx.prog.instructions.get(col_reg.0 as usize).cloned() {
+        Some(GeoInstr::ConstCollection(Some(name))) => name,
+        Some(GeoInstr::ConstCollection(None)) => String::new(),
+        _ => {
+            node_error(
+                "Collection Children requires an exported Collection binding".into(),
+                node,
+                scope,
+                ctx,
+            );
+            String::new()
+        }
+    };
+    push(
+        ctx,
+        SpatialSceneInstr::CollectionChildren {
+            collection_name,
+            recursive,
+            want_objects: out_name == "Objects",
+        },
+    )
+}
+
 fn normalize_attr_type(s: &str) -> String {
     match s.to_ascii_uppercase().replace(' ', "_").as_str() {
         "INT" | "INTEGER" => "INT".to_owned(),
@@ -1189,6 +1563,7 @@ pub(super) fn is_list_reg(prog: &GeoSsaProgram, reg: GeoReg) -> bool {
             SpatialSceneInstr::SplitString { .. }
                 | SpatialSceneInstr::StringCompare { is_list: true, .. }
                 | SpatialSceneInstr::GetAttributeNames { .. }
+                | SpatialSceneInstr::CollectionChildren { .. }
         ),
         Some(GeoInstr::ZonesVol(zv)) => match zv.as_ref() {
             ZonesVolInstr::Cb(cb) => matches!(
@@ -1414,6 +1789,16 @@ pub(crate) fn eval_field_val(
             ))
         }
         SpatialSceneInstr::ConstColor(c) => FieldVal::Vec3(Vec3::new(c[0], c[1], c[2])),
+        other => return eval_field_color_or_scene(state, other, ectx),
+    })
+}
+
+fn eval_field_color_or_scene(
+    state: &InterpState<'_>,
+    instr: &SpatialSceneInstr,
+    ectx: EvalContext<'_>,
+) -> Option<FieldVal> {
+    Some(match instr {
         SpatialSceneInstr::CombineColor {
             mode,
             c0,
@@ -1438,6 +1823,26 @@ pub(crate) fn eval_field_val(
             let rgba = eval_dyn_reg_readonly(state, *color, ectx).as_color();
             FieldVal::Float(scene_inputs::separate_color(*mode, rgba, *channel))
         }
+        SpatialSceneInstr::ImageTexture {
+            image_name,
+            vector,
+            interp,
+            ext,
+            want_alpha,
+        } => {
+            let rgba = eval_image_tex_rgba(state, image_name, *vector, *interp, *ext, ectx);
+            if *want_alpha {
+                FieldVal::Float(rgba[3])
+            } else {
+                FieldVal::Vec3(Vec3::new(rgba[0], rgba[1], rgba[2]))
+            }
+        }
+        SpatialSceneInstr::BoneInfo {
+            armature_name,
+            bone_name,
+            geom_transform,
+            out,
+        } => eval_bone_info_field(state, armature_name, *bone_name, *geom_transform, *out, ectx),
         _ => return None,
     })
 }
@@ -1542,6 +1947,41 @@ pub(crate) fn eval_dyn_readonly(
             eval_field(state, *c2, ectx).as_f32(),
             eval_field(state, *alpha, ectx).as_f32(),
         )),
+        other => return eval_dyn_scene_input(state, other, ectx),
+    })
+}
+
+fn eval_dyn_scene_input(
+    state: &InterpState<'_>,
+    instr: &SpatialSceneInstr,
+    ectx: EvalContext<'_>,
+) -> Option<DynamicVal> {
+    Some(match instr {
+        SpatialSceneInstr::ConstImage(v) => DynamicVal::Image(v.clone()),
+        SpatialSceneInstr::ConstMaterial(v) => DynamicVal::Material(v.clone()),
+        SpatialSceneInstr::ConstFont(v) => DynamicVal::String(v.clone().unwrap_or_default()),
+        SpatialSceneInstr::ImageTexture {
+            image_name,
+            vector,
+            interp,
+            ext,
+            want_alpha: false,
+        } => DynamicVal::Color(eval_image_tex_rgba(
+            state, image_name, *vector, *interp, *ext, ectx,
+        )),
+        SpatialSceneInstr::CollectionChildren {
+            collection_name,
+            recursive,
+            want_objects,
+        } => {
+            let rec = eval_field(state, *recursive, ectx).as_bool();
+            DynamicVal::List(Arc::new(scene_inputs::collection_children_list(
+                &state.project.collections,
+                collection_name,
+                rec,
+                *want_objects,
+            )))
+        }
         _ => return None,
     })
 }
@@ -1569,6 +2009,9 @@ pub(crate) fn eval_dyn_mut_instr(
             *domain,
             ectx,
         ));
+    }
+    if let Some(v) = eval_dyn_scene_input(state, instr, ectx) {
+        return Some(v);
     }
     if !instr.is_dyn() {
         return None;
@@ -1748,7 +2191,133 @@ pub(crate) fn emit_field_body(
     if let Some(code) = emit_color_body(kinds, out_kind, instr) {
         return code;
     }
+    if let Some(code) = emit_scene_input_body(kinds, out_kind, instr) {
+        return code;
+    }
     emit_string_transform_body(kinds, out_kind, instr)
+}
+
+fn eval_image_tex_rgba(
+    state: &InterpState<'_>,
+    image_name: &str,
+    vector: Option<GeoReg>,
+    interp: ImageInterp,
+    ext: ImageExtension,
+    ectx: EvalContext<'_>,
+) -> [f32; 4] {
+    let Some(img) = state.project.referenced_images.get(image_name) else {
+        return [0.0; 4];
+    };
+    let uv = vector.map_or_else(
+        || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
+        |r| eval_field(state, r, ectx).as_vec3(),
+    );
+    scene_inputs::sample_image_texture(img, uv, interp, ext)
+}
+
+fn eval_bone_info_field(
+    state: &InterpState<'_>,
+    armature_name: &str,
+    bone_name: GeoReg,
+    geom_transform: [f32; 16],
+    out: BoneInfoOut,
+    ectx: EvalContext<'_>,
+) -> FieldVal {
+    let bname = eval_dyn_reg_readonly(state, bone_name, ectx).as_string();
+    let arm = state.project.referenced_armatures.get(armature_name);
+    match out {
+        BoneInfoOut::RestLength => {
+            FieldVal::Float(scene_inputs::eval_bone_info_length(arm, &bname))
+        }
+        BoneInfoOut::Exists => FieldVal::Bool(scene_inputs::eval_bone_info_exists(arm, &bname)),
+        _ => FieldVal::Mat4(scene_inputs::eval_bone_info_mat(
+            arm,
+            &bname,
+            geom_transform,
+            out,
+        )),
+    }
+}
+
+fn emit_scene_input_body(
+    kinds: &[RustValKind],
+    out_kind: RustValKind,
+    instr: &SpatialSceneInstr,
+) -> Option<String> {
+    let dynv = |raw: &str| coerce_expr(raw, RustValKind::Dyn, out_kind);
+    Some(match instr {
+        SpatialSceneInstr::ConstImage(v) => match v {
+            Some(s) => dynv(&format!("DynamicVal::Image(Some({s:?}.to_owned()))")),
+            None => dynv("DynamicVal::Image(None)"),
+        },
+        SpatialSceneInstr::ConstMaterial(v) => match v {
+            Some(s) => dynv(&format!("DynamicVal::Material(Some({s:?}.to_owned()))")),
+            None => dynv("DynamicVal::Material(None)"),
+        },
+        SpatialSceneInstr::ConstFont(v) => {
+            let s = v.as_deref().unwrap_or("");
+            dynv(&format!("DynamicVal::String({s:?}.to_owned())"))
+        }
+        SpatialSceneInstr::ImageTexture {
+            image_name,
+            vector,
+            interp,
+            ext,
+            want_alpha,
+        } => {
+            let uv = vector.map_or_else(
+                || "g.points.domain_position(dom, i)".to_owned(),
+                |r| call_field_as(r, kinds, RustValKind::Vec3, "g", "dom", "i"),
+            );
+            let call = format!(
+                "ctx.referenced_images.get({image_name:?}).map_or([0.0_f32; 4], |im| {SI}::sample_image_texture(im, {uv}, {SI}::ImageInterp::{interp:?}, {SI}::ImageExtension::{ext:?}))"
+            );
+            if *want_alpha {
+                coerce_expr(&format!("({call})[3]"), RustValKind::Float, out_kind)
+            } else {
+                dynv(&format!("DynamicVal::Color({call})"))
+            }
+        }
+        SpatialSceneInstr::BoneInfo {
+            armature_name,
+            bone_name,
+            geom_transform,
+            out,
+        } => {
+            let bn = dyn_str_expr(*bone_name, kinds);
+            let arm = format!("ctx.referenced_armatures.get({armature_name:?})");
+            match out {
+                BoneInfoOut::RestLength => coerce_expr(
+                    &format!("{SI}::eval_bone_info_length({arm}, &{bn})"),
+                    RustValKind::Float,
+                    out_kind,
+                ),
+                BoneInfoOut::Exists => coerce_expr(
+                    &format!("{SI}::eval_bone_info_exists({arm}, &{bn})"),
+                    RustValKind::Bool,
+                    out_kind,
+                ),
+                _ => coerce_expr(
+                    &format!(
+                        "{SI}::eval_bone_info_mat({arm}, &{bn}, {geom_transform:?}, {SI}::BoneInfoOut::{out:?})"
+                    ),
+                    RustValKind::Mat4,
+                    out_kind,
+                ),
+            }
+        }
+        SpatialSceneInstr::CollectionChildren {
+            collection_name,
+            recursive,
+            want_objects,
+        } => {
+            let rec = call_field_as(*recursive, kinds, RustValKind::Bool, "g", "dom", "i");
+            dynv(&format!(
+                "DynamicVal::List(Arc::new({SI}::collection_children_list(&ctx.collections, {collection_name:?}, {rec}, {want_objects})))"
+            ))
+        }
+        _ => return None,
+    })
 }
 
 fn emit_color_body(

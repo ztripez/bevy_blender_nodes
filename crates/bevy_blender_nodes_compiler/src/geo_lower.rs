@@ -3173,6 +3173,26 @@ fn literal_to_reg(val: &SocketValue, bl_idname: &str, prog: &mut GeoSsaProgram) 
         && let SocketValue::Str(name) = val
     {
         collections::binding(prog, name)
+    } else if bl_idname == "NodeSocketImage"
+        && let SocketValue::Str(name) = val
+    {
+        prog.push(GeoInstr::SpatialScene(Box::new(
+            spatial_scene::SpatialSceneInstr::ConstImage((!name.is_empty()).then(|| name.clone())),
+        )))
+    } else if bl_idname == "NodeSocketMaterial"
+        && let SocketValue::Str(name) = val
+    {
+        prog.push(GeoInstr::SpatialScene(Box::new(
+            spatial_scene::SpatialSceneInstr::ConstMaterial(
+                (!name.is_empty()).then(|| name.clone()),
+            ),
+        )))
+    } else if bl_idname == "NodeSocketFont"
+        && let SocketValue::Str(name) = val
+    {
+        prog.push(GeoInstr::SpatialScene(Box::new(
+            spatial_scene::SpatialSceneInstr::ConstFont((!name.is_empty()).then(|| name.clone())),
+        )))
     } else if bl_idname.contains("Color")
         && let SocketValue::Vec4(c) = val
         && (c[3] - 1.0).abs() > 1e-6
