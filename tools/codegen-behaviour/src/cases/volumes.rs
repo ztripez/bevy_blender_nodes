@@ -11,6 +11,21 @@ pub(super) fn all() -> Vec<Case> {
         mesh_to_sdf_density_and_volume(),
         cube_field_grid_to_points(),
         distribute_in_volume_and_grid(),
+        grid_dilate_erode(),
+        grid_mean(),
+        grid_median(),
+        grid_advect(),
+        grid_gradient(),
+        grid_laplacian(),
+        grid_divergence(),
+        grid_curl(),
+        sdf_grid_boolean(),
+        sdf_grid_fillet(),
+        sdf_grid_laplacian(),
+        sdf_grid_mean(),
+        sdf_grid_mean_curvature(),
+        sdf_grid_median(),
+        sdf_grid_offset(),
     ]
 }
 
@@ -488,5 +503,520 @@ fn distribute_in_volume_and_grid() -> Case {
         two_quads(vec![]),
         nodes,
         &wires,
+    )
+}
+
+fn sdf_cube_nodes(size: [f32; 3]) -> Vec<GraphNodeIr> {
+    vec![
+        node(
+            "Box",
+            "GeometryNodeMeshCube",
+            &[],
+            vec![
+                value("Size", SocketValue::Vec3(size)),
+                value("Vertices X", SocketValue::Int(2)),
+                value("Vertices Y", SocketValue::Int(2)),
+                value("Vertices Z", SocketValue::Int(2)),
+            ],
+            vec![sock("Mesh", "Geometry")],
+        ),
+        node(
+            "ToSdf",
+            "GeometryNodeMeshToSDFGrid",
+            &[],
+            vec![
+                sock("Mesh", "Geometry"),
+                value("Voxel Size", SocketValue::Float(0.2)),
+                value("Band Width", SocketValue::Int(3)),
+            ],
+            vec![sock("SDF Grid", "Float")],
+        ),
+    ]
+}
+
+fn sdf_filter_case(name: &'static str, filter_node: GraphNodeIr) -> Case {
+    let mut nodes = sdf_cube_nodes([1.2, 1.0, 0.8]);
+    nodes.extend([filter_node, grid_to_mesh_node("Mesher", 0.0)]);
+    let wires = [
+        ("Box.Mesh", "ToSdf.Mesh"),
+        ("ToSdf.SDF Grid", "Filter.Grid"),
+        ("Filter.Grid", "Mesher.Grid"),
+        ("Mesher.Mesh", "Out.Geometry"),
+    ];
+    case(name, two_quads(vec![]), nodes, &wires)
+}
+
+fn fog_filter_case(name: &'static str, bl_idname: &'static str) -> Case {
+    let (mut nodes, mut wires) = sphere_cube();
+    nodes.extend([
+        node(
+            "Get",
+            "GeometryNodeGetNamedGrid",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Volume", "Geometry"),
+                value("Name", SocketValue::Str("density".into())),
+                value("Remove", SocketValue::Bool(false)),
+            ],
+            vec![sock("Volume", "Geometry"), sock("Grid", "Float")],
+        ),
+        node(
+            "Filter",
+            bl_idname,
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Grid", "Float"),
+                value("Width", SocketValue::Int(1)),
+                value("Iterations", SocketValue::Int(1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+        grid_to_mesh_node("Mesher", 0.1),
+    ]);
+    wires.extend([
+        ("Cube.Volume", "Get.Volume"),
+        ("Get.Grid", "Filter.Grid"),
+        ("Filter.Grid", "Mesher.Grid"),
+        ("Mesher.Mesh", "Out.Geometry"),
+    ]);
+    case(name, two_quads(vec![]), nodes, &wires)
+}
+
+fn grid_dilate_erode() -> Case {
+    sdf_filter_case(
+        "grid_dilate_erode",
+        node(
+            "Filter",
+            "GeometryNodeGridDilateAndErode",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Grid", "Float"),
+                value("Connectivity", SocketValue::Str("FACE".into())),
+                value("Tiles", SocketValue::Str("PRESERVE".into())),
+                value("Steps", SocketValue::Int(-1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+    )
+}
+
+fn grid_mean() -> Case {
+    fog_filter_case("grid_mean", "GeometryNodeGridMean")
+}
+
+fn grid_median() -> Case {
+    fog_filter_case("grid_median", "GeometryNodeGridMedian")
+}
+
+fn grid_advect() -> Case {
+    let nodes = vec![
+        node(
+            "Box",
+            "GeometryNodeMeshCube",
+            &[],
+            vec![
+                value("Size", SocketValue::Vec3([1.2, 1.2, 1.2])),
+                value("Vertices X", SocketValue::Int(2)),
+                value("Vertices Y", SocketValue::Int(2)),
+                value("Vertices Z", SocketValue::Int(2)),
+            ],
+            vec![sock("Mesh", "Geometry")],
+        ),
+        node(
+            "ToDen",
+            "GeometryNodeMeshToDensityGrid",
+            &[],
+            vec![
+                sock("Mesh", "Geometry"),
+                value("Density", SocketValue::Float(1.0)),
+                value("Voxel Size", SocketValue::Float(0.2)),
+                value("Gradient Width", SocketValue::Float(0.2)),
+            ],
+            vec![sock("Density Grid", "Float")],
+        ),
+        node(
+            "Topo",
+            "GeometryNodeCubeGridTopology",
+            &[],
+            vec![
+                value("Bounds Min", SocketValue::Vec3([-1.6, -1.6, -1.6])),
+                value("Bounds Max", SocketValue::Vec3([1.6, 1.6, 1.6])),
+                value("Resolution X", SocketValue::Int(16)),
+                value("Resolution Y", SocketValue::Int(16)),
+                value("Resolution Z", SocketValue::Int(16)),
+                value("Min X", SocketValue::Int(-8)),
+                value("Min Y", SocketValue::Int(-8)),
+                value("Min Z", SocketValue::Int(-8)),
+            ],
+            vec![sock("Topology", "Boolean")],
+        ),
+        node(
+            "Vel",
+            "GeometryNodeFieldToGrid",
+            &[("data_type", "VECTOR")],
+            vec![
+                sock("Topology", "Boolean"),
+                value("Field_0", SocketValue::Vec3([0.2, 0.0, 0.0])),
+            ],
+            vec![sock("Grid_0", "Vector")],
+        ),
+        node(
+            "Advect",
+            "GeometryNodeGridAdvect",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Grid", "Float"),
+                sock("Velocity", "Vector"),
+                value("Time Step", SocketValue::Float(1.0)),
+                value("Integration Scheme", SocketValue::Str("RK3".into())),
+                value("Limiter", SocketValue::Str("CLAMP".into())),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+        grid_to_mesh_node("Mesher", 0.1),
+    ];
+    let wires = [
+        ("Box.Mesh", "ToDen.Mesh"),
+        ("Topo.Topology", "Vel.Topology"),
+        ("ToDen.Density Grid", "Advect.Grid"),
+        ("Vel.Grid_0", "Advect.Velocity"),
+        ("Advect.Grid", "Mesher.Grid"),
+        ("Mesher.Mesh", "Out.Geometry"),
+    ];
+    case("grid_advect", two_quads(vec![]), nodes, &wires)
+}
+
+fn diff_to_points_case(
+    name: &'static str,
+    mut nodes: Vec<GraphNodeIr>,
+    mut wires: Vec<(&'static str, &'static str)>,
+    grid_src: &'static str,
+    val_ty: &'static str,
+) -> Case {
+    let sock_ty = if val_ty == "FLOAT_VECTOR" {
+        "Vector"
+    } else {
+        "Float"
+    };
+    nodes.extend([
+        node(
+            "G2P",
+            "GeometryNodeGridToPoints",
+            &[("data_type", val_ty)],
+            vec![sock("Grid", sock_ty)],
+            vec![sock("Points", "Geometry"), sock("Value", sock_ty)],
+        ),
+        node(
+            "Store",
+            "GeometryNodeStoreNamedAttribute",
+            &[("data_type", val_ty), ("domain", "POINT")],
+            vec![
+                sock("Geometry", "Geometry"),
+                value("Selection", SocketValue::Bool(true)),
+                value("Name", SocketValue::Str("val".into())),
+                sock("Value", sock_ty),
+            ],
+            vec![sock("Geometry", "Geometry")],
+        ),
+    ]);
+    wires.extend([
+        (grid_src, "G2P.Grid"),
+        ("G2P.Points", "Store.Geometry"),
+        ("G2P.Value", "Store.Value"),
+        ("Store.Geometry", "Out.Geometry"),
+    ]);
+    case(name, two_quads(vec![]), nodes, &wires)
+}
+
+fn grid_gradient() -> Case {
+    let mut nodes = sdf_cube_nodes([1.2, 1.0, 0.8]);
+    nodes.push(node(
+        "Grad",
+        "GeometryNodeGridGradient",
+        &[],
+        vec![sock("Grid", "Float")],
+        vec![sock("Gradient", "Vector")],
+    ));
+    let wires = vec![("Box.Mesh", "ToSdf.Mesh"), ("ToSdf.SDF Grid", "Grad.Grid")];
+    diff_to_points_case(
+        "grid_gradient",
+        nodes,
+        wires,
+        "Grad.Gradient",
+        "FLOAT_VECTOR",
+    )
+}
+
+fn grid_laplacian() -> Case {
+    let mut nodes = sdf_cube_nodes([1.2, 1.0, 0.8]);
+    nodes.push(node(
+        "Lap",
+        "GeometryNodeGridLaplacian",
+        &[],
+        vec![sock("Grid", "Float")],
+        vec![sock("Laplacian", "Float")],
+    ));
+    let wires = vec![("Box.Mesh", "ToSdf.Mesh"), ("ToSdf.SDF Grid", "Lap.Grid")];
+    diff_to_points_case("grid_laplacian", nodes, wires, "Lap.Laplacian", "FLOAT")
+}
+
+fn grid_divergence() -> Case {
+    let mut nodes = sdf_cube_nodes([1.2, 1.0, 0.8]);
+    nodes.extend([
+        node(
+            "Grad",
+            "GeometryNodeGridGradient",
+            &[],
+            vec![sock("Grid", "Float")],
+            vec![sock("Gradient", "Vector")],
+        ),
+        node(
+            "Div",
+            "GeometryNodeGridDivergence",
+            &[],
+            vec![sock("Grid", "Vector")],
+            vec![sock("Divergence", "Float")],
+        ),
+    ]);
+    let wires = vec![
+        ("Box.Mesh", "ToSdf.Mesh"),
+        ("ToSdf.SDF Grid", "Grad.Grid"),
+        ("Grad.Gradient", "Div.Grid"),
+    ];
+    diff_to_points_case("grid_divergence", nodes, wires, "Div.Divergence", "FLOAT")
+}
+
+fn grid_curl() -> Case {
+    let nodes = vec![
+        node(
+            "Topo",
+            "GeometryNodeCubeGridTopology",
+            &[],
+            vec![
+                value("Bounds Min", SocketValue::Vec3([-1.0, -1.0, -1.0])),
+                value("Bounds Max", SocketValue::Vec3([1.0, 1.0, 1.0])),
+                value("Resolution X", SocketValue::Int(6)),
+                value("Resolution Y", SocketValue::Int(6)),
+                value("Resolution Z", SocketValue::Int(6)),
+                value("Min X", SocketValue::Int(0)),
+                value("Min Y", SocketValue::Int(0)),
+                value("Min Z", SocketValue::Int(0)),
+            ],
+            vec![sock("Topology", "Boolean")],
+        ),
+        node(
+            "Pos",
+            "GeometryNodeInputPosition",
+            &[],
+            vec![],
+            vec![sock("Position", "Vector")],
+        ),
+        node(
+            "Sep",
+            "ShaderNodeSeparateXYZ",
+            &[],
+            vec![sock("Vector", "Vector")],
+            vec![sock("X", "Float"), sock("Y", "Float"), sock("Z", "Float")],
+        ),
+        node(
+            "Comb",
+            "ShaderNodeCombineXYZ",
+            &[],
+            vec![
+                sock("X", "Float"),
+                value("Y", SocketValue::Float(0.0)),
+                value("Z", SocketValue::Float(0.0)),
+            ],
+            vec![sock("Vector", "Vector")],
+        ),
+        node(
+            "F2G",
+            "GeometryNodeFieldToGrid",
+            &[("data_type", "VECTOR")],
+            vec![sock("Topology", "Boolean"), sock("Field_0", "Vector")],
+            vec![sock("Grid_0", "Vector")],
+        ),
+        node(
+            "Curl",
+            "GeometryNodeGridCurl",
+            &[],
+            vec![sock("Grid", "Vector")],
+            vec![sock("Curl", "Vector")],
+        ),
+    ];
+    let wires = vec![
+        ("Pos.Position", "Sep.Vector"),
+        ("Sep.Y", "Comb.X"),
+        ("Topo.Topology", "F2G.Topology"),
+        ("Comb.Vector", "F2G.Field_0"),
+        ("F2G.Grid_0", "Curl.Grid"),
+    ];
+    diff_to_points_case("grid_curl", nodes, wires, "Curl.Curl", "FLOAT_VECTOR")
+}
+
+fn sdf_grid_boolean() -> Case {
+    let nodes = vec![
+        node(
+            "Box",
+            "GeometryNodeMeshCube",
+            &[],
+            vec![
+                value("Size", SocketValue::Vec3([1.2, 1.2, 1.2])),
+                value("Vertices X", SocketValue::Int(2)),
+                value("Vertices Y", SocketValue::Int(2)),
+                value("Vertices Z", SocketValue::Int(2)),
+            ],
+            vec![sock("Mesh", "Geometry")],
+        ),
+        node(
+            "Move",
+            "GeometryNodeTransform",
+            &[],
+            vec![
+                sock("Geometry", "Geometry"),
+                value("Translation", SocketValue::Vec3([0.4, 0.2, 0.0])),
+                value("Rotation", SocketValue::Vec3([0.0, 0.0, 0.0])),
+                value("Scale", SocketValue::Vec3([1.0, 1.0, 1.0])),
+            ],
+            vec![sock("Geometry", "Geometry")],
+        ),
+        node(
+            "SdfA",
+            "GeometryNodeMeshToSDFGrid",
+            &[],
+            vec![
+                sock("Mesh", "Geometry"),
+                value("Voxel Size", SocketValue::Float(0.2)),
+                value("Band Width", SocketValue::Int(3)),
+            ],
+            vec![sock("SDF Grid", "Float")],
+        ),
+        node(
+            "SdfB",
+            "GeometryNodeMeshToSDFGrid",
+            &[],
+            vec![
+                sock("Mesh", "Geometry"),
+                value("Voxel Size", SocketValue::Float(0.2)),
+                value("Band Width", SocketValue::Int(3)),
+            ],
+            vec![sock("SDF Grid", "Float")],
+        ),
+        node(
+            "Bool",
+            "GeometryNodeSDFGridBoolean",
+            &[("operation", "DIFFERENCE")],
+            vec![sock("Grid 1", "Float"), sock("Grid 2", "Float")],
+            vec![sock("Grid", "Float")],
+        ),
+        grid_to_mesh_node("Mesher", 0.0),
+    ];
+    let wires = [
+        ("Box.Mesh", "SdfA.Mesh"),
+        ("Box.Mesh", "Move.Geometry"),
+        ("Move.Geometry", "SdfB.Mesh"),
+        ("SdfA.SDF Grid", "Bool.Grid 1"),
+        ("SdfB.SDF Grid", "Bool.Grid 2"),
+        ("Bool.Grid", "Mesher.Grid"),
+        ("Mesher.Mesh", "Out.Geometry"),
+    ];
+    case("sdf_grid_boolean", two_quads(vec![]), nodes, &wires)
+}
+
+fn sdf_grid_fillet() -> Case {
+    sdf_filter_case(
+        "sdf_grid_fillet",
+        node(
+            "Filter",
+            "GeometryNodeSDFGridFillet",
+            &[],
+            vec![
+                sock("Grid", "Float"),
+                value("Iterations", SocketValue::Int(1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+    )
+}
+
+fn sdf_grid_laplacian() -> Case {
+    sdf_filter_case(
+        "sdf_grid_laplacian",
+        node(
+            "Filter",
+            "GeometryNodeSDFGridLaplacian",
+            &[],
+            vec![
+                sock("Grid", "Float"),
+                value("Iterations", SocketValue::Int(1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+    )
+}
+
+fn sdf_grid_mean() -> Case {
+    sdf_filter_case(
+        "sdf_grid_mean",
+        node(
+            "Filter",
+            "GeometryNodeSDFGridMean",
+            &[],
+            vec![
+                sock("Grid", "Float"),
+                value("Width", SocketValue::Int(1)),
+                value("Iterations", SocketValue::Int(1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+    )
+}
+
+fn sdf_grid_mean_curvature() -> Case {
+    sdf_filter_case(
+        "sdf_grid_mean_curvature",
+        node(
+            "Filter",
+            "GeometryNodeSDFGridMeanCurvature",
+            &[],
+            vec![
+                sock("Grid", "Float"),
+                value("Iterations", SocketValue::Int(1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+    )
+}
+
+fn sdf_grid_median() -> Case {
+    sdf_filter_case(
+        "sdf_grid_median",
+        node(
+            "Filter",
+            "GeometryNodeSDFGridMedian",
+            &[],
+            vec![
+                sock("Grid", "Float"),
+                value("Width", SocketValue::Int(1)),
+                value("Iterations", SocketValue::Int(1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+    )
+}
+
+fn sdf_grid_offset() -> Case {
+    sdf_filter_case(
+        "sdf_grid_offset",
+        node(
+            "Filter",
+            "GeometryNodeSDFGridOffset",
+            &[],
+            vec![
+                sock("Grid", "Float"),
+                value("Distance", SocketValue::Float(0.1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
     )
 }

@@ -73,6 +73,7 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 
 GEO_MISSING_NOTES: dict[str, str] = {
     "GeometryNodeDeformCurvesOnSurface": "Needs a curves host object attached to a surface; neither the attachment nor the surface is exported.",
+    "GeometryNodeImportVDB": "Requires binary OpenVDB `.vdb` decoding (`zlib`/Blosc compression codecs are not bundled in locked dependencies and no `.vdb` fixtures exist in Blender 5.2 tests).",
     "GeometryNodeSelfObject": "The host object's geometry and transform are not exported.",
 }
 
@@ -93,7 +94,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeBake": "Baked data is ignored: inputs pass through. Unlinked geometry and linked non-geometry items are rejected.",
     "GeometryNodeVolumeCube": "Volume data only feeds other volume nodes (a volume reaching the output is an error); `OpenVDB` tiles larger than 8³ are stored as 8³ blocks.",
     "GeometryNodeVolumeToMesh": "`Resolution Mode` must not be linked; several grids are meshed in name order.",
-    "GeometryNodeGridToMesh": "Grid values only connect to grid inputs, reroutes, groups and geometry switches.",
+    "GeometryNodeGridToMesh": "Grid values only connect to grid inputs, reroutes, groups, switches, repeat zones, and math nodes.",
     "GeometryNodeStoreNamedGrid": "`Name` must be constant.",
     "GeometryNodeGetNamedGrid": "`Name` must be constant; vector grids convert to scalar grids by component average.",
     **dict.fromkeys((
