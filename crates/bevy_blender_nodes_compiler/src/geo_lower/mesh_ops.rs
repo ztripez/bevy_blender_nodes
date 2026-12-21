@@ -266,6 +266,8 @@ pub enum MeshOpInstr {
         /// `Next Vertex Index` integer field on `Point`.
         next_vertex: GeoReg,
     },
+    /// Wave 4 mesh editing instructions (`ScaleElements`, `MeshBoolean`, `MeshBevel`).
+    W4(super::mesh_ops_w4::MeshOpW4Instr),
 }
 
 /// Mesh topology query and path field instructions lowered outside the monolithic `GeoInstr` enum.
@@ -610,6 +612,7 @@ impl MeshOpInstr {
                 start_vertices,
                 next_vertex,
             } => vec![*mesh, *start_vertices, *next_vertex],
+            Self::W4(op) => op.operand_regs(),
             _ => Vec::new(),
         }
     }
@@ -725,7 +728,7 @@ fn outgoing_link_exists(scope: &TreeScope<'_>, node: &GraphNodeIr, sock_name: &s
     })
 }
 
-fn opt_attr_name(
+pub(super) fn opt_attr_name(
     scope: &TreeScope<'_>,
     node: &GraphNodeIr,
     sock_name: &str,
@@ -737,7 +740,7 @@ fn opt_attr_name(
         .then(|| format!("\0{tag}_{uid}"))
 }
 
-fn sock_int(
+pub(super) fn sock_int(
     node: &GraphNodeIr,
     name: &str,
     default: i32,
@@ -752,7 +755,7 @@ fn sock_int(
     }
 }
 
-fn sock_float(
+pub(super) fn sock_float(
     node: &GraphNodeIr,
     name: &str,
     default: f32,
@@ -767,7 +770,7 @@ fn sock_float(
     }
 }
 
-fn sock_vec3(
+pub(super) fn sock_vec3(
     node: &GraphNodeIr,
     name: &str,
     default: [f32; 3],
@@ -782,7 +785,7 @@ fn sock_vec3(
     }
 }
 
-fn sock_bool(
+pub(super) fn sock_bool(
     node: &GraphNodeIr,
     name: &str,
     default: bool,
@@ -898,7 +901,7 @@ fn eval_float_if_nonzero(
     }
 }
 
-fn finish_prim_output(
+pub(super) fn finish_prim_output(
     node: &GraphNodeIr,
     out_name: &str,
     scope: &mut TreeScope<'_>,
@@ -1176,6 +1179,9 @@ pub(super) fn lower(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> Option<GeoReg> {
+    if let Some(w4_reg) = super::mesh_ops_w4::lower(node, out_name, scope, ctx, depth) {
+        return Some(w4_reg);
+    }
     if let Some(topo_reg) = lower_mesh_topo(node, out_name, scope, ctx, depth) {
         return Some(topo_reg);
     }
@@ -1846,6 +1852,7 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
                 },
             )
         }
+        MeshOpInstr::W4(w4) => super::mesh_ops_w4::eval_w4(state, w4),
     }
 }
 
@@ -2322,7 +2329,7 @@ fn opt_str_tokens(opt: Option<&str>) -> String {
     }
 }
 
-fn opt_owned_tokens(opt: Option<&str>) -> String {
+pub(super) fn opt_owned_tokens(opt: Option<&str>) -> String {
     match opt {
         Some(s) => format!("Some({s:?}.to_string())"),
         None => "None".to_string(),
@@ -2646,6 +2653,7 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
                 mesh.0
             )
         }
+        MeshOpInstr::W4(w4) => super::mesh_ops_w4::emit_w4_expr(kinds, w4),
     }
 }
 

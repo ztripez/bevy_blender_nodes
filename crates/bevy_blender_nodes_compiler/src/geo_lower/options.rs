@@ -63,7 +63,6 @@ impl Options<'_> {
     }
 
     fn mesh_and_domain_modes(&self, out: &str) -> Result<(), String> {
-        let origin = SocketValue::Vec3([0.0; 3]);
         match self.node.bl_idname.as_str() {
             "GeometryNodeExtrudeMesh" => {
                 self.property("mode", "FACES", &["VERTICES", "EDGES", "FACES"])?;
@@ -133,10 +132,35 @@ impl Options<'_> {
                 }
             }
             "GeometryNodeScaleElements" => {
-                self.property("domain", "FACE", &["FACE"])?;
-                self.property("scale_mode", "UNIFORM", &["UNIFORM"])?;
-                self.fixed("Scale Mode", &SocketValue::Str("Uniform".into()))?;
-                self.fixed("Center", &origin)?;
+                self.property("domain", "FACE", &["FACE", "EDGE"])?;
+                self.property("scale_mode", "UNIFORM", &["UNIFORM", "SINGLE_AXIS"])?;
+                if let Some(m) = self.literal("Scale Mode")?.and_then(SocketValue::as_str)
+                    && !matches!(m, "Uniform" | "Single Axis" | "UNIFORM" | "SINGLE_AXIS")
+                {
+                    return Err(format!("unsupported Scale Elements `Scale Mode` `{m}`"));
+                }
+            }
+            _ => self.mesh_w4_or_instances(out)?,
+        }
+        Ok(())
+    }
+
+    fn mesh_w4_or_instances(&self, out: &str) -> Result<(), String> {
+        match self.node.bl_idname.as_str() {
+            "GeometryNodeMeshBoolean" => {
+                self.property(
+                    "operation",
+                    "DIFFERENCE",
+                    &["INTERSECT", "UNION", "DIFFERENCE"],
+                )?;
+                self.property("solver", "FLOAT", &["EXACT", "FLOAT", "MANIFOLD"])?;
+            }
+            "GeometryNodeMeshBevel" => {
+                if let Some(a) = self.literal("Affect Kind")?.and_then(SocketValue::as_str)
+                    && !matches!(a, "Edges" | "Vertices" | "EDGES" | "VERTICES")
+                {
+                    return Err(format!("unsupported Mesh Bevel `Affect Kind` `{a}`"));
+                }
             }
             "GeometryNodeMergeByDistance" => {
                 self.property("mode", "ALL", &["ALL", "CONNECTED"])?;

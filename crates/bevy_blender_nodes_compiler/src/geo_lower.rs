@@ -15,6 +15,7 @@ pub(crate) mod instance_nodes;
 mod matrices_utils;
 mod mesh_fields;
 pub mod mesh_ops;
+pub mod mesh_ops_w4;
 mod options;
 pub(crate) mod scene_time;
 pub(crate) mod spatial_queries;

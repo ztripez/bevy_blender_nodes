@@ -214,10 +214,18 @@ fn cube_3d_shell(size: Vec3, vx: u32, vy: u32, vz: u32, uv_attr: Option<&str>) -
         }
     }
     let vid = |x: usize, y: usize, z: usize| idx[cell(x, y, z)];
+    let mut edge_seen = std::collections::HashSet::new();
     let mut push_quad = |vs: [u32; 4], uvs: [[f32; 2]; 4]| {
         pt.face_corners.extend_from_slice(&vs);
         pt.face_offsets.push(pt.face_corners.len() as u32);
         pt.corner_uvs.extend_from_slice(&uvs);
+        // Match Blender 5.2's MeshCube edge insertion order: closing edge (v3, v0) first.
+        for [a, b] in [[vs[3], vs[0]], [vs[0], vs[1]], [vs[1], vs[2]], [vs[2], vs[3]]] {
+            let key = if a < b { [a, b] } else { [b, a] };
+            if edge_seen.insert(key) {
+                pt.edges.push(key);
+            }
+        }
     };
     let frac = |i: usize, n: usize| (i as f32) / ((n - 1) as f32);
 
@@ -2829,10 +2837,10 @@ fn triangulate_quad_indices(
         TriangulateQuadMode::Fixed => true,
         TriangulateQuadMode::FixedAlternate => false,
         TriangulateQuadMode::ShortestDiagonal => {
-            p[0].distance_squared(p[2]) <= p[1].distance_squared(p[3])
+            p[0].distance_squared(p[2]) < p[1].distance_squared(p[3])
         }
         TriangulateQuadMode::LongestDiagonal => {
-            p[0].distance_squared(p[2]) >= p[1].distance_squared(p[3])
+            p[0].distance_squared(p[2]) > p[1].distance_squared(p[3])
         }
         TriangulateQuadMode::Beauty => {
             let n = polygon_normal(positions, verts);
@@ -2843,16 +2851,16 @@ fn triangulate_quad_indices(
             if ok_02 == ok_13 {
                 let q02 = tri_min_angle(p[0], p[1], p[2]).min(tri_min_angle(p[0], p[2], p[3]));
                 let q13 = tri_min_angle(p[1], p[2], p[3]).min(tri_min_angle(p[1], p[3], p[0]));
-                q02 >= q13
+                q02 > q13
             } else {
                 ok_02
             }
         }
     };
     if use_02 {
-        vec![[0, 1, 2], [0, 2, 3]]
+        vec![[2, 0, 1], [0, 2, 3]]
     } else {
-        vec![[1, 2, 3], [1, 3, 0]]
+        vec![[1, 3, 0], [3, 1, 2]]
     }
 }
 
@@ -4224,4 +4232,208 @@ pub fn delete_mesh_domain(
         new_attrs.insert((*dom, name.clone()), mapped);
     }
     pt.attributes = new_attrs;
+}
+
+/// Target element domain for `GeometryNodeScaleElements`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScaleElementsDomain {
+    /// Scale connected selected polygon faces.
+    Face,
+    /// Scale connected selected edges.
+    Edge,
+}
+
+/// Scaling mode for `GeometryNodeScaleElements`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScaleElementsMode {
+    /// Scale uniformly around each island's averaged center.
+    Uniform,
+    /// Scale along each island's averaged axis around its averaged center.
+    SingleAxis,
+}
+
+fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
+    while parent[x] != x {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+    }
+    x
+}
+
+fn uf_union(parent: &mut [usize], a: usize, b: usize) {
+    let ra = uf_find(parent, a);
+    let rb = uf_find(parent, b);
+    if ra != rb {
+        parent[rb] = ra;
+    }
+}
+
+fn gather_scale_islands(
+    pt: &PointTable,
+    domain: ScaleElementsDomain,
+    selected: &[bool],
+) -> Vec<(Vec<usize>, Vec<usize>)> {
+    let nv = pt.positions.len();
+    let mut touched = vec![false; nv];
+    let mut parent: Vec<usize> = (0..nv).collect();
+    match domain {
+        ScaleElementsDomain::Face => {
+            for (f, &sel) in selected.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let s = pt.face_offsets[f] as usize;
+                let e = pt.face_offsets[f + 1] as usize;
+                let corners = &pt.face_corners[s..e];
+                if let Some(&first) = corners.first() {
+                    let fidx = first as usize;
+                    if fidx < nv {
+                        touched[fidx] = true;
+                    }
+                    for &v in corners.iter().skip(1) {
+                        let vi = v as usize;
+                        if vi < nv && fidx < nv {
+                            touched[vi] = true;
+                            uf_union(&mut parent, fidx, vi);
+                        }
+                    }
+                }
+            }
+        }
+        ScaleElementsDomain::Edge => {
+            for (ei, &sel) in selected.iter().enumerate() {
+                if !sel {
+                    continue;
+                }
+                let [a, b] = pt.edges[ei];
+                let (ai, bi) = (a as usize, b as usize);
+                if ai < nv && bi < nv {
+                    touched[ai] = true;
+                    touched[bi] = true;
+                    uf_union(&mut parent, ai, bi);
+                }
+            }
+        }
+    }
+    let mut root_to_island: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut islands: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
+    for (vi, &is_touched) in touched.iter().enumerate() {
+        if !is_touched {
+            continue;
+        }
+        let r = uf_find(&mut parent, vi);
+        let id = *root_to_island.entry(r).or_insert_with(|| {
+            let next = islands.len();
+            islands.push((Vec::new(), Vec::new()));
+            next
+        });
+        islands[id].1.push(vi);
+    }
+    for (ei, &sel) in selected.iter().enumerate() {
+        if !sel {
+            continue;
+        }
+        let first_v = match domain {
+            ScaleElementsDomain::Face => {
+                let s = pt.face_offsets[ei] as usize;
+                pt.face_corners.get(s).copied().map(|v| v as usize)
+            }
+            ScaleElementsDomain::Edge => pt.edges.get(ei).map(|e| e[0] as usize),
+        };
+        if let Some(vi) = first_v
+            && vi < nv
+            && let Some(&id) = root_to_island.get(&uf_find(&mut parent, vi))
+        {
+            islands[id].0.push(ei);
+        }
+    }
+    islands
+}
+
+fn scale_point_single_axis(pos: Vec3, center: Vec3, axis: Vec3, scale: f32) -> Vec3 {
+    let fixed = if axis.length_squared() == 0.0 {
+        Vec3::X
+    } else {
+        axis
+    };
+    let dir = fixed.normalize();
+    let diff = pos - center;
+    center + diff + dir * (diff.dot(dir) * (scale - 1.0))
+}
+
+/// Scales selected face or edge islands around their averaged center, matching
+/// Blender 5.2's `GeometryNodeScaleElements`.
+#[must_use]
+pub fn scale_elements(
+    mut geo: GeoData,
+    domain: ScaleElementsDomain,
+    mode: ScaleElementsMode,
+    select: impl Fn(&GeoData, usize) -> bool,
+    scale_fn: impl Fn(&GeoData, usize) -> f32,
+    center_fn: impl Fn(&GeoData, usize) -> Vec3,
+    axis_fn: impl Fn(&GeoData, usize) -> Vec3,
+) -> GeoData {
+    let count = match domain {
+        ScaleElementsDomain::Face => geo.points.face_count(),
+        ScaleElementsDomain::Edge => geo.points.edges.len(),
+    };
+    if count == 0 {
+        return geo;
+    }
+    let selected: Vec<bool> = (0..count).map(|i| select(&geo, i)).collect();
+    let scales: Vec<f32> = (0..count)
+        .map(|i| if selected[i] { scale_fn(&geo, i) } else { 1.0 })
+        .collect();
+    let centers: Vec<Vec3> = (0..count)
+        .map(|i| {
+            if selected[i] {
+                center_fn(&geo, i)
+            } else {
+                Vec3::ZERO
+            }
+        })
+        .collect();
+    let axes: Vec<Vec3> = if mode == ScaleElementsMode::SingleAxis {
+        (0..count)
+            .map(|i| {
+                if selected[i] {
+                    axis_fn(&geo, i)
+                } else {
+                    Vec3::X
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let islands = gather_scale_islands(&geo.points, domain, &selected);
+    let pt = &mut geo.points;
+    for (elems, verts) in islands {
+        if elems.is_empty() {
+            continue;
+        }
+        let inv = 1.0 / (elems.len() as f32);
+        let mean_scale = elems.iter().map(|&i| scales[i]).sum::<f32>() * inv;
+        let mean_center = elems.iter().map(|&i| centers[i]).sum::<Vec3>() * inv;
+        match mode {
+            ScaleElementsMode::Uniform => {
+                for vi in verts {
+                    pt.positions[vi] = mean_center + (pt.positions[vi] - mean_center) * mean_scale;
+                }
+            }
+            ScaleElementsMode::SingleAxis => {
+                let mean_axis = elems.iter().map(|&i| axes[i]).sum::<Vec3>() * inv;
+                for vi in verts {
+                    pt.positions[vi] = scale_point_single_axis(
+                        pt.positions[vi],
+                        mean_center,
+                        mean_axis,
+                        mean_scale,
+                    );
+                }
+            }
+        }
+    }
+    crate::primitives::recompute_vertex_normals(pt);
+    geo
 }

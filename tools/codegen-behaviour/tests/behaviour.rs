@@ -345,3 +345,35 @@ fn distribute_points_in_volume_and_grid_agree() {
     let geo = both("distribute_in_volume_and_grid");
     assert_ne!(geo.points.positions, [] as [Vec3; 0]);
 }
+
+#[test]
+fn mesh_w4_scale_boolean_and_bevel_agree() {
+    let scaled = both("mesh_w4_scale_elements");
+    assert_eq!(scaled.points.positions.len(), 8);
+    let max_y = scaled
+        .points
+        .positions
+        .iter()
+        .map(|p| p.y.abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        (max_y - 0.5).abs() < 1e-4,
+        "expected y scaled to ±0.5, got {max_y}"
+    );
+
+    let boolean = both("mesh_w4_boolean");
+    assert_eq!(boolean.points.face_count(), 9, "cube - corner cube = 9 faces");
+    assert_eq!(boolean.points.positions.len(), 14);
+    assert_eq!(boolean.points.edges.len(), 21);
+
+    let beveled = both("mesh_w4_bevel");
+    assert!(beveled.points.face_count() > 6, "bevel must add faces");
+    assert!(matches!(
+        beveled.points.attributes.get(&(Domain::Face, "is_edge_face".into())),
+        Some(AttrColumn::Bool(flags)) if flags.iter().any(|&b| b)
+    ));
+    assert!(matches!(
+        beveled.points.attributes.get(&(Domain::Face, "is_vert_face".into())),
+        Some(AttrColumn::Bool(flags)) if flags.iter().any(|&b| b)
+    ));
+}
