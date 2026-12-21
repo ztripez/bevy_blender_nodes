@@ -326,7 +326,11 @@ struct SerializedMatMeta {
 struct SerializedStaticPayload {
     referenced_curves: BTreeMap<String, bevy_blender_nodes_ir::CurveObjectIr>,
     referenced_meshes: BTreeMap<String, bevy_blender_nodes_ir::MeshIr>,
+    #[serde(default)]
+    referenced_grease_pencils: BTreeMap<String, bevy_blender_nodes_ir::GreasePencilObjectIr>,
     input_mesh: Option<bevy_blender_nodes_ir::MeshIr>,
+    #[serde(default)]
+    input_grease_pencil: Option<bevy_blender_nodes_ir::GreasePencilObjectIr>,
     collections: BTreeMap<String, bevy_blender_nodes_ir::PrototypeCollectionIr>,
     materials_meta: Vec<SerializedMatMeta>,
     root_drivers: Vec<bevy_blender_nodes_ir::ObjectTransformDriverIr>,
@@ -437,7 +441,9 @@ fn build_static_payload_and_pngs(
     let payload = SerializedStaticPayload {
         referenced_curves: bundle.project.referenced_curves.clone(),
         referenced_meshes: bundle.project.referenced_meshes.clone(),
+        referenced_grease_pencils: bundle.project.referenced_grease_pencils.clone(),
         input_mesh: bundle.project.input_mesh.clone(),
+        input_grease_pencil: bundle.project.input_grease_pencil.clone(),
         collections: bundle.project.collections.clone(),
         materials_meta,
         root_drivers: bundle.project.root_drivers.clone(),

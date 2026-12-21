@@ -33,7 +33,7 @@ impl GeoData {
     /// Position for a mesh element, cloud point, curve control or spline centroid.
     pub fn domain_position(&self, domain: Domain, i: usize) -> Vec3 {
         match domain {
-            Domain::Curve => self.spline_at(domain, i).map_or(Vec3::ZERO, |s| {
+            Domain::Curve if self.curves.is_some() => self.spline_at(domain, i).map_or(Vec3::ZERO, |s| {
                 (0..s.control_point_count)
                     .map(|j| {
                         if s.curve_type == CurveType::Nurbs {
@@ -53,6 +53,16 @@ impl GeoData {
                         s.polyline[s.control_sample(j)]
                     }
                 })
+            }
+            Domain::Curve | Domain::Point
+                if self.points.is_empty()
+                    && self.curves.is_none()
+                    && self.grease_pencil.is_some() =>
+            {
+                self.grease_pencil
+                    .as_deref()
+                    .and_then(|gp| gp.domain_position(domain, i))
+                    .unwrap_or(Vec3::ZERO)
             }
             _ => self.points.domain_position(domain, i),
         }
@@ -99,11 +109,13 @@ impl GeoData {
 
     /// Number of elements when evaluating attributes on one component.
     pub fn attribute_domain_len(&self, domain: Domain) -> usize {
-        if domain == Domain::Point
-            && self.points.is_empty()
-            && let Some(curve) = &self.curves
-        {
-            return curve.control_point_count();
+        if domain == Domain::Point && self.points.is_empty() {
+            if let Some(curve) = &self.curves {
+                return curve.control_point_count();
+            }
+            if let Some(gp) = &self.grease_pencil {
+                return gp.point_count();
+            }
         }
         self.domain_len(domain)
     }
@@ -132,12 +144,25 @@ impl GeoData {
                 .grease_pencil
                 .as_deref()
                 .map(|gp| gp.layer_attr(name, i)),
-            Domain::Curve => self
+            Domain::Curve if self.curves.is_some() => self
                 .spline_at(domain, i)
                 .and_then(|spline| spline.attribute(name, None)),
+            Domain::Curve if self.grease_pencil.is_some() => self
+                .grease_pencil
+                .as_deref()
+                .and_then(|gp| gp.attr_on_drawing(domain, name, i)),
             Domain::Point if self.points.is_empty() && self.curves.is_some() => self
                 .control_at(i)
                 .and_then(|(spline, j)| spline.attribute(name, Some(j))),
+            Domain::Point
+                if self.points.is_empty()
+                    && self.curves.is_none()
+                    && self.grease_pencil.is_some() =>
+            {
+                self.grease_pencil
+                    .as_deref()
+                    .and_then(|gp| gp.attr_on_drawing(domain, name, i))
+            }
             _ => return self.points.attr_on_domain(domain, name, i),
         };
         value.unwrap_or(AttrValue::Float(0.))
@@ -331,7 +356,7 @@ impl EvaluatedSpline {
         point * (self.polyline.len() - 1) / segments
     }
 
-    fn attribute(&self, name: &str, point: Option<usize>) -> Option<AttrValue> {
+    pub(crate) fn attribute(&self, name: &str, point: Option<usize>) -> Option<AttrValue> {
         if let Some(col) = self.attributes.get(&(Domain::Curve, name.to_owned())) {
             return Some(col.get(0));
         }
@@ -397,7 +422,9 @@ impl EvaluatedSpline {
         for ((domain, name), col) in &self.attributes {
             // Curve evaluation settings have no corresponding mesh or point-cloud
             // attribute. Keep them on the spline for subsequent curve operations.
-            if *domain == Domain::Curve && matches!(name.as_str(), "resolution" | "cyclic") {
+            if *domain == Domain::Curve
+                && matches!(name.as_str(), "resolution" | "cyclic" | "material_index")
+            {
                 continue;
             }
             let column = points
@@ -406,11 +433,20 @@ impl EvaluatedSpline {
                 .or_insert_with(|| col.zeros_like(start));
             let values = if *domain == Domain::Curve {
                 col.gather(&vec![0; count])
-            } else if count == self.control_point_count {
+            } else if self.curve_type == CurveType::Poly && count == self.control_point_count {
                 col.clone()
             } else {
-                let per_sample = (count / self.evaluated_point_count().max(1)).max(1);
-                col.interpolate_controls(count, |i| self.control_location((i / per_sample) as f32))
+                let eval_n = self.evaluated_point_count().max(1);
+                let per_sample = (count / eval_n).max(1);
+                let eval_col = col.interpolate_spline(self, eval_n);
+                if count == eval_n {
+                    eval_col
+                } else {
+                    let indices: Vec<usize> = (0..count)
+                        .map(|i| (i / per_sample).min(eval_n - 1))
+                        .collect();
+                    eval_col.gather(&indices)
+                }
             };
             column.extend_from(&values, count);
         }
@@ -424,6 +460,68 @@ impl EvaluatedSpline {
 }
 
 impl AttrColumn {
+    fn interpolate_spline(&self, sp: &EvaluatedSpline, eval_n: usize) -> Self {
+        use crate::curves::ops::{
+            interpolate_point_f32_to_evaluated, interpolate_point_vec3_to_evaluated,
+        };
+        if sp.control_point_count == 0
+            || self.len() != sp.control_point_count
+            || !matches!(
+                sp.curve_type,
+                CurveType::CatmullRom | CurveType::Nurbs | CurveType::Bezier
+            )
+        {
+            return self.interpolate_controls(eval_n, |i| sp.control_location(i as f32));
+        }
+        let fit = |mut out: Self| {
+            if out.len() != eval_n {
+                let idx: Vec<usize> = (0..eval_n)
+                    .map(|i| i.min(out.len().saturating_sub(1)))
+                    .collect();
+                out = out.gather(&idx);
+            }
+            out
+        };
+        match self {
+            Self::Float(v) => fit(Self::Float(interpolate_point_f32_to_evaluated(sp, v))),
+            Self::Int(v) => {
+                let f: Vec<f32> = v.iter().map(|&x| x as f32).collect();
+                fit(Self::Int(
+                    interpolate_point_f32_to_evaluated(sp, &f)
+                        .into_iter()
+                        .map(|x| x.round() as i32)
+                        .collect(),
+                ))
+            }
+            Self::Bool(v) => {
+                let f: Vec<f32> = v.iter().map(|&b| if b { 1.0 } else { 0.0 }).collect();
+                fit(Self::Bool(
+                    interpolate_point_f32_to_evaluated(sp, &f)
+                        .into_iter()
+                        .map(|x| x >= 0.5)
+                        .collect(),
+                ))
+            }
+            Self::Vec3(v) => fit(Self::Vec3(interpolate_point_vec3_to_evaluated(sp, v))),
+            Self::Color(v) => {
+                let rgb: Vec<Vec3> = v.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect();
+                let a: Vec<f32> = v.iter().map(|c| c[3]).collect();
+                let rgb_e = interpolate_point_vec3_to_evaluated(sp, &rgb);
+                let a_e = interpolate_point_f32_to_evaluated(sp, &a);
+                fit(Self::Color(
+                    rgb_e
+                        .into_iter()
+                        .zip(a_e)
+                        .map(|(c, alpha)| [c.x, c.y, c.z, alpha])
+                        .collect(),
+                ))
+            }
+            Self::Quat(_) | Self::Mat4(_) => {
+                self.interpolate_controls(eval_n, |i| sp.control_location(i as f32))
+            }
+        }
+    }
+
     fn interpolate_controls(
         &self,
         n: usize,

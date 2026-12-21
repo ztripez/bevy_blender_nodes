@@ -1,6 +1,9 @@
 //! Keep independent mesh and cloud attribute domains through joins and field evaluation.
 
-use super::{AttrDomainIr, EvaluatedCurve, GeoData, InstanceSource, PointTable, retain_points};
+use super::{
+    AttrColumn, AttrDomainIr, AttrValue, EvaluatedCurve, GeoData, InstanceSource, PointTable,
+    retain_points,
+};
 use bevy_blender_nodes_ir::PrototypeCollectionIr;
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
@@ -263,12 +266,14 @@ impl GeoData {
             }
         }
         let mut splines = Vec::new();
+        let mut max_fill_id = 0_i32;
         let mut gp_parts: Vec<&crate::grease_pencil::GreasePencilData> = Vec::new();
         let mut bundles: Vec<&crate::volume::GeoBundle> = Vec::new();
         for input in inputs {
             result.instances.extend_from_slice(&input.instances);
             if let Some(curve) = &input.curves {
-                splines.extend_from_slice(&curve.splines);
+                max_fill_id =
+                    extend_splines_offset_fill_id(&mut splines, &curve.splines, max_fill_id);
             }
             if let Some(gp) = &input.grease_pencil {
                 gp_parts.push(gp.as_ref());
@@ -298,6 +303,33 @@ impl GeoData {
     }
 }
 
+fn attr_domain_priority(domain: AttrDomainIr) -> u8 {
+    match domain {
+        AttrDomainIr::Corner => 4,
+        AttrDomainIr::Point => 3,
+        AttrDomainIr::Edge => 2,
+        AttrDomainIr::Face => 1,
+        _ => 0,
+    }
+}
+
+fn resolve_table_attr_domains(tables: &[&PointTable]) -> BTreeMap<String, (AttrDomainIr, AttrColumn)> {
+    let mut best: BTreeMap<String, (AttrDomainIr, AttrColumn)> = BTreeMap::new();
+    for table in tables {
+        for ((dom, name), col) in &table.attributes {
+            best.entry(name.clone())
+                .and_modify(|(prev_dom, prev_col)| {
+                    if attr_domain_priority(*dom) > attr_domain_priority(*prev_dom) {
+                        *prev_dom = *dom;
+                        *prev_col = col.zeros_like(0);
+                    }
+                })
+                .or_insert_with(|| (*dom, col.zeros_like(0)));
+        }
+    }
+    best
+}
+
 fn join_tables(tables: &[&PointTable]) -> PointTable {
     let Some(first) = tables.first() else {
         return PointTable::default();
@@ -313,13 +345,11 @@ fn join_tables(tables: &[&PointTable]) -> PointTable {
         ..PointTable::default()
     };
     let has_radii = tables.iter().any(|t| !t.radii.is_empty());
-    for table in tables {
-        for (key, col) in &table.attributes {
-            joined
-                .attributes
-                .entry(key.clone())
-                .or_insert_with(|| col.zeros_like(0));
-        }
+    let resolved_attrs = resolve_table_attr_domains(tables);
+    for (name, (dom, proto)) in &resolved_attrs {
+        joined
+            .attributes
+            .insert((*dom, name.clone()), proto.zeros_like(0));
     }
     for table in tables {
         let base = joined.len() as u32;
@@ -330,10 +360,15 @@ fn join_tables(tables: &[&PointTable]) -> PointTable {
             joined.radii.extend_from_slice(&table.radii);
             joined.radii.resize(joined.len(), 1.0);
         }
-        for (key, dst) in &mut joined.attributes {
-            let len = table.domain_len(key.0);
-            if let Some(src) = table.attributes.get(key) {
+        for ((dst_dom, name), dst) in &mut joined.attributes {
+            let len = table.domain_len(*dst_dom);
+            if let Some(src) = table.attributes.get(&(*dst_dom, name.clone())) {
                 dst.extend_from(src, len);
+            } else if table.attributes.keys().any(|(_, k)| k == name) {
+                let vals: Vec<AttrValue> = (0..len)
+                    .map(|idx| table.attr_on_domain_full(*dst_dom, name, idx))
+                    .collect();
+                dst.extend_values(&vals);
             } else {
                 dst.extend_from(&dst.zeros_like(len), len);
             }
@@ -365,4 +400,28 @@ fn join_tables(tables: &[&PointTable]) -> PointTable {
         }
     }
     joined
+}
+
+fn extend_splines_offset_fill_id(
+    dst: &mut Vec<crate::EvaluatedSpline>,
+    src: &[crate::EvaluatedSpline],
+    prev_max: i32,
+) -> i32 {
+    let mut next_max = prev_max;
+    let key = (AttrDomainIr::Curve, "fill_id".to_owned());
+    for sp in src {
+        let mut cloned = sp.clone();
+        if let Some(super::AttrColumn::Int(ids)) = cloned.attributes.get_mut(&key) {
+            for id in ids.iter_mut() {
+                if *id > 0 {
+                    if prev_max > 0 {
+                        *id += prev_max;
+                    }
+                    next_max = next_max.max(*id);
+                }
+            }
+        }
+        dst.push(cloned);
+    }
+    next_max
 }

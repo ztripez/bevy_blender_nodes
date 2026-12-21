@@ -123,8 +123,8 @@ fn blender_and_legacy_domain_size_preserve_distinct_counts() {
 fn unknown_counts_do_not_fall_back_to_vertex_count() {
     let bundle = analyze_project(&measured_line(
         "GeometryNodeAttributeDomainSize",
-        "GREASEPENCIL",
-        "Layer Count",
+        "VOLUME",
+        "Grid Count",
     ));
     assert!(bundle.report.has_errors());
     assert_eq!(bundle.report.diagnostics.len(), 1);
@@ -133,6 +133,6 @@ fn unknown_counts_do_not_fall_back_to_vertex_count() {
             .report
             .diagnostics
             .iter()
-            .any(|d| d.node == "Size" && d.message.contains("Layer Count"))
+            .any(|d| d.node == "Size" && d.message.contains("Grid Count"))
     );
 }

@@ -27,7 +27,7 @@ pub(crate) use emit::{emit_rust_field_instr, emit_rust_geo_instr, infer_kind, ru
 pub(crate) use runtime::{eval_dyn_mut, eval_dyn_readonly, eval_field_val, eval_geo, prewarm};
 
 /// Maximum nested evaluations of one `Evaluate Closure` node before it becomes pass-through.
-const CLOSURE_RECURSION_LIMIT: usize = 3;
+const CLOSURE_RECURSION_LIMIT: usize = 98;
 
 /// Instructions owned by the closure / list / bundle / importer lowering.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -536,7 +536,7 @@ fn lower_evaluate_closure(
         return pass_through(node, out_sock, scope, ctx, depth);
     };
     ctx.zones_vol.cb.eval_stack.push(key);
-    let reg = inline_closure_output(node, out_sock, &def, scope, ctx, depth);
+    let reg = inline_closure_outputs(node, out_sock, &def, scope, ctx, depth);
     ctx.zones_vol.cb.eval_stack.pop();
     reg
 }
@@ -549,26 +549,42 @@ pub(super) fn closure_body_scope<'a>(
     out_node: &GraphNodeIr,
     args: &BTreeMap<String, GeoReg>,
 ) -> TreeScope<'a> {
-    let body: BTreeSet<String> = in_node.map_or_else(BTreeSet::new, |i| {
-        zones_vol::collect_zone_body_nodes(tree, &i.name, &out_node.name, false)
-    });
+    let body = body_node_set(tree, in_node, out_node);
     let mut memo = def.memo.clone();
     memo.retain(|(n, _), _| !body.contains(n) && in_node.is_none_or(|i| *n != i.name));
     let mut primary = def.primary.clone();
     primary.retain(|n, _| !body.contains(n));
-    if let Some(i) = in_node {
-        for sock in i.outputs.iter().filter(|s| is_item_socket(s)) {
-            if let Some(&reg) = args.get(&sock.name) {
-                memo.insert((i.name.clone(), sock.identifier.clone()), reg);
-            }
-        }
-    }
+    bind_closure_inputs(in_node, args, &mut memo);
     TreeScope {
         tree,
         inputs: def.inputs.clone(),
         memo,
         node_primary_geo: primary,
         resolving: BTreeSet::new(),
+    }
+}
+
+fn body_node_set(
+    tree: &GeoTreeIr,
+    in_node: Option<&GraphNodeIr>,
+    out_node: &GraphNodeIr,
+) -> BTreeSet<String> {
+    in_node.map_or_else(BTreeSet::new, |i| {
+        zones_vol::collect_zone_body_nodes(tree, &i.name, &out_node.name, false)
+    })
+}
+
+fn bind_closure_inputs(
+    in_node: Option<&GraphNodeIr>,
+    args: &BTreeMap<String, GeoReg>,
+    memo: &mut BTreeMap<(String, String), GeoReg>,
+) {
+    if let Some(i) = in_node {
+        for sock in i.outputs.iter().filter(|s| is_item_socket(s)) {
+            if let Some(&reg) = args.get(&sock.name) {
+                memo.insert((i.name.clone(), sock.identifier.clone()), reg);
+            }
+        }
     }
 }
 
@@ -584,7 +600,7 @@ pub(super) fn resolve_closure<'a>(
     Some((def, tree))
 }
 
-fn inline_closure_output(
+fn inline_closure_outputs(
     node: &GraphNodeIr,
     out_sock: &NodeSocketIr,
     def: &ClosureDef,
@@ -614,13 +630,50 @@ fn inline_closure_output(
             args.insert(isock.name.clone(), reg);
         }
     }
-    let Some(target) = out_node
-        .inputs
-        .iter()
-        .find(|s| is_item_socket(s) && s.name == out_sock.name)
-    else {
-        return default_reg(ctx, &out_sock.bl_idname);
-    };
+    let body = body_node_set(tree, in_node, out_node);
     let mut body_scope = closure_body_scope(def, tree, in_node, out_node, &args);
-    eval_geo_socket(out_node, target, &mut body_scope, ctx, depth + 1)
+    let same_tree = def.tree == scope.tree.name;
+    if same_tree {
+        for (k, &v) in &scope.memo {
+            if !body.contains(&k.0) && in_node.is_none_or(|i| k.0 != i.name) {
+                body_scope.memo.insert(k.clone(), v);
+            }
+        }
+        for (k, &v) in &scope.node_primary_geo {
+            if !body.contains(k) {
+                body_scope.node_primary_geo.insert(k.clone(), v);
+            }
+        }
+        bind_closure_inputs(in_node, &args, &mut body_scope.memo);
+    }
+    let mut requested = None;
+    for osock in node.outputs.iter().filter(|s| is_item_socket(s)) {
+        let target = out_node
+            .inputs
+            .iter()
+            .find(|s| is_item_socket(s) && s.name == osock.name);
+        let reg = match target {
+            Some(t) => eval_geo_socket(out_node, t, &mut body_scope, ctx, depth + 1),
+            None => default_reg(ctx, &osock.bl_idname),
+        };
+        scope
+            .memo
+            .insert((node.name.clone(), osock.identifier.clone()), reg);
+        if osock.identifier == out_sock.identifier {
+            requested = Some(reg);
+        }
+    }
+    if same_tree {
+        for (k, v) in body_scope.memo {
+            if !body.contains(&k.0) && in_node.is_none_or(|i| k.0 != i.name) {
+                scope.memo.entry(k).or_insert(v);
+            }
+        }
+        for (k, v) in body_scope.node_primary_geo {
+            if !body.contains(&k) {
+                scope.node_primary_geo.entry(k).or_insert(v);
+            }
+        }
+    }
+    requested.unwrap_or_else(|| default_reg(ctx, &out_sock.bl_idname))
 }

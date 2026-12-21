@@ -6,7 +6,7 @@ use crate::primitives::recompute_vertex_normals;
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -528,7 +528,7 @@ pub fn try_read_geo_attr(
         return None;
     }
     Some(DynamicVal::from_attr_value(
-        geo.attr_on_domain(dom, name, idx),
+        geo.attr_on_domain_full(dom, name, idx),
     ))
 }
 
@@ -788,11 +788,15 @@ pub fn foreach_map_components(
             geo
         }
         AttrDomainIr::Curve => {
-            let Some(curves) = geo.curves.take() else {
-                return geo;
-            };
-            let mapped = f(GeoData::from_curves(curves));
-            geo.curves = mapped.curves;
+            let gp = geo.grease_pencil.take();
+            let curves = geo.curves.take();
+            if let Some(c) = curves {
+                let mapped = f(GeoData::from_curves(c));
+                geo.curves = mapped.curves;
+            }
+            if let Some(gp) = gp {
+                geo.grease_pencil = map_gp_layers(&gp, f);
+            }
             geo
         }
         AttrDomainIr::Layer => {
@@ -818,41 +822,56 @@ pub fn foreach_map_components(
             geo.points = mapped.points;
             geo
         }
-        AttrDomainIr::Point => {
-            let instances = std::mem::take(&mut geo.instances);
-            let named_grids = std::mem::take(&mut geo.named_grids);
-            let bundle = geo.bundle.take();
-            let curves = geo.curves.take();
-            let cloud = geo.point_cloud.take();
-            let main_pts = std::mem::take(&mut geo.points);
+        AttrDomainIr::Point => foreach_map_point_components(geo, f),
+    }
+}
 
-            let mut joined = Vec::new();
-            if !main_pts.is_empty() {
-                joined.push(f(GeoData {
-                    points: main_pts,
-                    ..GeoData::default()
-                }));
-            }
-            if let Some(pc) = cloud {
-                joined.push(f(GeoData {
-                    points: *pc,
-                    ..GeoData::default()
-                }));
-            }
-            if let Some(c) = curves {
-                joined.push(f(GeoData::from_curves(c)));
-            }
-            let mut out = if joined.is_empty() {
-                GeoData::default()
-            } else {
-                GeoData::join(&joined)
-            };
-            out.instances = instances;
-            out.named_grids = named_grids;
-            out.bundle = bundle;
-            out
+fn foreach_map_point_components(mut geo: GeoData, mut f: impl FnMut(GeoData) -> GeoData) -> GeoData {
+    let instances = std::mem::take(&mut geo.instances);
+    let named_grids = std::mem::take(&mut geo.named_grids);
+    let bundle = geo.bundle.take();
+    let curves = geo.curves.take();
+    let gp = geo.grease_pencil.take();
+    let cloud = geo.point_cloud.take();
+    let main_pts = std::mem::take(&mut geo.points);
+
+    let mut joined = Vec::new();
+    if !main_pts.is_empty() {
+        joined.push(f(GeoData {
+            points: main_pts,
+            ..GeoData::default()
+        }));
+    }
+    if let Some(pc) = cloud {
+        joined.push(f(GeoData {
+            points: *pc,
+            ..GeoData::default()
+        }));
+    }
+    if let Some(c) = curves {
+        joined.push(f(GeoData::from_curves(c)));
+    }
+    let mut out = if joined.is_empty() {
+        GeoData::default()
+    } else {
+        GeoData::join(&joined)
+    };
+    if let Some(gp) = gp {
+        let mapped_gp = map_gp_layers(&gp, f);
+        if let Some(existing) = out.grease_pencil.as_deref()
+            && let Some(extra) = mapped_gp.as_deref()
+        {
+            out.grease_pencil = Some(Arc::new(
+                crate::grease_pencil::GreasePencilData::join(&[existing, extra]),
+            ));
+        } else if mapped_gp.is_some() {
+            out.grease_pencil = mapped_gp;
         }
     }
+    out.instances = instances;
+    out.named_grids = named_grids;
+    out.bundle = bundle;
+    out
 }
 
 /// Extracts a single geometry element at `(domain, idx)` for `ForeachGeometryElement`.
@@ -870,11 +889,14 @@ pub fn extract_single_element(geo: &GeoData, domain: AttrDomainIr, idx: usize) -
             .curves
             .as_ref()
             .and_then(|c| c.splines.get(idx))
-            .map_or_else(GeoData::default, |sp| {
-                GeoData::from_curves(Arc::new(EvaluatedCurve {
-                    splines: vec![sp.clone()],
-                }))
-            }),
+            .map_or_else(
+                || extract_single_gp_curve(geo, idx),
+                |sp| {
+                    GeoData::from_curves(Arc::new(EvaluatedCurve {
+                        splines: vec![sp.clone()],
+                    }))
+                },
+            ),
         AttrDomainIr::Layer => geo
             .grease_pencil
             .as_deref()
@@ -916,6 +938,94 @@ fn gather_table_attrs(
     attrs
 }
 
+fn extract_single_spline_point(sp: &EvaluatedSpline, pt_idx: usize) -> EvaluatedSpline {
+    let sample_idx = if sp.polyline.len() > 1 && sp.control_point_count > 1 {
+        (pt_idx * (sp.polyline.len() - 1)) / (sp.control_point_count - 1)
+    } else {
+        0
+    };
+    let p = sp.polyline.get(sample_idx).copied().unwrap_or(Vec3::ZERO);
+    let r = sp.radii.get(sample_idx).copied().unwrap_or(0.01);
+    let t = sp.tilts.get(sample_idx).copied().unwrap_or(0.0);
+    let mut single = EvaluatedSpline::from_polyline(vec![p], vec![r], vec![t], false);
+    for ((dom, name), col) in &sp.attributes {
+        let g = match dom {
+            AttrDomainIr::Point => col.gather(&[pt_idx]),
+            AttrDomainIr::Curve => col.gather(&[0]),
+            _ => continue,
+        };
+        single.attributes.insert((*dom, name.clone()), g);
+    }
+    single
+}
+
+fn extract_single_gp_point(
+    gp: &crate::grease_pencil::GreasePencilData,
+    idx: usize,
+) -> GeoData {
+    let Some((li, sp, pt_idx)) = gp.control_at(idx) else {
+        return GeoData::default();
+    };
+    let single = extract_single_spline_point(sp, pt_idx);
+    let strokes = Some(Arc::new(EvaluatedCurve {
+        splines: vec![single],
+    }));
+    GeoData {
+        grease_pencil: Some(Arc::new(gp.single_layer_with_strokes(li, strokes))),
+        ..GeoData::default()
+    }
+}
+
+fn extract_single_gp_curve(geo: &GeoData, idx: usize) -> GeoData {
+    let Some(gp) = geo.grease_pencil.as_deref() else {
+        return GeoData::default();
+    };
+    let Some((li, sp)) = gp.spline_at(idx) else {
+        return GeoData::default();
+    };
+    let strokes = Some(Arc::new(EvaluatedCurve {
+        splines: vec![sp.clone()],
+    }));
+    GeoData {
+        grease_pencil: Some(Arc::new(gp.single_layer_with_strokes(li, strokes))),
+        ..GeoData::default()
+    }
+}
+
+fn map_gp_layers(
+    gp: &crate::grease_pencil::GreasePencilData,
+    mut f: impl FnMut(GeoData) -> GeoData,
+) -> Option<Arc<crate::grease_pencil::GreasePencilData>> {
+    let mut out_gps = Vec::new();
+    for (li, layer) in gp.layers.iter().enumerate() {
+        let single_gp = gp.gather_layers(&[li]);
+        let has_pts = layer
+            .strokes
+            .as_ref()
+            .is_some_and(|c| c.control_point_count() > 0);
+        let mapped = if has_pts {
+            f(GeoData {
+                grease_pencil: Some(Arc::new(single_gp)),
+                ..GeoData::default()
+            })
+        } else {
+            GeoData {
+                grease_pencil: Some(Arc::new(single_gp)),
+                ..GeoData::default()
+            }
+        };
+        if let Some(mgp) = mapped.grease_pencil {
+            out_gps.push((*mgp).clone());
+        }
+    }
+    let refs: Vec<&crate::grease_pencil::GreasePencilData> = out_gps.iter().collect();
+    if refs.is_empty() {
+        None
+    } else {
+        Some(Arc::new(crate::grease_pencil::GreasePencilData::join(&refs)))
+    }
+}
+
 fn extract_single_point(geo: &GeoData, idx: usize) -> GeoData {
     if geo.points.is_empty()
         && let Some(curve) = &geo.curves
@@ -924,30 +1034,19 @@ fn extract_single_point(geo: &GeoData, idx: usize) -> GeoData {
         for sp in &curve.splines {
             let n = sp.control_point_count;
             if cursor < n {
-                let sample_idx = if sp.polyline.len() > 1 && n > 1 {
-                    (cursor * (sp.polyline.len() - 1)) / (n - 1)
-                } else {
-                    0
-                };
-                let p = sp.polyline.get(sample_idx).copied().unwrap_or(Vec3::ZERO);
-                let r = sp.radii.get(sample_idx).copied().unwrap_or(0.01);
-                let t = sp.tilts.get(sample_idx).copied().unwrap_or(0.0);
-                let mut single = EvaluatedSpline::from_polyline(vec![p], vec![r], vec![t], false);
-                for ((dom, name), col) in &sp.attributes {
-                    let g = match dom {
-                        AttrDomainIr::Point => col.gather(&[cursor]),
-                        AttrDomainIr::Curve => col.gather(&[0]),
-                        _ => continue,
-                    };
-                    single.attributes.insert((*dom, name.clone()), g);
-                }
                 return GeoData::from_curves(Arc::new(EvaluatedCurve {
-                    splines: vec![single],
+                    splines: vec![extract_single_spline_point(sp, cursor)],
                 }));
             }
             cursor -= n;
         }
         return GeoData::default();
+    }
+    if geo.points.is_empty()
+        && geo.curves.is_none()
+        && let Some(gp) = geo.grease_pencil.as_deref()
+    {
+        return extract_single_gp_point(gp, idx);
     }
     let pt = &geo.points;
     let Some(&pos) = pt.positions.get(idx) else {
@@ -1203,4 +1302,149 @@ pub fn dyn_value_has_type(v: &DynamicVal, ty: &DynType) -> bool {
             | (DynamicVal::Bundle(_), DynType::Bundle)
             | (DynamicVal::Closure(_), DynType::Closure)
     )
+}
+
+fn is_skipped_prop_attr(name: &str) -> bool {
+    name == "position"
+        || name.starts_with('.')
+        || matches!(name, "sharp_face" | "sharp_edge" | "material_index")
+}
+
+fn collect_src_foreach_attrs(
+    src: &GeoData,
+    src_domain: AttrDomainIr,
+    elem_idx: usize,
+) -> Vec<(String, AttrValue)> {
+    let mut names = BTreeSet::new();
+    for ((_, name), _) in &src.points.attributes {
+        if !is_skipped_prop_attr(name) {
+            names.insert(name.clone());
+        }
+    }
+    if let Some(pc) = &src.point_cloud {
+        for ((_, name), _) in &pc.attributes {
+            if !is_skipped_prop_attr(name) {
+                names.insert(name.clone());
+            }
+        }
+    }
+    if let Some(c) = &src.curves {
+        for sp in &c.splines {
+            for ((_, name), _) in &sp.attributes {
+                if !is_skipped_prop_attr(name) {
+                    names.insert(name.clone());
+                }
+            }
+        }
+    }
+    if let Some(gp) = src.grease_pencil.as_deref() {
+        for name in gp.attributes.keys() {
+            if !is_skipped_prop_attr(name) {
+                names.insert(name.clone());
+            }
+        }
+        for layer in &gp.layers {
+            if let Some(st) = &layer.strokes {
+                for sp in &st.splines {
+                    for ((_, name), _) in &sp.attributes {
+                        if !is_skipped_prop_attr(name) {
+                            names.insert(name.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if src_domain == AttrDomainIr::Instance
+        && let Some(inst) = src.instances.get(elem_idx)
+    {
+        for name in inst.attributes.keys() {
+            if !is_skipped_prop_attr(name) {
+                names.insert(name.clone());
+            }
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let val = src.attr_on_domain_full(src_domain, &name, elem_idx);
+            (name, val)
+        })
+        .collect()
+}
+
+fn fill_const_col(val: AttrValue, n: usize) -> AttrColumn {
+    match val {
+        AttrValue::Float(v) => AttrColumn::Float(vec![v; n]),
+        AttrValue::Int(v) => AttrColumn::Int(vec![v; n]),
+        AttrValue::Bool(v) => AttrColumn::Bool(vec![v; n]),
+        AttrValue::Vec3(v) => AttrColumn::Vec3(vec![v; n]),
+        AttrValue::Color(v) => AttrColumn::Color(vec![v; n]),
+        AttrValue::Quat(v) => AttrColumn::Quat(vec![v; n]),
+        AttrValue::Mat4(v) => AttrColumn::Mat4(vec![v; n]),
+    }
+}
+
+/// Propagates element attributes from `src` (`src_domain`, `elem_idx`) onto newly generated
+/// top-level components of `dst`, matching Blender's Foreach Zone generation propagation.
+#[must_use]
+pub fn propagate_foreach_attributes(
+    src: &GeoData,
+    src_domain: AttrDomainIr,
+    elem_idx: usize,
+    mut dst: GeoData,
+) -> GeoData {
+    let items = collect_src_foreach_attrs(src, src_domain, elem_idx);
+    if items.is_empty() {
+        return dst;
+    }
+    if !dst.points.is_empty() {
+        let n = dst.points.len();
+        for (name, val) in &items {
+            if !dst.points.attributes.keys().any(|(_, k)| k == name) {
+                dst.points
+                    .attributes
+                    .insert((AttrDomainIr::Point, name.clone()), fill_const_col(*val, n));
+            }
+        }
+    }
+    if let Some(pc) = dst.point_cloud.as_mut() {
+        let n = pc.len();
+        for (name, val) in &items {
+            if !pc.attributes.keys().any(|(_, k)| k == name) {
+                pc.attributes
+                    .insert((AttrDomainIr::Point, name.clone()), fill_const_col(*val, n));
+            }
+        }
+    }
+    if let Some(curves) = dst.curves.as_mut() {
+        for sp in &mut Arc::make_mut(curves).splines {
+            for (name, val) in &items {
+                if !sp.attributes.keys().any(|(_, k)| k == name) {
+                    sp.attributes
+                        .insert((AttrDomainIr::Curve, name.clone()), fill_const_col(*val, 1));
+                }
+            }
+        }
+    }
+    if let Some(gp) = dst.grease_pencil.as_mut() {
+        let gp_mut = Arc::make_mut(gp);
+        let n = gp_mut.layer_count();
+        for (name, val) in &items {
+            let has_in_strokes = gp_mut.layers.iter().any(|l| {
+                l.strokes
+                    .as_ref()
+                    .is_some_and(|c| c.splines.iter().any(|s| s.attributes.keys().any(|(_, k)| k == name)))
+            });
+            if !gp_mut.has_layer_attr(name) && !has_in_strokes {
+                gp_mut.store_layer_attr(name.clone(), fill_const_col(*val, n));
+            }
+        }
+    }
+    for inst in &mut dst.instances {
+        for (name, val) in &items {
+            inst.attributes.entry(name.clone()).or_insert(*val);
+        }
+    }
+    dst
 }

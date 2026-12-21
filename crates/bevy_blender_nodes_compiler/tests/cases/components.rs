@@ -204,7 +204,7 @@ fn separate_and_convert_keep_component_local_selection_and_order() {
 
 #[test]
 fn unsupported_components_are_not_silently_emitted_as_mesh() {
-    for port in ["Volume", "Grease Pencil"] {
+    for port in ["Volume"] {
         let bundle = analyze_project(&mixed_graph(port, None));
         assert!(
             bundle

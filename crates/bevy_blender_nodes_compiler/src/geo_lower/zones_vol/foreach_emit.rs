@@ -175,7 +175,8 @@ fn emit_element_outputs(out: &mut String, kinds: &[RustValKind], run: &ForeachRu
         let _ = writeln!(out, "                    main_cols[{m}][e] = {value};");
     }
     for (gi, group) in run.gen_groups.iter().enumerate() {
-        emit_generation_piece(out, kinds, gi, group);
+        let dom = rust_ssa::domain_tokens(run.domain);
+        emit_generation_piece(out, kinds, gi, group, dom);
     }
 }
 
@@ -184,12 +185,13 @@ fn emit_generation_piece(
     kinds: &[RustValKind],
     gi: usize,
     group: &ForeachGenGroup,
+    dom: &str,
 ) {
     let _ = writeln!(out, "                    gen_accum[{gi}].push({{");
     let mutable = if group.fields.is_empty() { "" } else { "mut " };
     let _ = writeln!(
         out,
-        "                        let {mutable}piece = (*reg_{}).clone();",
+        "                        let {mutable}piece = volume::propagate_foreach_attributes(&comp, {dom}, e, (*reg_{}).clone());",
         group.geo_reg.0
     );
     for field in &group.fields {

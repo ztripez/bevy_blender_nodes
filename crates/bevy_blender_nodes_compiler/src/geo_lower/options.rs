@@ -15,6 +15,8 @@ const DOMAINS: &[&str] = &[
     "SPLINE",
     "INSTANCE",
     "INSTANCES",
+    "LAYER",
+    "LAYERS",
 ];
 
 struct Options<'a> {
@@ -27,7 +29,7 @@ impl Options<'_> {
         self.property(
             "domain",
             "POINT",
-            &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
+            &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE", "LAYER"],
         )?;
         self.property("mode", "ALL", &["ALL", "EDGE_FACE", "ONLY_FACE"])
     }
@@ -72,7 +74,9 @@ impl Options<'_> {
                 self.property(
                     "domain",
                     "POINT",
-                    &["POINT", "EDGE", "FACE", "SPLINE", "CURVE", "INSTANCE"],
+                    &[
+                        "POINT", "EDGE", "FACE", "SPLINE", "CURVE", "INSTANCE", "LAYER",
+                    ],
                 )?;
                 output(out, &["Geometry", "Duplicate Index"])?;
             }
@@ -95,7 +99,7 @@ impl Options<'_> {
                 self.property(
                     "domain",
                     "POINT",
-                    &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE"],
+                    &["POINT", "EDGE", "FACE", "CURVE", "INSTANCE", "LAYER"],
                 )?;
             }
             "GeometryNodeTransform" => {
@@ -107,9 +111,6 @@ impl Options<'_> {
                 {
                     return Err(format!("`Mode` value {value:?} is unsupported"));
                 }
-            }
-            "GeometryNodeSeparateComponents" => {
-                output(out, &["Mesh", "Point Cloud", "Curve", "Instances"])?;
             }
             "GeometryNodeMeshToPoints" => {
                 self.property(
@@ -314,6 +315,13 @@ impl Options<'_> {
             "GeometryNodeUVPackIslands" => {
                 self.menu_or_prop("Method", "method", "AABB", &["AABB", "CONVEX", "CONCAVE"])
             }
+            "GeometryNodeMergeLayers" => {
+                self.property("mode", "MERGE_BY_NAME", &["MERGE_BY_NAME", "MERGE_BY_ID"])
+            }
+            "GeometryNodeSetGreasePencilColor" => {
+                self.property("mode", "STROKE", &["STROKE", "FILL"])
+            }
+            "GeometryNodeSetGreasePencilDepth" => self.property("depth_order", "2D", &["2D", "3D"]),
             _ => Ok(()),
         }
     }
@@ -399,6 +407,10 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
         "GeometryNodeCurveOfPoint" => output(out, &["Curve Index", "Index in Curve"])?,
         "GeometryNodeOffsetPointInCurve" => output(out, &["Point Index", "Is Valid Offset"])?,
         "GeometryNodeSplineLength" => output(out, &["Length", "Point Count"])?,
+        "GeometryNodeSeparateComponents" => output(
+            out,
+            &["Mesh", "Point Cloud", "Curve", "Instances", "Grease Pencil"],
+        )?,
         "GeometryNodeRepeatOutput" => {}
         // Rotation and matrix sampling have no runtime interpolation yet.
         "GeometryNodeSampleCurve" if out == "Value" => opts.property(

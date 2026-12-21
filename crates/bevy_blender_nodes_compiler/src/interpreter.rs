@@ -15,18 +15,17 @@ use bevy_blender_nodes_core::{
     AccumulateMode, AttrColumn, EvaluatedCurve, FieldStatOp, FieldValueType, GeoData, PointTable,
     TransferDomainIds, TransferPatternMode, align_euler_to_vector, align_rotation_to_vector,
     axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix, combine_transform,
-    curve_to_mesh, curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat,
-    eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
-    eval_integer_math, flip_faces, hash_value_color, hash_value_float, hash_value_int,
-    hash_value_mat4, hash_value_quat, hash_value_string, hash_value_vec3, invert_matrix,
-    matrix_determinant, matrix_multiply, matrix_svd, mesh_circle, mesh_cone, mesh_cube,
-    mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere,
-    primitives::extrude_faces_with_offset, project_point, quat_to_euler_xyz,
-    quaternion_to_rotation, radial_tiling, random_value_bool, random_value_float, random_value_int,
-    random_value_vec3, rotate_euler, rotate_rotation, rotation_to_axis_angle,
-    rotation_to_quaternion_elem, scale_elements_faces, separate_matrix_element, separate_transform,
-    set_material_index, set_shade_smooth, subdivide_mesh, transform_direction, transform_point,
-    transpose_matrix, vector_rotate,
+    curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat, eval_blender_math,
+    eval_blender_vec_math, eval_boolean_math, eval_compare_f32, eval_integer_math, flip_faces,
+    hash_value_color, hash_value_float, hash_value_int, hash_value_mat4, hash_value_quat,
+    hash_value_string, hash_value_vec3, invert_matrix, matrix_determinant, matrix_multiply,
+    matrix_svd, mesh_circle, mesh_cone, mesh_cube, mesh_cylinder, mesh_grid, mesh_ico_sphere,
+    mesh_line, mesh_uv_sphere, primitives::extrude_faces_with_offset, project_point,
+    quat_to_euler_xyz, quaternion_to_rotation, radial_tiling, random_value_bool,
+    random_value_float, random_value_int, random_value_vec3, rotate_euler, rotate_rotation,
+    rotation_to_axis_angle, rotation_to_quaternion_elem, scale_elements_faces,
+    separate_matrix_element, separate_transform, set_material_index, set_shade_smooth,
+    subdivide_mesh, transform_direction, transform_point, transpose_matrix, vector_rotate,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
 use bevy_math::{Mat4, Quat, Vec3};
@@ -155,10 +154,14 @@ impl<'a> InterpState<'a> {
         prog: &'a GeoSsaProgram,
         params: &'a BTreeMap<String, f32>,
     ) -> Self {
-        let input_geo = project
-            .input_mesh
-            .as_ref()
-            .map_or_else(GeoData::default, GeoData::from_mesh_ir);
+        let input_geo = match (&project.input_mesh, &project.input_grease_pencil) {
+            (Some(m), Some(gp)) => {
+                GeoData::join(&[GeoData::from_mesh_ir(m), GeoData::from_grease_pencil_ir(gp)])
+            }
+            (Some(m), None) => GeoData::from_mesh_ir(m),
+            (None, Some(gp)) => GeoData::from_grease_pencil_ir(gp),
+            (None, None) => GeoData::default(),
+        };
         let curves = project
             .referenced_curves
             .iter()
@@ -288,6 +291,8 @@ fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
                 GeoData::from_curves(Arc::clone(c))
             } else if let Some(m) = state.project.referenced_meshes.get(object_name) {
                 GeoData::from_mesh_ir(m)
+            } else if let Some(gp) = state.project.referenced_grease_pencils.get(object_name) {
+                GeoData::from_grease_pencil_ir(gp)
             } else {
                 GeoData::default()
             };
@@ -1082,6 +1087,7 @@ fn eval_geo_curve_or_instance(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
     match instr {
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::eval_geo(state, op),
         GeoInstr::InstanceNode(op) => crate::geo_lower::instance_nodes::eval_geo(state, op),
+        GeoInstr::GpSim(op) => crate::geo_lower::gp_sim::eval_geo(state, op),
         GeoInstr::SeparateComponents { geo, component } => {
             Some(eval_geo_reg(state, *geo).component(*component))
         }
@@ -1623,10 +1629,7 @@ fn eval_geo_curve_value_or_convert_ops(
             let prof_geo = profile_curve.map(|pr| eval_geo_reg(state, pr));
             let prof_c = prof_geo.as_ref().and_then(|g| g.curves.as_deref());
             let base = eval_geo_reg(state, *curves);
-            let Some(c) = &base.curves else {
-                return Some(GeoData::default());
-            };
-            Some(curve_to_mesh(c, prof_c, sc, *fill_caps))
+            Some(base.curves_to_mesh(prof_c, sc, *fill_caps))
         }
         GeoInstr::CurveToPoints {
             curves,
@@ -1971,6 +1974,7 @@ fn eval_field_leaf_or_query(
         GeoInstr::InstanceNode(op) => {
             crate::geo_lower::instance_nodes::eval_field_val(state, op, ectx)
         }
+        GeoInstr::GpSim(op) => crate::geo_lower::gp_sim::eval_field_val(state, op, ectx),
         GeoInstr::FieldId => Some(FieldVal::Int(ectx.geo.element_id(ectx.domain, ectx.idx))),
         GeoInstr::FieldRadius => Some(FieldVal::Float(
             ectx.geo.domain_radius(ectx.domain, ectx.idx),
@@ -2508,6 +2512,10 @@ fn eval_field_domain_stats_queries(state: &InterpState<'_>, instr: &GeoInstr) ->
                     tgeo.curves.as_ref().map_or(0, |c| c.splines.len())
                 }
                 DomainSizeComponent::InstanceCount => tgeo.instances.len(),
+                DomainSizeComponent::LayerCount => tgeo
+                    .grease_pencil
+                    .as_deref()
+                    .map_or(0, bevy_blender_nodes_core::GreasePencilData::layer_count),
             };
             Some(FieldVal::Int(cnt as i32))
         }
@@ -2948,7 +2956,7 @@ fn eval_field_texture(
     ectx: EvalContext<'_>,
 ) -> FieldVal {
     let pos = vector.map_or_else(
-        || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
+        || ectx.geo.domain_position(ectx.domain, ectx.idx),
         |vr| eval_field(state, vr, ectx).as_vec3(),
     );
     let values: Vec<Vec3> = kernel
@@ -2982,7 +2990,7 @@ fn eval_field_wave_or_switch(
         } => eval_field_texture(state, *kernel, *output, *vector, inputs, ectx),
         GeoInstr::CheckerTexture3d { vector, scale } => {
             let pos = vector.map_or_else(
-                || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
+                || ectx.geo.domain_position(ectx.domain, ectx.idx),
                 |vr| eval_field(state, vr, ectx).as_vec3(),
             );
             let sc = eval_field(state, *scale, ectx).as_f32();
@@ -2992,7 +3000,7 @@ fn eval_field_wave_or_switch(
         }
         GeoInstr::GradientTexture3d { vector, kind } => {
             let p = vector.map_or_else(
-                || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
+                || ectx.geo.domain_position(ectx.domain, ectx.idx),
                 |vr| eval_field(state, vr, ectx).as_vec3(),
             );
             let v = match kind {

@@ -146,9 +146,15 @@ pub struct EmbeddedStaticPayload {
     /// External `MESH` objects referenced by `GeometryNodeObjectInfo`.
     #[serde(default)]
     pub referenced_meshes: BTreeMap<String, MeshIr>,
+    /// External `GREASEPENCIL` objects referenced by `GeometryNodeObjectInfo`.
+    #[serde(default)]
+    pub referenced_grease_pencils: BTreeMap<String, bevy_blender_nodes_ir::GreasePencilObjectIr>,
     /// Root modifier's base input mesh (`NodeGroupInput.Geometry`).
     #[serde(default)]
     pub input_mesh: Option<MeshIr>,
+    /// Root modifier's base input Grease Pencil (`NodeGroupInput.Geometry`).
+    #[serde(default)]
+    pub input_grease_pencil: Option<bevy_blender_nodes_ir::GreasePencilObjectIr>,
     /// Prototype collections referenced by `GeometryNodeCollectionInfo`.
     #[serde(default)]
     pub collections: BTreeMap<String, PrototypeCollectionIr>,
@@ -168,8 +174,12 @@ pub struct StaticAssetContext {
     pub referenced_curves: BTreeMap<String, Arc<EvaluatedCurve>>,
     /// Referenced `MESH` objects keyed by Blender object name.
     pub referenced_meshes: BTreeMap<String, MeshIr>,
+    /// Referenced `GREASEPENCIL` objects keyed by Blender object name.
+    pub referenced_grease_pencils: BTreeMap<String, bevy_blender_nodes_ir::GreasePencilObjectIr>,
     /// Root object base mesh feeding `NodeGroupInput.Geometry`.
     pub input_mesh: Option<MeshIr>,
+    /// Root object base Grease Pencil feeding `NodeGroupInput.Geometry`.
+    pub input_grease_pencil: Option<bevy_blender_nodes_ir::GreasePencilObjectIr>,
     /// Prototype collections keyed by Blender collection name.
     pub collections: BTreeMap<String, PrototypeCollectionIr>,
     /// Ordered material metadata.
@@ -194,7 +204,9 @@ impl StaticAssetContext {
         Ok(Self {
             referenced_curves,
             referenced_meshes: payload.referenced_meshes,
+            referenced_grease_pencils: payload.referenced_grease_pencils,
             input_mesh: payload.input_mesh,
+            input_grease_pencil: payload.input_grease_pencil,
             collections: payload.collections,
             materials_meta: payload.materials_meta,
             root_drivers: payload.root_drivers,
@@ -203,17 +215,24 @@ impl StaticAssetContext {
 
     /// Returns the root object's base [`GeoData`] feeding `NodeGroupInput.Geometry`.
     pub fn input_geo(&self) -> GeoData {
-        self.input_mesh
-            .as_ref()
-            .map_or_else(GeoData::default, GeoData::from_mesh_ir)
+        match (&self.input_mesh, &self.input_grease_pencil) {
+            (Some(m), Some(gp)) => {
+                GeoData::join(&[GeoData::from_mesh_ir(m), GeoData::from_grease_pencil_ir(gp)])
+            }
+            (Some(m), None) => GeoData::from_mesh_ir(m),
+            (None, Some(gp)) => GeoData::from_grease_pencil_ir(gp),
+            (None, None) => GeoData::default(),
+        }
     }
 
-    /// Resolves a `GeometryNodeObjectInfo` reference by object name (checking curves, then meshes).
+    /// Resolves a `GeometryNodeObjectInfo` reference by object name (checking curves, meshes, then Grease Pencil).
     pub fn object_geo(&self, name: &str) -> GeoData {
         if let Some(curve) = self.referenced_curves.get(name) {
             GeoData::from_curves(Arc::clone(curve))
         } else if let Some(mesh) = self.referenced_meshes.get(name) {
             GeoData::from_mesh_ir(mesh)
+        } else if let Some(gp) = self.referenced_grease_pencils.get(name) {
+            GeoData::from_grease_pencil_ir(gp)
         } else {
             GeoData::default()
         }

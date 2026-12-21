@@ -908,7 +908,24 @@ impl GeoData {
             if name == "position" && domain == AttrDomainIr::Point {
                 return AttrValue::Vec3(self.domain_position(domain, idx));
             }
-            return self.attr_on_domain(domain, name, idx);
+            if self.curves.is_some() {
+                return self.attr_on_domain(domain, name, idx);
+            }
+        }
+        if let Some(gp) = self.grease_pencil.as_deref()
+            && matches!(
+                domain,
+                AttrDomainIr::Point | AttrDomainIr::Curve | AttrDomainIr::Layer
+            )
+            && self.points.is_empty()
+            && self.curves.is_none()
+        {
+            if name == "position" {
+                return AttrValue::Vec3(self.domain_position(domain, idx));
+            }
+            return gp
+                .attr_on_drawing(domain, name, idx)
+                .unwrap_or(AttrValue::Float(0.0));
         }
         if !self.points.is_empty() {
             return self.points.attr_on_domain_full(domain, name, idx);
