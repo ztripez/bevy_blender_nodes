@@ -10,6 +10,9 @@ pub mod materialx;
 pub mod math;
 pub mod patterns;
 pub(crate) mod procedural;
+pub mod sky;
+pub(crate) mod sky_hosek_data;
+pub mod sky_nishita;
 pub mod textures;
 pub mod wesl;
 

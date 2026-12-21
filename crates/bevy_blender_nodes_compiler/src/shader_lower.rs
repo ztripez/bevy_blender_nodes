@@ -1298,6 +1298,7 @@ fn lower_shader_io_or_texture_node(
             ctx,
             depth,
         )),
+        "ShaderNodeTexSky" => Some(image_normal::lower_tex_sky(node, env, ctx, depth)),
         _ => {
             lower_shader_geometry_or_attr_node(node, out_sock_ident, out_sock_name, env, ctx, depth)
         }

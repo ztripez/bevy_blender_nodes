@@ -1599,6 +1599,7 @@ fn eval_blender_voronoi_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
             crate::procedural::eval_tex_projection(eval_expr_vec3(*coord, graph, ctx), *kind)
         }
         ExprNode::ImageSample { .. } => eval_image_sample_node(node, graph, ctx),
+        ExprNode::SkyTexture { vector, params } => params.eval(eval_expr_vec3(*vector, graph, ctx)),
         other => eval_pattern_vec3(other, graph, ctx),
     }
 }

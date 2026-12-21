@@ -1039,6 +1039,13 @@ pub enum ExprNode {
         /// Unassociate premultiplied RGB by alpha when `Alpha` output is linked.
         unassociate_alpha: bool,
     },
+    /// Cycles-exact `ShaderNodeTexSky` (`PREETHAM`, `HOSEK_WILKIE`, `SINGLE_SCATTERING`, `MULTIPLE_SCATTERING`).
+    SkyTexture {
+        /// Input 3D sky direction/coordinate vector.
+        vector: ExprId,
+        /// Precomputed sky model state.
+        params: Box<crate::sky::SkyModelParams>,
+    },
     /// Cycles-exact `ShaderNodeTexWhiteNoise`.
     WhiteNoise {
         /// Input vector (`2D` to `4D`).
@@ -1419,6 +1426,7 @@ impl ExprNode {
             | Self::TexProjection { coord: input, .. }
             | Self::Blackbody { temperature: input }
             | Self::SpaceTransform { vector: input, .. }
+            | Self::SkyTexture { vector: input, .. }
             | Self::ExtractComponent { vec: input, .. } => vec![*input],
             Self::ScalarBinary { lhs, rhs, .. }
             | Self::VecBinary { lhs, rhs, .. }

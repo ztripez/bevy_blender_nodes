@@ -1,6 +1,9 @@
 //! Lowering of `ShaderNodeTexImage`, `ShaderNodeTexEnvironment`, and `ShaderNodeNormalMap`.
 
-use super::{LowerCtx, ScopeEnv, eval_socket, eval_socket_in, math::Math, shader_warning, sockets};
+use super::{
+    LowerCtx, ScopeEnv, eval_coord_or_default, eval_socket, eval_socket_in, math::Math,
+    shader_warning, sockets,
+};
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
 use openpbr_core::{
     TextureBinding, TextureEncoding, TextureSwizzle, WrapMode,
@@ -302,6 +305,59 @@ pub(super) fn lower_tex_image(
         _ => (co, None),
     };
     push_image_sample(cfg, vector, box_blend, ctx.graph)
+}
+
+/// Lowers `ShaderNodeTexSky` (`PREETHAM`, `HOSEK_WILKIE`, `SINGLE_SCATTERING`, `MULTIPLE_SCATTERING`).
+pub(super) fn lower_tex_sky(
+    node: &GraphNodeIr,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    depth: usize,
+) -> ExprId {
+    let base_co = eval_coord_or_default(node, "Vector", env, ctx, depth + 1);
+    let co = apply_builtin_tex_mapping(node, base_co, ctx.graph);
+    let sky_type = node
+        .properties
+        .get("sky_type")
+        .and_then(SocketValue::as_str)
+        .unwrap_or("MULTIPLE_SCATTERING");
+    let prop_f = |k: &str, d: f32| node.properties.get(k).map_or(d, SocketValue::as_f32);
+    let sun_dir = node
+        .properties
+        .get("sun_direction")
+        .map_or([0.0, 0.0, 1.0], SocketValue::as_vec3);
+    let params = match sky_type {
+        "PREETHAM" => openpbr_core::sky::SkyModelParams::preetham(sun_dir, prop_f("turbidity", 2.2)),
+        "HOSEK_WILKIE" => openpbr_core::sky::SkyModelParams::hosek_wilkie(
+            sun_dir,
+            prop_f("turbidity", 2.2),
+            prop_f("ground_albedo", 0.3),
+        ),
+        other => {
+            let sun_disc = node
+                .properties
+                .get("sun_disc")
+                .is_none_or(SocketValue::as_bool);
+            openpbr_core::sky::SkyModelParams::Nishita(
+                openpbr_core::sky_nishita::NishitaParams::precompute(
+                    other == "MULTIPLE_SCATTERING",
+                    sun_disc,
+                    prop_f("sun_size", 0.009_512_044),
+                    prop_f("sun_intensity", 1.0),
+                    prop_f("sun_elevation", 15.0_f32.to_radians()),
+                    prop_f("sun_rotation", 0.0),
+                    prop_f("altitude", 0.0),
+                    prop_f("air_density", 1.0),
+                    prop_f("aerosol_density", 1.0),
+                    prop_f("ozone_density", 1.0),
+                ),
+            )
+        }
+    };
+    ctx.graph.push(ExprNode::SkyTexture {
+        vector: co,
+        params: Box::new(params),
+    })
 }
 
 /// Lowers `ShaderNodeTexEnvironment` (`EQUIRECTANGULAR` and `MIRROR_BALL`).

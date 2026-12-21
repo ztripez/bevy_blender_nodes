@@ -16,6 +16,8 @@ use std::{collections::BTreeSet, fmt::Write};
 const OPENPBR_WESL_LIBRARY: &str = concat!(
     include_str!("wesl_library_head.wgsl"),
     include_str!("wesl_procedural.wgsl"),
+    "\n",
+    include_str!("wesl_sky.wgsl"),
     include_str!("wesl_patterns.wgsl"),
     "\n",
     include_str!("wesl_library_bump.wgsl"),
@@ -926,6 +928,9 @@ fn emit_blender_tex_wgsl(
             box_blend,
             ..
         } => emit_image_sample_wgsl(out, var, binding, &vref(*vector), *box_blend, resolver),
+        ExprNode::SkyTexture { vector, params } => {
+            emit_sky_texture_wgsl(out, var, &vref(*vector), params);
+        }
         ExprNode::BlenderNoise {
             vector,
             w,
@@ -1170,6 +1175,82 @@ fn emit_image_sample_wgsl(
         );
         let sampled = resolver.resolve_texture_at_uv(binding, &format!("{var}_uv"));
         let _ = writeln!(out, "    let {var}: vec3<f32> = {sampled};");
+    }
+}
+
+fn fmt_vec4(s: &[f32]) -> String {
+    format!("vec4<f32>({:?}, {:?}, {:?}, {:?})", s[0], s[1], s[2], s[3])
+}
+
+fn emit_sky_texture_wgsl(
+    out: &mut String,
+    var: &str,
+    dir_expr: &str,
+    params: &crate::sky::SkyModelParams,
+) {
+    match params {
+        crate::sky::SkyModelParams::Preetham {
+            sunphi,
+            suntheta,
+            radiance: [rx, ry, rz],
+            config_x: cx,
+            config_y: cy,
+            config_z: cz,
+        } => {
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = openpbr_sky_preetham({dir_expr}, {sunphi:?}, {suntheta:?}, vec3<f32>({rx:?}, {ry:?}, {rz:?}), {}, {:?}, {}, {:?}, {}, {:?});",
+                fmt_vec4(&cx[..4]),
+                cx[4],
+                fmt_vec4(&cy[..4]),
+                cy[4],
+                fmt_vec4(&cz[..4]),
+                cz[4]
+            );
+        }
+        crate::sky::SkyModelParams::HosekWilkie {
+            sunphi,
+            suntheta,
+            radiance: [rx, ry, rz],
+            config_x: cx,
+            config_y: cy,
+            config_z: cz,
+        } => {
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = openpbr_sky_hosek({dir_expr}, {sunphi:?}, {suntheta:?}, vec3<f32>({rx:?}, {ry:?}, {rz:?}), {}, {}, {:?}, {}, {}, {:?}, {}, {}, {:?});",
+                fmt_vec4(&cx[..4]),
+                fmt_vec4(&cx[4..8]),
+                cx[8],
+                fmt_vec4(&cy[..4]),
+                fmt_vec4(&cy[4..8]),
+                cy[8],
+                fmt_vec4(&cz[..4]),
+                fmt_vec4(&cz[4..8]),
+                cz[8]
+            );
+        }
+        crate::sky::SkyModelParams::Nishita(n) => {
+            let [bx, by, bz] = n.pixel_bottom;
+            let [tx, ty, tz] = n.pixel_top;
+            let sun_v = fmt_vec4(&[
+                n.sun_elevation,
+                n.sun_rotation,
+                n.angular_diameter,
+                n.sun_intensity,
+            ]);
+            let atmo_v = fmt_vec4(&[
+                n.altitude_km,
+                n.air_density,
+                n.aerosol_density,
+                n.ozone_density,
+            ]);
+            let _ = writeln!(
+                out,
+                "    let {var}: vec3<f32> = openpbr_sky_nishita({dir_expr}, {}, {sun_v}, {:?}, vec3<f32>({bx:?}, {by:?}, {bz:?}), vec3<f32>({tx:?}, {ty:?}, {tz:?}), {atmo_v});",
+                n.multiple_scattering, n.earth_intersection_angle
+            );
+        }
     }
 }
 
