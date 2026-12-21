@@ -42,7 +42,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:attributes/attribute_proximity": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeObjectInfo",
         "GeometryNodeProximity",
@@ -51,7 +51,7 @@
         "NodeGroupOutput",
         "ShaderNodeMapRange"
       ],
-      "detail": "[Error] Geometry Nodes.001::Geometry Proximity (GeometryNodeProximity): unsupported Geometry Node `GeometryNodeProximity` in the supported profile"
+      "detail": "Same"
     },
     "geo:attributes/attribute_statistics": {
       "status": "PASS",
@@ -1110,7 +1110,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:foreach_geometry_element_zone/element_geometries": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurvePrimitiveLine",
@@ -1139,7 +1139,7 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Stroke: unsupported Object Info target type GREASEPENCIL"
+      "detail": "[Error] Geometry Nodes::Store Named Attribute.009 (GeometryNodeStoreNamedAttribute): unsupported `domain` value `LAYER`"
     },
     "geo:foreach_geometry_element_zone/empty_zones": {
       "status": "XFAIL_COMPARE",
@@ -1349,7 +1349,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Convex Hull (GeometryNodeConvexHull): unsupported Geometry Node `GeometryNodeConvexHull` in the supported profile"
+      "detail": "Error: two-stage evaluation topology diverged from full evaluation (verts 66 vs 66, faces 123 vs 123)"
     },
     "geo:geometry/convex_hull_other_geometry_types": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1370,7 +1370,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes.001::Convex Hull (GeometryNodeConvexHull): unsupported Geometry Node `GeometryNodeConvexHull` in the supported profile"
+      "detail": "[Error] Geometry Nodes.001::Curves to Grease Pencil (GeometryNodeCurvesToGreasePencil): unsupported Geometry Node `GeometryNodeCurvesToGreasePencil` in the supported profile"
     },
     "geo:geometry/delete_geometry": {
       "status": "XFAIL_COMPARE",
@@ -1581,7 +1581,7 @@
       "detail": "The number of points is different"
     },
     "geo:geometry/merge_geometry": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeBooleanMath",
         "FunctionNodeRandomValue",
@@ -1601,10 +1601,10 @@
         "NodeGroupOutput",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Merge by Distance::Cluster by Distance (GeometryNodeClusterByDistance): unsupported Geometry Node `GeometryNodeClusterByDistance` in the supported profile"
+      "detail": "The number of corners is different"
     },
     "geo:geometry/merge_geometry_simple": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeClusterByDistance",
         "GeometryNodeInputNamedAttribute",
@@ -1612,7 +1612,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Cluster by Distance (GeometryNodeClusterByDistance): unsupported Geometry Node `GeometryNodeClusterByDistance` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:geometry/principal_component_analysis": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1632,7 +1632,7 @@
       "detail": "[Error] Geometry Principal Components::<output> (NodeGroupOutput): node group has no output node"
     },
     "geo:geometry/raycast": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeInputNamedAttribute",
         "GeometryNodeJoinGeometry",
@@ -1643,7 +1643,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Raycast (GeometryNodeRaycast): unsupported Geometry Node `GeometryNodeRaycast` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:geometry/realize_instances_materials": {
       "status": "XFAIL_COMPARE",
@@ -1747,7 +1747,7 @@
       "detail": "Same"
     },
     "geo:grease_pencil/grease_pencil_curves_conversion": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "FunctionNodeInputBool",
         "FunctionNodeRandomValue",
@@ -1764,17 +1764,17 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "Suzanne: unsupported Object Info target type GREASEPENCIL"
+      "detail": "[Error] Geometry Nodes.001::Grease Pencil to Curves.002 (GeometryNodeGreasePencilToCurves): unsupported Geometry Node `GeometryNodeGreasePencilToCurves` in the supported profile"
     },
     "geo:grease_pencil/sample_index_grease_pencil": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeObjectInfo",
         "GeometryNodeRealizeInstances",
         "NodeGroupOutput"
       ],
-      "detail": "Suzanne: unsupported Object Info target type GREASEPENCIL"
+      "detail": "[Error] Geometry Nodes.001::Object Info (GeometryNodeObjectInfo): Object Info requires an exported mesh or curve for `Suzanne`"
     },
     "geo:import/import_csv_dash_separated": {
       "status": "PASS",
@@ -1936,7 +1936,7 @@
       "detail": "Same"
     },
     "geo:instance/realize_instances_single": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCurvePrimitiveBezierSegment",
@@ -1955,7 +1955,7 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "Suzanne: unsupported Object Info target type GREASEPENCIL"
+      "detail": "[Error] Geometry Nodes.001::Object Info (GeometryNodeObjectInfo): Object Info requires an exported mesh or curve for `Suzanne`"
     },
     "geo:list/basic_eval": {
       "status": "XFAIL_COMPARE",
@@ -1987,7 +1987,7 @@
         "NodeClosureOutput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Mesh to SDF Grid (GeometryNodeMeshToSDFGrid): unsupported Geometry Node `GeometryNodeMeshToSDFGrid` in the supported profile"
+      "detail": "[Error] Geometry Nodes:: (): unsupported use of a volume grid: this operation does not accept grids"
     },
     "geo:list/filter": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -3711,7 +3711,7 @@
       "detail": "The number of points is different"
     },
     "geo:mesh/sample_nearest_surface": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeDistributePointsOnFaces",
         "GeometryNodeInputNamedAttribute",
@@ -3722,10 +3722,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Sample Nearest Surface (GeometryNodeSampleNearestSurface): unsupported Geometry Node `GeometryNodeSampleNearestSurface` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:mesh/sample_uv_surface": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeDistributePointsOnFaces",
         "GeometryNodeInputNamedAttribute",
@@ -3736,7 +3736,7 @@
         "NodeGroupOutput",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Sample UV Surface (GeometryNodeSampleUVSurface): unsupported Geometry Node `GeometryNodeSampleUVSurface` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/set_position_normals_update": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -3759,7 +3759,7 @@
       "detail": "test_object: expected one Geometry Nodes modifier, found 2"
     },
     "geo:mesh/shortest_path": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeRandomValue",
@@ -3780,7 +3780,7 @@
         "NodeGroupOutput",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "[Error] Geometry Nodes::Shortest Edge Paths (GeometryNodeInputShortestEdgePaths): unsupported Geometry Node `GeometryNodeInputShortestEdgePaths` in the supported profile"
+      "detail": "Same"
     },
     "geo:mesh/split_edges/cube": {
       "status": "PASS",
@@ -4072,7 +4072,7 @@
       "detail": "test_object: additional enabled modifiers are outside the export profile"
     },
     "geo:mesh/uv_unwrap": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeStoreNamedAttribute",
@@ -4080,7 +4080,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::UV Unwrap.002 (GeometryNodeUVUnwrap): unsupported Geometry Node `GeometryNodeUVUnwrap` in the supported profile"
+      "detail": "Some values of the corner attributes are different"
     },
     "geo:mesh/vertex_neighbors": {
       "status": "XFAIL_COMPARE",
@@ -4982,7 +4982,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:volume/clip_grid": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCombineTransform",
         "FunctionNodeMatrixMultiply",
@@ -4995,10 +4995,10 @@
         "NodeGroupOutput",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Geometry Nodes::Grid Clip (GeometryNodeGridClip): unsupported Geometry Node `GeometryNodeGridClip` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:volume/cube_grid_topology": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCubeGridTopology",
         "GeometryNodeFieldToGrid",
@@ -5008,7 +5008,7 @@
         "NodeGroupOutput",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Geometry Nodes::Set Grid Background (GeometryNodeSetGridBackground): unsupported Geometry Node `GeometryNodeSetGridBackground` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:volume/grid_advect": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5028,7 +5028,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Mesh to Density Grid (GeometryNodeMeshToDensityGrid): unsupported Geometry Node `GeometryNodeMeshToDensityGrid` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Advect Grid (GeometryNodeGridAdvect): unsupported Geometry Node `GeometryNodeGridAdvect` in the supported profile"
     },
     "geo:volume/grid_dilate": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5087,10 +5087,10 @@
         "ShaderNodeValToRGB",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Mesh to SDF Grid (GeometryNodeMeshToSDFGrid): unsupported Geometry Node `GeometryNodeMeshToSDFGrid` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Grid Curl (GeometryNodeGridCurl): unsupported Geometry Node `GeometryNodeGridCurl` in the supported profile"
     },
     "geo:volume/grid_to_points": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeSeparateTransform",
         "GeometryNodeCubeGridTopology",
@@ -5108,10 +5108,10 @@
         "ShaderNodeTexNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Grid to Points (GeometryNodeGridToPoints): unsupported Geometry Node `GeometryNodeGridToPoints` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:volume/mesh_to_volume": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeGeometryToInstance",
         "GeometryNodeInputIndex",
@@ -5124,7 +5124,7 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Mesh to Volume (GeometryNodeMeshToVolume): unsupported Geometry Node `GeometryNodeMeshToVolume` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:volume/sdf_grid_filtering": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
