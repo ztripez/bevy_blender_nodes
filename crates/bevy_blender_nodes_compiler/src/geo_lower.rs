@@ -3008,7 +3008,7 @@ fn lower_tree_output(
             .find(|s| s.bl_idname == "NodeSocketGeometry"),
     };
     ctx.active_groups.insert(tree.name.clone());
-    let reg = if let Some(target) = target {
+    let mut reg = if let Some(target) = target {
         eval_geo_socket(sink, target, &mut scope, ctx, depth)
     } else {
         ctx.diagnostics.push(CompilerDiagnostic {
@@ -3020,8 +3020,40 @@ fn lower_tree_output(
         });
         ctx.prog.push(GeoInstr::InputGeometry)
     };
+    if requested_out_id.is_none() && tree.name == ctx.project.root_geo_tree {
+        for out_attr in &ctx.project.output_attributes {
+            let Some(sock) = sink
+                .inputs
+                .iter()
+                .find(|s| s.identifier == out_attr.socket_identifier)
+            else {
+                continue;
+            };
+            let val_reg = eval_geo_socket(sink, sock, &mut scope, ctx, depth);
+            let ty = parse_socket_storage_type(&out_attr.data_type);
+            reg = ctx.prog.push(GeoInstr::StoreNamedAttribute {
+                geo: reg,
+                domain: parse_domain(&out_attr.domain),
+                selection: None,
+                name: out_attr.attribute_name.clone(),
+                value: val_reg,
+                ty,
+            });
+        }
+    }
     ctx.active_groups.remove(&tree.name);
     reg
+}
+
+fn parse_socket_storage_type(socket_type: &str) -> AttrStorageType {
+    match socket_type {
+        "NodeSocketInt" => AttrStorageType::Int,
+        "NodeSocketBool" => AttrStorageType::Bool,
+        "NodeSocketVector" | "NodeSocketColor" => AttrStorageType::Vec3,
+        "NodeSocketRotation" => AttrStorageType::Quat,
+        "NodeSocketMatrix" => AttrStorageType::Mat4,
+        _ => AttrStorageType::Float,
+    }
 }
 
 pub(super) fn find_geo_node<'a>(tree: &'a GeoTreeIr, name: &str) -> Option<&'a GraphNodeIr> {

@@ -2339,7 +2339,11 @@ fn run_foreach_zone_interp(
     let src_geo = (*crate::interpreter::eval_geo_reg(state, geo)).clone();
     let elem_dom = if matches!(
         domain,
-        AttrDomainIr::Edge | AttrDomainIr::Face | AttrDomainIr::Curve | AttrDomainIr::Instance
+        AttrDomainIr::Edge
+            | AttrDomainIr::Face
+            | AttrDomainIr::Curve
+            | AttrDomainIr::Instance
+            | AttrDomainIr::Layer
     ) {
         domain
     } else {
@@ -2375,7 +2379,7 @@ fn run_foreach_zone_interp(
                 main_cols[m][e] = eval_dyn_mut(state, mr, EvalContext::on(&elem, elem_dom, 0));
             }
             for (gi, grp) in gen_groups.iter().enumerate() {
-                let g_piece = capture_generation_piece(state, grp);
+                let g_piece = capture_generation_piece(state, grp, &comp, domain, e);
                 gen_accum[gi].push(g_piece);
             }
         }
@@ -2416,8 +2420,16 @@ fn run_foreach_zone_interp(
 }
 
 /// Evaluates one generation geometry for the current element and captures its fields onto it.
-fn capture_generation_piece(state: &mut InterpState<'_>, grp: &ForeachGenGroup) -> GeoData {
-    let mut g_piece = (*crate::interpreter::eval_geo_reg(state, grp.geo_reg)).clone();
+fn capture_generation_piece(
+    state: &mut InterpState<'_>,
+    grp: &ForeachGenGroup,
+    src_comp: &GeoData,
+    src_domain: AttrDomainIr,
+    elem_idx: usize,
+) -> GeoData {
+    let raw_piece = (*crate::interpreter::eval_geo_reg(state, grp.geo_reg)).clone();
+    let mut g_piece =
+        volume::propagate_foreach_attributes(src_comp, src_domain, elem_idx, raw_piece);
     for gf in &grp.fields {
         crate::interpreter::prewarm_geo_deps(state, gf.field_reg);
         let fdom = gf.domain;

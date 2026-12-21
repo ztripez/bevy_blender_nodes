@@ -444,6 +444,176 @@ impl GreasePencilData {
             self.attributes.remove(name);
         }
     }
+
+    /// Total control points across all layer drawings.
+    #[must_use]
+    pub fn point_count(&self) -> usize {
+        self.layers
+            .iter()
+            .filter_map(|l| l.strokes.as_ref())
+            .map(|c| c.control_point_count())
+            .sum()
+    }
+
+    /// Total strokes (`Curve` domain) across all layer drawings.
+    #[must_use]
+    pub fn spline_count(&self) -> usize {
+        self.layers
+            .iter()
+            .filter_map(|l| l.strokes.as_ref())
+            .map(|c| c.splines.len())
+            .sum()
+    }
+
+    /// Looks up `(layer_idx, spline, control_idx)` for global Grease Pencil point `idx`.
+    #[must_use]
+    pub fn control_at(&self, mut idx: usize) -> Option<(usize, &EvaluatedSpline, usize)> {
+        for (li, layer) in self.layers.iter().enumerate() {
+            let Some(curve) = &layer.strokes else {
+                continue;
+            };
+            for sp in &curve.splines {
+                if idx < sp.control_point_count {
+                    return Some((li, sp, idx));
+                }
+                idx -= sp.control_point_count;
+            }
+        }
+        None
+    }
+
+    /// Looks up `(layer_idx, spline)` for global Grease Pencil stroke index `idx`.
+    #[must_use]
+    pub fn spline_at(&self, mut idx: usize) -> Option<(usize, &EvaluatedSpline)> {
+        for (li, layer) in self.layers.iter().enumerate() {
+            let Some(curve) = &layer.strokes else {
+                continue;
+            };
+            if idx < curve.splines.len() {
+                return Some((li, &curve.splines[idx]));
+            }
+            idx -= curve.splines.len();
+        }
+        None
+    }
+
+    /// Builds a single-layer Grease Pencil copy preserving `layer_idx`'s metadata and attributes
+    /// while replacing its drawing strokes.
+    #[must_use]
+    pub fn single_layer_with_strokes(
+        &self,
+        layer_idx: usize,
+        strokes: Option<Arc<EvaluatedCurve>>,
+    ) -> Self {
+        let mut gp = self.gather_layers(&[layer_idx]);
+        if let Some(layer) = gp.layers.first_mut() {
+            layer.strokes = strokes;
+        }
+        gp
+    }
+
+    /// Stores a `Point` or `Curve` domain attribute sequentially across all layer strokes.
+    pub fn store_drawing_attr(&mut self, domain: AttrDomainIr, name: &str, col: &AttrColumn) {
+        let mut start = 0usize;
+        for layer in &mut self.layers {
+            let Some(curve) = layer.strokes.as_mut() else {
+                continue;
+            };
+            for sp in &mut Arc::make_mut(curve).splines {
+                if domain == AttrDomainIr::Curve && name == "id" {
+                    continue;
+                }
+                let count = if domain == AttrDomainIr::Curve {
+                    1
+                } else {
+                    sp.control_point_count
+                };
+                let indices: Vec<usize> = (start..start + count).collect();
+                sp.attributes.retain(|(_, k), _| k != name);
+                sp.attributes
+                    .insert((domain, name.to_owned()), col.gather(&indices));
+                start += count;
+            }
+        }
+    }
+
+    /// Reads an attribute from Grease Pencil drawings (`Point`/`Curve`), falling back to `Layer`
+    /// attributes or adapting between `Point` and `Curve` when stored on another drawing domain.
+    #[must_use]
+    pub fn attr_on_drawing(
+        &self,
+        domain: AttrDomainIr,
+        name: &str,
+        idx: usize,
+    ) -> Option<AttrValue> {
+        match domain {
+            AttrDomainIr::Curve => {
+                let (li, sp) = self.spline_at(idx)?;
+                sp.attribute(name, None)
+                    .or_else(|| self.has_layer_attr(name).then(|| self.layer_attr(name, li)))
+            }
+            AttrDomainIr::Point => {
+                let (li, sp, pt) = self.control_at(idx)?;
+                sp.attribute(name, Some(pt))
+                    .or_else(|| sp.attribute(name, None))
+                    .or_else(|| self.has_layer_attr(name).then(|| self.layer_attr(name, li)))
+            }
+            AttrDomainIr::Layer => Some(self.layer_attr(name, idx)),
+            _ => None,
+        }
+    }
+
+    /// Evaluates `domain_position` for Grease Pencil `Point`, `Curve`, or `Layer`.
+    #[must_use]
+    pub fn domain_position(&self, domain: AttrDomainIr, idx: usize) -> Option<Vec3> {
+        let pt_pos = |sp: &EvaluatedSpline, j: usize| {
+            if sp.curve_type == crate::curves::ops::CurveType::Nurbs {
+                sp.control_positions.get(j).copied().unwrap_or(Vec3::ZERO)
+            } else {
+                sp.polyline.get(sp.control_sample(j)).copied().unwrap_or(Vec3::ZERO)
+            }
+        };
+        match domain {
+            AttrDomainIr::Point => {
+                let (_, sp, j) = self.control_at(idx)?;
+                Some(pt_pos(sp, j))
+            }
+            AttrDomainIr::Curve => {
+                let (_, sp) = self.spline_at(idx)?;
+                let n = sp.control_point_count.max(1) as f32;
+                let sum: Vec3 = (0..sp.control_point_count).map(|j| pt_pos(sp, j)).sum();
+                Some(sum / n)
+            }
+            _ => None,
+        }
+    }
+
+    /// Updates control point positions across all layers using a per-point field on `GeoData`.
+    #[must_use]
+    pub fn set_positions(&self, field: &impl Fn(&GeoData, usize) -> Vec3) -> Self {
+        let eval_geo = GeoData {
+            grease_pencil: Some(Arc::new(self.clone())),
+            ..GeoData::default()
+        };
+        let mut out = self.clone();
+        let mut base = 0usize;
+        for layer in &mut out.layers {
+            let Some(strokes) = &layer.strokes else {
+                continue;
+            };
+            let n = strokes.control_point_count();
+            if n == 0 {
+                continue;
+            }
+            let sub_curve = GeoData::from_curves(Arc::clone(strokes));
+            let updated = crate::curves::ops::set_curve_positions(sub_curve, &|_, j| {
+                field(&eval_geo, base + j)
+            });
+            layer.strokes = updated.curves;
+            base += n;
+        }
+        out
+    }
 }
 
 fn instance_curves_to_gp(

@@ -287,6 +287,25 @@ impl AttrColumn {
             }
         }
     }
+
+    /// Appends each coerced [`AttrValue`] from `vals` onto `self`.
+    pub fn extend_values(&mut self, vals: &[AttrValue]) {
+        match self {
+            Self::Float(dst) => dst.extend(vals.iter().map(|v| v.as_f32())),
+            Self::Int(dst) => dst.extend(vals.iter().map(|v| v.as_i32())),
+            Self::Bool(dst) => dst.extend(vals.iter().map(|v| v.as_bool())),
+            Self::Vec3(dst) => dst.extend(vals.iter().map(|v| v.as_vec3())),
+            Self::Color(dst) => dst.extend(vals.iter().map(|v| match *v {
+                AttrValue::Color(rgba) => rgba,
+                other => {
+                    let rgb = other.as_vec3();
+                    [rgb.x, rgb.y, rgb.z, 1.0]
+                }
+            })),
+            Self::Quat(dst) => dst.extend(vals.iter().map(|v| v.as_quat())),
+            Self::Mat4(dst) => dst.extend(vals.iter().map(|v| v.as_mat4())),
+        }
+    }
 }
 
 fn filter_slice<T: Copy>(src: &[T], keep: &[bool]) -> Vec<T> {
@@ -736,7 +755,13 @@ impl GeoData {
         if domain == AttrDomainIr::Instance {
             self.instances.len()
         } else if domain == AttrDomainIr::Curve {
-            self.curves.as_ref().map_or(0, |curve| curve.splines.len())
+            if let Some(curve) = &self.curves {
+                curve.splines.len()
+            } else {
+                self.grease_pencil
+                    .as_deref()
+                    .map_or(0, super::grease_pencil::GreasePencilData::spline_count)
+            }
         } else if domain == AttrDomainIr::Layer {
             self.grease_pencil
                 .as_deref()
@@ -888,6 +913,9 @@ impl GeoData {
                 }
                 if g.curves.is_some() {
                     g = crate::curves::ops::set_curve_positions(g, &field);
+                }
+                if let Some(gp) = &g.grease_pencil {
+                    g.grease_pencil = Some(Arc::new(gp.set_positions(&field)));
                 }
                 g
             })
@@ -1054,7 +1082,19 @@ impl GeoData {
         } else if domain == AttrDomainIr::Curve
             || (domain == AttrDomainIr::Point && self.points.is_empty() && self.curves.is_some())
         {
-            self.store_spline_attribute(domain, &name_s, &col);
+            if self.curves.is_some() {
+                self.store_spline_attribute(domain, &name_s, &col);
+            } else if let Some(gp) = self.grease_pencil.as_mut() {
+                Arc::make_mut(gp).store_drawing_attr(domain, &name_s, &col);
+            }
+        } else if domain == AttrDomainIr::Point
+            && self.points.is_empty()
+            && self.curves.is_none()
+            && self.grease_pencil.is_some()
+        {
+            if let Some(gp) = self.grease_pencil.as_mut() {
+                Arc::make_mut(gp).store_drawing_attr(domain, &name_s, &col);
+            }
         } else {
             self.points.attributes.insert((domain, name_s), col);
         }
@@ -1221,10 +1261,107 @@ impl GeoData {
                 instances.push(placed);
             }
         }
+        if self.points.is_empty()
+            && self.point_cloud.is_none()
+            && (self.curves.is_some() || self.grease_pencil.is_some())
+        {
+            instances.extend(self.collect_spline_instances(
+                prototype,
+                group.as_ref(),
+                &selection,
+                &instance_index,
+                &rotation_euler,
+                &scale,
+            ));
+        }
         Self {
             instances,
             ..Self::default()
         }
+    }
+
+    fn collect_spline_instances<FSel, FIdx, FRot, FScale>(
+        &self,
+        prototype: &Self,
+        group: Option<&PlacedInstance>,
+        selection: &FSel,
+        instance_index: &FIdx,
+        rotation_euler: &FRot,
+        scale: &FScale,
+    ) -> Vec<PlacedInstance>
+    where
+        FSel: Fn(&PointTable, usize) -> bool,
+        FIdx: Fn(&PointTable, usize) -> i32,
+        FRot: Fn(&PointTable, usize) -> Vec3,
+        FScale: Fn(&PointTable, usize) -> Vec3,
+    {
+        let mut instances = Vec::new();
+        let mut idx = 0usize;
+        let push_pt = |pos: Vec3,
+                       pt_attrs: Vec<(String, AttrValue)>,
+                       i: usize,
+                       out: &mut Vec<PlacedInstance>| {
+            if !selection(&self.points, i) {
+                return;
+            }
+            let mut placed = group
+                .unwrap_or_else(|| {
+                    let pick = instance_index(&self.points, i)
+                        .rem_euclid(prototype.instances.len() as i32)
+                        as usize;
+                    &prototype.instances[pick]
+                })
+                .clone();
+            placed.place_in(pos, rotation_euler(&self.points, i), scale(&self.points, i));
+            for (k, v) in pt_attrs {
+                placed.attributes.insert(k, v);
+            }
+            out.push(placed);
+        };
+        if let Some(curve) = &self.curves {
+            for sp in &curve.splines {
+                for j in 0..sp.control_point_count {
+                    let pos = self.domain_position(AttrDomainIr::Point, idx);
+                    let mut attrs = Vec::new();
+                    for ((d, name), col) in &sp.attributes {
+                        match d {
+                            AttrDomainIr::Point => attrs.push((name.clone(), col.get(j))),
+                            AttrDomainIr::Curve => attrs.push((name.clone(), col.get(0))),
+                            _ => {}
+                        }
+                    }
+                    push_pt(pos, attrs, idx, &mut instances);
+                    idx += 1;
+                }
+            }
+        } else if let Some(gp) = &self.grease_pencil {
+            for (li, layer) in gp.layers.iter().enumerate() {
+                let Some(strokes) = &layer.strokes else {
+                    continue;
+                };
+                for sp in &strokes.splines {
+                    for j in 0..sp.control_point_count {
+                        let pos = gp
+                            .domain_position(AttrDomainIr::Point, idx)
+                            .unwrap_or(Vec3::ZERO);
+                        let mut attrs = Vec::new();
+                        for (name, col) in &gp.attributes {
+                            attrs.push((name.clone(), col.get(li)));
+                        }
+                        for ((d, name), col) in &sp.attributes {
+                            match d {
+                                AttrDomainIr::Curve => attrs.push((name.clone(), col.get(0))),
+                                AttrDomainIr::Point => attrs.push((name.clone(), col.get(j))),
+                                _ => {}
+                            }
+                        }
+                        push_pt(pos, attrs, idx, &mut instances);
+                        idx += 1;
+                    }
+                }
+            }
+        }
+        instances
     }
 
     /// Translates selected instances in local or global space (`GeometryNodeTranslateInstances`).

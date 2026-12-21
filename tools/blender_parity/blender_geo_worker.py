@@ -182,11 +182,26 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         mesh.attributes.remove(mesh.attributes["sharp_face"])
 
     corner_uvs = mesh_data.get("corner_uvs", [])
-    if len(corner_uvs) == len(mesh.loops) and len(mesh.loops) > 0 and expected_mesh.uv_layers:
+    if len(mesh.loops) > 0 and expected_mesh.uv_layers:
         uv_name = expected_mesh.uv_layers[0].name
-        uv_layer = mesh.uv_layers.new(name=uv_name)
-        flat_uv = [c for uv in corner_uvs for c in uv]
-        uv_layer.uv.foreach_set("vector", flat_uv)
+        explicit_uv = next(
+            (
+                attr["values"]
+                for attr in mesh_data.get("attributes", [])
+                if attr["name"] == uv_name
+                and attr["domain"] == "CORNER"
+                and len(attr["values"]) == len(mesh.loops)
+            ),
+            None,
+        )
+        if explicit_uv is not None:
+            uv_layer = mesh.uv_layers.new(name=uv_name)
+            flat_uv = [c for uv in explicit_uv for c in (uv[:2] if isinstance(uv, list) else (uv, 0.0))]
+            uv_layer.uv.foreach_set("vector", flat_uv)
+        elif len(corner_uvs) == len(mesh.loops):
+            uv_layer = mesh.uv_layers.new(name=uv_name)
+            flat_uv = [c for uv in corner_uvs for c in uv]
+            uv_layer.uv.foreach_set("vector", flat_uv)
 
     skip_builtin = {
         "position",

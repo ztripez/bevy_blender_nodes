@@ -33,7 +33,7 @@ impl GeoData {
     /// Position for a mesh element, cloud point, curve control or spline centroid.
     pub fn domain_position(&self, domain: Domain, i: usize) -> Vec3 {
         match domain {
-            Domain::Curve => self.spline_at(domain, i).map_or(Vec3::ZERO, |s| {
+            Domain::Curve if self.curves.is_some() => self.spline_at(domain, i).map_or(Vec3::ZERO, |s| {
                 (0..s.control_point_count)
                     .map(|j| {
                         if s.curve_type == CurveType::Nurbs {
@@ -53,6 +53,16 @@ impl GeoData {
                         s.polyline[s.control_sample(j)]
                     }
                 })
+            }
+            Domain::Curve | Domain::Point
+                if self.points.is_empty()
+                    && self.curves.is_none()
+                    && self.grease_pencil.is_some() =>
+            {
+                self.grease_pencil
+                    .as_deref()
+                    .and_then(|gp| gp.domain_position(domain, i))
+                    .unwrap_or(Vec3::ZERO)
             }
             _ => self.points.domain_position(domain, i),
         }
@@ -99,11 +109,13 @@ impl GeoData {
 
     /// Number of elements when evaluating attributes on one component.
     pub fn attribute_domain_len(&self, domain: Domain) -> usize {
-        if domain == Domain::Point
-            && self.points.is_empty()
-            && let Some(curve) = &self.curves
-        {
-            return curve.control_point_count();
+        if domain == Domain::Point && self.points.is_empty() {
+            if let Some(curve) = &self.curves {
+                return curve.control_point_count();
+            }
+            if let Some(gp) = &self.grease_pencil {
+                return gp.point_count();
+            }
         }
         self.domain_len(domain)
     }
@@ -132,12 +144,25 @@ impl GeoData {
                 .grease_pencil
                 .as_deref()
                 .map(|gp| gp.layer_attr(name, i)),
-            Domain::Curve => self
+            Domain::Curve if self.curves.is_some() => self
                 .spline_at(domain, i)
                 .and_then(|spline| spline.attribute(name, None)),
+            Domain::Curve if self.grease_pencil.is_some() => self
+                .grease_pencil
+                .as_deref()
+                .and_then(|gp| gp.attr_on_drawing(domain, name, i)),
             Domain::Point if self.points.is_empty() && self.curves.is_some() => self
                 .control_at(i)
                 .and_then(|(spline, j)| spline.attribute(name, Some(j))),
+            Domain::Point
+                if self.points.is_empty()
+                    && self.curves.is_none()
+                    && self.grease_pencil.is_some() =>
+            {
+                self.grease_pencil
+                    .as_deref()
+                    .and_then(|gp| gp.attr_on_drawing(domain, name, i))
+            }
             _ => return self.points.attr_on_domain(domain, name, i),
         };
         value.unwrap_or(AttrValue::Float(0.))
@@ -331,7 +356,7 @@ impl EvaluatedSpline {
         point * (self.polyline.len() - 1) / segments
     }
 
-    fn attribute(&self, name: &str, point: Option<usize>) -> Option<AttrValue> {
+    pub(crate) fn attribute(&self, name: &str, point: Option<usize>) -> Option<AttrValue> {
         if let Some(col) = self.attributes.get(&(Domain::Curve, name.to_owned())) {
             return Some(col.get(0));
         }
