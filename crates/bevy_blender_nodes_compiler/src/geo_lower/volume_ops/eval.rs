@@ -329,7 +329,8 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::SetGridTransform { .. }
         | VolumeOpInstr::GridClip { .. }
         | VolumeOpInstr::GridVoxelize { .. }
-        | VolumeOpInstr::GridPrune { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::GridPrune { .. }
+        | VolumeOpInstr::GridDilateErode { .. } => unreachable!("handled in helper"),
     }
 }
 
@@ -409,6 +410,24 @@ fn eval_grid_op(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoDa
                 Some(g) => {
                     grid::grid_value(std::sync::Arc::new(grid::grid_prune(&g, *mode, threshold)))
                 }
+                None => GeoData::default(),
+            })
+        }
+        VolumeOpInstr::GridDilateErode {
+            grid,
+            steps,
+            connectivity,
+            tiles,
+        } => {
+            let grid_arc = grid_of(state, *grid);
+            let steps = int(state, *steps);
+            Some(match grid_arc {
+                Some(g) => grid::grid_value(std::sync::Arc::new(grid::grid_dilate_erode(
+                    &g,
+                    steps,
+                    *connectivity,
+                    *tiles,
+                ))),
                 None => GeoData::default(),
             })
         }

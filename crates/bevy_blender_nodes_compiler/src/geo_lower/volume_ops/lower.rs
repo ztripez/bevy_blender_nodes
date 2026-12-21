@@ -8,8 +8,9 @@ use crate::geo_lower::{
 };
 use crate::sockets;
 use bevy_blender_nodes_core::grid::{
-    DistributeVolumeMode, GridValueType, VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR,
-    VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR, VOXEL_Z_ATTR,
+    Connectivity, DistributeVolumeMode, GridValueType, TilePolicy, VOXEL_EXTENT_X_ATTR,
+    VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,
+    VOXEL_Z_ATTR,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 
@@ -442,6 +443,28 @@ fn grid_clip(n: &mut Node<'_, '_, '_, '_, '_>) -> GeoReg {
     n.push(op)
 }
 
+fn grid_dilate_erode(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let connectivity = match n.menu("Connectivity", "connectivity", "FACE")?.as_str() {
+        "FACE" => Connectivity::Face,
+        "FACE_EDGE" | "EDGE" => Connectivity::FaceEdge,
+        "FACE_EDGE_VERTEX" | "VERTEX" => Connectivity::FaceEdgeVertex,
+        other => return n.unsupported(other),
+    };
+    let tiles = match n.menu("Tiles", "tiles", "PRESERVE")?.as_str() {
+        "IGNORE" => TilePolicy::Ignore,
+        "EXPAND" => TilePolicy::Expand,
+        "PRESERVE" => TilePolicy::Preserve,
+        other => return n.unsupported(other),
+    };
+    let op = VolumeOpInstr::GridDilateErode {
+        grid: n.grid("Grid"),
+        steps: n.input("Steps"),
+        connectivity,
+        tiles,
+    };
+    Some(n.push(op))
+}
+
 fn grid_prune(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     let Some(value_type) = grid_type(n.source) else {
         return n.unsupported("grid data type");
@@ -569,6 +592,7 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeSetGridTransform" => set_grid_transform(n, out_name),
         "GeometryNodeSetGridBackground" => set_grid_background(n),
         "GeometryNodeGridClip" => Some(grid_clip(n)),
+        "GeometryNodeGridDilateAndErode" => grid_dilate_erode(n),
         "GeometryNodeGridVoxelize" => {
             let grid = n.grid("Grid");
             Some(n.push(VolumeOpInstr::GridVoxelize { grid }))

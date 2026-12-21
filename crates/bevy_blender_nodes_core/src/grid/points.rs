@@ -107,11 +107,7 @@ pub fn cube_grid_topology(
                 let origin = IVec3::new(bx, by, bz) * LEAF_DIM;
                 let block_max = origin + IVec3::splat(LEAF_DIM - 1);
                 if origin.cmpge(min_ijk).all() && block_max.cmple(max_ijk).all() {
-                    tree.insert_tile(Tile {
-                        origin,
-                        value: true,
-                        active: true,
-                    });
+                    tree.insert_leaf(Leaf::filled(origin, true, true));
                 } else {
                     let mut leaf = Leaf::filled(origin, false, false);
                     for offset in 0..leaf.values.len() {

@@ -18,7 +18,7 @@ pub(super) use validate::validate;
 
 use super::GeoReg;
 use bevy_blender_nodes_core::grid::{
-    DistributeVolumeMode, GridInterpolation, GridPruneMode, GridValueType,
+    Connectivity, DistributeVolumeMode, GridInterpolation, GridPruneMode, GridValueType, TilePolicy,
 };
 use serde::{Deserialize, Serialize};
 
@@ -269,6 +269,17 @@ pub enum VolumeOpInstr {
         /// Output grid value type.
         value_type: GridValueType,
     },
+    /// `GeometryNodeGridDilateAndErode`.
+    GridDilateErode {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Steps`.
+        steps: GeoReg,
+        /// `Connectivity`.
+        connectivity: Connectivity,
+        /// `Tiles`.
+        tiles: TilePolicy,
+    },
 }
 
 /// Grid field instructions producing scalar, vector, boolean or matrix values.
@@ -391,6 +402,7 @@ impl VolumeOpInstr {
                 | Self::GridClip { .. }
                 | Self::GridVoxelize { .. }
                 | Self::GridPrune { .. }
+                | Self::GridDilateErode { .. }
         )
     }
 
@@ -406,7 +418,8 @@ impl VolumeOpInstr {
             | Self::SetGridTransform { grid, .. }
             | Self::GridClip { grid, .. }
             | Self::GridVoxelize { grid }
-            | Self::GridPrune { grid, .. } => vec![*grid],
+            | Self::GridPrune { grid, .. }
+            | Self::GridDilateErode { grid, .. } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
@@ -510,6 +523,7 @@ impl VolumeOpInstr {
             Self::GridPrune {
                 grid, threshold, ..
             } => vec![*grid, *threshold],
+            Self::GridDilateErode { grid, steps, .. } => vec![*grid, *steps],
         }
     }
 }

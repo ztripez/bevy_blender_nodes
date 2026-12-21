@@ -243,7 +243,11 @@ pub fn grid_voxelize(grid: &VolumeGrid) -> VolumeGrid {
     out
 }
 
-fn prune_threshold_tree<T: Copy>(tree: &mut Tree<T>, approx_eq: impl Fn(T, T) -> bool) {
+fn prune_threshold_tree<T: Copy>(
+    tree: &mut Tree<T>,
+    approx_eq: impl Fn(T, T) -> bool,
+    collapse_leaf: impl Fn(&[T]) -> Option<T>,
+) {
     let bg = tree.background();
     let tiles_to_drop: Vec<IVec3> = tree
         .tiles()
@@ -265,16 +269,15 @@ fn prune_threshold_tree<T: Copy>(tree: &mut Tree<T>, approx_eq: impl Fn(T, T) ->
         if !same_state {
             continue;
         }
-        let first = leaf.values[0];
-        if !leaf.values.iter().all(|&v| approx_eq(v, first)) {
+        let Some(tile_val) = collapse_leaf(&leaf.values) else {
             continue;
-        }
-        if !on && approx_eq(first, bg) {
+        };
+        if !on && approx_eq(tile_val, bg) {
             to_drop.push(leaf.origin);
         } else {
             to_tile.push(Tile {
                 origin: leaf.origin,
-                value: first,
+                value: tile_val,
                 active: on,
             });
         }
@@ -287,7 +290,7 @@ fn prune_threshold_tree<T: Copy>(tree: &mut Tree<T>, approx_eq: impl Fn(T, T) ->
     }
 }
 
-fn prune_sdf_float(tree: &mut Tree<f32>) {
+pub(super) fn prune_sdf_float(tree: &mut Tree<f32>) {
     let bg = tree.background().abs();
     let mut to_tile = Vec::new();
     let mut to_drop = Vec::new();
@@ -339,20 +342,72 @@ pub fn grid_prune(grid: &VolumeGrid, mode: GridPruneMode, threshold: GridScalar)
     out
 }
 
+fn median_f32(values: &[f32]) -> f32 {
+    let mut sorted = values.to_vec();
+    let mid = (sorted.len() - 1) >> 1;
+    let (_, val, _) = sorted.select_nth_unstable_by(mid, f32::total_cmp);
+    *val
+}
+
+fn median_i32(values: &[i32]) -> i32 {
+    let mut sorted = values.to_vec();
+    let mid = (sorted.len() - 1) >> 1;
+    let (_, val, _) = sorted.select_nth_unstable(mid);
+    *val
+}
+
 fn prune_threshold(out: &mut VolumeGrid, threshold: GridScalar) {
     match &mut out.data {
         GridStorage::Float(t) => {
             let tol = threshold.as_f32().abs();
-            prune_threshold_tree(t, |a, b| (a - b).abs() <= tol);
+            prune_threshold_tree(
+                t,
+                |a, b| (a - b).abs() <= tol,
+                |vals| {
+                    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+                    for &v in vals {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                    (hi - lo <= tol).then(|| median_f32(vals))
+                },
+            );
         }
         GridStorage::Int(t) => {
             let tol = u64::from(threshold.as_i32().unsigned_abs());
-            prune_threshold_tree(t, |a, b| i64::from(a).abs_diff(i64::from(b)) <= tol);
+            prune_threshold_tree(
+                t,
+                |a, b| i64::from(a).abs_diff(i64::from(b)) <= tol,
+                |vals| {
+                    let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+                    for &v in vals {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                    (i64::from(hi).abs_diff(i64::from(lo)) <= tol).then(|| median_i32(vals))
+                },
+            );
         }
-        GridStorage::Bool(t) => prune_threshold_tree(t, |a, b| a == b),
+        GridStorage::Bool(t) => prune_threshold_tree(
+            t,
+            |a, b| a == b,
+            |vals| vals.iter().all(|&v| v == vals[0]).then_some(vals[0]),
+        ),
         GridStorage::Vec3(t) => {
             let tol = threshold.as_vec3().abs();
-            prune_threshold_tree(t, |a, b| (a - b).abs().cmple(tol).all());
+            prune_threshold_tree(
+                t,
+                |a, b| (a - b).abs().cmple(tol).all(),
+                |vals| {
+                    let (mut lo, mut hi) =
+                        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+                    for &v in vals {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                    (hi - lo).cmple(tol).all().then_some(vals[0])
+                },
+            );
         }
     }
 }
