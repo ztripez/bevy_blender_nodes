@@ -1630,6 +1630,7 @@ fn space_transform(
 }
 
 fn eval_gradient_scalar(p: Vec3, kind: GradientKind) -> f32 {
+    let sphere_len = || p.z.mul_add(p.z, p.y.mul_add(p.y, p.x * p.x)).sqrt();
     let raw = match kind {
         GradientKind::Linear => p.x,
         GradientKind::Quadratic => p.x.max(0.0).powi(2),
@@ -1638,8 +1639,8 @@ fn eval_gradient_scalar(p: Vec3, kind: GradientKind) -> f32 {
             r * r * (3.0 - 2.0 * r)
         }
         GradientKind::Diagonal => f32::midpoint(p.x, p.y),
-        GradientKind::Spherical => (0.999_999 - p.length()).max(0.0),
-        GradientKind::QuadraticSphere => (0.999_999 - p.length()).max(0.0).powi(2),
+        GradientKind::Spherical => (0.999_999 - sphere_len()).max(0.0),
+        GradientKind::QuadraticSphere => (0.999_999 - sphere_len()).max(0.0).powi(2),
         GradientKind::Radial => {
             let a = if p.x == 0.0 && p.y == 0.0 {
                 0.0
