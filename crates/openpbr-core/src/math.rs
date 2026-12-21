@@ -674,6 +674,22 @@ pub fn bake_uv_height_to_normal_rgba8(
 }
 
 fn sample_tex(tex: &TextureBinding, ctx: &SurfaceSampleCtx) -> (Vec3, f32) {
+    if !ctx.textures_rgb.contains_key(&tex.slot_name)
+        && let Some(img) = ctx.images.get(&tex.slot_name)
+    {
+        let uv = Vec2::new(
+            ctx.uv.x * tex.uv_scale[0] + tex.uv_offset[0],
+            ctx.uv.y * tex.uv_scale[1] + tex.uv_offset[1],
+        );
+        return crate::image_sample::sample_decoded_2d(
+            img,
+            uv,
+            crate::image_sample::ImageInterpolation::Linear,
+            crate::image_sample::ImageExtension::from_wrap_mode(tex.wrap),
+            tex.encoding,
+            false,
+        );
+    }
     let raw = ctx
         .textures_rgb
         .get(&tex.slot_name)
@@ -775,11 +791,7 @@ pub fn eval_expr_vec3(id: ExprId, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> 
             }
         }
         ExprNode::TangentNormalMap { color, strength } => {
-            let frame = sample_tangent_frame(ctx);
-            let tangent = eval_expr_vec3(*color, graph, ctx) * 2.0 - Vec3::ONE;
-            let mapped = unit_or_z(frame * tangent);
-            let weight = eval_expr_vec3(*strength, graph, ctx).x.max(0.0);
-            unit_or_z(frame.z_axis.lerp(mapped, weight))
+            eval_tangent_normal_map(*color, *strength, graph, ctx)
         }
         ExprNode::Geometry(g) => match g {
             GeometryInput::Uv0 => Vec3::new(ctx.uv.x, ctx.uv.y, 0.0),
@@ -1229,6 +1241,95 @@ fn sample_tangent_frame(ctx: &SurfaceSampleCtx) -> bevy_math::Mat3 {
     bevy_math::Mat3::from_cols(t, n.cross(t) * sign.signum(), n)
 }
 
+fn eval_tangent_normal_map(
+    color: ExprId,
+    strength: ExprId,
+    graph: &ExprGraph,
+    ctx: &SurfaceSampleCtx,
+) -> Vec3 {
+    let mut c = eval_expr_vec3(color, graph, ctx) * 2.0 - Vec3::ONE;
+    let s = eval_expr_vec3(strength, graph, ctx).x;
+    if (s - 1.0).abs() > 0.0 {
+        c.x *= s;
+        c.y *= s;
+        c.z = 1.0 + (c.z - 1.0) * s.clamp(0.0, 1.0);
+    }
+    let sh_n = unit_or_z(ctx.world_normal);
+    let geom_n = if ctx.backfacing { -sh_n } else { sh_n };
+    let [tx, ty, tz, sign] = ctx.world_tangent;
+    let t = Vec3::new(tx, ty, tz);
+    let t = (t - geom_n * geom_n.dot(t))
+        .try_normalize()
+        .unwrap_or_else(|| geom_n.any_orthonormal_vector());
+    let b = geom_n.cross(t) * sign.signum();
+    let mapped = t * c.x + b * c.y + geom_n * c.z;
+    let Some(mut world_n) = mapped.try_normalize() else {
+        return sh_n;
+    };
+    if ctx.backfacing {
+        world_n = -world_n;
+    }
+    world_n
+}
+
+fn eval_image_sample_node(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> Vec3 {
+    let ExprNode::ImageSample {
+        binding,
+        image_name,
+        vector,
+        interpolation,
+        extension,
+        box_blend,
+        unassociate_alpha,
+        ..
+    } = node
+    else {
+        return Vec3::ZERO;
+    };
+    let img = image_name
+        .as_deref()
+        .and_then(|k| ctx.images.get(k))
+        .or_else(|| ctx.images.get(&binding.slot_name));
+    let (rgb, alpha) = if let Some(img) = img {
+        let co = eval_expr_vec3(*vector, graph, ctx);
+        if let Some(blend) = *box_blend {
+            let n_obj = space_transform(
+                unit_or_z(ctx.world_normal),
+                CoordinateSpace::World,
+                CoordinateSpace::Object,
+                TransformKind::Normal,
+                ctx,
+            );
+            crate::image_sample::sample_decoded_box(
+                img,
+                co,
+                n_obj,
+                blend,
+                *interpolation,
+                *extension,
+                binding.encoding,
+                *unassociate_alpha,
+            )
+        } else {
+            crate::image_sample::sample_decoded_2d(
+                img,
+                co.truncate(),
+                *interpolation,
+                *extension,
+                binding.encoding,
+                *unassociate_alpha,
+            )
+        }
+    } else {
+        sample_tex(binding, ctx)
+    };
+    if binding.swizzle == TextureSwizzle::Rgb {
+        rgb
+    } else {
+        Vec3::splat(swizzle_scalar(rgb, alpha, binding.swizzle))
+    }
+}
+
 fn sample_normal(
     input: &Input<[f32; 3]>,
     space: crate::NormalSpace,
@@ -1497,6 +1598,7 @@ fn eval_blender_voronoi_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
         ExprNode::TexProjection { coord, kind } => {
             crate::procedural::eval_tex_projection(eval_expr_vec3(*coord, graph, ctx), *kind)
         }
+        ExprNode::ImageSample { .. } => eval_image_sample_node(node, graph, ctx),
         other => eval_pattern_vec3(other, graph, ctx),
     }
 }

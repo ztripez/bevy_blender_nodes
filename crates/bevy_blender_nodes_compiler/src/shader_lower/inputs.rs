@@ -333,7 +333,16 @@ pub(super) fn texture_coordinate(
     }
     match output {
         "Generated" => ctx.graph.push(ExprNode::GeneratedPosition),
-        "Normal" => geometry_input(ctx.graph, GeometryInput::WorldNormal),
+        "Normal" => {
+            let wn = geometry_input(ctx.graph, GeometryInput::WorldNormal);
+            transform(
+                ctx.graph,
+                wn,
+                CoordinateSpace::World,
+                CoordinateSpace::Object,
+                TransformKind::Normal,
+            )
+        }
         "UV" => geometry_input(ctx.graph, GeometryInput::Uv0),
         "Reflection" => ctx.graph.push(ExprNode::TexCoordReflection),
         "Camera" => camera_position(ctx.graph),
@@ -346,6 +355,29 @@ pub(super) fn texture_coordinate(
             );
             ctx.graph.push(ExprNode::TexCoordWindow)
         }
-        _ => geometry_input(ctx.graph, GeometryInput::ObjectPosition),
+        _ => {
+            if let Some(SocketValue::Mat4(m)) = node.properties.get("bbn_texco_object_inv_matrix") {
+                return transform_point_by_mat4(ctx.graph, *m);
+            }
+            geometry_input(ctx.graph, GeometryInput::ObjectPosition)
+        }
     }
+}
+
+fn transform_point_by_mat4(graph: &mut ExprGraph, m: [f32; 16]) -> ExprId {
+    let p = geometry_input(graph, GeometryInput::WorldPosition);
+    let mut math = Math(graph);
+    let px = math.component(p, 0);
+    let py = math.component(p, 1);
+    let pz = math.component(p, 2);
+    let c0 = math.0.const_vec3([m[0], m[1], m[2]]);
+    let c1 = math.0.const_vec3([m[4], m[5], m[6]]);
+    let c2 = math.0.const_vec3([m[8], m[9], m[10]]);
+    let c3 = math.0.const_vec3([m[12], m[13], m[14]]);
+    let t0 = math.scale(c0, px);
+    let t1 = math.scale(c1, py);
+    let t2 = math.scale(c2, pz);
+    let s01 = math.vadd(t0, t1);
+    let s012 = math.vadd(s01, t2);
+    math.vadd(s012, c3)
 }

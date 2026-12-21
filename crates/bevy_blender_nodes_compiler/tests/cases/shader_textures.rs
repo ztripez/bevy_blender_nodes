@@ -181,11 +181,11 @@ fn mapping_vector_type_ignores_location() {
 }
 
 #[test]
-fn image_texture_rejects_a_mapping_it_cannot_apply() {
+fn image_texture_applies_rotated_mapping_and_projections() {
     let image = node(
         "Image",
         "ShaderNodeTexImage",
-        &[],
+        &[("projection", text("TUBE"))],
         vec![vector("Vector", [0.0; 3])],
         vec![out("Color", "NodeSocketColor")],
     );
@@ -194,11 +194,20 @@ fn image_texture_rejects_a_mapping_it_cannot_apply() {
         vec![link("Node", "Vector", "Image", "Vector", 0)],
         ("Image", "Color"),
     );
-    assert!(
-        errors(&lowered)
-            .iter()
-            .any(|message| message.contains("without rotation")),
-        "{:?}",
-        lowered.diagnostics
+    assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+    let mut ctx = SurfaceSampleCtx::standard_test();
+    ctx.images.insert(
+        "Image".to_string(),
+        openpbr_core::image_sample::SampledImage2d {
+            width: 2,
+            height: 2,
+            pixels: vec![
+                [0.2, 0.4, 0.6, 1.0],
+                [0.8, 0.2, 0.1, 1.0],
+                [0.1, 0.9, 0.3, 1.0],
+                [0.5, 0.5, 0.5, 1.0],
+            ],
+        },
     );
+    assert!(sample(&lowered, &ctx).is_finite());
 }

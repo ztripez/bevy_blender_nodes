@@ -74,6 +74,26 @@ pub trait WeslBindingResolver {
             "vec3<f32>(0.0, 0.0, 1.0)".to_string()
         }
     }
+
+    /// Resolves a texture sample at an arbitrary Bevy-space `vec2<f32>` UV expression.
+    fn resolve_texture_at_uv(&self, tex: &TextureBinding, bevy_uv_wgsl: &str) -> String {
+        let mut probe = tex.clone();
+        probe.uv_scale = [0.0, 0.0];
+        probe.uv_offset = [0.0, 0.0];
+        let raw = if probe.swizzle == TextureSwizzle::Rgb {
+            self.resolve_texture_vec3(&probe)
+        } else {
+            format!("vec3<f32>({})", self.resolve_texture_scalar(&probe))
+        };
+        raw.replace(
+            "vec2<f32>(frag_uv0.x * 0.0 + 0.0, 1.0 - ((1.0 - frag_uv0.y) * 0.0 + 0.0))",
+            bevy_uv_wgsl,
+        )
+        .replace(
+            "vec2<f32>(v_uv0.x * 0.0 + 0.0, 1.0 - ((1.0 - v_uv0.y) * 0.0 + 0.0))",
+            bevy_uv_wgsl,
+        )
+    }
 }
 
 fn collect_reachable(graph: &ExprGraph, root: ExprId, set: &mut BTreeSet<ExprId>) {
@@ -206,13 +226,22 @@ pub fn emit_expr_ssa_bindings(
                 let rgb = vref(*color);
                 let weight = sref(*strength);
                 let n = resolver.resolve_geometry(GeometryInput::WorldNormal);
+                let _ = writeln!(out, "    let {var}_raw = {rgb} * 2.0 - vec3<f32>(1.0);");
                 let _ = writeln!(
                     out,
-                    "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, {rgb} * 2.0 - vec3<f32>(1.0));"
+                    "    let {var}_ts = vec3<f32>({var}_raw.x * ({weight}), {var}_raw.y * ({weight}), mix(1.0, {var}_raw.z, clamp({weight}, 0.0, 1.0)));"
                 );
                 let _ = writeln!(
                     out,
-                    "    let {var} = normalize(mix({n}, vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y), max({weight}, 0.0)));"
+                    "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, {var}_ts);"
+                );
+                let _ = writeln!(
+                    out,
+                    "    let {var}_wn = vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y);"
+                );
+                let _ = writeln!(
+                    out,
+                    "    let {var} = select({n}, normalize({var}_wn), dot({var}_wn, {var}_wn) > 1e-16);"
                 );
             }
             other => emit_expr_node_wgsl(&mut out, &var, other, var_prefix, resolver),
@@ -891,6 +920,12 @@ fn emit_blender_tex_wgsl(
                 *kind as u32
             );
         }
+        ExprNode::ImageSample {
+            binding,
+            vector,
+            box_blend,
+            ..
+        } => emit_image_sample_wgsl(out, var, binding, &vref(*vector), *box_blend, resolver),
         ExprNode::BlenderNoise {
             vector,
             w,
@@ -1087,6 +1122,55 @@ fn emit_pattern_tex_wgsl(
         _ => return emit_checker_tex_wgsl(out, var, node, var_prefix, resolver),
     };
     let _ = writeln!(out, "    let {var}: vec3<f32> = {call};");
+}
+
+fn emit_image_sample_wgsl(
+    out: &mut String,
+    var: &str,
+    binding: &TextureBinding,
+    co_expr: &str,
+    box_blend: Option<f32>,
+    resolver: &dyn WeslBindingResolver,
+) {
+    if let Some(blend) = box_blend {
+        let wn = resolver.resolve_geometry(GeometryInput::WorldNormal);
+        let obj_m = resolver.resolve_object_matrix();
+        let view_m = resolver.resolve_view_matrix();
+        let _ = writeln!(
+            out,
+            "    let {var}_sn = openpbr_space_transform({wn}, {obj_m}, {view_m}, 0u, 1u, 2u);"
+        );
+        let _ = writeln!(
+            out,
+            "    let {var}_w = openpbr_box_weights({var}_sn, {blend:?});"
+        );
+        let _ = writeln!(
+            out,
+            "    let {var}_ux = vec2<f32>(select({co_expr}.y, 1.0 - {co_expr}.y, {var}_sn.x < 0.0), 1.0 - {co_expr}.z);"
+        );
+        let _ = writeln!(
+            out,
+            "    let {var}_uy = vec2<f32>(select({co_expr}.x, 1.0 - {co_expr}.x, {var}_sn.y > 0.0), 1.0 - {co_expr}.z);"
+        );
+        let _ = writeln!(
+            out,
+            "    let {var}_uz = vec2<f32>(select({co_expr}.y, 1.0 - {co_expr}.y, {var}_sn.z > 0.0), 1.0 - {co_expr}.x);"
+        );
+        let sx = resolver.resolve_texture_at_uv(binding, &format!("{var}_ux"));
+        let sy = resolver.resolve_texture_at_uv(binding, &format!("{var}_uy"));
+        let sz = resolver.resolve_texture_at_uv(binding, &format!("{var}_uz"));
+        let _ = writeln!(
+            out,
+            "    let {var}: vec3<f32> = {var}_w.x * ({sx}) + {var}_w.y * ({sy}) + {var}_w.z * ({sz});"
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "    let {var}_uv = vec2<f32>({co_expr}.x, 1.0 - {co_expr}.y);"
+        );
+        let sampled = resolver.resolve_texture_at_uv(binding, &format!("{var}_uv"));
+        let _ = writeln!(out, "    let {var}: vec3<f32> = {sampled};");
+    }
 }
 
 fn emit_checker_tex_wgsl(

@@ -162,10 +162,35 @@ def node_record(node):
     if node.bl_idname == "FunctionNodeInputIntVector":
         vec = list(getattr(node, "vector", (0, 0, 0)))
         props["vector"] = [float(vec[0]), float(vec[1]), float(vec[2]) if len(vec) > 2 else 0.0]
+    if node.bl_idname == "ShaderNodeTexCoord" and getattr(node, "object", None) is not None:
+        inv = node.object.matrix_world.inverted_safe()
+        props["bbn_texco_object_inv_matrix"] = [float(v) for col in inv.col for v in col]
     if getattr(node, "image", None):
         props["image_name"] = node.image.name
         props["colorspace"] = node.image.colorspace_settings.name
-    if node.mute:
+        props["image_is_float"] = bool(node.image.is_float)
+        props["image_alpha_mode"] = node.image.alpha_mode
+    tex_map = getattr(node, "texture_mapping", None)
+    if tex_map is not None:
+        t_loc = [float(v) for v in tex_map.translation]
+        t_rot = [float(v) for v in tex_map.rotation]
+        t_scl = [float(v) for v in tex_map.scale]
+        if (
+            any(abs(v) > 1e-7 for v in t_loc)
+            or any(abs(v) > 1e-7 for v in t_rot)
+            or any(abs(v - 1.0) > 1e-7 for v in t_scl)
+            or getattr(tex_map, "use_min", False)
+            or getattr(tex_map, "use_max", False)
+        ):
+            props["bbn_tex_mapping_translation"] = t_loc
+            props["bbn_tex_mapping_rotation"] = t_rot
+            props["bbn_tex_mapping_scale"] = t_scl
+            props["bbn_tex_mapping_type"] = tex_map.vector_type
+            if getattr(tex_map, "use_min", False):
+                props["bbn_tex_mapping_min"] = [float(v) for v in tex_map.min]
+            if getattr(tex_map, "use_max", False):
+                props["bbn_tex_mapping_max"] = [float(v) for v in tex_map.max]
+    if node.mute and node.bl_idname != "NodeFrame":
         raise ValueError(f"{node.id_data.name}.{node.name}: muted nodes require bypass wiring")
     record = {
         "name": node.name, "label": node.label, "bl_idname": node.bl_idname, "properties": props,
@@ -201,9 +226,61 @@ def node_record(node):
     return record
 
 
-def tree_record(tree):
+def _bypass_muted_shader_nodes(tree, raw_links):
+    """Resolve muted functional nodes via Blender internal_links in shader node trees."""
+    muted = {n.name: n for n in tree.nodes if n.mute and n.bl_idname != "NodeFrame"}
+    if not muted:
+        return [n for n in tree.nodes if not (n.mute and n.bl_idname == "NodeFrame")], raw_links, {}
+    incoming = {}
+    for lk in raw_links:
+        incoming.setdefault((lk["to_node"], lk["to_socket"]), []).append(lk)
+    internal = {}
+    for name, n in muted.items():
+        for il in getattr(n, "internal_links", ()):
+            if il.from_socket and il.to_socket:
+                internal[(name, il.to_socket.identifier)] = il.from_socket
+
+    def resolve_upstream(node_name, sock_ident, seen):
+        if (node_name, sock_ident) in seen:
+            return None, None
+        if node_name not in muted:
+            return ("LINK", (node_name, sock_ident))
+        in_sock = internal.get((node_name, sock_ident))
+        if in_sock is None:
+            return ("UNLINKED", None)
+        srcs = incoming.get((node_name, in_sock.identifier), ())
+        if srcs:
+            s0 = srcs[0]
+            return resolve_upstream(s0["from_node"], s0["from_socket"], seen | {(node_name, sock_ident)})
+        return ("DEFAULT", default_value(getattr(in_sock, "default_value", None)))
+
+    rewritten = []
+    overrides = {}
+    for lk in raw_links:
+        if lk["to_node"] in muted:
+            continue
+        if lk["from_node"] not in muted:
+            rewritten.append(lk)
+            continue
+        kind, payload = resolve_upstream(lk["from_node"], lk["from_socket"], set())
+        if kind == "LINK" and payload is not None:
+            up_node, up_sock_id = payload
+            up_node_obj = tree.nodes.get(up_node)
+            up_name = lk["from_socket_name"]
+            if up_node_obj is not None:
+                for s in up_node_obj.outputs:
+                    if s.identifier == up_sock_id:
+                        up_name = s.name
+                        break
+            rewritten.append({**lk, "from_node": up_node, "from_socket": up_sock_id, "from_socket_name": up_name})
+        elif kind == "DEFAULT" and payload is not None:
+            overrides[(lk["to_node"], lk["to_socket"])] = payload
+    kept = [n for n in tree.nodes if not n.mute]
+    return kept, rewritten, overrides
+
+
+def tree_record(tree, bypass_muted=False):
     """Serialize nodes and order multi-input edges according to their Blender sort IDs."""
-    nodes = sorted(tree.nodes, key=lambda n: not getattr(n, "is_active_output", False))
     links = []
     for link in tree.links:
         if link.is_valid and not link.is_muted and link.to_socket.enabled and link.from_socket.enabled:
@@ -213,13 +290,26 @@ def tree_record(tree):
                           "multi_input_sort_id": link.multi_input_sort_id})
     # Blender stores the first visible multi-input link with the greatest sort ID.
     links.sort(key=lambda l: (l["to_node"], l["to_socket"], -l["multi_input_sort_id"]))
+    overrides = {}
+    if bypass_muted:
+        raw_nodes, links, overrides = _bypass_muted_shader_nodes(tree, links)
+    else:
+        raw_nodes = list(tree.nodes)
+    nodes = sorted(raw_nodes, key=lambda n: not getattr(n, "is_active_output", False))
     previous = None
     for link in links:
         target = (link["to_node"], link["to_socket"])
         order = order + 1 if target == previous else 0
         link["multi_input_sort_id"] = order
         previous = target
-    return {"name": tree.name, "nodes": [node_record(n) for n in nodes], "links": links}
+    node_recs = [node_record(n) for n in nodes]
+    if overrides:
+        for nr in node_recs:
+            for inp in nr["inputs"]:
+                key = (nr["name"], inp["identifier"])
+                if key in overrides:
+                    inp["default_value"] = overrides[key]
+    return {"name": tree.name, "nodes": node_recs, "links": links}
 
 
 def walk_trees(root):
@@ -236,17 +326,21 @@ def walk_trees(root):
 
 def shader_tree(tree, root, modifier_targets):
     """Export shader inputs and scalar F-curves, including individual RGB or XYZ channels."""
-    record = tree_record(tree)
+    record = tree_record(tree, bypass_muted=True)
     for direction in ("INPUT", "OUTPUT"):
         record["interface_" + direction.lower() + "s"] = [
             {"name": s.name, "identifier": s.identifier, "bl_idname": s.socket_type,
              "default_value": default_value(getattr(s, "default_value", None))}
             for s in tree.interface.items_tree if s.item_type == "SOCKET" and s.in_out == direction
         ]
-    targets = {s.path_from_id("default_value"): (n, s) for n in tree.nodes for s in n.inputs
-               if hasattr(s, "default_value")}
+    targets = {s.path_from_id("default_value"): (n, s) for n in tree.nodes
+               if not n.mute for s in n.inputs if hasattr(s, "default_value")}
+    muted_paths = {s.path_from_id("default_value") for n in tree.nodes
+                   if n.mute for s in n.inputs if hasattr(s, "default_value")}
     drivers = []
     for curve in all_drivers(tree):
+        if curve.data_path in muted_paths:
+            continue
         target = targets.get(curve.data_path)
         if not target:
             raise ValueError(f"{tree.name}: unsupported driven socket at {curve.data_path}")

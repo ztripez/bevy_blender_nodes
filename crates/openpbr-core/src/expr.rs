@@ -1020,6 +1020,25 @@ pub enum ExprNode {
         /// Projection mapping kind.
         kind: TexProjectionKind,
     },
+    /// Samples a 2D image texture at an explicit coordinate or 3D box projection (`ShaderNodeTexImage` / `ShaderNodeTexEnvironment`).
+    ImageSample {
+        /// Texture slot binding metadata.
+        binding: TextureBinding,
+        /// Optional Blender datablock image name (`node.image.name`) for shared buffer lookup.
+        image_name: Option<String>,
+        /// Child [`ExprNode::Texture`] node so texture dependency crawlers register `binding`.
+        tex_node: ExprId,
+        /// Evaluated 2D UV `[u, v, _]` or 3D box coordinate vector.
+        vector: ExprId,
+        /// Texel filter mode (`Linear`, `Closest`, `Cubic`).
+        interpolation: crate::image_sample::ImageInterpolation,
+        /// Wrap/clip mode (`Repeat`, `Extend`, `Clip`, `Mirror`).
+        extension: crate::image_sample::ImageExtension,
+        /// When `Some(blend)`, evaluates Cycles 3-plane triplanar `BOX` projection.
+        box_blend: Option<f32>,
+        /// Unassociate premultiplied RGB by alpha when `Alpha` output is linked.
+        unassociate_alpha: bool,
+    },
     /// Cycles-exact `ShaderNodeTexWhiteNoise`.
     WhiteNoise {
         /// Input vector (`2D` to `4D`).
@@ -1310,6 +1329,18 @@ impl ExprGraph {
                 deps.textures.insert(tex.slot_name.clone());
                 deps.uses_uv = true;
             }
+            ExprNode::ImageSample {
+                binding,
+                vector,
+                box_blend,
+                ..
+            } => {
+                deps.textures.insert(binding.slot_name.clone());
+                if box_blend.is_some() {
+                    deps.uses_spatial_or_view_geometry = true;
+                }
+                self.collect_deps(*vector, deps, visited);
+            }
             ExprNode::Geometry(g) => match g {
                 GeometryInput::Uv0 => deps.uses_uv = true,
                 GeometryInput::ObjectPosition
@@ -1416,6 +1447,11 @@ impl ExprNode {
             | Self::Checkerboard2d {
                 color1: lhs,
                 color2: rhs,
+                ..
+            }
+            | Self::ImageSample {
+                tex_node: lhs,
+                vector: rhs,
                 ..
             } => vec![*lhs, *rhs],
             other => other.multi_child_ids(),

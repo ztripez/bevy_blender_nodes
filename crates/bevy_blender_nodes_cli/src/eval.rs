@@ -249,6 +249,15 @@ pub fn cmd_eval(
 #[derive(Deserialize)]
 struct ShaderProbeRequest {
     probes: Vec<ShaderProbePoint>,
+    #[serde(default)]
+    images: BTreeMap<String, ProbeImageBuffer>,
+}
+
+#[derive(Deserialize)]
+struct ProbeImageBuffer {
+    width: u32,
+    height: u32,
+    pixels: Vec<f32>,
 }
 
 #[derive(Deserialize)]
@@ -302,6 +311,60 @@ struct EvalShaderSample {
     base_height: f32,
 }
 
+fn decode_probe_images(
+    raw: &BTreeMap<String, ProbeImageBuffer>,
+) -> BTreeMap<String, openpbr_core::image_sample::SampledImage2d> {
+    raw.iter()
+        .map(|(name, buf)| {
+            let pixels = buf
+                .pixels
+                .chunks_exact(4)
+                .map(|c| [c[0], c[1], c[2], c[3]])
+                .collect();
+            (
+                name.clone(),
+                openpbr_core::image_sample::SampledImage2d {
+                    width: buf.width,
+                    height: buf.height,
+                    pixels,
+                },
+            )
+        })
+        .collect()
+}
+
+fn material_image_map(
+    proj: &ProjectIr,
+    mat_name: &str,
+    base: &BTreeMap<String, openpbr_core::image_sample::SampledImage2d>,
+) -> BTreeMap<String, openpbr_core::image_sample::SampledImage2d> {
+    let mut map = base.clone();
+    if base.is_empty() {
+        return map;
+    }
+    let mut bind_tree = |tree: &bevy_blender_nodes_ir::RawShaderTreeIr| {
+        for node in &tree.nodes {
+            if let Some(img_name) = node
+                .properties
+                .get("image_name")
+                .and_then(bevy_blender_nodes_ir::SocketValue::as_str)
+                && let Some(img) = base.get(img_name)
+            {
+                map.insert(node.name.clone(), img.clone());
+            }
+        }
+    };
+    for tree in proj.shader_groups.values() {
+        bind_tree(tree);
+    }
+    if let Some(mat_ir) = proj.materials.iter().find(|m| m.name == mat_name)
+        && let Some(tree) = &mat_ir.raw_blender_tree
+    {
+        bind_tree(tree);
+    }
+    map
+}
+
 pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> anyhow::Result<()> {
     let proj = ProjectIr::load_json(ir_path)?;
     let bundle = analyze_project(&proj);
@@ -323,12 +386,14 @@ pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> a
     let req_bytes = fs::read(probes_path)
         .with_context(|| format!("reading probes file {}", probes_path.display()))?;
     let req: ShaderProbeRequest = serde_json::from_slice(&req_bytes)?;
+    let sampled_images = decode_probe_images(&req.images);
     let params = default_param_map(&proj);
     let vertex_wesl = emit_vertex_wesl(&bundle, "ParityAsset");
     let fragment_wesl = emit_fragment_wesl(&bundle, "ParityAsset");
 
     let mut materials = Vec::with_capacity(bundle.materials.len());
     for mat in &bundle.materials {
+        let mat_images = material_image_map(&proj, &mat.name, &sampled_images);
         let baked_map: BTreeMap<&str, ExprId> = mat
             .baked_textures
             .iter()
@@ -365,6 +430,7 @@ pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> a
                 baked_ao: probe.baked_ao.unwrap_or(1.0),
                 object_random: probe.object_random,
                 params: params.clone(),
+                images: mat_images.clone(),
                 ..SurfaceSampleCtx::default()
             };
             for (k, v) in &probe.vec_attributes {
