@@ -286,7 +286,7 @@ fn grad4(hash: u32, x: f32, y: f32, z: f32, w: f32) -> f32 {
 
 #[inline]
 fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
-    (b - a).mul_add(t, a)
+    a + t * (b - a)
 }
 
 fn snoise_1d(px: f32) -> f32 {
@@ -557,19 +557,15 @@ pub(crate) fn eval_blender_noise(
     if distortion != 0.0 {
         let orig = p;
         if dimensions == 1 {
-            p.w = snoise_dim(1, orig + random_offset(1, 0.0)).mul_add(distortion, p.w);
+            p.w += snoise_dim(1, orig + random_offset(1, 0.0)) * distortion;
         } else {
-            p.x = snoise_dim(dimensions, orig + random_offset(dimensions, 0.0))
-                .mul_add(distortion, p.x);
-            p.y = snoise_dim(dimensions, orig + random_offset(dimensions, 1.0))
-                .mul_add(distortion, p.y);
+            p.x += snoise_dim(dimensions, orig + random_offset(dimensions, 0.0)) * distortion;
+            p.y += snoise_dim(dimensions, orig + random_offset(dimensions, 1.0)) * distortion;
             if dimensions >= 3 {
-                p.z = snoise_dim(dimensions, orig + random_offset(dimensions, 2.0))
-                    .mul_add(distortion, p.z);
+                p.z += snoise_dim(dimensions, orig + random_offset(dimensions, 2.0)) * distortion;
             }
             if dimensions >= 4 {
-                p.w = snoise_dim(dimensions, orig + random_offset(dimensions, 3.0))
-                    .mul_add(distortion, p.w);
+                p.w += snoise_dim(dimensions, orig + random_offset(dimensions, 3.0)) * distortion;
             }
         }
     }
