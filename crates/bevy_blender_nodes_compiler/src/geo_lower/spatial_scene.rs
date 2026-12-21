@@ -3,9 +3,10 @@
 //! transforms, scene/image/bone inputs, and `GeometryNodeStringToCurves`.
 
 use super::{
-    GeoInstr, GeoLowerCtx, GeoReg, GeoSsaProgram, GraphNodeIr, SeparateTransformOut, SocketValue,
-    SwitchValueType, TreeScope, collections, eval_geo_socket, eval_geo_socket_in,
-    eval_geo_socket_optional, has_incoming_link, node_error, node_prop_str, parse_domain, sockets,
+    AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GeoSsaProgram, GraphNodeIr,
+    SeparateTransformOut, SocketValue, SwitchValueType, TreeScope, collections, eval_geo_socket,
+    eval_geo_socket_in, eval_geo_socket_optional, has_incoming_link, node_error, node_prop_str,
+    parse_domain, sockets,
     zones_vol::{ZonesVolInstr, eval_dyn_mut, eval_dyn_reg_readonly},
 };
 use crate::codegen::rust_ssa::{self, RustValKind, call_field_as, coerce_expr, domain_tokens};
@@ -14,6 +15,9 @@ use crate::interpreter::{
 };
 use bevy_blender_nodes_core::domain::scene_inputs::{
     self, BoneInfoOut, ColorMode, ImageExtension, ImageInterp, StringMatchOp,
+};
+use bevy_blender_nodes_core::domain::text_curves::{
+    self, TextAlignX, TextAlignY, TextLayoutParams, TextOverflowMode, TextPivotMode,
 };
 use bevy_blender_nodes_core::volume::{self, DynType, DynamicVal, GeoList};
 use bevy_blender_nodes_core::{AttributeFilterSpec, GeoData, menu_tag};
@@ -239,6 +243,66 @@ pub enum SpatialSceneInstr {
         /// `true` for `Objects` output, `false` for `Collections`.
         want_objects: bool,
     },
+    /// `GeometryNodeStringToCurves` (`Curve Instances` output).
+    StringToCurves {
+        /// Text string register.
+        text: GeoReg,
+        /// Exported font name.
+        font_name: String,
+        /// Font size register.
+        size: GeoReg,
+        /// Character spacing register.
+        char_spacing: GeoReg,
+        /// Word spacing register.
+        word_spacing: GeoReg,
+        /// Line spacing register.
+        line_spacing: GeoReg,
+        /// Text box width register.
+        textbox_width: GeoReg,
+        /// Text box height register.
+        textbox_height: GeoReg,
+        /// Horizontal alignment.
+        align_x: TextAlignX,
+        /// Vertical alignment.
+        align_y: TextAlignY,
+        /// Character pivot mode.
+        pivot_mode: TextPivotMode,
+        /// Overflow mode.
+        overflow: TextOverflowMode,
+        /// Internal instance attribute name for `Line`.
+        line_attr: String,
+        /// Internal instance attribute name for `Word`.
+        word_attr: String,
+        /// Internal instance attribute name for `Pivot Point`.
+        pivot_attr: String,
+    },
+    /// `GeometryNodeStringToCurves` (`Remainder` string output).
+    StringToCurvesRemainder {
+        /// Text string register.
+        text: GeoReg,
+        /// Exported font name.
+        font_name: String,
+        /// Font size register.
+        size: GeoReg,
+        /// Character spacing register.
+        char_spacing: GeoReg,
+        /// Word spacing register.
+        word_spacing: GeoReg,
+        /// Line spacing register.
+        line_spacing: GeoReg,
+        /// Text box width register.
+        textbox_width: GeoReg,
+        /// Text box height register.
+        textbox_height: GeoReg,
+        /// Horizontal alignment.
+        align_x: TextAlignX,
+        /// Vertical alignment.
+        align_y: TextAlignY,
+        /// Character pivot mode.
+        pivot_mode: TextPivotMode,
+        /// Overflow mode.
+        overflow: TextOverflowMode,
+    },
 }
 
 impl SpatialSceneInstr {
@@ -250,6 +314,7 @@ impl SpatialSceneInstr {
             Self::RotateInstances { .. }
                 | Self::ScaleInstances { .. }
                 | Self::ObjectAsInstance { .. }
+                | Self::StringToCurves { .. }
         )
     }
 
@@ -262,6 +327,7 @@ impl SpatialSceneInstr {
                 | Self::RotateInstances { .. }
                 | Self::ScaleInstances { .. }
                 | Self::ObjectAsInstance { .. }
+                | Self::StringToCurves { .. }
         )
     }
 
@@ -285,6 +351,7 @@ impl SpatialSceneInstr {
                 | Self::ConstFont(_)
                 | Self::ImageTexture { want_alpha: false, .. }
                 | Self::CollectionChildren { .. }
+                | Self::StringToCurvesRemainder { .. }
         )
     }
 
@@ -344,16 +411,18 @@ impl SpatialSceneInstr {
                 find,
                 replace,
             } => vec![*string, *find, *replace],
+            _ => self.scene_operand_regs(),
+        }
+    }
+
+    fn scene_operand_regs(&self) -> Vec<GeoReg> {
+        match self {
             Self::GetAttributeNames {
                 geo,
                 filter_data_type,
                 filter_domain,
                 ..
             } => vec![*geo, *filter_data_type, *filter_domain],
-            Self::ConstColor(_)
-            | Self::ConstImage(_)
-            | Self::ConstMaterial(_)
-            | Self::ConstFont(_) => Vec::new(),
             Self::CombineColor {
                 c0, c1, c2, alpha, ..
             } => vec![*c0, *c1, *c2, *alpha],
@@ -386,6 +455,35 @@ impl SpatialSceneInstr {
             Self::ImageTexture { vector, .. } => vector.iter().copied().collect(),
             Self::BoneInfo { bone_name, .. } => vec![*bone_name],
             Self::CollectionChildren { recursive, .. } => vec![*recursive],
+            Self::StringToCurves {
+                text,
+                size,
+                char_spacing,
+                word_spacing,
+                line_spacing,
+                textbox_width,
+                textbox_height,
+                ..
+            }
+            | Self::StringToCurvesRemainder {
+                text,
+                size,
+                char_spacing,
+                word_spacing,
+                line_spacing,
+                textbox_width,
+                textbox_height,
+                ..
+            } => vec![
+                *text,
+                *size,
+                *char_spacing,
+                *word_spacing,
+                *line_spacing,
+                *textbox_width,
+                *textbox_height,
+            ],
+            _ => Vec::new(),
         }
     }
 
@@ -407,7 +505,8 @@ impl SpatialSceneInstr {
             | Self::ConstMaterial(_)
             | Self::ConstFont(_)
             | Self::ImageTexture { want_alpha: false, .. }
-            | Self::CollectionChildren { .. } => RustValKind::Dyn,
+            | Self::CollectionChildren { .. }
+            | Self::StringToCurvesRemainder { .. } => RustValKind::Dyn,
             Self::SeparateColor { .. }
             | Self::ImageTexture { want_alpha: true, .. }
             | Self::BoneInfo {
@@ -421,7 +520,8 @@ impl SpatialSceneInstr {
             Self::BoneInfo { .. } => RustValKind::Mat4,
             Self::RotateInstances { .. }
             | Self::ScaleInstances { .. }
-            | Self::ObjectAsInstance { .. } => RustValKind::Geo,
+            | Self::ObjectAsInstance { .. }
+            | Self::StringToCurves { .. } => RustValKind::Geo,
             Self::StringToValue {
                 is_int,
                 want_length,
@@ -541,6 +641,9 @@ pub(super) fn intercept_node(
         "GeometryNodeBoneInfo" => Some(lower_bone_info(node, out_name, scope, ctx, depth)),
         "GeometryNodeCollectionChildren" => {
             Some(lower_collection_children(node, out_name, scope, ctx, depth))
+        }
+        "GeometryNodeStringToCurves" => {
+            Some(lower_string_to_curves(node, out_name, scope, ctx, depth))
         }
         _ => None,
     }
@@ -1563,6 +1666,264 @@ fn lower_collection_children(
     )
 }
 
+fn parse_text_align_x(s: &str) -> TextAlignX {
+    match s {
+        "CENTER" => TextAlignX::Center,
+        "RIGHT" => TextAlignX::Right,
+        "JUSTIFY" => TextAlignX::Justify,
+        "FLUSH" => TextAlignX::Flush,
+        _ => TextAlignX::Left,
+    }
+}
+
+fn parse_text_align_y(s: &str) -> TextAlignY {
+    match s {
+        "TOP" => TextAlignY::Top,
+        "MIDDLE" => TextAlignY::Middle,
+        "BOTTOM_BASELINE" => TextAlignY::BottomBaseline,
+        "BOTTOM" => TextAlignY::Bottom,
+        _ => TextAlignY::TopBaseline,
+    }
+}
+
+fn parse_text_pivot(s: &str) -> TextPivotMode {
+    match s {
+        "TOP_LEFT" => TextPivotMode::TopLeft,
+        "TOP_CENTER" => TextPivotMode::TopCenter,
+        "TOP_RIGHT" => TextPivotMode::TopRight,
+        "BOTTOM_LEFT" => TextPivotMode::BottomLeft,
+        "BOTTOM_CENTER" => TextPivotMode::BottomCenter,
+        "BOTTOM_RIGHT" => TextPivotMode::BottomRight,
+        _ => TextPivotMode::Midpoint,
+    }
+}
+
+fn parse_text_overflow(s: &str) -> TextOverflowMode {
+    match s {
+        "SCALE_TO_FIT" => TextOverflowMode::ScaleToFit,
+        "TRUNCATE" => TextOverflowMode::Truncate,
+        _ => TextOverflowMode::Overflow,
+    }
+}
+
+fn resolve_const_font(prog: &GeoSsaProgram, reg: GeoReg) -> Result<Option<String>, String> {
+    match prog.instructions.get(reg.0 as usize) {
+        Some(GeoInstr::SpatialScene(op)) => match op.as_ref() {
+            SpatialSceneInstr::ConstFont(opt) => Ok(opt.clone()),
+            _ => Err("Font socket requires an exported font datablock".into()),
+        },
+        Some(GeoInstr::ZonesVol(zv)) => match zv.as_ref() {
+            ZonesVolInstr::ConstString(s) => Ok((!s.is_empty()).then(|| s.clone())),
+            _ => Err("Font socket requires an exported font datablock".into()),
+        },
+        Some(GeoInstr::ConstFloat(_)) => Ok(None),
+        _ => Err("Font socket requires an exported font datablock".into()),
+    }
+}
+
+fn stc_menu_str(
+    node: &GraphNodeIr,
+    tree: &bevy_blender_nodes_ir::GeoTreeIr,
+    sock: &str,
+    prop: &str,
+    default: &str,
+) -> String {
+    literal_menu_norm(node, tree, sock).unwrap_or_else(|| {
+        node_prop_str(node, prop, default)
+            .to_ascii_uppercase()
+            .replace(' ', "_")
+    })
+}
+
+fn stc_inputs(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<(
+    String,
+    [GeoReg; 7],
+    TextAlignX,
+    TextAlignY,
+    TextPivotMode,
+    TextOverflowMode,
+)> {
+    let font_reg = sockets::input(node, "Font")
+        .map(|s| eval_geo_socket(node, s, scope, ctx, depth + 1));
+    let font_opt = match font_reg {
+        Some(r) => match resolve_const_font(ctx.prog, r) {
+            Ok(v) => v,
+            Err(msg) => {
+                node_error(msg, node, scope, ctx);
+                return None;
+            }
+        },
+        None => None,
+    };
+    let font_name = font_opt.unwrap_or_else(|| "Bfont Regular".to_owned());
+    if !ctx.project.referenced_fonts.contains_key(&font_name) {
+        node_error(
+            format!("String to Curves requires exported font `{font_name}`. Re-export the Blender asset with the current exporter."),
+            node,
+            scope,
+            ctx,
+        );
+        return None;
+    }
+    let text = eval_geo_socket_in(node, "String", 0, scope, ctx, depth + 1);
+    let size = eval_geo_socket_in(node, "Size", 1, scope, ctx, depth + 1);
+    let char_spacing = eval_geo_socket_in(node, "Character Spacing", 2, scope, ctx, depth + 1);
+    let word_spacing = eval_geo_socket_in(node, "Word Spacing", 3, scope, ctx, depth + 1);
+    let line_spacing = eval_geo_socket_in(node, "Line Spacing", 4, scope, ctx, depth + 1);
+    let textbox_width = eval_geo_socket_in(node, "Text Box Width", 5, scope, ctx, depth + 1);
+    let textbox_height = eval_geo_socket_in(node, "Text Box Height", 6, scope, ctx, depth + 1);
+    let align_x = parse_text_align_x(&stc_menu_str(node, scope.tree, "Align X", "align_x", "LEFT"));
+    let align_y = parse_text_align_y(&stc_menu_str(
+        node,
+        scope.tree,
+        "Align Y",
+        "align_y",
+        "TOP_BASELINE",
+    ));
+    let pivot_mode = parse_text_pivot(&stc_menu_str(
+        node,
+        scope.tree,
+        "Pivot Point",
+        "pivot_mode",
+        "BOTTOM_LEFT",
+    ));
+    let overflow = parse_text_overflow(&stc_menu_str(
+        node,
+        scope.tree,
+        "Overflow",
+        "overflow",
+        "OVERFLOW",
+    ));
+    Some((
+        font_name,
+        [
+            text,
+            size,
+            char_spacing,
+            word_spacing,
+            line_spacing,
+            textbox_width,
+            textbox_height,
+        ],
+        align_x,
+        align_y,
+        pivot_mode,
+        overflow,
+    ))
+}
+
+fn lower_string_to_curves(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    if out_name == "Remainder" {
+        let Some((font_name, regs, align_x, align_y, pivot_mode, overflow)) =
+            stc_inputs(node, scope, ctx, depth)
+        else {
+            return ctx
+                .prog
+                .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ConstString(
+                    String::new(),
+                ))));
+        };
+        return push(
+            ctx,
+            SpatialSceneInstr::StringToCurvesRemainder {
+                text: regs[0],
+                font_name,
+                size: regs[1],
+                char_spacing: regs[2],
+                word_spacing: regs[3],
+                line_spacing: regs[4],
+                textbox_width: regs[5],
+                textbox_height: regs[6],
+                align_x,
+                align_y,
+                pivot_mode,
+                overflow,
+            },
+        );
+    }
+    let geo = if let Some(&existing) = scope.node_primary_geo.get(&node.name) {
+        existing
+    } else {
+        let Some((font_name, regs, align_x, align_y, pivot_mode, overflow)) =
+            stc_inputs(node, scope, ctx, depth)
+        else {
+            return ctx.prog.push(GeoInstr::JoinGeometry { inputs: vec![] });
+        };
+        let id = ctx.prog.instructions.len() as u32;
+        let linked = |sock: &str| {
+            scope
+                .tree
+                .links
+                .iter()
+                .any(|l| l.from_node == node.name && l.from_socket == sock)
+        };
+        let g = push(
+            ctx,
+            SpatialSceneInstr::StringToCurves {
+                text: regs[0],
+                font_name,
+                size: regs[1],
+                char_spacing: regs[2],
+                word_spacing: regs[3],
+                line_spacing: regs[4],
+                textbox_width: regs[5],
+                textbox_height: regs[6],
+                align_x,
+                align_y,
+                pivot_mode,
+                overflow,
+                line_attr: if linked("Line") {
+                    format!("\0stc_line_{id}")
+                } else {
+                    String::new()
+                },
+                word_attr: if linked("Word") {
+                    format!("\0stc_word_{id}")
+                } else {
+                    String::new()
+                },
+                pivot_attr: if linked("Pivot Point") {
+                    format!("\0stc_pivot_{id}")
+                } else {
+                    String::new()
+                },
+            },
+        );
+        scope.node_primary_geo.insert(node.name.clone(), g);
+        g
+    };
+    let id = geo.0;
+    match out_name {
+        "Line" => ctx.prog.push(GeoInstr::FieldNamedAttribute {
+            name: format!("\0stc_line_{id}"),
+            domain: Some(AttrDomainIr::Instance),
+            ty: AttrStorageType::Int,
+        }),
+        "Word" => ctx.prog.push(GeoInstr::FieldNamedAttribute {
+            name: format!("\0stc_word_{id}"),
+            domain: Some(AttrDomainIr::Instance),
+            ty: AttrStorageType::Int,
+        }),
+        "Pivot Point" => ctx.prog.push(GeoInstr::FieldNamedAttribute {
+            name: format!("\0stc_pivot_{id}"),
+            domain: Some(AttrDomainIr::Instance),
+            ty: AttrStorageType::Vec3,
+        }),
+        _ => geo,
+    }
+}
+
 fn normalize_attr_type(s: &str) -> String {
     match s.to_ascii_uppercase().replace(' ', "_").as_str() {
         "INT" | "INTEGER" => "INT".to_owned(),
@@ -1758,8 +2119,70 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &SpatialSceneInstr) -
             let base = eval_geo_reg(state, *geo);
             Some((*base).clone().as_single_instance(*transform))
         }
+        SpatialSceneInstr::StringToCurves { .. } => eval_string_to_curves(state, instr),
         _ => None,
     }
+}
+
+fn eval_string_to_curves(state: &mut InterpState<'_>, instr: &SpatialSceneInstr) -> Option<GeoData> {
+    let SpatialSceneInstr::StringToCurves {
+        text,
+        font_name,
+        size,
+        char_spacing,
+        word_spacing,
+        line_spacing,
+        textbox_width,
+        textbox_height,
+        align_x,
+        align_y,
+        pivot_mode,
+        overflow,
+        line_attr,
+        word_attr,
+        pivot_attr,
+    } = instr
+    else {
+        return None;
+    };
+    for dep in [
+        *text,
+        *size,
+        *char_spacing,
+        *word_spacing,
+        *line_spacing,
+        *textbox_width,
+        *textbox_height,
+    ] {
+        prewarm_geo_deps(state, dep);
+    }
+    let empty_geo = GeoData::default();
+    let ectx = EvalContext::empty(&empty_geo);
+    let s = eval_dyn_mut(state, *text, ectx).as_string();
+    let Some(atlas) = state.project.referenced_fonts.get(font_name) else {
+        return Some(GeoData::default());
+    };
+    let params = TextLayoutParams {
+        size: eval_field(state, *size, ectx).as_f32(),
+        char_spacing: eval_field(state, *char_spacing, ectx).as_f32(),
+        word_spacing: eval_field(state, *word_spacing, ectx).as_f32(),
+        line_spacing: eval_field(state, *line_spacing, ectx).as_f32(),
+        textbox_width: eval_field(state, *textbox_width, ectx).as_f32(),
+        textbox_height: eval_field(state, *textbox_height, ectx).as_f32(),
+        align_x: *align_x,
+        align_y: *align_y,
+        pivot_mode: *pivot_mode,
+        overflow: *overflow,
+    };
+    let (geo, _) = text_curves::string_to_curves(
+        atlas,
+        &s,
+        params,
+        (!line_attr.is_empty()).then_some(line_attr.as_str()),
+        (!word_attr.is_empty()).then_some(word_attr.as_str()),
+        (!pivot_attr.is_empty()).then_some(pivot_attr.as_str()),
+    );
+    Some(geo)
 }
 
 /// Evaluates a scalar/vector field [`SpatialSceneInstr`] in read-only interpreter context.
@@ -2025,6 +2448,39 @@ fn eval_dyn_scene_input(
                 *want_objects,
             )))
         }
+        SpatialSceneInstr::StringToCurvesRemainder {
+            text,
+            font_name,
+            size,
+            char_spacing,
+            word_spacing,
+            line_spacing,
+            textbox_width,
+            textbox_height,
+            align_x,
+            align_y,
+            pivot_mode,
+            overflow,
+        } => {
+            let s = eval_dyn_reg_readonly(state, *text, ectx).as_string();
+            let Some(atlas) = state.project.referenced_fonts.get(font_name) else {
+                return Some(DynamicVal::String(String::new()));
+            };
+            let params = TextLayoutParams {
+                size: eval_field(state, *size, ectx).as_f32(),
+                char_spacing: eval_field(state, *char_spacing, ectx).as_f32(),
+                word_spacing: eval_field(state, *word_spacing, ectx).as_f32(),
+                line_spacing: eval_field(state, *line_spacing, ectx).as_f32(),
+                textbox_width: eval_field(state, *textbox_width, ectx).as_f32(),
+                textbox_height: eval_field(state, *textbox_height, ectx).as_f32(),
+                align_x: *align_x,
+                align_y: *align_y,
+                pivot_mode: *pivot_mode,
+                overflow: *overflow,
+            };
+            let (_, rem) = text_curves::string_to_curves(atlas, &s, params, None, None, None);
+            DynamicVal::String(rem)
+        }
         _ => return None,
     })
 }
@@ -2052,6 +2508,9 @@ pub(crate) fn eval_dyn_mut_instr(
             *domain,
             ectx,
         ));
+    }
+    if let SpatialSceneInstr::StringToCurvesRemainder { text, .. } = instr {
+        prewarm_geo_deps(state, *text);
     }
     if let Some(v) = eval_dyn_scene_input(state, instr, ectx) {
         return Some(v);
@@ -2173,6 +2632,7 @@ fn eval_dyn_mut_string_or_color(
 }
 
 const SI: &str = "bevy_blender_nodes::core::domain::scene_inputs";
+const TC: &str = "bevy_blender_nodes::core::domain::text_curves";
 
 /// Emits Rust SSA geometry expression for a geometry-producing [`SpatialSceneInstr`].
 pub(crate) fn emit_geo_expr(kinds: &[RustValKind], instr: &SpatialSceneInstr) -> Option<String> {
@@ -2211,6 +2671,41 @@ pub(crate) fn emit_geo_expr(kinds: &[RustValKind], instr: &SpatialSceneInstr) ->
             "Arc::new((*reg_{}).clone().as_single_instance({transform:?}))",
             geo.0
         ),
+        SpatialSceneInstr::StringToCurves {
+            text,
+            font_name,
+            size,
+            char_spacing,
+            word_spacing,
+            line_spacing,
+            textbox_width,
+            textbox_height,
+            align_x,
+            align_y,
+            pivot_mode,
+            overflow,
+            line_attr,
+            word_attr,
+            pivot_attr,
+        } => {
+            let sf = |r: GeoReg| rust_ssa::call_scalar_as(r, kinds, RustValKind::Float);
+            let s = format!(
+                "({}).as_string()",
+                rust_ssa::call_scalar_as(*text, kinds, RustValKind::Dyn)
+            );
+            let la = (!line_attr.is_empty()).then_some(line_attr.as_str());
+            let wa = (!word_attr.is_empty()).then_some(word_attr.as_str());
+            let pa = (!pivot_attr.is_empty()).then_some(pivot_attr.as_str());
+            format!(
+                "Arc::new(ctx.referenced_fonts.get({font_name:?}).map_or_else(GeoData::default, |atlas| {TC}::string_to_curves(atlas, &{s}, {TC}::TextLayoutParams {{ size: {}, char_spacing: {}, word_spacing: {}, line_spacing: {}, textbox_width: {}, textbox_height: {}, align_x: {TC}::TextAlignX::{align_x:?}, align_y: {TC}::TextAlignY::{align_y:?}, pivot_mode: {TC}::TextPivotMode::{pivot_mode:?}, overflow: {TC}::TextOverflowMode::{overflow:?} }}, {la:?}, {wa:?}, {pa:?}).0))",
+                sf(*size),
+                sf(*char_spacing),
+                sf(*word_spacing),
+                sf(*line_spacing),
+                sf(*textbox_width),
+                sf(*textbox_height),
+            )
+        }
         _ => return None,
     })
 }
@@ -2357,6 +2852,32 @@ fn emit_scene_input_body(
             let rec = call_field_as(*recursive, kinds, RustValKind::Bool, "g", "dom", "i");
             dynv(&format!(
                 "DynamicVal::List(Arc::new({SI}::collection_children_list(&ctx.collections, {collection_name:?}, {rec}, {want_objects})))"
+            ))
+        }
+        SpatialSceneInstr::StringToCurvesRemainder {
+            text,
+            font_name,
+            size,
+            char_spacing,
+            word_spacing,
+            line_spacing,
+            textbox_width,
+            textbox_height,
+            align_x,
+            align_y,
+            pivot_mode,
+            overflow,
+        } => {
+            let ff = |r: GeoReg| call_field_as(r, kinds, RustValKind::Float, "g", "dom", "i");
+            let s = dyn_str_expr(*text, kinds);
+            dynv(&format!(
+                "DynamicVal::String(ctx.referenced_fonts.get({font_name:?}).map_or_else(String::new, |atlas| {TC}::string_to_curves(atlas, &{s}, {TC}::TextLayoutParams {{ size: {}, char_spacing: {}, word_spacing: {}, line_spacing: {}, textbox_width: {}, textbox_height: {}, align_x: {TC}::TextAlignX::{align_x:?}, align_y: {TC}::TextAlignY::{align_y:?}, pivot_mode: {TC}::TextPivotMode::{pivot_mode:?}, overflow: {TC}::TextOverflowMode::{overflow:?} }}, None, None, None).1))",
+                ff(*size),
+                ff(*char_spacing),
+                ff(*word_spacing),
+                ff(*line_spacing),
+                ff(*textbox_width),
+                ff(*textbox_height),
             ))
         }
         _ => return None,

@@ -572,6 +572,42 @@ impl GeoData {
             ..Self::default()
         }
     }
+
+    /// Sets positions on points, curves, point clouds, and instances (`GeometryNodeSetPosition`),
+    /// evaluating fields on `AttrDomainIr::Point` for point/curve components and
+    /// `AttrDomainIr::Instance` for instances (without recursing into inline instance geometry).
+    #[must_use]
+    pub fn set_position_with_domain_fields(
+        self,
+        collections: &BTreeMap<String, PrototypeCollectionIr>,
+        field: impl Fn(&Self, bevy_blender_nodes_ir::AttrDomainIr, usize) -> Vec3,
+    ) -> Self {
+        let mut out = self.map_point_components(|mut g| {
+            g.points.positions = (0..g.points.len())
+                .map(|i| field(&g, bevy_blender_nodes_ir::AttrDomainIr::Point, i))
+                .collect();
+            if g.points.face_count() > 0 {
+                crate::primitives::recompute_vertex_normals(&mut g.points);
+            }
+            if g.curves.is_some() {
+                g = crate::curves::ops::set_curve_positions(g, &|cg, i| {
+                    field(cg, bevy_blender_nodes_ir::AttrDomainIr::Point, i)
+                });
+            }
+            g
+        });
+        if !out.instances.is_empty() {
+            let new_positions: Vec<Vec3> = (0..out.instances.len())
+                .map(|i| field(&out, bevy_blender_nodes_ir::AttrDomainIr::Instance, i))
+                .collect();
+            for (i, new_pos) in new_positions.into_iter().enumerate() {
+                let mut m = out.instance_transform(i, collections);
+                m.w_axis = new_pos.extend(1.0);
+                out.instances[i].set_transform(m, collections);
+            }
+        }
+        out
+    }
 }
 
 /// Interpolation mode for `GeometryNodeImageTexture`.

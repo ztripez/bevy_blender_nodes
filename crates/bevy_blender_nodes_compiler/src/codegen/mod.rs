@@ -334,6 +334,8 @@ struct SerializedStaticPayload {
     referenced_armatures: BTreeMap<String, BTreeMap<String, bevy_blender_nodes_ir::ArmatureBoneIr>>,
     #[serde(default)]
     referenced_cameras: BTreeMap<String, bevy_blender_nodes_ir::CameraInfoIr>,
+    #[serde(default)]
+    referenced_fonts: BTreeMap<String, bevy_blender_nodes_ir::FontAtlasIr>,
     input_mesh: Option<bevy_blender_nodes_ir::MeshIr>,
     collections: BTreeMap<String, bevy_blender_nodes_ir::PrototypeCollectionIr>,
     materials_meta: Vec<SerializedMatMeta>,
@@ -449,6 +451,7 @@ fn build_static_payload_and_pngs(
         referenced_images: bundle.project.referenced_images.clone(),
         referenced_armatures: bundle.project.referenced_armatures.clone(),
         referenced_cameras: bundle.project.referenced_cameras.clone(),
+        referenced_fonts: bundle.project.referenced_fonts.clone(),
         input_mesh: bundle.project.input_mesh.clone(),
         collections: bundle.project.collections.clone(),
         materials_meta,

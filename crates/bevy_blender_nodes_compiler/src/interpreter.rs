@@ -627,15 +627,24 @@ fn eval_geo_position_or_filter(state: &mut InterpState<'_>, instr: &GeoInstr) ->
                 prewarm_geo_deps(state, r);
             }
             let base = (*eval_geo_reg(state, *geo)).clone();
-            Some(base.set_position_with_fields(|g, i| {
-                let context = EvalContext::on(g, AttrDomainIr::Point, i);
-                let current = g.domain_position(AttrDomainIr::Point, i);
-                if selection.is_some_and(|r| !eval_field(state, r, context).as_bool()) {
-                    return current;
-                }
-                position.map_or(current, |r| eval_field(state, r, context).as_vec3())
-                    + offset.map_or(Vec3::ZERO, |r| eval_field(state, r, context).as_vec3())
-            }))
+            Some(base.set_position_with_domain_fields(
+                &state.project.collections,
+                |g, dom, i| {
+                    let context = EvalContext::on(g, dom, i);
+                    let current = if dom == AttrDomainIr::Instance {
+                        g.instances.get(i).map_or(Vec3::ZERO, |inst| {
+                            inst.origin_zup(&state.project.collections)
+                        })
+                    } else {
+                        g.domain_position(dom, i)
+                    };
+                    if selection.is_some_and(|r| !eval_field(state, r, context).as_bool()) {
+                        return current;
+                    }
+                    position.map_or(current, |r| eval_field(state, r, context).as_vec3())
+                        + offset.map_or(Vec3::ZERO, |r| eval_field(state, r, context).as_vec3())
+                },
+            ))
         }
         GeoInstr::TransformGeometry {
             geo,
