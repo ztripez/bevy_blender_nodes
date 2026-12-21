@@ -452,3 +452,22 @@ fn list_broadcast_ops_agree() {
         Some(&AttrColumn::Float(vec![10., 11., 12., 10., 11., 12.]))
     );
 }
+
+#[test]
+fn spatial_scene_strings_and_enable_agree() {
+    let geo = both("spatial_scene_strings_and_enable");
+    assert_eq!(ints(&geo, Domain::Point, "val_i")[0], 42);
+}
+
+#[test]
+fn spatial_scene_color_and_instances_agree() {
+    let geo = both("spatial_scene_color_and_instances");
+    assert_eq!(geo.points.positions.len(), 1);
+    assert!((geo.points.positions[0] - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-4);
+}
+
+#[test]
+fn spatial_scene_image_bone_camera_text_agree() {
+    let geo = both("spatial_scene_image_bone_camera_text");
+    assert_eq!(geo.points.positions.len(), 8);
+}

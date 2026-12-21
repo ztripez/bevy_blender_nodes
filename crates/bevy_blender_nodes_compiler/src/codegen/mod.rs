@@ -334,6 +334,8 @@ struct SerializedStaticPayload {
     referenced_armatures: BTreeMap<String, BTreeMap<String, bevy_blender_nodes_ir::ArmatureBoneIr>>,
     #[serde(default)]
     referenced_cameras: BTreeMap<String, bevy_blender_nodes_ir::CameraInfoIr>,
+    #[serde(default)]
+    referenced_fonts: BTreeMap<String, bevy_blender_nodes_ir::FontAtlasIr>,
     input_mesh: Option<bevy_blender_nodes_ir::MeshIr>,
     #[serde(default)]
     input_grease_pencil: Option<bevy_blender_nodes_ir::GreasePencilObjectIr>,
@@ -451,6 +453,7 @@ fn build_static_payload_and_pngs(
         referenced_images: bundle.project.referenced_images.clone(),
         referenced_armatures: bundle.project.referenced_armatures.clone(),
         referenced_cameras: bundle.project.referenced_cameras.clone(),
+        referenced_fonts: bundle.project.referenced_fonts.clone(),
         input_mesh: bundle.project.input_mesh.clone(),
         input_grease_pencil: bundle.project.input_grease_pencil.clone(),
         collections: bundle.project.collections.clone(),
@@ -471,8 +474,13 @@ fn format_param_structs(bundle: &CompiledAssetBundle) -> FormattedParamStructs {
         let ident = &cls.input.rust_ident;
         let name = &cls.input.name;
         let (ty_str, def_lit, as_f32_expr) = match cls.input.value_type {
-            // Collection datablocks have already been bound in the generated graph.
-            ValueType::Collection | ValueType::Object => continue,
+            // Static datablock, string and rotation bindings are embedded in the generated graph.
+            ValueType::Collection
+            | ValueType::Object
+            | ValueType::String
+            | ValueType::Image
+            | ValueType::Material
+            | ValueType::Rotation => continue,
             ValueType::Vec3 => {
                 let [x, y, z] = cls.input.default_value.as_vec3();
                 (

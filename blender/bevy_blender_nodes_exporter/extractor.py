@@ -340,6 +340,193 @@ def camera_record(obj):
     }
 
 
+def collect_fonts_and_chars(trees):
+    """Collect fonts referenced by StringToCurves/InputFont and extra chars in string literals."""
+    fonts = set()
+    extra_chars = set()
+    needs_fonts = False
+    for tree in trees:
+        for node in tree.nodes:
+            if node.bl_idname == "GeometryNodeStringToCurves":
+                needs_fonts = True
+                sock = node.inputs.get("Font")
+                val = getattr(sock, "default_value", None) if sock else None
+                if isinstance(val, bpy.types.VectorFont):
+                    fonts.add(val)
+            elif node.bl_idname == "GeometryNodeInputFont":
+                needs_fonts = True
+                val = getattr(node, "font", None)
+                if isinstance(val, bpy.types.VectorFont):
+                    fonts.add(val)
+            if node.bl_idname == "FunctionNodeInputString":
+                extra_chars.update(getattr(node, "string", ""))
+            for sock in node.inputs:
+                val = getattr(sock, "default_value", None)
+                if isinstance(val, str):
+                    extra_chars.update(val)
+    if needs_fonts and not fonts:
+        bfont = bpy.data.fonts.get("Bfont Regular")
+        if bfont is not None:
+            fonts.add(bfont)
+    return fonts, extra_chars
+
+
+def _extract_curves_splines_by_line(curves_data, num_lines):
+    """Extract per-line Bezier splines from a realized Curves datablock carrying `_bbn_ch`."""
+    ht_map = {0: "FREE", 1: "AUTO", 2: "VECTOR", 3: "ALIGNED"}
+    attrs = curves_data.attributes
+    n_pts = len(curves_data.points)
+    n_crv = len(curves_data.curves)
+    if n_crv == 0 or n_pts == 0:
+        return {}
+    pos = [0.0] * (n_pts * 3)
+    hl = [0.0] * (n_pts * 3)
+    hr = [0.0] * (n_pts * 3)
+    attrs["position"].data.foreach_get("vector", pos)
+    if "handle_left" in attrs:
+        attrs["handle_left"].data.foreach_get("vector", hl)
+    else:
+        hl = pos[:]
+    if "handle_right" in attrs:
+        attrs["handle_right"].data.foreach_get("vector", hr)
+    else:
+        hr = pos[:]
+    htl = [0] * n_pts
+    htr = [0] * n_pts
+    if "handle_type_left" in attrs:
+        attrs["handle_type_left"].data.foreach_get("value", htl)
+    if "handle_type_right" in attrs:
+        attrs["handle_type_right"].data.foreach_get("value", htr)
+    rad = [1.0] * n_pts
+    if "radius" in attrs:
+        attrs["radius"].data.foreach_get("value", rad)
+    tilt = [0.0] * n_pts
+    if "tilt" in attrs:
+        attrs["tilt"].data.foreach_get("value", tilt)
+    cyc = [False] * n_crv
+    if "cyclic" in attrs:
+        attrs["cyclic"].data.foreach_get("value", cyc)
+    res = [12] * n_crv
+    if "resolution" in attrs:
+        attrs["resolution"].data.foreach_get("value", res)
+    ch_line = [0] * n_crv
+    if "_bbn_ch" in attrs:
+        attrs["_bbn_ch"].data.foreach_get("value", ch_line)
+    by_line = {}
+    for ci, curve in enumerate(curves_data.curves):
+        ln = int(ch_line[ci])
+        if ln < 0 or ln >= num_lines:
+            continue
+        start = curve.first_point_index
+        end = start + curve.points_length
+        pts = []
+        for pi in range(start, end):
+            k = pi * 3
+            pts.append({
+                "co": [pos[k], pos[k + 1], pos[k + 2]],
+                "handle_left": [hl[k], hl[k + 1], hl[k + 2]],
+                "handle_right": [hr[k], hr[k + 1], hr[k + 2]],
+                "handle_left_type": ht_map.get(int(htl[pi]), "FREE"),
+                "handle_right_type": ht_map.get(int(htr[pi]), "FREE"),
+                "radius": float(rad[pi]),
+                "tilt": float(tilt[pi]),
+            })
+        by_line.setdefault(ln, []).append({
+            "spline_type": "BEZIER",
+            "resolution_u": int(res[ci]),
+            "cyclic": bool(cyc[ci]),
+            "points": pts,
+        })
+    return by_line
+
+
+def font_atlas_record(font, extra_chars):
+    """Extract exact Blender glyph Bezier outlines, advance widths, and metrics for a VectorFont."""
+    chars = sorted(
+        {chr(c) for c in range(32, 127)}
+        | {ch for ch in extra_chars if ord(ch) >= 32}
+    )
+    hc = bpy.data.hair_curves.new("_bbn_font_probe")
+    ob = bpy.data.objects.new("_bbn_font_probe", hc)
+    bpy.context.scene.collection.objects.link(ob)
+    ng = bpy.data.node_groups.new("_bbn_font_probe_ng", "GeometryNodeTree")
+    ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    out = ng.nodes.new("NodeGroupOutput")
+    stc = ng.nodes.new("GeometryNodeStringToCurves")
+    link_direct = ng.links.new(stc.outputs["Curve Instances"], out.inputs["Geometry"])
+    mod = ob.modifiers.new("GN", "NODES")
+    mod.node_group = ng
+    try:
+        stc.inputs["Font"].default_value = font
+        stc.inputs["Size"].default_value = 1.0
+        # 1) Measure ascent & descent from Align Y = Top / Bottom on "A".
+        stc.inputs["String"].default_value = "A"
+        stc.inputs["Align Y"].default_value = "Top"
+        deps = bpy.context.evaluated_depsgraph_get()
+        ev = ob.evaluated_get(deps)
+        ascent = 0.8
+        for inst in deps.object_instances:
+            if inst.is_instance and inst.parent == ev:
+                ascent = float(-inst.matrix_world.translation.y)
+                break
+        stc.inputs["Align Y"].default_value = "Bottom"
+        deps = bpy.context.evaluated_depsgraph_get()
+        ev = ob.evaluated_get(deps)
+        descent = 0.2
+        for inst in deps.object_instances:
+            if inst.is_instance and inst.parent == ev:
+                descent = float(inst.matrix_world.translation.y)
+                break
+        # 2) Measure every glyph advance directly via lines `c + "I"` (no subtraction error).
+        stc.inputs["Align Y"].default_value = "Top Baseline"
+        stc.inputs["String"].default_value = "\n".join(c + "I" for c in chars)
+        deps = bpy.context.evaluated_depsgraph_get()
+        ev = ob.evaluated_get(deps)
+        max_x_by_line = {}
+        for inst in deps.object_instances:
+            if inst.is_instance and inst.parent == ev:
+                pos = inst.matrix_world.translation
+                ln = int(round(-pos.y))
+                x = float(pos.x)
+                prev = max_x_by_line.get(ln)
+                if prev is None or x > prev:
+                    max_x_by_line[ln] = x
+        # 3) Realize all glyph curves in one pass, tagged with `_bbn_ch` = Line.
+        ng.links.remove(link_direct)
+        store = ng.nodes.new("GeometryNodeStoreNamedAttribute")
+        store.data_type = "INT"
+        store.domain = "INSTANCE"
+        store.inputs["Name"].default_value = "_bbn_ch"
+        rlz = ng.nodes.new("GeometryNodeRealizeInstances")
+        ng.links.new(stc.outputs["Curve Instances"], store.inputs["Geometry"])
+        ng.links.new(stc.outputs["Line"], store.inputs["Value"])
+        ng.links.new(store.outputs["Geometry"], rlz.inputs["Geometry"])
+        ng.links.new(rlz.outputs["Geometry"], out.inputs["Geometry"])
+        stc.inputs["Line Spacing"].default_value = 0.0
+        stc.inputs["String"].default_value = "\n".join(chars)
+        deps = bpy.context.evaluated_depsgraph_get()
+        ev = ob.evaluated_get(deps)
+        splines_by_line = _extract_curves_splines_by_line(ev.data, len(chars))
+        glyphs = {}
+        for line_idx, ch in enumerate(chars):
+            end_x = max_x_by_line.get(line_idx)
+            adv = float(end_x) if (end_x is not None and end_x > 1e-5) else 0.5
+            glyphs[ch] = {
+                "advance": adv,
+                "splines": splines_by_line.get(line_idx, []),
+            }
+        return {
+            "name": font.name,
+            "ascent": float(ascent),
+            "descent": float(descent),
+            "glyphs": glyphs,
+        }
+    finally:
+        bpy.data.objects.remove(ob, do_unlink=True)
+        bpy.data.hair_curves.remove(hc)
+        bpy.data.node_groups.remove(ng)
+
+
 def image_slot(node, image, out_dir, image_paths, export_pack):
     """Describe an authored image binding and write each unique image once."""
     if image.source not in {"FILE", "GENERATED"}:
@@ -509,6 +696,11 @@ def extract_project(root_obj, out_json_path, export_pack=True):
     }
     active_cam = bpy.context.scene.camera
     active_camera_name = active_cam.name if active_cam is not None else None
+    fonts, extra_chars = collect_fonts_and_chars(trees)
+    referenced_fonts = {
+        f.name: font_atlas_record(f, extra_chars)
+        for f in sorted(fonts, key=lambda ft: ft.name)
+    }
 
     mesh_ids, blobs = {}, []
     ao_bakes = {mat: occlusion.material_bake(mat) for mat in material_set - collection_excluded}
@@ -557,8 +749,10 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "referenced_armatures": armatures,
         "referenced_cameras": cameras,
         "active_camera": active_camera_name,
+        "referenced_fonts": referenced_fonts,
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
         **({"output_attributes": output_attributes} if output_attributes else {}),
+        "modifier_outputs": graphs.modifier_outputs(root_tree, modifier),
     }
     out_json_path.write_text(json.dumps(project, indent=2, allow_nan=False), encoding="utf-8")
     return project

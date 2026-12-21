@@ -1977,7 +1977,28 @@ fn eval_dyn_readonly(
             let dv = eval_dyn_reg_readonly(state, *value, ectx);
             let av = crate::interpreter::eval_field(state, *a, ectx).as_i32();
             let bv = crate::interpreter::eval_field(state, *b, ectx).as_i32();
-            DynamicVal::String(volume::eval_value_to_string(*is_int, &dv, av, bv))
+            bevy_blender_nodes_core::domain::scene_inputs::eval_value_to_string_maybe_list(
+                *is_int,
+                &dv,
+                av,
+                bv,
+                |cg, k| {
+                    crate::interpreter::eval_field(
+                        state,
+                        *a,
+                        EvalContext::on(cg, AttrDomainIr::Point, k),
+                    )
+                    .as_i32()
+                },
+                |cg, k| {
+                    crate::interpreter::eval_field(
+                        state,
+                        *b,
+                        EvalContext::on(cg, AttrDomainIr::Point, k),
+                    )
+                    .as_i32()
+                },
+            )
         }
         ZonesVolInstr::StringJoin { delimiter, strings } => {
             let delim = eval_dyn_reg_readonly(state, *delimiter, ectx).as_string();
@@ -1992,17 +2013,32 @@ fn eval_dyn_readonly(
             item_names,
             item_regs,
         } => {
-            let tpl = eval_dyn_reg_readonly(state, *format, ectx).as_string();
+            let tpl_val = eval_dyn_reg_readonly(state, *format, ectx);
             let vals: Vec<DynamicVal> = item_regs
                 .iter()
                 .map(|r| eval_dyn_reg_readonly(state, *r, ectx))
                 .collect();
-            let pairs: Vec<(&str, &DynamicVal)> = item_names
-                .iter()
-                .zip(vals.iter())
-                .map(|(n, v)| (n.as_str(), v))
-                .collect();
-            DynamicVal::String(volume::eval_format_string(&tpl, &pairs))
+            let names: Vec<&str> = item_names.iter().map(String::as_str).collect();
+            bevy_blender_nodes_core::domain::scene_inputs::eval_format_string_maybe_list(
+                &tpl_val,
+                &names,
+                &vals,
+                |cg, k| {
+                    eval_dyn_reg_readonly(
+                        state,
+                        *format,
+                        EvalContext::on(cg, AttrDomainIr::Point, k),
+                    )
+                    .as_string()
+                },
+                |j, cg, k| {
+                    eval_dyn_reg_readonly(
+                        state,
+                        item_regs[j],
+                        EvalContext::on(cg, AttrDomainIr::Point, k),
+                    )
+                },
+            )
         }
         _ => DynamicVal::Empty,
     }
@@ -2176,6 +2212,64 @@ pub(super) fn clear_zone_caches(state: &mut InterpState<'_>, start: GeoReg, max:
     }
 }
 
+fn eval_value_to_string_mut(
+    state: &mut InterpState<'_>,
+    is_int: bool,
+    value: GeoReg,
+    a: GeoReg,
+    b: GeoReg,
+    ectx: EvalContext<'_>,
+) -> DynamicVal {
+    let dv = eval_dyn_mut(state, value, ectx);
+    let av = crate::interpreter::eval_field(state, a, ectx).as_i32();
+    let bv = crate::interpreter::eval_field(state, b, ectx).as_i32();
+    bevy_blender_nodes_core::domain::scene_inputs::eval_value_to_string_maybe_list(
+        is_int,
+        &dv,
+        av,
+        bv,
+        |cg, k| {
+            crate::interpreter::eval_field(state, a, EvalContext::on(cg, AttrDomainIr::Point, k))
+                .as_i32()
+        },
+        |cg, k| {
+            crate::interpreter::eval_field(state, b, EvalContext::on(cg, AttrDomainIr::Point, k))
+                .as_i32()
+        },
+    )
+}
+
+fn eval_format_string_mut(
+    state: &mut InterpState<'_>,
+    format: GeoReg,
+    item_names: &[String],
+    item_regs: &[GeoReg],
+    ectx: EvalContext<'_>,
+) -> DynamicVal {
+    let tpl_val = eval_dyn_mut(state, format, ectx);
+    let vals: Vec<DynamicVal> = item_regs
+        .iter()
+        .map(|r| eval_dyn_mut(state, *r, ectx))
+        .collect();
+    let names: Vec<&str> = item_names.iter().map(String::as_str).collect();
+    bevy_blender_nodes_core::domain::scene_inputs::eval_format_string_maybe_list(
+        &tpl_val,
+        &names,
+        &vals,
+        |cg, k| {
+            eval_dyn_reg_readonly(state, format, EvalContext::on(cg, AttrDomainIr::Point, k))
+                .as_string()
+        },
+        |j, cg, k| {
+            eval_dyn_reg_readonly(
+                state,
+                item_regs[j],
+                EvalContext::on(cg, AttrDomainIr::Point, k),
+            )
+        },
+    )
+}
+
 pub(super) fn eval_dyn_mut(
     state: &mut InterpState<'_>,
     reg: GeoReg,
@@ -2200,12 +2294,7 @@ pub(super) fn eval_dyn_mut(
                 value,
                 a,
                 b,
-            } => {
-                let dv = eval_dyn_mut(state, *value, ectx);
-                let av = crate::interpreter::eval_field(state, *a, ectx).as_i32();
-                let bv = crate::interpreter::eval_field(state, *b, ectx).as_i32();
-                return DynamicVal::String(volume::eval_value_to_string(*is_int, &dv, av, bv));
-            }
+            } => return eval_value_to_string_mut(state, *is_int, *value, *a, *b, ectx),
             ZonesVolInstr::StringJoin { delimiter, strings } => {
                 let delim = eval_dyn_mut(state, *delimiter, ectx).as_string();
                 let parts: Vec<String> = strings
@@ -2218,19 +2307,7 @@ pub(super) fn eval_dyn_mut(
                 format,
                 item_names,
                 item_regs,
-            } => {
-                let tpl = eval_dyn_mut(state, *format, ectx).as_string();
-                let vals: Vec<DynamicVal> = item_regs
-                    .iter()
-                    .map(|r| eval_dyn_mut(state, *r, ectx))
-                    .collect();
-                let pairs: Vec<(&str, &DynamicVal)> = item_names
-                    .iter()
-                    .zip(vals.iter())
-                    .map(|(n, v)| (n.as_str(), v))
-                    .collect();
-                return DynamicVal::String(volume::eval_format_string(&tpl, &pairs));
-            }
+            } => return eval_format_string_mut(state, *format, item_names, item_regs, ectx),
             ZonesVolInstr::SwitchDyn {
                 cond,
                 if_false,
@@ -3305,8 +3382,24 @@ fn rust_string_expr(kinds: &[RustValKind], out_kind: RustValKind, zv: &ZonesVolI
             let v = rust_ssa::call_field_as(*value, kinds, RustValKind::Dyn, "g", "dom", "i");
             let ae = rust_ssa::call_field_as(*a, kinds, RustValKind::Int, "g", "dom", "i");
             let be = rust_ssa::call_field_as(*b, kinds, RustValKind::Int, "g", "dom", "i");
+            let ak = rust_ssa::call_field_as(
+                *a,
+                kinds,
+                RustValKind::Int,
+                "cg",
+                "AttrDomainIr::Point",
+                "k",
+            );
+            let bk = rust_ssa::call_field_as(
+                *b,
+                kinds,
+                RustValKind::Int,
+                "cg",
+                "AttrDomainIr::Point",
+                "k",
+            );
             let raw = format!(
-                "DynamicVal::String(volume::eval_value_to_string({is_int}, &({v}), {ae}, {be}))"
+                "bevy_blender_nodes::core::domain::scene_inputs::eval_value_to_string_maybe_list({is_int}, &({v}), {ae}, {be}, |cg, k| {ak}, |cg, k| {bk})"
             );
             rust_ssa::coerce_expr(&raw, RustValKind::Dyn, out_kind)
         }
@@ -3337,24 +3430,52 @@ fn rust_string_expr(kinds: &[RustValKind], out_kind: RustValKind, zv: &ZonesVolI
             format,
             item_names,
             item_regs,
-        } => {
-            let tpl = rust_ssa::call_field_as(*format, kinds, RustValKind::Dyn, "g", "dom", "i");
-            let arg_vals: Vec<String> = item_regs
-                .iter()
-                .map(|r| rust_ssa::call_field_as(*r, kinds, RustValKind::Dyn, "g", "dom", "i"))
-                .collect();
-            let pairs: Vec<String> = item_names
-                .iter()
-                .enumerate()
-                .map(|(idx, name)| format!("({name:?}, &vals[{idx}])"))
-                .collect();
-            let raw = format!(
-                "{{ let vals: Vec<DynamicVal> = vec![{}]; DynamicVal::String(volume::eval_format_string(&({tpl}).as_string(), &[{}])) }}",
-                arg_vals.join(", "),
-                pairs.join(", ")
-            );
-            rust_ssa::coerce_expr(&raw, RustValKind::Dyn, out_kind)
-        }
+        } => rust_format_string_expr(kinds, out_kind, *format, item_names, item_regs),
         _ => out_kind.default_expr_str().to_string(),
     }
+}
+
+fn rust_format_string_expr(
+    kinds: &[RustValKind],
+    out_kind: RustValKind,
+    format: GeoReg,
+    item_names: &[String],
+    item_regs: &[GeoReg],
+) -> String {
+    let tpl = rust_ssa::call_field_as(format, kinds, RustValKind::Dyn, "g", "dom", "i");
+    let tpl_k = rust_ssa::call_field_as(
+        format,
+        kinds,
+        RustValKind::Dyn,
+        "cg",
+        "AttrDomainIr::Point",
+        "k",
+    );
+    let arg_vals: Vec<String> = item_regs
+        .iter()
+        .map(|r| rust_ssa::call_field_as(*r, kinds, RustValKind::Dyn, "g", "dom", "i"))
+        .collect();
+    let names: Vec<String> = item_names.iter().map(|n| format!("{n:?}")).collect();
+    let arms: Vec<String> = item_regs
+        .iter()
+        .enumerate()
+        .map(|(idx, r)| {
+            let rk = rust_ssa::call_field_as(
+                *r,
+                kinds,
+                RustValKind::Dyn,
+                "cg",
+                "AttrDomainIr::Point",
+                "k",
+            );
+            format!("{idx} => {rk},")
+        })
+        .collect();
+    let raw = format!(
+        "{{ let vals: Vec<DynamicVal> = vec![{}]; bevy_blender_nodes::core::domain::scene_inputs::eval_format_string_maybe_list(&({tpl}), &[{}], &vals, |cg, k| ({tpl_k}).as_string(), |j, cg, k| match j {{ {} _ => DynamicVal::Empty }}) }}",
+        arg_vals.join(", "),
+        names.join(", "),
+        arms.join(" ")
+    );
+    rust_ssa::coerce_expr(&raw, RustValKind::Dyn, out_kind)
 }

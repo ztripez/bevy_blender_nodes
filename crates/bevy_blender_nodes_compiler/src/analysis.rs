@@ -248,8 +248,12 @@ fn validate_asset_inputs(project: &ProjectIr, diagnostics: &mut Vec<CompilerDiag
                 | ValueType::Int
                 | ValueType::Bool
                 | ValueType::Vec3
+                | ValueType::Rotation
                 | ValueType::Collection
                 | ValueType::Object
+                | ValueType::String
+                | ValueType::Image
+                | ValueType::Material
         ) {
             format!("unsupported exposed parameter type {:?}", input.value_type)
         } else if !names.insert(&input.name) {
@@ -442,7 +446,17 @@ pub fn default_param_map(project: &ProjectIr) -> BTreeMap<String, f32> {
     project
         .inputs
         .iter()
-        .filter(|i| !matches!(i.value_type, ValueType::Collection | ValueType::Object))
+        .filter(|i| {
+            !matches!(
+                i.value_type,
+                ValueType::Collection
+                    | ValueType::Object
+                    | ValueType::String
+                    | ValueType::Image
+                    | ValueType::Material
+                    | ValueType::Rotation
+            )
+        })
         .map(|i| (i.name.clone(), i.default_value.as_f32()))
         .collect()
 }

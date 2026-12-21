@@ -3782,8 +3782,11 @@ pub(crate) fn push_adapted_point_attrs(
     spline: &mut EvaluatedSpline,
 ) {
     for ((dom, name), col) in &pt.attributes {
-        if name.starts_with('.')
-            || matches!(name.as_str(), "position" | "sharp_edge" | "sharp_face")
+        if (name.starts_with('.') && !matches!(name.as_str(), ".select_vert" | ".select_edge"))
+            || matches!(
+                name.as_str(),
+                "position" | "sharp_edge" | "sharp_face" | "material_index"
+            )
         {
             continue;
         }

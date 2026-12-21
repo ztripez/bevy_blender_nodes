@@ -10,6 +10,7 @@ mod gp_sim;
 mod instances;
 mod mesh_w4;
 mod spatial;
+mod spatial_scene;
 mod statistics;
 mod strings;
 mod textures;
@@ -34,6 +35,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(gp_sim::all());
     cases.extend(spatial::all());
     cases.extend(mesh_w4::all());
+    cases.extend(spatial_scene::all());
     cases
 }
 

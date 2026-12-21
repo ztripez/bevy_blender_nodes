@@ -94,7 +94,58 @@ impl GeoData {
                 continue;
             }
             for (name, value) in attrs {
-                if table.attributes.keys().any(|(_, k)| k == name) {
+                let existing_dom = table
+                    .attributes
+                    .keys()
+                    .find(|(_, k)| k == name)
+                    .map(|(d, _)| *d);
+                if matches!(
+                    existing_dom,
+                    Some(AttrDomainIr::Corner | AttrDomainIr::Point)
+                ) {
+                    continue;
+                }
+                if let Some(dom) = existing_dom {
+                    let adapted: Vec<AttrValue> = (0..count)
+                        .map(|i| table.attr_on_domain_full(AttrDomainIr::Point, name, i))
+                        .collect();
+                    if let Some(old_col) = table.attributes.remove(&(dom, name.clone())) {
+                        let new_col = match old_col {
+                            AttrColumn::Float(_) => AttrColumn::Float(
+                                adapted.into_iter().map(AttrValue::as_f32).collect(),
+                            ),
+                            AttrColumn::Int(_) => AttrColumn::Int(
+                                adapted.into_iter().map(AttrValue::as_i32).collect(),
+                            ),
+                            AttrColumn::Bool(_) => AttrColumn::Bool(
+                                adapted.into_iter().map(AttrValue::as_bool).collect(),
+                            ),
+                            AttrColumn::Vec3(_) => AttrColumn::Vec3(
+                                adapted.into_iter().map(AttrValue::as_vec3).collect(),
+                            ),
+                            AttrColumn::Color(_) => AttrColumn::Color(
+                                adapted
+                                    .into_iter()
+                                    .map(|v| {
+                                        if let AttrValue::Color(c) = v {
+                                            c
+                                        } else {
+                                            v.as_vec3().extend(1.0).to_array()
+                                        }
+                                    })
+                                    .collect(),
+                            ),
+                            AttrColumn::Quat(_) => AttrColumn::Quat(
+                                adapted.into_iter().map(AttrValue::as_quat).collect(),
+                            ),
+                            AttrColumn::Mat4(_) => AttrColumn::Mat4(
+                                adapted.into_iter().map(AttrValue::as_mat4).collect(),
+                            ),
+                        };
+                        table
+                            .attributes
+                            .insert((AttrDomainIr::Point, name.clone()), new_col);
+                    }
                     continue;
                 }
                 let col = match *value {

@@ -21,7 +21,8 @@ pub use pack::{
 pub use project::{
     AlphaModeIr, ArmatureBoneIr, AttrDomainIr, AttributeValuesIr, BLENDER_NODES_IR_VERSION,
     BezierPointIr, BezierSplineIr, CameraInfoIr, CompilerDiagnostic, CurveObjectIr,
-    DiagnosticSeverity, DirectionalOcclusion, GeoImageIr, GreasePencilLayerIr,
-    GreasePencilObjectIr, MaterialIr, MaterialTextureSlotIr, MeshIr, NamedAttributeIr, ProjectIr,
-    PrototypeCollectionIr, PrototypeEntryIr, PrototypePartIr, PrototypePivotIr,
+    DiagnosticSeverity, DirectionalOcclusion, FontAtlasIr, FontGlyphIr, GeoImageIr,
+    GreasePencilLayerIr, GreasePencilObjectIr, MaterialIr, MaterialTextureSlotIr, MeshIr,
+    ModifierOutputAttrIr, NamedAttributeIr, ProjectIr, PrototypeCollectionIr, PrototypeEntryIr,
+    PrototypePartIr, PrototypePivotIr,
 };

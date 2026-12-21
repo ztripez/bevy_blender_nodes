@@ -72,11 +72,13 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 }
 
 GEO_MISSING_NOTES: dict[str, str] = {
+GEO_MISSING_NOTES: dict[str, str] = {
     "GeometryNodeDeformCurvesOnSurface": "Needs a curves host object attached to a deforming surface mesh (surface_uv_map / rest_position), which is outside the export profile.",
     "GeometryNodeImportVDB": "Requires binary OpenVDB `.vdb` decoding (`zlib`/Blosc compression codecs are not bundled in locked dependencies and no `.vdb` fixtures exist in Blender 5.2 tests).",
     "GeometryNodeSampleSoundFrequencies": "Requires audio strips and FFmpeg decoding, outside the static geometry export profile.",
     "GeometryNodeViewportTransform": "Viewport/tool-context node unavailable in offline modifier evaluation.",
     "GeometryNodeXPBDSolver": "Stateful multi-constraint XPBD physics solver bundle is outside the supported runtime evaluation profile.",
+}
 }
 
 SHADER_MISSING_NOTES: dict[str, str] = {
@@ -104,6 +106,17 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeGridToMesh": "Grid values only connect to grid inputs, reroutes, groups, switches, repeat zones, and math nodes.",
     "GeometryNodeStoreNamedGrid": "`Name` must be constant.",
     "GeometryNodeGetNamedGrid": "`Name` must be constant; vector grids convert to scalar grids by component average.",
+    "GeometryNodeBoneInfo": "Requires a static exported armature (`referenced_armatures`).",
+    "GeometryNodeCameraInfo": "Requires a static exported camera (`referenced_cameras`).",
+    "GeometryNodeCollectionChildren": "Requires a static exported collection (`collections`).",
+    "GeometryNodeImageInfo": "Requires a static exported image (`referenced_images`); `Frame` input is ignored (`Frame Count` is 1, `FPS` is 0).",
+    "GeometryNodeImageTexture": "Requires a static exported image (`referenced_images`); Nearest/Linear/Cubic interpolation with Repeat/Clip/Extend (`Frame` animation input ignored).",
+    "GeometryNodeInputActiveCamera": "Returns the scene active camera exported at build time (`active_camera`).",
+    "GeometryNodeInputFont": "Produces a constant font datablock reference for `String to Curves`.",
+    "GeometryNodeInputImage": "Produces a constant image datablock reference for `Image Texture` and `Image Info`.",
+    "GeometryNodeInputMaterial": "Produces a constant material datablock reference; `Set Material` still requires an unlinked material input.",
+    "GeometryNodeSelfObject": "Returns the exported root object reference (`asset_name`).",
+    "GeometryNodeStringToCurves": "Uses exporter-extracted glyph outlines (`referenced_fonts`); `Font`, `Align X`, `Align Y`, `Pivot Point`, and `Overflow` must be literal.",
     **dict.fromkeys((
         "FunctionNodeInputSpecialCharacters", "FunctionNodeReverseString", "FunctionNodeReplaceString",
         "FunctionNodeSetStringCase", "FunctionNodeSliceString", "FunctionNodeTrimString",
@@ -120,8 +133,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeDistributePointsOnFaces": "`RANDOM` and `POISSON` supported, but `POISSON` requires literal `Density Factor = 1.0`.",
     "GeometryNodeFieldAtIndex": "Colors drop alpha.",
     "GeometryNodeFieldOnDomain": "`QUATERNION` data type rejected.",
-    "GeometryNodeGetAttributeNames": "Filter `Data Type` and `Domain` menus must be literal (unlinked).",
-    "GeometryNodeImageTexture": "Nearest/Linear/Cubic interpolation with Repeat/Clip/Extend; `Extend` clamps uniformly.",
+    "GeometryNodeGetAttributeNames": "Returns a `List<String>`; filter `Data Type` and `Domain` menus must be literal (unlinked).",
     "GeometryNodeImportCSV": "Reads the file at run time; `//` resolves against the exporting .blend directory. Columns are Int or Float only.",
     "GeometryNodeImportOBJ": "Reads the file at run time; `//` resolves against the exporting .blend directory. Drops `vn` normals, `l` edges and material definitions (`usemtl` only sets the slot index).",
     "GeometryNodeImportPLY": "Reads the file at run time; `//` resolves against the exporting .blend directory. Only positions, faces and vertex UVs are kept.",
@@ -135,7 +147,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeMenuSwitch": "A runtime menu selection does not support `STRING`, `MATERIAL`, `IMAGE`, `FONT`, `BUNDLE` or `CLOSURE` values.",
     "GeometryNodeMeshLine": "`OFFSET` and `END_POINTS` modes; `END_POINTS` with `count_mode=RESOLUTION` rejected.",
     "GeometryNodeMeshToPoints": "All four source domains (`VERTICES`, `EDGES`, `FACES`, `CORNERS`), adapting attributes onto points.",
-    "GeometryNodeObjectInfo": "Supports `Geometry`, `Transform`, `Location`, `Rotation`, `Scale`, `ORIGINAL`/`RELATIVE`, `As Instance`, and exported mesh/curve/Grease Pencil objects.",
+    "GeometryNodeObjectInfo": "Supports `Geometry`, `Transform`, `Location`, `Rotation`, `Scale`, `ORIGINAL`/`RELATIVE`, `As Instance`, and exported datablock/object transforms (mesh, curve, Grease Pencil, empty, camera, armature); dynamic switches supported.",
     "GeometryNodeRealizeInstances": "Supports `Selection`, `Realize All`, `Depth`; rejects `Preserve Normals=true`, driven meshes, or missing exported source meshes.",
     "GeometryNodeRemoveAttribute": "Constant name and literal pattern mode. Supports exact matching and a single wildcard.",
     "GeometryNodeRenameAttribute": "`Mode` must be literal; `Old`/`New` must be constant strings.",
@@ -151,7 +163,6 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeSeparateComponents": "`Mesh`, `Point Cloud`, `Curve`, `Instances`, `Grease Pencil` supported; `Volume` rejected.",
     "GeometryNodeSetGreasePencilColor": "Color field carries RGB only (alpha set to 1.0); `Opacity` sets the separate opacity attribute.",
     "GeometryNodeSetMaterial": "`Material` must be an unlinked value naming an exported material (or empty).",
-    "GeometryNodeSetPosition": "Instances are not moved; the edit applies to inline instance geometry.",
     "GeometryNodeSetShadeSmooth": "`domain=FACE` only (`EDGE` rejected).",
     "GeometryNodeSimulationInput": "No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps.",
     "GeometryNodeSimulationOutput": "No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps.",
@@ -162,11 +173,11 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeTranslateInstances": "`Local Space` must be literal (unlinked).",
     "GeometryNodeTriangulate": "`Quad Method` and `N-gon Method` must be literal (unlinked).",
     "FunctionNodeCompare": "Strings and data-block operands are supported; geometry colors omit alpha.",
-    "FunctionNodeFormatString": "Runtime strings only; cannot feed constant-string sinks.",
+    "FunctionNodeFormatString": "Supports scalar and list-lifted runtime formatting; cannot feed constant-string sinks.",
     "FunctionNodeHashValue": "`STRING` input must be constant.",
     "FunctionNodeInputColor": "RGB only. Alpha is not represented in geometry fields.",
     "FunctionNodeRandomValue": "`FLOAT`, `INT`, `BOOLEAN`, `FLOAT_VECTOR` only.",
-    "FunctionNodeValueToString": "Runtime strings only; cannot feed constant-string sinks.",
+    "FunctionNodeValueToString": "Supports scalar and list-lifted runtime formatting; cannot feed constant-string sinks.",
     "NodeEvaluateClosure": "The closure must resolve at compile time (not picked by Switch or read from a bundle, list or zone item), else it is rejected; recursion stops after 98 nested calls (Blender default stack limit 100).",
     "NodeGetNestedBundlePaths": "`Bundle Type` mode is rejected.",
     "ShaderNodeGamma": "RGB channels only.",

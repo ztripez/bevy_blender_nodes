@@ -41,6 +41,98 @@ pub fn split_string_list(s: &str, separator: &str) -> GeoList {
     }
 }
 
+/// Evaluates `FunctionNodeValueToString` element-wise when `dv` is a `List`.
+#[must_use]
+pub fn eval_value_to_string_maybe_list(
+    is_int: bool,
+    dv: &DynamicVal,
+    av_scalar: i32,
+    bv_scalar: i32,
+    mut a_at: impl FnMut(&GeoData, usize) -> i32,
+    mut b_at: impl FnMut(&GeoData, usize) -> i32,
+) -> DynamicVal {
+    if let DynamicVal::List(list) = dv {
+        let ctx_geo = crate::volume::index_context_geo(list.items.len());
+        let items = list
+            .items
+            .iter()
+            .enumerate()
+            .map(|(k, item)| {
+                DynamicVal::String(crate::volume::eval_value_to_string(
+                    is_int,
+                    item,
+                    a_at(&ctx_geo, k),
+                    b_at(&ctx_geo, k),
+                ))
+            })
+            .collect();
+        DynamicVal::List(Arc::new(GeoList {
+            elem_type: DynType::String,
+            items,
+        }))
+    } else {
+        DynamicVal::String(crate::volume::eval_value_to_string(
+            is_int, dv, av_scalar, bv_scalar,
+        ))
+    }
+}
+
+/// Evaluates `FunctionNodeFormatString`, lifting element-wise when `tpl_val` or any item is a `List`.
+#[must_use]
+pub fn eval_format_string_maybe_list(
+    tpl_val: &DynamicVal,
+    item_names: &[&str],
+    item_vals: &[DynamicVal],
+    mut tpl_at: impl FnMut(&GeoData, usize) -> String,
+    mut item_at: impl FnMut(usize, &GeoData, usize) -> DynamicVal,
+) -> DynamicVal {
+    let mut list_len: Option<usize> = None;
+    if let DynamicVal::List(l) = tpl_val {
+        list_len = Some(l.items.len());
+    }
+    for v in item_vals {
+        if let DynamicVal::List(l) = v {
+            list_len = Some(list_len.map_or(l.items.len(), |prev| prev.min(l.items.len())));
+        }
+    }
+    let Some(n) = list_len else {
+        let pairs: Vec<(&str, &DynamicVal)> =
+            item_names.iter().copied().zip(item_vals.iter()).collect();
+        return DynamicVal::String(crate::volume::eval_format_string(
+            &tpl_val.as_string(),
+            &pairs,
+        ));
+    };
+    let ctx_geo = crate::volume::index_context_geo(n);
+    let mut items = Vec::with_capacity(n);
+    for k in 0..n {
+        let tpl = if let DynamicVal::List(l) = tpl_val {
+            l.get_item(k as i32).as_string()
+        } else {
+            tpl_at(&ctx_geo, k)
+        };
+        let row: Vec<DynamicVal> = item_vals
+            .iter()
+            .enumerate()
+            .map(|(j, v)| {
+                if let DynamicVal::List(l) = v {
+                    l.get_item(k as i32)
+                } else {
+                    item_at(j, &ctx_geo, k)
+                }
+            })
+            .collect();
+        let pairs: Vec<(&str, &DynamicVal)> = item_names.iter().copied().zip(row.iter()).collect();
+        items.push(DynamicVal::String(crate::volume::eval_format_string(
+            &tpl, &pairs,
+        )));
+    }
+    DynamicVal::List(Arc::new(GeoList {
+        elem_type: DynType::String,
+        items,
+    }))
+}
+
 /// Parses a signed 32-bit integer prefix from `s` in `base` (`2..=36`), matching
 /// Blender's `FunctionNodeStringToValue` (`INT` mode / `std::from_chars`).
 #[must_use]
@@ -574,6 +666,58 @@ impl GeoData {
             }],
             ..Self::default()
         }
+    }
+
+    /// Sets positions on points, curves, point clouds, and instances (`GeometryNodeSetPosition`),
+    /// evaluating fields on `AttrDomainIr::Point` for point/curve components and
+    /// `AttrDomainIr::Instance` for instances (without recursing into inline instance geometry).
+    #[must_use]
+    pub fn set_position_with_domain_fields(
+        self,
+        collections: &BTreeMap<String, PrototypeCollectionIr>,
+        field: impl Fn(&Self, bevy_blender_nodes_ir::AttrDomainIr, usize) -> Vec3,
+    ) -> Self {
+        let mut out = self.map_point_components(|mut g| {
+            g.points.positions = (0..g.points.len())
+                .map(|i| field(&g, bevy_blender_nodes_ir::AttrDomainIr::Point, i))
+                .collect();
+            if g.points.face_count() > 0 {
+                crate::primitives::recompute_vertex_normals(&mut g.points);
+            }
+            if g.curves.is_some() {
+                g = crate::curves::ops::set_curve_positions(g, &|cg, i| {
+                    field(cg, bevy_blender_nodes_ir::AttrDomainIr::Point, i)
+                });
+            }
+            g
+        });
+        if !out.instances.is_empty() {
+            let new_positions: Vec<Vec3> = (0..out.instances.len())
+                .map(|i| field(&out, bevy_blender_nodes_ir::AttrDomainIr::Instance, i))
+                .collect();
+            for (i, new_pos) in new_positions.into_iter().enumerate() {
+                let mut m = out.instance_transform(i, collections);
+                m.w_axis = new_pos.extend(1.0);
+                out.instances[i].set_transform(m, collections);
+            }
+        }
+        out
+    }
+
+    /// Converts curve components (including curves inside inline instances) to meshes
+    /// (`GeometryNodeCurveToMesh`, matching Blender's `foreach_real_geometry`).
+    #[must_use]
+    pub fn curve_to_mesh_in_instances(
+        self,
+        profile: Option<&crate::curves::EvaluatedCurve>,
+        scale_mul: f32,
+        fill_caps: bool,
+    ) -> Self {
+        self.map_inline_geometry(|g| {
+            g.curves.as_deref().map_or_else(Self::default, |c| {
+                crate::curve_to_mesh(c, profile, scale_mul, fill_caps)
+            })
+        })
     }
 }
 

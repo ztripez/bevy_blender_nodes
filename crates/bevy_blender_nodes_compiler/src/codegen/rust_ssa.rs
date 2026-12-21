@@ -868,16 +868,14 @@ fn emit_geo_mesh_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String>
             position,
             offset,
         } => {
-            let field = |r, ty| call_field_as(r, kinds, ty, "g", "AttrDomainIr::Point", "k");
+            let field = |r, ty| call_field_as(r, kinds, ty, "g", "dom", "k");
             let sel = selection.map_or_else(|| "true".to_string(), |r| field(r, RustValKind::Bool));
-            let pos = position.map_or_else(
-                || "g.domain_position(AttrDomainIr::Point, k)".to_string(),
-                |r| field(r, RustValKind::Vec3),
-            );
+            let cur = "if dom == AttrDomainIr::Instance { g.instances.get(k).map_or(Vec3::ZERO, |inst| inst.origin_zup(&ctx.collections)) } else { g.domain_position(dom, k) }";
+            let pos = position.map_or_else(|| cur.to_string(), |r| field(r, RustValKind::Vec3));
             let off =
                 offset.map_or_else(|| "Vec3::ZERO".to_string(), |r| field(r, RustValKind::Vec3));
             Some(format!(
-                "Arc::new((*reg_{}).clone().set_position_with_fields(|g, k| if {sel} {{ ({pos}) + ({off}) }} else {{ g.domain_position(AttrDomainIr::Point, k) }}))",
+                "Arc::new((*reg_{}).clone().set_position_with_domain_fields(&ctx.collections, |g, dom, k| if {sel} {{ ({pos}) + ({off}) }} else {{ {cur} }}))",
                 geo.0
             ))
         }
@@ -1801,7 +1799,7 @@ fn emit_geo_curve_value_or_convert_expr(kinds: &[RustValKind], instr: &GeoInstr)
             );
             let sc = call_scalar_as(*scale, kinds, RustValKind::Float);
             Some(format!(
-                "Arc::new(reg_{}.curves_to_mesh({prof}, {sc}, {fill_caps}))",
+                "Arc::new((*reg_{}).clone().curve_to_mesh_in_instances({prof}, {sc}, {fill_caps}))",
                 curves.0
             ))
         }

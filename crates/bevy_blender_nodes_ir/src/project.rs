@@ -396,6 +396,43 @@ pub struct CameraInfoIr {
     pub orthographic_scale: f32,
 }
 
+/// One glyph outline and advance width inside a [`FontAtlasIr`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FontGlyphIr {
+    /// Horizontal advance width at `Size = 1.0`.
+    pub advance: f32,
+    /// Glyph Bézier/poly curve splines at `Size = 1.0` (`resolution_u = 12`).
+    #[serde(default)]
+    pub splines: Vec<BezierSplineIr>,
+}
+
+/// Exported font metrics and glyph outlines for `GeometryNodeStringToCurves`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FontAtlasIr {
+    /// Blender `VectorFont` datablock name (e.g. `"Bfont Regular"`).
+    pub name: String,
+    /// Font ascent at `Size = 1.0`.
+    pub ascent: f32,
+    /// Font descent at `Size = 1.0`.
+    pub descent: f32,
+    /// Glyphs keyed by UTF-8 single-character string.
+    #[serde(default)]
+    pub glyphs: BTreeMap<String, FontGlyphIr>,
+}
+
+/// One modifier output attribute binding (`NodeGroupOutput` non-geometry socket written to a named attribute).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModifierOutputAttrIr {
+    /// Output socket identifier on the root `NodeGroupOutput` (e.g. `"Output_2"`).
+    pub socket_identifier: String,
+    /// Target attribute name configured on the modifier (e.g. `"position"`, `"p"`, `"c"`).
+    pub attribute_name: String,
+    /// Target attribute domain configured on the interface socket.
+    pub domain: AttrDomainIr,
+    /// Value type of the output socket.
+    pub value_type: crate::ValueType,
+}
+
 /// Top-level `bevy_blender_nodes` project IR bundle (`.bbn.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectIr {
@@ -451,6 +488,9 @@ pub struct ProjectIr {
     /// Name of the active scene camera object (`GeometryNodeInputActiveCamera`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_camera: Option<String>,
+    /// Exported font metrics and glyph outlines keyed by Blender font name (`StringToCurves`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub referenced_fonts: BTreeMap<String, FontAtlasIr>,
     /// Collections referenced by `GeometryNodeCollectionInfo` keyed by collection name.
     #[serde(default)]
     pub collections: BTreeMap<String, PrototypeCollectionIr>,
@@ -460,6 +500,9 @@ pub struct ProjectIr {
     /// F-Curve drivers feeding root Geometry Nodes modifier sockets.
     #[serde(default)]
     pub modifier_drivers: Vec<ModifierInputDriverIr>,
+    /// Root modifier non-geometry outputs bound to named mesh/point attributes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifier_outputs: Vec<ModifierOutputAttrIr>,
     /// Named preset parameter overrides.
     #[serde(default)]
     pub variants: BTreeMap<String, BTreeMap<String, SocketValue>>,
@@ -504,9 +547,11 @@ impl ProjectIr {
             referenced_armatures: BTreeMap::new(),
             referenced_cameras: BTreeMap::new(),
             active_camera: None,
+            referenced_fonts: BTreeMap::new(),
             collections: BTreeMap::new(),
             root_drivers: Vec::new(),
             modifier_drivers: Vec::new(),
+            modifier_outputs: Vec::new(),
             variants: BTreeMap::new(),
             output_attributes: Vec::new(),
         }

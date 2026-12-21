@@ -35,12 +35,17 @@ def column(collection, field, width, dtype=np.float32):
     return array if width != 1 else array[:, 0]
 
 
+MESH_TOPOLOGY_ATTRS = {"position", ".edge_verts", ".corner_vert", ".corner_edge"}
+
+
 def attributes(mesh):
-    """Yield named user attributes on supported polygon-mesh domains."""
+    """Yield named user and propagatable internal attributes on supported polygon-mesh domains."""
     for attr in mesh.attributes:
-        if attr.is_internal or attr.name == "position" or getattr(attr, "is_required", False):
+        if attr.name in MESH_TOPOLOGY_ATTRS or getattr(attr, "is_required", False):
             continue
         if attr.data_type not in ATTRIBUTE_TYPES:
+            if attr.is_internal:
+                continue
             raise ValueError(f"{mesh.name}.{attr.name}: unsupported {attr.data_type} mesh attribute")
         kind, field, width, dtype = ATTRIBUTE_TYPES[attr.data_type]
         yield attr, kind, column(attr.data, field, width, dtype)

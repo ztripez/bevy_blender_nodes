@@ -139,16 +139,19 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
 
     mesh.update()
 
-    # `from_pydata` allocates editor selection attributes that `modifier_apply` omits.
+    # `from_pydata` allocates editor selection attributes that `modifier_apply` omits
+    # (or allocates on a different domain when propagated from instances).
     for sel_attr in (".select_vert", ".select_edge", ".select_poly"):
-        if sel_attr in mesh.attributes and sel_attr not in expected_mesh.attributes:
-            mesh.attributes.remove(mesh.attributes[sel_attr])
+        if sel_attr in mesh.attributes:
+            exp_a = expected_mesh.attributes.get(sel_attr)
+            if exp_a is None or exp_a.domain != mesh.attributes[sel_attr].domain:
+                mesh.attributes.remove(mesh.attributes[sel_attr])
 
-    if len(mesh.edges) == 0 and ".edge_verts" in expected_mesh.attributes and ".edge_verts" not in mesh.attributes:
-        mesh.attributes.new(".edge_verts", "INT32_2D", "EDGE")
-
-    # Face-less meshes created via `from_pydata` omit empty corner topology attributes that
+    # Face-less / edge-less meshes created via `from_pydata` omit empty topology attributes that
     # Blender's C++ `BKE_mesh_new_nomain` allocates.
+    if len(mesh.edges) == 0 and len(expected_mesh.edges) == 0:
+        if ".edge_verts" in expected_mesh.attributes and ".edge_verts" not in mesh.attributes:
+            mesh.attributes.new(".edge_verts", "INT32_2D", "EDGE")
     if len(mesh.polygons) == 0:
         for cname in (".corner_vert", ".corner_edge"):
             if cname in expected_mesh.attributes and cname not in mesh.attributes:
@@ -158,22 +161,33 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
 
     # Align material slot list so material_index values map cleanly.
     exp_mats = list(expected_mesh.materials)
+    geo_mats = list(geo.get("materials", []))
+    mat_remap = None
     if exp_mats:
         for mat in exp_mats:
             mesh.materials.append(mat)
+        if geo_mats:
+            exp_name_to_idx = {
+                m.name: idx for idx, m in enumerate(exp_mats) if m is not None
+            }
+            mat_remap = [exp_name_to_idx.get(name, idx) for idx, name in enumerate(geo_mats)]
     else:
-        for mat_name in geo.get("materials", []):
+        for mat_name in geo_mats:
             mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(mat_name)
             mesh.materials.append(mat)
 
     face_materials = mesh_data.get("face_materials", [])
+    if mat_remap is not None:
+        face_materials = [
+            mat_remap[m] if 0 <= m < len(mat_remap) else m for m in face_materials
+        ]
     if len(face_materials) == len(mesh.polygons) and len(mesh.polygons) > 0:
         if any(m != 0 for m in face_materials) or "material_index" in expected_mesh.attributes:
             mesh.polygons.foreach_set("material_index", face_materials)
 
     face_smooth = mesh_data.get("face_smooth", [])
     if len(face_smooth) == len(mesh.polygons) and len(mesh.polygons) > 0 and (
-        any(face_smooth) or "sharp_face" in expected_mesh.attributes
+        any(not s for s in face_smooth) or "sharp_face" in expected_mesh.attributes
     ):
         mesh.polygons.foreach_set("use_smooth", face_smooth)
         if all(face_smooth) and "sharp_face" in mesh.attributes and "sharp_face" not in expected_mesh.attributes:
@@ -222,20 +236,17 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     }
 
     edge_remap = None
-    if faces and len(raw_edges) == len(mesh.edges) and len(raw_edges) > 0:
+    if len(raw_edges) == len(mesh.edges) and len(mesh.edges) > 0:
         raw_map = {
-            (int(a), int(b)) if int(a) <= int(b) else (int(b), int(a)): idx
+            (min(int(a), int(b)), max(int(a), int(b))): idx
             for idx, (a, b) in enumerate(raw_edges)
         }
-        edge_remap = [
-            raw_map.get(
-                (e.vertices[0], e.vertices[1])
-                if e.vertices[0] <= e.vertices[1]
-                else (e.vertices[1], e.vertices[0]),
-                i,
-            )
-            for i, e in enumerate(mesh.edges)
+        mapped = [
+            raw_map.get((min(e.vertices[0], e.vertices[1]), max(e.vertices[0], e.vertices[1])))
+            for e in mesh.edges
         ]
+        if all(m is not None for m in mapped):
+            edge_remap = mapped
 
     for attr in mesh_data.get("attributes", []):
         name = attr["name"]
@@ -255,8 +266,11 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
             if exp_attr.data_type in {"FLOAT2", "FLOAT_VECTOR", "FLOAT_COLOR", "BYTE_COLOR", "FLOAT", "INT", "BOOLEAN", "QUATERNION", "FLOAT4X4"}:
                 target_type = exp_attr.data_type
         if name in mesh.attributes:
-            continue
-        battr = mesh.attributes.new(name=name, type=target_type, domain=domain)
+            battr = mesh.attributes[name]
+            if battr.domain != domain or battr.data_type != target_type:
+                continue
+        else:
+            battr = mesh.attributes.new(name=name, type=target_type, domain=domain)
         if target_type in {"FLOAT", "INT", "BOOLEAN"}:
             battr.data.foreach_set("value", values)
         elif target_type == "QUATERNION":

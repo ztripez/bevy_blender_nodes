@@ -19,9 +19,9 @@ use bevy_blender_nodes_core::{
     TriangulatedMeshPart, blender_mat4_to_bevy_trs, zup_trs_to_mat4,
 };
 use bevy_blender_nodes_ir::{
-    AlphaModeIr, ArmatureBoneIr, CameraInfoIr, CurveObjectIr, GeoImageIr, GreasePencilObjectIr,
-    MeshIr, ObjectTransformDriverIr, PrototypeCollectionIr, PrototypePartIr, PrototypePivotIr,
-    TransformChannelIr, pack::decode_mesh_pack,
+    AlphaModeIr, ArmatureBoneIr, CameraInfoIr, CurveObjectIr, FontAtlasIr, GeoImageIr,
+    GreasePencilObjectIr, MeshIr, ObjectTransformDriverIr, PrototypeCollectionIr, PrototypePartIr,
+    PrototypePivotIr, TransformChannelIr, pack::decode_mesh_pack,
 };
 use bevy_math::{Mat4, Vec3};
 use openpbr_core::WrapMode;
@@ -159,6 +159,9 @@ pub struct EmbeddedStaticPayload {
     /// Exported camera parameters (`CameraInfo`).
     #[serde(default)]
     pub referenced_cameras: BTreeMap<String, CameraInfoIr>,
+    /// Exported font glyph atlases (`StringToCurves`).
+    #[serde(default)]
+    pub referenced_fonts: BTreeMap<String, FontAtlasIr>,
     /// Root modifier's base input mesh (`NodeGroupInput.Geometry`).
     #[serde(default)]
     pub input_mesh: Option<MeshIr>,
@@ -192,6 +195,8 @@ pub struct StaticAssetContext {
     pub referenced_armatures: BTreeMap<String, BTreeMap<String, ArmatureBoneIr>>,
     /// Referenced camera info records keyed by camera object name.
     pub referenced_cameras: BTreeMap<String, CameraInfoIr>,
+    /// Referenced font glyph atlases keyed by font name.
+    pub referenced_fonts: BTreeMap<String, FontAtlasIr>,
     /// Root object base mesh feeding `NodeGroupInput.Geometry`.
     pub input_mesh: Option<MeshIr>,
     /// Root object base Grease Pencil feeding `NodeGroupInput.Geometry`.
@@ -224,6 +229,7 @@ impl StaticAssetContext {
             referenced_images: payload.referenced_images,
             referenced_armatures: payload.referenced_armatures,
             referenced_cameras: payload.referenced_cameras,
+            referenced_fonts: payload.referenced_fonts,
             input_mesh: payload.input_mesh,
             input_grease_pencil: payload.input_grease_pencil,
             collections: payload.collections,
