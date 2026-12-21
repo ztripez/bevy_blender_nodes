@@ -599,7 +599,10 @@ pub fn store_zone_field_attr(
 #[must_use]
 pub fn eval_value_to_string(is_int: bool, value: &DynamicVal, a: i32, b: i32) -> String {
     if is_int {
-        let base = a.clamp(2, 36) as u32;
+        if !(2..=36).contains(&a) {
+            return String::new();
+        }
+        let base = a as u32;
         let pad = usize::try_from(b.max(0)).unwrap_or(0);
         let iv = value.as_i32();
         let neg = iv < 0;

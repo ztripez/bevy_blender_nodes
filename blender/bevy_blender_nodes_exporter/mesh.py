@@ -46,12 +46,31 @@ def attributes(mesh):
         yield attr, kind, column(attr.data, field, width, dtype)
 
 
-def geometry_mesh(mesh, material_slots):
+def geometry_mesh(mesh, material_slots, vertex_groups=None):
     """Extract indexed polygons, per-face materials and typed domain attributes."""
     offsets = [face.loop_start for face in mesh.polygons]
     if offsets:
         offsets.append(len(mesh.loops))
     uv_layer = mesh.uv_layers.active
+    attrs = [{"name": a.name, "domain": a.domain.title(), "values": {k: v.tolist()}}
+             for a, k, v in attributes(mesh)]
+    if vertex_groups:
+        existing = {a["name"] for a in attrs}
+        n_verts = len(mesh.vertices)
+        vg_cols = {}
+        for vg in vertex_groups:
+            if vg.name not in existing:
+                vg_cols[vg.index] = (vg.name, [0.0] * n_verts)
+        if vg_cols:
+            for vi, vert in enumerate(mesh.vertices):
+                for g in vert.groups:
+                    entry = vg_cols.get(g.group)
+                    if entry is not None:
+                        entry[1][vi] = float(g.weight)
+            for vg in vertex_groups:
+                entry = vg_cols.get(vg.index)
+                if entry is not None:
+                    attrs.append({"name": entry[0], "domain": "Point", "values": {"Float": entry[1]}})
     return {
         "name": mesh.name,
         "positions": column(mesh.vertices, "co", 3).tolist(),
@@ -62,8 +81,7 @@ def geometry_mesh(mesh, material_slots):
         "shade_smooth": [face.use_smooth for face in mesh.polygons],
         "face_materials": [material_slots[face.material_index] if material_slots else 0
                            for face in mesh.polygons],
-        "attributes": [{"name": a.name, "domain": a.domain.title(), "values": {k: v.tolist()}}
-                       for a, k, v in attributes(mesh)],
+        "attributes": attrs,
     }
 
 

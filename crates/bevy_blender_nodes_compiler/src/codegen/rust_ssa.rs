@@ -123,6 +123,7 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
         GeoInstr::SpatialQuery(op) => op.val_kind(),
         GeoInstr::CurveNode(op) => op.val_kind(),
         GeoInstr::InstanceNode(op) => op.val_kind(),
+        GeoInstr::SpatialScene(op) => op.val_kind(),
         _ => fixed_scalar_kind(instr)
             .or_else(|| fixed_compound_kind(instr))
             .unwrap_or(RustValKind::Float),
@@ -1283,6 +1284,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
         GeoInstr::MeshOp(op) => Some(crate::geo_lower::mesh_ops::emit_mesh_op_expr(kinds, op)),
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::emit_geo_expr(kinds, op),
         GeoInstr::InstanceNode(op) => crate::geo_lower::instance_nodes::emit_geo_expr(kinds, op),
+        GeoInstr::SpatialScene(op) => crate::geo_lower::spatial_scene::emit_geo_expr(kinds, op),
         GeoInstr::VolumeOp(op) => Some(crate::geo_lower::volume_ops::emit(kinds, op)),
         _ => None,
     }
@@ -3053,6 +3055,9 @@ fn emit_field_wave_or_switch_body(
             format!("{{ let p = {pos}; {body} }}")
         }
         GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::rust_field_expr(kinds, out_kind, zv),
+        GeoInstr::SpatialScene(op) => {
+            crate::geo_lower::spatial_scene::emit_field_body(kinds, out_kind, op)
+        }
         GeoInstr::SwitchValue {
             cond,
             if_false,

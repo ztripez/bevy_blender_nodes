@@ -27,9 +27,11 @@ pub mod mesh_ops;
 pub mod mesh_topology;
 mod point_fields;
 mod realize;
+pub mod scene_inputs;
 mod sort;
 pub mod spatial;
 mod splines;
+pub mod text_curves;
 pub mod uv_ops;
 
 pub use components::GeometryComponent;
