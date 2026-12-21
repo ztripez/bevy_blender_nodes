@@ -139,13 +139,19 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
 
     mesh.update()
 
-    # `from_pydata` allocates editor selection attributes that `modifier_apply` omits.
+    # `from_pydata` allocates editor selection attributes that `modifier_apply` omits
+    # (or allocates on a different domain when propagated from instances).
     for sel_attr in (".select_vert", ".select_edge", ".select_poly"):
-        if sel_attr in mesh.attributes and sel_attr not in expected_mesh.attributes:
-            mesh.attributes.remove(mesh.attributes[sel_attr])
+        if sel_attr in mesh.attributes:
+            exp_a = expected_mesh.attributes.get(sel_attr)
+            if exp_a is None or exp_a.domain != mesh.attributes[sel_attr].domain:
+                mesh.attributes.remove(mesh.attributes[sel_attr])
 
-    # Face-less meshes created via `from_pydata` omit empty corner topology attributes that
+    # Face-less / edge-less meshes created via `from_pydata` omit empty topology attributes that
     # Blender's C++ `BKE_mesh_new_nomain` allocates.
+    if len(mesh.edges) == 0 and len(expected_mesh.edges) == 0:
+        if ".edge_verts" in expected_mesh.attributes and ".edge_verts" not in mesh.attributes:
+            mesh.attributes.new(".edge_verts", "INT32_2D", "EDGE")
     if len(mesh.polygons) == 0:
         for cname in (".corner_vert", ".corner_edge"):
             if cname in expected_mesh.attributes and cname not in mesh.attributes:
@@ -168,7 +174,7 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
 
     face_smooth = mesh_data.get("face_smooth", [])
     if len(face_smooth) == len(mesh.polygons) and len(mesh.polygons) > 0 and (
-        any(face_smooth) or "sharp_face" in expected_mesh.attributes
+        any(not s for s in face_smooth) or "sharp_face" in expected_mesh.attributes
     ):
         mesh.polygons.foreach_set("use_smooth", face_smooth)
     elif "sharp_face" in mesh.attributes and "sharp_face" not in expected_mesh.attributes:

@@ -1215,10 +1215,28 @@ impl GeoData {
                     rotation_euler(points, i),
                     scale(points, i),
                 );
-                for ((dom, name), col) in &points.attributes {
-                    if *dom == AttrDomainIr::Point {
-                        placed.attributes.insert(name.clone(), col.get(i));
+                for (dom, name) in points.attributes.keys() {
+                    if matches!(
+                        name.as_str(),
+                        "position"
+                            | ".reference_index"
+                            | "material_index"
+                            | "sharp_face"
+                            | "sharp_edge"
+                            | ".sculpt_face_set"
+                            | ".sculpt_mask"
+                            | ".hide_vert"
+                            | ".hide_edge"
+                            | ".hide_poly"
+                    ) {
+                        continue;
                     }
+                    let val = if *dom == AttrDomainIr::Point {
+                        points.attributes[&(*dom, name.clone())].get(i)
+                    } else {
+                        points.attr_on_domain_full(AttrDomainIr::Point, name, i)
+                    };
+                    placed.attributes.insert(name.clone(), val);
                 }
                 instances.push(placed);
             }
