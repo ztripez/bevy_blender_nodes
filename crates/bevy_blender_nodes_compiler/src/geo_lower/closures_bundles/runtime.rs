@@ -131,6 +131,16 @@ fn run_closure_list(
             .insert(slot, i32::try_from(i).unwrap_or(i32::MAX));
         zones_vol::clear_zone_caches(state, body_start, body_max_reg);
         for (k, &reg) in out_regs.iter().enumerate() {
+            if let Some(GeoInstr::FieldNamedAttribute { name, domain, .. }) =
+                state.prog.instructions.get(reg.0 as usize)
+            {
+                cols[k].push(DynamicVal::FieldAttrRef {
+                    name: name.clone(),
+                    domain: *domain,
+                    fallback: Box::new(DynamicVal::Empty),
+                });
+                continue;
+            }
             crate::interpreter::prewarm_geo_deps(state, reg);
             let v = zones_vol::eval_dyn_mut(state, reg, EvalContext::empty(&empty));
             let ty = out_tys.get(k).cloned().unwrap_or(DynType::Float);

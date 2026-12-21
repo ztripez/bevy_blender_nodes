@@ -269,7 +269,8 @@ impl GeoData {
         for input in inputs {
             result.instances.extend_from_slice(&input.instances);
             if let Some(curve) = &input.curves {
-                max_fill_id = extend_splines_offset_fill_id(&mut splines, &curve.splines, max_fill_id);
+                max_fill_id =
+                    extend_splines_offset_fill_id(&mut splines, &curve.splines, max_fill_id);
             }
             if let Some(gp) = &input.grease_pencil {
                 gp_parts.push(gp.as_ref());

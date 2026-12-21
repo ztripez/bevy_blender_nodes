@@ -2997,7 +2997,7 @@ fn emit_texture_kernel(
     inputs: &[GeoReg],
 ) -> String {
     let pos = vector.map_or_else(
-        || "g.points.domain_position(dom, i)".to_string(),
+        || "g.domain_position(dom, i)".to_string(),
         |vr| call_field_as(vr, kinds, RustValKind::Vec3, "g", "dom", "i"),
     );
     let values: Vec<String> = kernel
@@ -3036,7 +3036,7 @@ fn emit_field_wave_or_switch_body(
         } => emit_texture_kernel(kinds, *kernel, *output, *vector, inputs),
         GeoInstr::CheckerTexture3d { vector, scale } => {
             let pos = vector.map_or_else(
-                || "g.points.domain_position(dom, i)".to_string(),
+                || "g.domain_position(dom, i)".to_string(),
                 |vr| call_field_as(vr, kinds, RustValKind::Vec3, "g", "dom", "i"),
             );
             let sc = call_field_as(*scale, kinds, RustValKind::Float, "g", "dom", "i");
@@ -3046,7 +3046,7 @@ fn emit_field_wave_or_switch_body(
         }
         GeoInstr::GradientTexture3d { vector, kind } => {
             let pos = vector.map_or_else(
-                || "g.points.domain_position(dom, i)".to_string(),
+                || "g.domain_position(dom, i)".to_string(),
                 |vr| call_field_as(vr, kinds, RustValKind::Vec3, "g", "dom", "i"),
             );
             let body = match kind {

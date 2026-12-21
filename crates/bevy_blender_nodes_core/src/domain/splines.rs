@@ -408,11 +408,20 @@ impl EvaluatedSpline {
                 .or_insert_with(|| col.zeros_like(start));
             let values = if *domain == Domain::Curve {
                 col.gather(&vec![0; count])
-            } else if count == self.control_point_count {
+            } else if self.curve_type == CurveType::Poly && count == self.control_point_count {
                 col.clone()
             } else {
-                let per_sample = (count / self.evaluated_point_count().max(1)).max(1);
-                col.interpolate_controls(count, |i| self.control_location((i / per_sample) as f32))
+                let eval_n = self.evaluated_point_count().max(1);
+                let per_sample = (count / eval_n).max(1);
+                let eval_col = col.interpolate_spline(self, eval_n);
+                if count == eval_n {
+                    eval_col
+                } else {
+                    let indices: Vec<usize> = (0..count)
+                        .map(|i| (i / per_sample).min(eval_n - 1))
+                        .collect();
+                    eval_col.gather(&indices)
+                }
             };
             column.extend_from(&values, count);
         }
@@ -426,6 +435,68 @@ impl EvaluatedSpline {
 }
 
 impl AttrColumn {
+    fn interpolate_spline(&self, sp: &EvaluatedSpline, eval_n: usize) -> Self {
+        use crate::curves::ops::{
+            interpolate_point_f32_to_evaluated, interpolate_point_vec3_to_evaluated,
+        };
+        if sp.control_point_count == 0
+            || self.len() != sp.control_point_count
+            || !matches!(
+                sp.curve_type,
+                CurveType::CatmullRom | CurveType::Nurbs | CurveType::Bezier
+            )
+        {
+            return self.interpolate_controls(eval_n, |i| sp.control_location(i as f32));
+        }
+        let fit = |mut out: Self| {
+            if out.len() != eval_n {
+                let idx: Vec<usize> = (0..eval_n)
+                    .map(|i| i.min(out.len().saturating_sub(1)))
+                    .collect();
+                out = out.gather(&idx);
+            }
+            out
+        };
+        match self {
+            Self::Float(v) => fit(Self::Float(interpolate_point_f32_to_evaluated(sp, v))),
+            Self::Int(v) => {
+                let f: Vec<f32> = v.iter().map(|&x| x as f32).collect();
+                fit(Self::Int(
+                    interpolate_point_f32_to_evaluated(sp, &f)
+                        .into_iter()
+                        .map(|x| x.round() as i32)
+                        .collect(),
+                ))
+            }
+            Self::Bool(v) => {
+                let f: Vec<f32> = v.iter().map(|&b| if b { 1.0 } else { 0.0 }).collect();
+                fit(Self::Bool(
+                    interpolate_point_f32_to_evaluated(sp, &f)
+                        .into_iter()
+                        .map(|x| x >= 0.5)
+                        .collect(),
+                ))
+            }
+            Self::Vec3(v) => fit(Self::Vec3(interpolate_point_vec3_to_evaluated(sp, v))),
+            Self::Color(v) => {
+                let rgb: Vec<Vec3> = v.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect();
+                let a: Vec<f32> = v.iter().map(|c| c[3]).collect();
+                let rgb_e = interpolate_point_vec3_to_evaluated(sp, &rgb);
+                let a_e = interpolate_point_f32_to_evaluated(sp, &a);
+                fit(Self::Color(
+                    rgb_e
+                        .into_iter()
+                        .zip(a_e)
+                        .map(|(c, alpha)| [c.x, c.y, c.z, alpha])
+                        .collect(),
+                ))
+            }
+            Self::Quat(_) | Self::Mat4(_) => {
+                self.interpolate_controls(eval_n, |i| sp.control_location(i as f32))
+            }
+        }
+    }
+
     fn interpolate_controls(
         &self,
         n: usize,

@@ -528,7 +528,7 @@ pub fn try_read_geo_attr(
         return None;
     }
     Some(DynamicVal::from_attr_value(
-        geo.attr_on_domain(dom, name, idx),
+        geo.attr_on_domain_full(dom, name, idx),
     ))
 }
 

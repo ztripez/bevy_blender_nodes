@@ -2956,7 +2956,7 @@ fn eval_field_texture(
     ectx: EvalContext<'_>,
 ) -> FieldVal {
     let pos = vector.map_or_else(
-        || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
+        || ectx.geo.domain_position(ectx.domain, ectx.idx),
         |vr| eval_field(state, vr, ectx).as_vec3(),
     );
     let values: Vec<Vec3> = kernel
@@ -2990,7 +2990,7 @@ fn eval_field_wave_or_switch(
         } => eval_field_texture(state, *kernel, *output, *vector, inputs, ectx),
         GeoInstr::CheckerTexture3d { vector, scale } => {
             let pos = vector.map_or_else(
-                || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
+                || ectx.geo.domain_position(ectx.domain, ectx.idx),
                 |vr| eval_field(state, vr, ectx).as_vec3(),
             );
             let sc = eval_field(state, *scale, ectx).as_f32();
@@ -3000,7 +3000,7 @@ fn eval_field_wave_or_switch(
         }
         GeoInstr::GradientTexture3d { vector, kind } => {
             let p = vector.map_or_else(
-                || ectx.geo.points.domain_position(ectx.domain, ectx.idx),
+                || ectx.geo.domain_position(ectx.domain, ectx.idx),
                 |vr| eval_field(state, vr, ectx).as_vec3(),
             );
             let v = match kind {

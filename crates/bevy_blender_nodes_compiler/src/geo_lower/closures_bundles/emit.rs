@@ -421,7 +421,17 @@ pub(crate) fn emit_rust_field_instr(
         has_dynamic,
     );
     for (k, &reg) in out_regs.iter().enumerate() {
-        let expr = if kinds[reg.0 as usize] == RustValKind::Geo {
+        let expr = if let Some(GeoInstr::FieldNamedAttribute { name, domain, .. }) =
+            bundle.geo_ssa.instructions.get(reg.0 as usize)
+        {
+            let dom_tok = domain.map_or_else(
+                || "None".to_string(),
+                |d| format!("Some({})", rust_ssa::domain_tokens(d)),
+            );
+            format!(
+                "DynamicVal::FieldAttrRef {{ name: {name:?}.to_string(), domain: {dom_tok}, fallback: Box::new(DynamicVal::Empty) }}"
+            )
+        } else if kinds[reg.0 as usize] == RustValKind::Geo {
             format!("DynamicVal::Geometry(Arc::clone(&reg_{}))", reg.0)
         } else {
             rust_ssa::call_scalar_as(reg, kinds, RustValKind::Dyn)
