@@ -4,11 +4,12 @@ use super::{
     LowerCtx, ScopeEnv, eval_socket_in,
     math::Math,
     nodes::{property, reject},
-    shader_warning,
+    shader_warning, sockets,
 };
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
 use openpbr_core::expr::{
-    CoordinateSpace, ExprGraph, ExprId, ExprNode, GeometryInput, TransformKind,
+    ColorBlendMode, CoordinateSpace, ExprGraph, ExprId, ExprNode, GeometryInput, ScalarBinaryOp,
+    TransformKind,
 };
 
 fn geometry_input(graph: &mut ExprGraph, input: GeometryInput) -> ExprId {
@@ -113,6 +114,9 @@ pub(super) fn lower(
         "ShaderNodeCameraData" => camera_data(output, ctx.graph),
         "ShaderNodeObjectInfo" => object_info(node, output, env, ctx),
         "ShaderNodeLightPath" => light_path(node, output, env, ctx),
+        "ShaderNodeLightFalloff" => light_falloff(node, output, env, ctx, depth),
+        "ShaderNodeBevel" => bevel(node, env, ctx, depth),
+        "ShaderNodeHairInfo" => hair_info(node, output, env, ctx),
         "ShaderNodeTangent" => tangent(node, env, ctx),
         "ShaderNodeWireframe" => reject(
             node,
@@ -212,6 +216,95 @@ fn light_path(
             );
             ctx.graph.const_f32(0.0)
         }
+    }
+}
+
+fn light_falloff(
+    node: &GraphNodeIr,
+    output: &str,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    depth: usize,
+) -> ExprId {
+    shader_warning(
+        ctx,
+        env.tree,
+        node,
+        "Light Falloff uses camera view distance in Bevy surface shaders",
+    );
+    let strength = eval_socket_in(node, "Strength", 0, env, ctx, depth);
+    let smooth = eval_socket_in(node, "Smooth", 1, env, ctx, depth);
+    let cam_pos = camera_position(ctx.graph);
+    let mut math = Math(ctx.graph);
+    let ray_len = math.length(cam_pos);
+    let sq = math.mul(ray_len, ray_len);
+    let base = match output {
+        "Linear" => math.mul(strength, ray_len),
+        "Constant" => math.mul(strength, sq),
+        _ => strength,
+    };
+    let zero = math.k(0.0);
+    let one = math.k(1.0);
+    let eps = math.k(1e-12);
+    let pos_smooth = math.bin(ScalarBinaryOp::Maximum, smooth, zero);
+    let has_smooth = math.bin(ScalarBinaryOp::GreaterThan, pos_smooth, zero);
+    let denom = math.add(pos_smooth, sq);
+    let safe_denom = math.bin(ScalarBinaryOp::Maximum, denom, eps);
+    let smooth_fac = math.div(sq, safe_denom);
+    let fac = math.0.push(ExprNode::MixScalar {
+        factor: has_smooth,
+        a: one,
+        b: smooth_fac,
+        mode: ColorBlendMode::Mix,
+        clamp_01: false,
+    });
+    math.mul(base, fac)
+}
+
+fn bevel(
+    node: &GraphNodeIr,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    depth: usize,
+) -> ExprId {
+    let _ = eval_socket_in(node, "Radius", 0, env, ctx, depth);
+    shader_warning(
+        ctx,
+        env.tree,
+        node,
+        "Bevel corner raytracing is Cycles-only; using the un-beveled shading normal",
+    );
+    if sockets::input(node, "Normal").is_some_and(|s| {
+        env.driver(node, s).is_some()
+            || env
+                .tree
+                .links
+                .iter()
+                .any(|l| l.to_node == node.name && l.to_socket == s.identifier)
+    }) {
+        eval_socket_in(node, "Normal", 1, env, ctx, depth)
+    } else {
+        geometry_input(ctx.graph, GeometryInput::WorldNormal)
+    }
+}
+
+fn hair_info(
+    node: &GraphNodeIr,
+    output: &str,
+    env: &ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+) -> ExprId {
+    shader_warning(
+        ctx,
+        env.tree,
+        node,
+        "Bevy shades triangle meshes rather than hair curve primitives, so Curves Info evaluates \
+         mesh fallback values",
+    );
+    match output {
+        "Tangent Normal" => geometry_input(ctx.graph, GeometryInput::WorldNormal),
+        "Random" => geometry_input(ctx.graph, GeometryInput::ObjectRandom),
+        _ => ctx.graph.const_f32(0.0),
     }
 }
 

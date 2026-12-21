@@ -225,25 +225,12 @@ pub fn emit_expr_ssa_bindings(
                 );
             }
             ExprNode::TangentNormalMap { color, strength } => {
-                let rgb = vref(*color);
-                let weight = sref(*strength);
-                let n = resolver.resolve_geometry(GeometryInput::WorldNormal);
-                let _ = writeln!(out, "    let {var}_raw = {rgb} * 2.0 - vec3<f32>(1.0);");
-                let _ = writeln!(
-                    out,
-                    "    let {var}_ts = vec3<f32>({var}_raw.x * ({weight}), {var}_raw.y * ({weight}), mix(1.0, {var}_raw.z, clamp({weight}, 0.0, 1.0)));"
-                );
-                let _ = writeln!(
-                    out,
-                    "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, {var}_ts);"
-                );
-                let _ = writeln!(
-                    out,
-                    "    let {var}_wn = vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y);"
-                );
-                let _ = writeln!(
-                    out,
-                    "    let {var} = select({n}, normalize({var}_wn), dot({var}_wn, {var}_wn) > 1e-16);"
+                emit_tangent_normal_ssa_wgsl(
+                    &mut out,
+                    &var,
+                    &vref(*color),
+                    &sref(*strength),
+                    resolver,
                 );
             }
             other => emit_expr_node_wgsl(&mut out, &var, other, var_prefix, resolver),
@@ -251,6 +238,33 @@ pub fn emit_expr_ssa_bindings(
     }
 
     out
+}
+
+fn emit_tangent_normal_ssa_wgsl(
+    out: &mut String,
+    var: &str,
+    rgb: &str,
+    weight: &str,
+    resolver: &dyn WeslBindingResolver,
+) {
+    let n = resolver.resolve_geometry(GeometryInput::WorldNormal);
+    let _ = writeln!(out, "    let {var}_raw = {rgb} * 2.0 - vec3<f32>(1.0);");
+    let _ = writeln!(
+        out,
+        "    let {var}_ts = vec3<f32>({var}_raw.x * ({weight}), {var}_raw.y * ({weight}), mix(1.0, {var}_raw.z, clamp({weight}, 0.0, 1.0)));"
+    );
+    let _ = writeln!(
+        out,
+        "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, {var}_ts);"
+    );
+    let _ = writeln!(
+        out,
+        "    let {var}_wn = vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y);"
+    );
+    let _ = writeln!(
+        out,
+        "    let {var} = select({n}, normalize({var}_wn), dot({var}_wn, {var}_wn) > 1e-16);"
+    );
 }
 
 /// Emits the unary vector operation for a named vector in either shader stage.

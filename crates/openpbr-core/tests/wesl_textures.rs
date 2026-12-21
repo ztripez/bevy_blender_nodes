@@ -1,11 +1,14 @@
 //! Parses and type-checks the WGSL emitted for every procedural texture expression with `naga`.
 
 use openpbr_core::expr::{
-    BlenderNoiseType, ExprGraph, ExprId, ExprNode, GeometryInput, VectorMappingType,
-    VoronoiFeature, VoronoiMetric, VoronoiOutput, WaveBandsDir, WaveKind, WaveProfile,
-    WaveRingsDir,
+    BlenderNoiseType, ExprGraph, ExprId, ExprNode, GeometryInput, TexProjectionKind,
+    VectorMappingType, VoronoiFeature, VoronoiMetric, VoronoiOutput, WaveBandsDir, WaveKind,
+    WaveProfile, WaveRingsDir,
 };
+use openpbr_core::image_sample::{ImageExtension, ImageInterpolation};
 use openpbr_core::patterns::{BrickLayout, GaborOutput};
+use openpbr_core::sky::SkyModelParams;
+use openpbr_core::sky_nishita::NishitaParams;
 use openpbr_core::wesl::{WeslBindingResolver, emit_expr_ssa_bindings, openpbr_wesl_library};
 use openpbr_core::{AttributeBinding, TextureBinding};
 
@@ -86,7 +89,53 @@ fn texture_nodes(graph: &mut ExprGraph) -> Vec<ExprId> {
         }),
     ];
     ids.extend(pattern_nodes(graph, v, s));
+    ids.extend(sky_and_projection_nodes(graph, v));
     ids
+}
+
+fn sky_and_projection_nodes(graph: &mut ExprGraph, v: ExprId) -> Vec<ExprId> {
+    let proj = graph.push(ExprNode::TexProjection {
+        coord: v,
+        kind: TexProjectionKind::Equirectangular,
+    });
+    let tb = TextureBinding::srgb_color("Env");
+    let tex_node = graph.push(ExprNode::Texture(tb.clone()));
+    vec![
+        graph.push(ExprNode::ImageSample {
+            binding: tb.clone(),
+            image_name: None,
+            tex_node,
+            vector: proj,
+            interpolation: ImageInterpolation::Linear,
+            extension: ImageExtension::Repeat,
+            box_blend: None,
+            unassociate_alpha: false,
+        }),
+        graph.push(ExprNode::ImageSample {
+            binding: tb,
+            image_name: None,
+            tex_node,
+            vector: v,
+            interpolation: ImageInterpolation::Cubic,
+            extension: ImageExtension::Mirror,
+            box_blend: Some(0.5),
+            unassociate_alpha: false,
+        }),
+        graph.push(ExprNode::SkyTexture {
+            vector: v,
+            params: Box::new(SkyModelParams::preetham([0.6, -0.1, 0.7], 2.2)),
+        }),
+        graph.push(ExprNode::SkyTexture {
+            vector: v,
+            params: Box::new(SkyModelParams::hosek_wilkie([0.6, -0.1, 0.7], 3.0, 0.3)),
+        }),
+        graph.push(ExprNode::SkyTexture {
+            vector: v,
+            params: Box::new(SkyModelParams::Nishita(NishitaParams::precompute(
+                true, true, 0.0095, 1.0, 0.25, 0.1, 100.0, 1.0, 1.0, 1.0,
+            ))),
+        }),
+    ]
 }
 
 fn pattern_nodes(graph: &mut ExprGraph, v: ExprId, s: ExprId) -> [ExprId; 4] {

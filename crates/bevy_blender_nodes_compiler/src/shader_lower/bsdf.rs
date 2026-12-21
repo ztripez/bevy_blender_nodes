@@ -63,6 +63,21 @@ pub(super) fn lower_bsdf_surface(
             surface.geometry_opacity = Input::Constant(0.0);
         }
         "ShaderNodeEeveeSpecular" => lower_eevee_specular_bsdf(node, env, ctx, surface, depth),
+        "ShaderNodeBsdfHair" => {
+            super::hair_volume::lower_hair_bsdf(node, env, ctx, surface, depth);
+        }
+        "ShaderNodeBsdfHairPrincipled" => {
+            super::hair_volume::lower_principled_hair_bsdf(node, env, ctx, surface, depth);
+        }
+        "ShaderNodeBsdfRayPortal" => {
+            super::hair_volume::lower_ray_portal_bsdf(node, env, ctx, surface, depth);
+        }
+        kind if super::hair_volume::is_volume_closure_node(kind) => shader_error(
+            ctx,
+            env.tree,
+            node,
+            "volume shader closure cannot be connected to a surface shader input",
+        ),
         "ShaderNodeMixShader" => lower_mix_shader(node, env, ctx, surface, depth),
         "ShaderNodeAddShader" => lower_add_shader(node, env, ctx, surface, depth),
         _ => shader_error(ctx, env.tree, node, "unsupported material surface closure"),

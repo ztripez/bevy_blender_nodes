@@ -15,6 +15,7 @@
 #[path = "shader_lower/bsdf.rs"]
 mod bsdf;
 mod cie;
+mod hair_volume;
 mod image_normal;
 mod inputs;
 mod lobes;
@@ -292,14 +293,25 @@ fn lower_material_output(
             .find(|l| l.to_node == output.name && l.to_socket == socket.identifier)
             .and_then(|l| find_node(tree, &l.from_node))
     };
-    lower_surface(output, "Surface", &mut env, ctx, surface, 0);
-    if let Some(volume) = source("Volume") {
+    let has_surface = sockets::input(output, "Surface").is_some_and(|s| {
+        tree.links
+            .iter()
+            .any(|l| l.to_node == output.name && l.to_socket == s.identifier)
+    });
+    if has_surface {
+        lower_surface(output, "Surface", &mut env, ctx, surface, 0);
+        if source("Volume").is_some() {
+            hair_volume::lower_output_volume(output, "Volume", &mut env, ctx, surface, 0);
+        }
+    } else if let Some(volume) = source("Volume") {
         shader_error(
             ctx,
             tree,
             volume,
             "volumetric shading is outside the surface-material profile",
         );
+    } else {
+        lower_surface(output, "Surface", &mut env, ctx, surface, 0);
     }
     if let Some(disp) = source("Displacement") {
         lower_material_displacement_socket(disp, &mut env, ctx, surface);

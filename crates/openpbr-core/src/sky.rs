@@ -45,7 +45,7 @@ pub enum SkyModelParams {
 /// Converts CIE 1931 D65 XYZ to clamped non-negative Linear Rec.709 RGB matching Blender 5.2 OCIO.
 #[inline]
 pub fn xyz_to_rgb_clamped(xyz: Vec3) -> Vec3 {
-    let r = Vec3::new(3.240_969_9, -1.537_383_2, -0.498_610_8).dot(xyz);
+    let r = Vec3::new(3.240_97, -1.537_383_2, -0.498_610_8).dot(xyz);
     let g = Vec3::new(-0.969_243_6, 1.875_967_5, 0.041_555_1).dot(xyz);
     let b = Vec3::new(0.055_630_1, -0.203_977, 1.056_971_5).dot(xyz);
     Vec3::new(r.max(0.0), g.max(0.0), b.max(0.0))
@@ -235,9 +235,9 @@ impl SkyModelParams {
                 let x = radiance[1] * perez_fn(config_y, theta, gamma);
                 let y = radiance[2] * perez_fn(config_z, theta, gamma);
                 let big_y = radiance[0] * perez_fn(config_x, theta, gamma);
-                let xyz = if y != 0.0 {
+                let xyz = if y.abs() > 0.0 {
                     let big_x = (x / y) * big_y;
-                    let big_z = if big_y != 0.0 {
+                    let big_z = if big_y.abs() > 0.0 {
                         ((1.0 - x - y) / y) * big_y
                     } else {
                         0.0

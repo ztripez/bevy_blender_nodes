@@ -368,3 +368,181 @@ fn vector_displacement_offsets_vertices() {
         "{vertex}"
     );
 }
+
+#[test]
+fn light_falloff_bevel_hair_info_and_shader_to_rgb() {
+    let falloff = || {
+        converter(
+            "ShaderNodeLightFalloff",
+            &[],
+            vec![float("Strength", 10.0), float("Smooth", 16.0)],
+            &["Quadratic", "Linear", "Constant"],
+        )
+    };
+    // Camera distance at `viewed_context()` is `4.0`, so `sq / (16 + sq) = 16 / 32 = 0.5`.
+    close(viewed(falloff(), "Quadratic"), Vec3::splat(5.0));
+    close(viewed(falloff(), "Linear"), Vec3::splat(20.0));
+    close(viewed(falloff(), "Constant"), Vec3::splat(80.0));
+
+    let bevel = converter(
+        "ShaderNodeBevel",
+        &[("samples", bevy_blender_nodes_ir::SocketValue::Int(4))],
+        vec![float("Radius", 0.05), vector("Normal", [0.0; 3])],
+        &["Normal"],
+    );
+    let bevel_out = emission(vec![bevel], vec![], ("Node", "Normal"));
+    assert!(errors(&bevel_out).is_empty(), "{:?}", bevel_out.diagnostics);
+    assert!(warnings(&bevel_out).contains("Cycles-only"));
+    close(sample(&bevel_out, &viewed_context()), Vec3::Z);
+
+    let hair_info = converter(
+        "ShaderNodeHairInfo",
+        &[],
+        vec![],
+        &["Is Strand", "Tangent Normal"],
+    );
+    close(viewed(hair_info.clone(), "Is Strand"), Vec3::ZERO);
+    close(viewed(hair_info, "Tangent Normal"), Vec3::Z);
+
+    let diffuse = node(
+        "Diff",
+        "ShaderNodeBsdfDiffuse",
+        &[],
+        vec![color("Color", [0.25, 0.5, 0.75]), float("Roughness", 0.2)],
+        vec![shader_out()],
+    );
+    let s2rgb = node(
+        "ToRgb",
+        "ShaderNodeShaderToRGB",
+        &[],
+        vec![super::sock("Shader", "NodeSocketShader", None)],
+        vec![
+            out("Color", "NodeSocketColor"),
+            out("Alpha", "NodeSocketFloat"),
+        ],
+    );
+    let lowered = emission(
+        vec![diffuse, s2rgb],
+        vec![super::link("Diff", "BSDF", "ToRgb", "Shader", 0)],
+        ("ToRgb", "Color"),
+    );
+    assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+    close(
+        sample(&lowered, &SurfaceSampleCtx::standard_test()),
+        Vec3::new(0.25, 0.5, 0.75),
+    );
+}
+
+#[test]
+fn hair_principled_ray_portal_sky_and_interior_volume_compile_to_valid_wgsl() {
+    let sky = node(
+        "Sky",
+        "ShaderNodeTexSky",
+        &[("sky_type", text("MULTIPLE_SCATTERING"))],
+        vec![vector("Vector", [0.0; 3])],
+        vec![out("Color", "NodeSocketColor")],
+    );
+    let hair = node(
+        "Hair",
+        "ShaderNodeBsdfHairPrincipled",
+        &[("parametrization", text("MELANIN"))],
+        vec![
+            float("Melanin", 0.6),
+            float("Melanin Redness", 0.5),
+            color("Tint", [1.0, 0.9, 0.8]),
+            float("Roughness", 0.25),
+            float("Radial Roughness", 0.45),
+            float("Coat", 0.2),
+            float("IOR", 1.55),
+        ],
+        vec![shader_out()],
+    );
+    let portal = node(
+        "Portal",
+        "ShaderNodeBsdfRayPortal",
+        &[],
+        vec![color("Color", [0.8, 0.9, 1.0])],
+        vec![shader_out()],
+    );
+    let mix = node(
+        "Mix",
+        "ShaderNodeMixShader",
+        &[],
+        vec![
+            float("Fac", 0.25),
+            super::sock("Shader", "NodeSocketShader", None),
+            super::sock("Shader_001", "NodeSocketShader", None),
+        ],
+        vec![shader_out()],
+    );
+    let vol = node(
+        "Vol",
+        "ShaderNodeVolumePrincipled",
+        &[],
+        vec![color("Color", [0.5, 0.7, 0.9]), float("Density", 2.0)],
+        vec![out("Volume", "NodeSocketShader")],
+    );
+    let mut raw = tree(
+        vec![sky, hair, portal, mix, vol],
+        vec![
+            super::link("Sky", "Color", "Hair", "Tint", 0),
+            super::link("Hair", "BSDF", "Mix", "Shader", 0),
+            super::link("Portal", "BSDF", "Mix", "Shader_001", 0),
+            super::link("Mix", "BSDF", "Output", "Surface", 0),
+            super::link("Vol", "Volume", "Output", "Volume", 0),
+        ],
+    );
+    if let Some(out_node) = raw.nodes.iter_mut().find(|n| n.name == "Output") {
+        out_node
+            .inputs
+            .push(super::sock("Volume", "NodeSocketShader", None));
+    }
+    let (_, fragment) = shaders(raw);
+    assert!(
+        fragment
+            .parse::<wgsl_parse::syntax::TranslationUnit>()
+            .is_ok(),
+        "{fragment}"
+    );
+}
+
+#[test]
+fn hair_bsdf_and_volume_closures_lower_cleanly() {
+    let hair_simple = node(
+        "HairSimple",
+        "ShaderNodeBsdfHair",
+        &[("component", text("Transmission"))],
+        vec![
+            color("Color", [0.4, 0.2, 0.1]),
+            float("RoughnessU", 0.2),
+            float("RoughnessV", 0.7),
+        ],
+        vec![shader_out()],
+    );
+    let vol_abs = node(
+        "VolAbs",
+        "ShaderNodeVolumeAbsorption",
+        &[],
+        vec![color("Color", [0.5, 0.8, 1.0]), float("Density", 4.0)],
+        vec![out("Volume", "NodeSocketShader")],
+    );
+    let mut raw = tree(
+        vec![hair_simple, vol_abs],
+        vec![
+            super::link("HairSimple", "BSDF", "Output", "Surface", 0),
+            super::link("VolAbs", "Volume", "Output", "Volume", 0),
+        ],
+    );
+    if let Some(out_node) = raw.nodes.iter_mut().find(|n| n.name == "Output") {
+        out_node
+            .inputs
+            .push(super::sock("Volume", "NodeSocketShader", None));
+    }
+    let (_, fragment) = shaders(raw);
+    assert!(
+        fragment
+            .parse::<wgsl_parse::syntax::TranslationUnit>()
+            .is_ok(),
+        "{fragment}"
+    );
+}

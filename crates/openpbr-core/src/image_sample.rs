@@ -206,7 +206,7 @@ pub fn sample_decoded_2d(
         ImageInterpolation::Cubic => interp_cubic(img, x, y, ext),
     };
     let alpha = r.w;
-    if unassociate_alpha && alpha != 1.0 && alpha != 0.0 {
+    if unassociate_alpha && (alpha - 1.0).abs() > 0.0 && alpha.abs() > 0.0 {
         r /= alpha;
         r.w = alpha;
     }
@@ -227,7 +227,7 @@ pub fn box_projection_weights(n_obj: Vec3, blend: f32) -> Vec3 {
         return Vec3::X;
     }
     n /= sum;
-    let limit = 0.5 * (1.0 + blend);
+    let limit = f32::midpoint(1.0, blend);
     if n.x > limit * (n.x + n.y) && n.x > limit * (n.x + n.z) {
         Vec3::X
     } else if n.y > limit * (n.x + n.y) && n.y > limit * (n.y + n.z) {
