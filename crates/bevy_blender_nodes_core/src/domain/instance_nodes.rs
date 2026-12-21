@@ -51,9 +51,10 @@ impl GeoData {
             GeometryComponent::PointCloud => self.cloud_points().is_some_and(|p| !p.is_empty()),
             GeometryComponent::Curve => self.curves.is_some(),
             GeometryComponent::Instances => !self.instances.is_empty(),
-            GeometryComponent::GreasePencil => {
-                self.grease_pencil.as_deref().is_some_and(|gp| !gp.is_empty())
-            }
+            GeometryComponent::GreasePencil => self
+                .grease_pencil
+                .as_deref()
+                .is_some_and(|gp| !gp.is_empty()),
         }
     }
 

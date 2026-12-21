@@ -875,9 +875,10 @@ pub fn extract_single_element(geo: &GeoData, domain: AttrDomainIr, idx: usize) -
                     splines: vec![sp.clone()],
                 }))
             }),
-        AttrDomainIr::Layer => geo.grease_pencil.as_deref().map_or_else(
-            GeoData::default,
-            |gp| {
+        AttrDomainIr::Layer => geo
+            .grease_pencil
+            .as_deref()
+            .map_or_else(GeoData::default, |gp| {
                 if idx >= gp.layer_count() {
                     GeoData::default()
                 } else {
@@ -886,8 +887,7 @@ pub fn extract_single_element(geo: &GeoData, domain: AttrDomainIr, idx: usize) -
                         ..GeoData::default()
                     }
                 }
-            },
-        ),
+            }),
         AttrDomainIr::Edge => extract_single_edge(&geo.points, idx),
         AttrDomainIr::Face => extract_single_face(&geo.points, idx),
         AttrDomainIr::Corner => GeoData::default(),

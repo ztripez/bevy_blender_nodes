@@ -10,8 +10,14 @@ use bevy_blender_nodes_core::grid::{
 use bevy_math::Vec3;
 
 /// Grid carried by a geometry register, cloned so evaluation needs no borrow conflict.
-pub(super) fn grid_reg(state: &InterpState<'_>, reg: GeoReg) -> Option<std::sync::Arc<grid::VolumeGrid>> {
-    state.geo_cache.get(&reg).and_then(|g| grid::socket_grid(g).cloned())
+pub(super) fn grid_reg(
+    state: &InterpState<'_>,
+    reg: GeoReg,
+) -> Option<std::sync::Arc<grid::VolumeGrid>> {
+    state
+        .geo_cache
+        .get(&reg)
+        .and_then(|g| grid::socket_grid(g).cloned())
 }
 
 /// Converts a grid scalar to the field value of its grid type.
@@ -110,8 +116,8 @@ pub(crate) fn eval_field_val(
             transform,
         } => {
             let transform = eval_field(state, *transform, ectx).as_mat4();
-            let valid = grid_reg(state, *grid_reg_id).is_some()
-                && grid::is_valid_grid_transform(transform);
+            let valid =
+                grid_reg(state, *grid_reg_id).is_some() && grid::is_valid_grid_transform(transform);
             FieldVal::Bool(valid)
         }
         VolumeFieldInstr::SampleGrid {
@@ -243,10 +249,7 @@ pub(super) fn emit_body(kinds: &[RustValKind], instr: &VolumeFieldInstr) -> Stri
 }
 
 /// Emits the Rust closure body for a grid field instruction.
-pub(crate) fn emit_field(
-    kinds: &[RustValKind],
-    instr: &VolumeFieldInstr,
-) -> String {
+pub(crate) fn emit_field(kinds: &[RustValKind], instr: &VolumeFieldInstr) -> String {
     emit_body(kinds, instr)
 }
 

@@ -338,7 +338,10 @@ fn grid_of(state: &mut InterpState<'_>, reg: GeoReg) -> Option<std::sync::Arc<gr
     fields::grid_reg(state, reg)
 }
 
-fn scalar_from_field(value: crate::interpreter::FieldVal, ty: grid::GridValueType) -> grid::GridScalar {
+fn scalar_from_field(
+    value: crate::interpreter::FieldVal,
+    ty: grid::GridValueType,
+) -> grid::GridScalar {
     match ty {
         grid::GridValueType::Float => grid::GridScalar::Float(value.as_f32()),
         grid::GridValueType::Int => grid::GridScalar::Int(value.as_i32()),
@@ -378,16 +381,10 @@ fn eval_grid_op(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoDa
         }
         VolumeOpInstr::GridClip { grid, min, max } => {
             let grid_arc = grid_of(state, *grid);
-            let min = bevy_math::IVec3::new(
-                int(state, min[0]),
-                int(state, min[1]),
-                int(state, min[2]),
-            );
-            let max = bevy_math::IVec3::new(
-                int(state, max[0]),
-                int(state, max[1]),
-                int(state, max[2]),
-            );
+            let min =
+                bevy_math::IVec3::new(int(state, min[0]), int(state, min[1]), int(state, min[2]));
+            let max =
+                bevy_math::IVec3::new(int(state, max[0]), int(state, max[1]), int(state, max[2]));
             Some(match grid_arc {
                 Some(g) => grid::grid_value(std::sync::Arc::new(grid::grid_clip(&g, min, max))),
                 None => GeoData::default(),
@@ -409,9 +406,9 @@ fn eval_grid_op(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoDa
             let grid_arc = grid_of(state, *grid);
             let threshold = scalar_from_field(eval_scalar(state, *threshold), *value_type);
             Some(match grid_arc {
-                Some(g) => grid::grid_value(std::sync::Arc::new(grid::grid_prune(
-                    &g, *mode, threshold,
-                ))),
+                Some(g) => {
+                    grid::grid_value(std::sync::Arc::new(grid::grid_prune(&g, *mode, threshold)))
+                }
                 None => GeoData::default(),
             })
         }

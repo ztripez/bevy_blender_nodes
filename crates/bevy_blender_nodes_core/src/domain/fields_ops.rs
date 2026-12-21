@@ -2185,9 +2185,8 @@ impl GeoData {
             }),
             AttrDomainIr::Layer => self.map_inline_geometry(|mut g| {
                 if let Some(gp) = g.grease_pencil.as_deref() {
-                    let keep: Vec<bool> = (0..gp.layer_count())
-                        .map(|i| !delete_mask(&g, i))
-                        .collect();
+                    let keep: Vec<bool> =
+                        (0..gp.layer_count()).map(|i| !delete_mask(&g, i)).collect();
                     let filtered = gp.filter_layers(&keep);
                     g.grease_pencil = (!filtered.is_empty()).then(|| Arc::new(filtered));
                 }
@@ -2894,11 +2893,13 @@ const fn dom_tag(dom: AttrDomainIr) -> u8 {
         AttrDomainIr::Corner => 3,
         AttrDomainIr::Curve => 4,
         AttrDomainIr::Instance => 5,
+        AttrDomainIr::Layer => 6,
     }
 }
 
 impl GeoData {
     /// Evaluates `GeometryNodeClusterByDistance` on `domain` at `idx` (cached per `cache_key`).
+    #[allow(clippy::too_many_arguments)]
     pub fn cluster_by_distance(
         &self,
         domain: AttrDomainIr,

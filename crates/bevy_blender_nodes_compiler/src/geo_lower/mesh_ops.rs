@@ -1058,6 +1058,22 @@ fn lower_mesh_topo(
                 cache_key,
             }
         }
+        _ => {
+            let instr = lower_cluster_topo(node, scope, ctx, depth)
+                .or_else(|| lower_uv_topo(node, scope, ctx, depth))?;
+            return Some(ctx.prog.push(GeoInstr::MeshTopo(instr)));
+        }
+    };
+    Some(ctx.prog.push(GeoInstr::MeshTopo(instr)))
+}
+
+fn lower_cluster_topo(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<MeshTopoInstr> {
+    Some(match node.bl_idname.as_str() {
         "GeometryNodeClusterByConnected" => {
             let selection = eval_geo_socket_in(node, "Selection", 0, scope, ctx, depth + 1);
             let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1)
@@ -1086,12 +1102,8 @@ fn lower_mesh_topo(
                 cache_key,
             }
         }
-        _ => {
-            let instr = lower_uv_topo(node, scope, ctx, depth)?;
-            return Some(ctx.prog.push(GeoInstr::MeshTopo(instr)));
-        }
-    };
-    Some(ctx.prog.push(GeoInstr::MeshTopo(instr)))
+        _ => return None,
+    })
 }
 
 fn lower_uv_topo(
@@ -1103,7 +1115,12 @@ fn lower_uv_topo(
     let instr = match node.bl_idname.as_str() {
         "GeometryNodeUVTangent" => {
             let m = resolve_menu_str(node, "Method", "method", "EXACT", scope).ok()?;
-            let method = match m.trim().to_ascii_uppercase().replace([' ', '-'], "_").as_str() {
+            let method = match m
+                .trim()
+                .to_ascii_uppercase()
+                .replace([' ', '-'], "_")
+                .as_str()
+            {
                 "FAST" => UvTangentMethod::Fast,
                 _ => UvTangentMethod::Exact,
             };
@@ -1115,7 +1132,12 @@ fn lower_uv_topo(
         }
         "GeometryNodeUVUnwrap" => {
             let m = resolve_menu_str(node, "Method", "method", "ANGLE_BASED", scope).ok()?;
-            let method = match m.trim().to_ascii_uppercase().replace([' ', '-'], "_").as_str() {
+            let method = match m
+                .trim()
+                .to_ascii_uppercase()
+                .replace([' ', '-'], "_")
+                .as_str()
+            {
                 "CONFORMAL" => UvUnwrapMethod::Conformal,
                 "MINIMUM_STRETCH" => UvUnwrapMethod::MinimumStretch,
                 _ => UvUnwrapMethod::AngleBased,
@@ -2193,11 +2215,7 @@ pub(crate) fn eval_mesh_topo(
     }
 }
 
-fn eval_uv_topo(
-    state: &InterpState<'_>,
-    op: &MeshTopoInstr,
-    ectx: EvalContext<'_>,
-) -> FieldVal {
+fn eval_uv_topo(state: &InterpState<'_>, op: &MeshTopoInstr, ectx: EvalContext<'_>) -> FieldVal {
     match op {
         MeshTopoInstr::UvTangent {
             uv,
@@ -2210,9 +2228,13 @@ fn eval_uv_topo(
             *cache_key,
             *method,
             |ci| {
-                eval_field(state, *uv, EvalContext::on(ectx.geo, AttrDomainIr::Corner, ci))
-                    .as_vec3()
-                    .truncate()
+                eval_field(
+                    state,
+                    *uv,
+                    EvalContext::on(ectx.geo, AttrDomainIr::Corner, ci),
+                )
+                .as_vec3()
+                .truncate()
             },
         )),
         MeshTopoInstr::UvUnwrap {
@@ -2239,8 +2261,12 @@ fn eval_uv_topo(
                     .as_bool()
                 },
                 |ei| {
-                    eval_field(state, *seam, EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei))
-                        .as_bool()
+                    eval_field(
+                        state,
+                        *seam,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei),
+                    )
+                    .as_bool()
                 },
             ))
         }
@@ -2275,9 +2301,13 @@ fn eval_uv_topo(
                     .as_bool()
                 },
                 |ci| {
-                    eval_field(state, *uv, EvalContext::on(ectx.geo, AttrDomainIr::Corner, ci))
-                        .as_vec3()
-                        .truncate()
+                    eval_field(
+                        state,
+                        *uv,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Corner, ci),
+                    )
+                    .as_vec3()
+                    .truncate()
                 },
             ))
         }
@@ -2950,7 +2980,14 @@ fn emit_uv_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> String {
             method,
             cache_key,
         } => {
-            let uv_c = call_field_as(*uv, kinds, RustValKind::Vec3, "g", "AttrDomainIr::Corner", "ci");
+            let uv_c = call_field_as(
+                *uv,
+                kinds,
+                RustValKind::Vec3,
+                "g",
+                "AttrDomainIr::Corner",
+                "ci",
+            );
             format!(
                 "bevy_blender_nodes::core::domain::uv_ops::uv_tangent(&g.points, dom, i, {cache_key}_u64, UvTangentMethod::{method:?}, |ci: usize| {{ let v = {uv_c}; Vec2::new(v.x, v.y) }})"
             )
@@ -2962,8 +2999,22 @@ fn emit_uv_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> String {
             method,
             cache_key,
         } => {
-            let sel = call_field_as(*selection, kinds, RustValKind::Bool, "g", "AttrDomainIr::Face", "fi");
-            let seam_e = call_field_as(*seam, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "ei");
+            let sel = call_field_as(
+                *selection,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Face",
+                "fi",
+            );
+            let seam_e = call_field_as(
+                *seam,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Edge",
+                "ei",
+            );
             let m = call_scalar_as(*margin, kinds, RustValKind::Float);
             format!(
                 "bevy_blender_nodes::core::domain::uv_ops::uv_unwrap(&g.points, dom, i, {cache_key}_u64, {m}, UvUnwrapMethod::{method:?}, |fi: usize| {sel}, |ei: usize| {seam_e})"
@@ -2978,8 +3029,22 @@ fn emit_uv_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> String {
             top,
             cache_key,
         } => {
-            let sel = call_field_as(*selection, kinds, RustValKind::Bool, "g", "AttrDomainIr::Face", "fi");
-            let uv_c = call_field_as(*uv, kinds, RustValKind::Vec3, "g", "AttrDomainIr::Corner", "ci");
+            let sel = call_field_as(
+                *selection,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Face",
+                "fi",
+            );
+            let uv_c = call_field_as(
+                *uv,
+                kinds,
+                RustValKind::Vec3,
+                "g",
+                "AttrDomainIr::Corner",
+                "ci",
+            );
             let m = call_scalar_as(*margin, kinds, RustValKind::Float);
             let rot = call_scalar_as(*rotate, kinds, RustValKind::Bool);
             let bot = call_scalar_as(*bottom, kinds, RustValKind::Vec3);

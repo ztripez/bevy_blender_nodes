@@ -391,7 +391,15 @@ pub fn uv_pack_islands(
             Vec3::new(p.x, p.y, 0.0)
         })
         .collect();
-    pack_existing_uv_islands(pt, &face_sel, &mut uvs, margin.clamp(0.0, 1.0), rotate, bottom, top);
+    pack_existing_uv_islands(
+        pt,
+        &face_sel,
+        &mut uvs,
+        margin.clamp(0.0, 1.0),
+        rotate,
+        bottom,
+        top,
+    );
     let val = adapt_vec3_from_corner(pt, &uvs, domain, idx);
     UV_CACHE.with(|cell| {
         cell.borrow_mut().uvs.insert(key, uvs);
@@ -399,7 +407,12 @@ pub fn uv_pack_islands(
     val
 }
 
-fn compute_uv_unwrap(pt: &PointTable, face_sel: &[bool], edge_seam: &[bool], margin: f32) -> Vec<Vec3> {
+fn compute_uv_unwrap(
+    pt: &PointTable,
+    face_sel: &[bool],
+    edge_seam: &[bool],
+    margin: f32,
+) -> Vec<Vec3> {
     let nc = pt.face_corners.len();
     let mut out = vec![Vec3::ZERO; nc];
     if !face_sel.iter().any(|&b| b) {
@@ -411,11 +424,22 @@ fn compute_uv_unwrap(pt: &PointTable, face_sel: &[bool], edge_seam: &[bool], mar
         let corners = unwrap_island_lscm(pt, &face_list, edge_seam, &mut out);
         packed_islands.push(corners);
     }
-    pack_corner_islands(&packed_islands, &mut out, margin, true, Vec2::ZERO, Vec2::ONE);
+    pack_corner_islands(
+        &packed_islands,
+        &mut out,
+        margin,
+        true,
+        Vec2::ZERO,
+        Vec2::ONE,
+    );
     out
 }
 
-fn partition_unwrap_islands(pt: &PointTable, face_sel: &[bool], edge_seam: &[bool]) -> Vec<Vec<usize>> {
+fn partition_unwrap_islands(
+    pt: &PointTable,
+    face_sel: &[bool],
+    edge_seam: &[bool],
+) -> Vec<Vec<usize>> {
     let nf = pt.face_count();
     with_topo_maps(pt, |m| {
         let mut visited = vec![false; nf];
@@ -533,7 +557,10 @@ fn assign_island_uv_verts(
                 let mut queue = VecDeque::from([c]);
                 corner_to_uv[c] = uv_id;
                 while let Some(cur) = queue.pop_front() {
-                    for edge_idx in [m.corner_edges[cur] as usize, m.corner_prev_edge[cur] as usize] {
+                    for edge_idx in [
+                        m.corner_edges[cur] as usize,
+                        m.corner_prev_edge[cur] as usize,
+                    ] {
                         if edge_seam.get(edge_idx).copied().unwrap_or(false) {
                             continue;
                         }
@@ -563,9 +590,9 @@ fn solve_lscm_coords(pos: &[Vec3], tris: &[[usize; 3]]) -> Vec<Vec2> {
     let (pin_a, pin_b) = pick_lscm_pins(pos, tris);
     let mut free_map = vec![usize::MAX; n];
     let mut free_verts = Vec::new();
-    for i in 0..n {
+    for (i, slot) in free_map.iter_mut().enumerate().take(n) {
         if i != pin_a && i != pin_b {
-            free_map[i] = free_verts.len();
+            *slot = free_verts.len();
             free_verts.push(i);
         }
     }
@@ -652,18 +679,9 @@ fn assemble_lscm_system(
         let local_y = [0.0, 0.0, e2.dot(v_axis)];
         let w = 1.0 / area2.sqrt();
         let coeffs = [
-            (
-                (local_x[2] - local_x[1]) * w,
-                (local_y[2] - local_y[1]) * w,
-            ),
-            (
-                (local_x[0] - local_x[2]) * w,
-                (local_y[0] - local_y[2]) * w,
-            ),
-            (
-                (local_x[1] - local_x[0]) * w,
-                (local_y[1] - local_y[0]) * w,
-            ),
+            ((local_x[2] - local_x[1]) * w, (local_y[2] - local_y[1]) * w),
+            ((local_x[0] - local_x[2]) * w, (local_y[0] - local_y[2]) * w),
+            ((local_x[1] - local_x[0]) * w, (local_y[1] - local_y[0]) * w),
         ];
 
         for sign_row in 0..2 {
@@ -682,11 +700,9 @@ fn assemble_lscm_system(
                     rhs -= wu;
                 }
             }
-            for a in 0..len {
-                let (ia, va) = terms[a];
+            for &(ia, va) in terms.iter().take(len) {
                 atb[ia] += va * rhs;
-                for b in 0..len {
-                    let (ib, vb) = terms[b];
+                for &(ib, vb) in terms.iter().take(len) {
                     *ata[ia].entry(ib).or_insert(0.0) += va * vb;
                 }
             }

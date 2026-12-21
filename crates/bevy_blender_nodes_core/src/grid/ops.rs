@@ -1,7 +1,7 @@
 //! Grid inspection, transforms, clipping, pruning and sampling.
 
-use super::{GridStorage, GridValueType, VolumeGrid, tree::Tree, with_tree};
 use super::tree::{LEAF_DIM, LEAF_SIZE, Leaf, Tile, offset_coord};
+use super::{GridStorage, GridValueType, VolumeGrid, tree::Tree, with_tree};
 use bevy_math::{DVec3, IVec3, Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -347,9 +347,7 @@ fn prune_threshold(out: &mut VolumeGrid, threshold: GridScalar) {
         }
         GridStorage::Int(t) => {
             let tol = u64::from(threshold.as_i32().unsigned_abs());
-            prune_threshold_tree(t, |a, b| {
-                i64::from(a).abs_diff(i64::from(b)) <= tol
-            });
+            prune_threshold_tree(t, |a, b| i64::from(a).abs_diff(i64::from(b)) <= tol);
         }
         GridStorage::Bool(t) => prune_threshold_tree(t, |a, b| a == b),
         GridStorage::Vec3(t) => {
@@ -430,9 +428,7 @@ fn triquadratic_sample<T: Copy>(
 
 fn sample_float_at(tree: &Tree<f32>, index_pos: DVec3, interpolation: GridInterpolation) -> f32 {
     match interpolation {
-        GridInterpolation::Nearest => {
-            tree.value((index_pos + 0.5).floor().as_ivec3())
-        }
+        GridInterpolation::Nearest => tree.value((index_pos + 0.5).floor().as_ivec3()),
         GridInterpolation::Trilinear => {
             trilinear_sample(tree, index_pos, |v| [f64::from(v), 0.0, 0.0])[0] as f32
         }
@@ -474,24 +470,16 @@ pub fn sample_grid(
     let nearest = (index_pos + 0.5).floor().as_ivec3();
     match &grid.data {
         GridStorage::Bool(t) => GridScalar::Bool(t.value(nearest)),
-        GridStorage::Float(t) => {
-            GridScalar::Float(sample_float_at(t, index_pos, interpolation))
-        }
+        GridStorage::Float(t) => GridScalar::Float(sample_float_at(t, index_pos, interpolation)),
         GridStorage::Int(t) => {
-            let v = sample_float_at(
-                &t.clone().map(|v| v as f32),
-                index_pos,
-                interpolation,
-            );
+            let v = sample_float_at(&t.clone().map(|v| v as f32), index_pos, interpolation);
             GridScalar::Int(if interpolation == GridInterpolation::Nearest {
                 t.value(nearest)
             } else {
                 v.round() as i32
             })
         }
-        GridStorage::Vec3(t) => {
-            GridScalar::Vec3(sample_vec3_at(t, index_pos, interpolation))
-        }
+        GridStorage::Vec3(t) => GridScalar::Vec3(sample_vec3_at(t, index_pos, interpolation)),
     }
 }
 
@@ -502,4 +490,3 @@ pub fn world_to_index(grid: &VolumeGrid, world_pos: Vec3) -> DVec3 {
         .inverse()
         .transform_point3(world_pos.as_dvec3())
 }
-

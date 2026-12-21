@@ -246,7 +246,14 @@ fn emit_grid_op(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
             value_type,
         } => {
             let ty = type_tokens(*value_type);
-            let bg = call_field_as(*background, kinds, fields::rust_kind(*value_type), "&empty_geo", "AttrDomainIr::Point", "0");
+            let bg = call_field_as(
+                *background,
+                kinds,
+                fields::rust_kind(*value_type),
+                "&empty_geo",
+                "AttrDomainIr::Point",
+                "0",
+            );
             let bg_scalar = format!("match ({bg}) {{ v => {GRID}::GridScalar::{ty}(v) }}");
             let update = call_scalar_as(*update_inactive, kinds, RustValKind::Bool);
             Some(select(
@@ -263,9 +270,22 @@ fn emit_grid_op(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
         }
         VolumeOpInstr::GridClip { grid, min, max } => {
             let i = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Int);
-            let min3 = format!("bevy_math::IVec3::new({}, {}, {})", i(min[0]), i(min[1]), i(min[2]));
-            let max3 = format!("bevy_math::IVec3::new({}, {}, {})", i(max[0]), i(max[1]), i(max[2]));
-            Some(select(*grid, &format!("{GRID}::grid_clip(&**g, {min3}, {max3})")))
+            let min3 = format!(
+                "bevy_math::IVec3::new({}, {}, {})",
+                i(min[0]),
+                i(min[1]),
+                i(min[2])
+            );
+            let max3 = format!(
+                "bevy_math::IVec3::new({}, {}, {})",
+                i(max[0]),
+                i(max[1]),
+                i(max[2])
+            );
+            Some(select(
+                *grid,
+                &format!("{GRID}::grid_clip(&**g, {min3}, {max3})"),
+            ))
         }
         VolumeOpInstr::GridVoxelize { grid } => {
             Some(select(*grid, &format!("{GRID}::grid_voxelize(&**g)")))
@@ -282,11 +302,20 @@ fn emit_grid_op(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
                 bevy_blender_nodes_core::grid::GridPruneMode::Sdf => "Sdf",
             };
             let ty = type_tokens(*value_type);
-            let th = call_field_as(*threshold, kinds, fields::rust_kind(*value_type), "&empty_geo", "AttrDomainIr::Point", "0");
+            let th = call_field_as(
+                *threshold,
+                kinds,
+                fields::rust_kind(*value_type),
+                "&empty_geo",
+                "AttrDomainIr::Point",
+                "0",
+            );
             let th_scalar = format!("{GRID}::GridScalar::{ty}({th})");
             Some(select(
                 *grid,
-                &format!("{GRID}::grid_prune(&**g, {GRID}::GridPruneMode::{mode_tok}, {th_scalar})"),
+                &format!(
+                    "{GRID}::grid_prune(&**g, {GRID}::GridPruneMode::{mode_tok}, {th_scalar})"
+                ),
             ))
         }
         _ => None,

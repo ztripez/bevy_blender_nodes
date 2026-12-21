@@ -343,5 +343,5 @@ fn cube_topology_field_to_grid_and_grid_to_points_agree() {
 #[test]
 fn distribute_points_in_volume_and_grid_agree() {
     let geo = both("distribute_in_volume_and_grid");
-    assert!(!geo.points.positions.is_empty());
+    assert_ne!(geo.points.positions, [] as [Vec3; 0]);
 }

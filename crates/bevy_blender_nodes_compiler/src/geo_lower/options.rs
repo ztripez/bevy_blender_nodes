@@ -308,7 +308,10 @@ impl Options<'_> {
             }
         }
         let prop_val = node_prop_str(self.node, prop, default);
-        let norm_prop = prop_val.trim().to_ascii_uppercase().replace([' ', '-'], "_");
+        let norm_prop = prop_val
+            .trim()
+            .to_ascii_uppercase()
+            .replace([' ', '-'], "_");
         if supported.contains(&norm_prop.as_str()) {
             Ok(())
         } else {

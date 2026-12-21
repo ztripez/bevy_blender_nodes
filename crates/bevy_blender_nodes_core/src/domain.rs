@@ -740,7 +740,7 @@ impl GeoData {
         } else if domain == AttrDomainIr::Layer {
             self.grease_pencil
                 .as_deref()
-                .map_or(0, |gp| gp.layer_count())
+                .map_or(0, super::grease_pencil::GreasePencilData::layer_count)
         } else {
             self.points.domain_len(domain)
         }

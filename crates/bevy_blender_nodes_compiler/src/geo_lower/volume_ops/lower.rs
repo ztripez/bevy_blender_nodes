@@ -405,10 +405,9 @@ fn grid_info(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<GeoReg>
     let grid = n.grid("Grid");
     match out_name {
         "Transform" => Some(n.push_field(VolumeFieldInstr::GridTransform { grid })),
-        "Background Value" => Some(n.push_field(VolumeFieldInstr::GridBackground {
-            grid,
-            value_type,
-        })),
+        "Background Value" => {
+            Some(n.push_field(VolumeFieldInstr::GridBackground { grid, value_type }))
+        }
         other => n.unsupported(other),
     }
 }

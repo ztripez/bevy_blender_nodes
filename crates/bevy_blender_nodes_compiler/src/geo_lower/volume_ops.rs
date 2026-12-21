@@ -336,12 +336,8 @@ impl VolumeFieldInstr {
         match self {
             Self::GridTransform { grid } | Self::GridBackground { grid, .. } => vec![*grid],
             Self::TransformIsValid { grid, transform } => vec![*grid, *transform],
-            Self::SampleGrid {
-                grid, position, ..
-            } => vec![*grid, *position],
-            Self::SampleGridIndex {
-                grid, x, y, z, ..
-            } => vec![*grid, *x, *y, *z],
+            Self::SampleGrid { grid, position, .. } => vec![*grid, *position],
+            Self::SampleGridIndex { grid, x, y, z, .. } => vec![*grid, *x, *y, *z],
         }
     }
 }
@@ -482,7 +478,7 @@ impl VolumeOpInstr {
             Self::FieldToGrid {
                 topology, field, ..
             } => vec![*topology, *field],
-            Self::GridToPoints { grid, .. } => vec![*grid],
+            Self::GridToPoints { grid, .. } | Self::GridVoxelize { grid } => vec![*grid],
             Self::DistributePointsInVolume {
                 volume,
                 density,
@@ -510,10 +506,7 @@ impl VolumeOpInstr {
                 grid,
                 min: [min_x, min_y, min_z],
                 max: [max_x, max_y, max_z],
-            } => vec![
-                *grid, *min_x, *min_y, *min_z, *max_x, *max_y, *max_z,
-            ],
-            Self::GridVoxelize { grid } => vec![*grid],
+            } => vec![*grid, *min_x, *min_y, *min_z, *max_x, *max_y, *max_z],
             Self::GridPrune {
                 grid, threshold, ..
             } => vec![*grid, *threshold],

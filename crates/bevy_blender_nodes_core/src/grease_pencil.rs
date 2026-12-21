@@ -160,8 +160,11 @@ fn layer_from_ir(ir: &GreasePencilLayerIr) -> GreasePencilLayer {
     let strokes = if ir.splines.is_empty() {
         None
     } else {
-        let mut splines: Vec<EvaluatedSpline> =
-            ir.splines.iter().map(EvaluatedSpline::from_bezier_ir).collect();
+        let mut splines: Vec<EvaluatedSpline> = ir
+            .splines
+            .iter()
+            .map(EvaluatedSpline::from_bezier_ir)
+            .collect();
         attach_drawing_attributes(&mut splines, &ir.attributes);
         Some(Arc::new(EvaluatedCurve { splines }))
     };
@@ -253,10 +256,10 @@ impl GreasePencilData {
     #[must_use]
     pub fn from_ir(ir: &GreasePencilObjectIr) -> Self {
         let layers: Vec<GreasePencilLayer> = ir.layers.iter().map(layer_from_ir).collect();
-        let depth_order = ir
-            .depth_order
-            .as_deref()
-            .map_or(GreasePencilDepthOrder::Order2D, GreasePencilDepthOrder::from_blender_str);
+        let depth_order = ir.depth_order.as_deref().map_or(
+            GreasePencilDepthOrder::Order2D,
+            GreasePencilDepthOrder::from_blender_str,
+        );
         let mut attributes = BTreeMap::new();
         for attr in &ir.attributes {
             if attr.domain == AttrDomainIr::Layer {
@@ -324,7 +327,11 @@ impl GreasePencilData {
         for layer in &mut out.layers {
             if let Some(strokes) = &layer.strokes {
                 let transformed = EvaluatedCurve {
-                    splines: strokes.splines.iter().map(|s| s.transformed(matrix)).collect(),
+                    splines: strokes
+                        .splines
+                        .iter()
+                        .map(|s| s.transformed(matrix))
+                        .collect(),
                 };
                 layer.strokes = Some(Arc::new(transformed));
             }
@@ -343,7 +350,9 @@ impl GreasePencilData {
                 depth_order = GreasePencilDepthOrder::Order3D;
             }
             for (name, col) in &gp.attributes {
-                schemas.entry(name.clone()).or_insert_with(|| col.zeros_like(0));
+                schemas
+                    .entry(name.clone())
+                    .or_insert_with(|| col.zeros_like(0));
             }
             layers.extend(gp.layers.iter().cloned());
         }
@@ -374,7 +383,8 @@ impl GreasePencilData {
             .layers
             .iter()
             .zip(keep)
-            .filter_map(|(l, &k)| k.then(|| l.clone()))
+            .filter(|&(_, &k)| k)
+            .map(|(l, _)| l.clone())
             .collect();
         let attributes = self
             .attributes
@@ -457,10 +467,7 @@ fn instance_curves_to_gp(
             InstanceSource::InlineGeometry(child) => (child.name.clone(), child.curves.clone()),
             InstanceSource::CollectionEntry { .. } => (String::new(), None),
         };
-        let opacity = inst
-            .attributes
-            .get("opacity")
-            .map_or(1.0, |v| v.as_f32());
+        let opacity = inst.attributes.get("opacity").map_or(1.0, |v| v.as_f32());
         let local_transform = Mat4::from_scale_rotation_translation(
             inst.scale_zup,
             euler_xyz_to_quat(inst.rotation_euler_zup),
@@ -770,11 +777,11 @@ impl GeoData {
             let mut groups: Vec<Vec<usize>> = Vec::new();
             let mut by_name: BTreeMap<&str, usize> = BTreeMap::new();
             let mut by_id: BTreeMap<i32, usize> = BTreeMap::new();
-            for i in 0..n {
+            for (i, layer) in gp.layers.iter().enumerate() {
                 if selection(&g, i) {
                     let gi = match mode {
                         MergeLayersMode::ByName => {
-                            let name = gp.layers[i].name.as_str();
+                            let name = layer.name.as_str();
                             if let Some(&existing) = by_name.get(name) {
                                 existing
                             } else {
@@ -926,9 +933,12 @@ impl GeoData {
         };
         let mut instances = Vec::with_capacity(gp.layers.len());
         for (layer_i, layer) in gp.layers.iter().enumerate() {
-            let child = layer.strokes.as_deref().map_or_else(Self::default, |strokes| {
-                crate::curve_to_mesh(strokes, profile, scale_mul, fill_caps)
-            });
+            let child = layer
+                .strokes
+                .as_deref()
+                .map_or_else(Self::default, |strokes| {
+                    crate::curve_to_mesh(strokes, profile, scale_mul, fill_caps)
+                });
             let mut attrs = BTreeMap::new();
             for (name, col) in &gp.attributes {
                 attrs.insert(name.clone(), col.get(layer_i));

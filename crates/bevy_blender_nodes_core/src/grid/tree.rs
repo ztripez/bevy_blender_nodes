@@ -396,8 +396,7 @@ impl<T: Copy> Tree<T> {
     /// Whether the tree contains no active voxels or active tiles.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.leaves.values().all(|l| l.active.is_empty())
-            && self.tiles.values().all(|t| !t.active)
+        self.leaves.values().all(|l| l.active.is_empty()) && self.tiles.values().all(|t| !t.active)
     }
 
     /// Expands all active tiles into dense active leaves.
