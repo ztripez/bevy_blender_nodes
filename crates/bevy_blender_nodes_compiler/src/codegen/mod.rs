@@ -468,8 +468,13 @@ fn format_param_structs(bundle: &CompiledAssetBundle) -> FormattedParamStructs {
         let ident = &cls.input.rust_ident;
         let name = &cls.input.name;
         let (ty_str, def_lit, as_f32_expr) = match cls.input.value_type {
-            // Collection datablocks have already been bound in the generated graph.
-            ValueType::Collection | ValueType::Object => continue,
+            // Static datablock, string and rotation bindings are embedded in the generated graph.
+            ValueType::Collection
+            | ValueType::Object
+            | ValueType::String
+            | ValueType::Image
+            | ValueType::Material
+            | ValueType::Rotation => continue,
             ValueType::Vec3 => {
                 let [x, y, z] = cls.input.default_value.as_vec3();
                 (

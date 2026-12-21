@@ -2870,22 +2870,14 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
         let InputSourceIr::ModifierSocket { identifier } = &inp.source else {
             continue;
         };
-        let reg = if matches!(inp.value_type, ValueType::Collection | ValueType::Object) {
-            if drivers.contains_key(identifier.as_str()) {
-                diagnostics.push(CompilerDiagnostic {
-                    severity: DiagnosticSeverity::Error,
-                    tree: root_tree.name.clone(),
-                    node: inp.name.clone(),
-                    bl_idname: "NodeTreeInterface".into(),
-                    message: "datablock bindings cannot be driven by a numeric F-Curve".into(),
-                });
-            }
-            let socket = if inp.value_type == ValueType::Object {
-                "NodeSocketObject"
-            } else {
-                "NodeSocketCollection"
-            };
-            literal_to_reg(&inp.default_value, socket, &mut prog)
+        let reg = if let Some(r) = spatial_scene::lower_static_modifier_input(
+            inp,
+            drivers.contains_key(identifier.as_str()),
+            &root_tree.name,
+            &mut prog,
+            &mut diagnostics,
+        ) {
+            r
         } else if let Some(drv) = drivers.get(identifier.as_str()) {
             prog.push(GeoInstr::DrivenParam {
                 variables: drv.variables.clone(),

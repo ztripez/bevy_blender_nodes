@@ -441,6 +441,49 @@ impl SpatialSceneInstr {
     }
 }
 
+/// Lowers static modifier inputs (datablocks, strings, and rotations) on the root tree.
+pub(super) fn lower_static_modifier_input(
+    inp: &bevy_blender_nodes_ir::AssetInputIr,
+    is_driven: bool,
+    tree_name: &str,
+    prog: &mut GeoSsaProgram,
+    diagnostics: &mut Vec<super::CompilerDiagnostic>,
+) -> Option<GeoReg> {
+    use bevy_blender_nodes_ir::ValueType;
+    if !matches!(
+        inp.value_type,
+        ValueType::Collection
+            | ValueType::Object
+            | ValueType::String
+            | ValueType::Image
+            | ValueType::Material
+            | ValueType::Rotation
+    ) {
+        return None;
+    }
+    if is_driven {
+        diagnostics.push(super::CompilerDiagnostic {
+            severity: super::DiagnosticSeverity::Error,
+            tree: tree_name.to_owned(),
+            node: inp.name.clone(),
+            bl_idname: "NodeTreeInterface".into(),
+            message: "datablock bindings cannot be driven by a numeric F-Curve".into(),
+        });
+    }
+    if inp.value_type == ValueType::Rotation {
+        let euler = prog.push(GeoInstr::ConstVec3(inp.default_value.as_vec3()));
+        return Some(prog.push(GeoInstr::EulerToRotation { euler }));
+    }
+    let socket = match inp.value_type {
+        ValueType::Object => "NodeSocketObject",
+        ValueType::String => "NodeSocketString",
+        ValueType::Image => "NodeSocketImage",
+        ValueType::Material => "NodeSocketMaterial",
+        _ => "NodeSocketCollection",
+    };
+    Some(super::literal_to_reg(&inp.default_value, socket, prog))
+}
+
 /// Intercepts Track 4 nodes before `strings::query` so both constant and dynamic inputs work.
 pub(super) fn intercept_node(
     node: &GraphNodeIr,
