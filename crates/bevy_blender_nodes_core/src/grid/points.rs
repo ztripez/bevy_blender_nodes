@@ -170,8 +170,8 @@ fn collect_topology_items<T: Copy>(
         is_tile.push(true);
         tile_origins.push(tile.origin);
     }
-    // Background sample evaluated once at the end.
-    positions.push(transform.transform_point3(DVec3::ZERO).as_vec3());
+    // Background sample evaluated once at the end (`CoordBBox::inf().getCenter() == (-0.5, -0.5, -0.5)`).
+    positions.push(transform.transform_point3(DVec3::splat(-0.5)).as_vec3());
     vx.push(0);
     vy.push(0);
     vz.push(0);

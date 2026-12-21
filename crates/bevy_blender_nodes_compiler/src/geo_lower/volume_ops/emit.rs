@@ -7,7 +7,7 @@ use bevy_blender_nodes_core::grid::GridValueType;
 use crate::geo_lower::GeoReg;
 
 /// Path of the core grid module in generated code.
-const GRID: &str = "bevy_blender_nodes::core::grid";
+pub(super) const GRID: &str = "bevy_blender_nodes::core::grid";
 
 fn volume_cube(
     kinds: &[RustValKind],
@@ -113,7 +113,7 @@ fn emit_convert(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
                 float(*interior_band_width)
             ))
         }
-        _ => None,
+        _ => super::filters::emit_filter_op(kinds, op),
     }
 }
 
@@ -222,7 +222,7 @@ fn emit_points_and_topo(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<Str
             vec3(*spacing),
             float(*threshold)
         )),
-        _ => None,
+        _ => super::filters::emit_filter_op(kinds, op),
     }
 }
 
@@ -231,7 +231,7 @@ fn type_tokens(ty: GridValueType) -> &'static str {
     fields::value_type_tokens(ty)
 }
 
-fn select_grid(grid: GeoReg, apply: &str) -> String {
+pub(super) fn select_grid(grid: GeoReg, apply: &str) -> String {
     format!(
         "match {GRID}::socket_grid(&reg_{}) {{ Some(g) => Arc::new({GRID}::grid_value(Arc::new({apply}))), None => Arc::new(GeoData::default()) }}",
         grid.0
@@ -333,7 +333,7 @@ fn emit_grid_op(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
                 ),
             ))
         }
-        _ => None,
+        _ => super::filters::emit_filter_op(kinds, op),
     }
 }
 
@@ -417,7 +417,21 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::GridClip { .. }
         | VolumeOpInstr::GridVoxelize { .. }
         | VolumeOpInstr::GridPrune { .. }
-        | VolumeOpInstr::GridDilateErode { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::GridDilateErode { .. }
+        | VolumeOpInstr::GridMean { .. }
+        | VolumeOpInstr::GridMedian { .. }
+        | VolumeOpInstr::GridAdvect { .. }
+        | VolumeOpInstr::GridCurl { .. }
+        | VolumeOpInstr::GridDivergence { .. }
+        | VolumeOpInstr::GridGradient { .. }
+        | VolumeOpInstr::GridLaplacian { .. }
+        | VolumeOpInstr::SdfGridBoolean { .. }
+        | VolumeOpInstr::SdfGridFillet { .. }
+        | VolumeOpInstr::SdfGridLaplacian { .. }
+        | VolumeOpInstr::SdfGridMean { .. }
+        | VolumeOpInstr::SdfGridMeanCurvature { .. }
+        | VolumeOpInstr::SdfGridMedian { .. }
+        | VolumeOpInstr::SdfGridOffset { .. } => unreachable!("handled in helper"),
     }
 }
 

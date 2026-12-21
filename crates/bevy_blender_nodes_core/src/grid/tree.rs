@@ -337,9 +337,29 @@ impl<T: Copy> Tree<T> {
         self.tiles.values_mut()
     }
 
-    /// Replaces the background without touching stored voxels.
-    pub const fn set_background_value(&mut self, background: T) {
+    /// Replaces the background and updates inactive voxels/tiles equal to the previous background
+    /// (matching `OpenVDB` `RootNode::setBackground(value, true)`).
+    pub fn set_background_value(&mut self, background: T)
+    where
+        T: PartialEq,
+    {
+        let old = self.background;
         self.background = background;
+        if old == background {
+            return;
+        }
+        for leaf in self.leaves.values_mut() {
+            for offset in 0..LEAF_SIZE {
+                if !leaf.active.get(offset) && leaf.values[offset] == old {
+                    leaf.values[offset] = background;
+                }
+            }
+        }
+        for tile in self.tiles.values_mut() {
+            if !tile.active && tile.value == old {
+                tile.value = background;
+            }
+        }
     }
 
     /// Sets the value of all inactive voxels and tiles without changing active states.
