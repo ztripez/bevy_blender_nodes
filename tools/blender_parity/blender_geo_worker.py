@@ -199,6 +199,19 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         "CORNER": len(mesh.loops),
     }
 
+    edge_remap = None
+    if len(raw_edges) == len(mesh.edges) and len(mesh.edges) > 0:
+        raw_map = {
+            (min(int(a), int(b)), max(int(a), int(b))): idx
+            for idx, (a, b) in enumerate(raw_edges)
+        }
+        mapped = [
+            raw_map.get((min(e.vertices[0], e.vertices[1]), max(e.vertices[0], e.vertices[1])))
+            for e in mesh.edges
+        ]
+        if all(m is not None for m in mapped):
+            edge_remap = mapped
+
     for attr in mesh_data.get("attributes", []):
         name = attr["name"]
         domain = attr["domain"]
@@ -208,6 +221,8 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
             continue
         if len(values) != domain_counts[domain]:
             continue
+        if domain == "EDGE" and edge_remap is not None:
+            values = [values[idx] for idx in edge_remap]
         # Match expected attribute storage type when compatible (e.g. FLOAT2 / BYTE_COLOR).
         exp_attr = expected_mesh.attributes.get(name)
         target_type = dtype
@@ -215,8 +230,11 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
             if exp_attr.data_type in {"FLOAT2", "FLOAT_VECTOR", "FLOAT_COLOR", "BYTE_COLOR", "FLOAT", "INT", "BOOLEAN", "QUATERNION", "FLOAT4X4"}:
                 target_type = exp_attr.data_type
         if name in mesh.attributes:
-            continue
-        battr = mesh.attributes.new(name=name, type=target_type, domain=domain)
+            battr = mesh.attributes[name]
+            if battr.domain != domain or battr.data_type != target_type:
+                continue
+        else:
+            battr = mesh.attributes.new(name=name, type=target_type, domain=domain)
         if target_type in {"FLOAT", "INT", "BOOLEAN"}:
             battr.data.foreach_set("value", values)
         elif target_type == "QUATERNION":
