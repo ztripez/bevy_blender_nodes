@@ -7,7 +7,6 @@ use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 /// Runtime storage/socket classification for dynamic values flowing through lists, bundles, and zones.
@@ -599,7 +598,10 @@ pub fn store_zone_field_attr(
 #[must_use]
 pub fn eval_value_to_string(is_int: bool, value: &DynamicVal, a: i32, b: i32) -> String {
     if is_int {
-        let base = a.clamp(2, 36) as u32;
+        if !(2..=36).contains(&a) {
+            return String::new();
+        }
+        let base = a as u32;
         let pad = usize::try_from(b.max(0)).unwrap_or(0);
         let iv = value.as_i32();
         let neg = iv < 0;
@@ -697,21 +699,36 @@ fn format_arg_with_spec(out: &mut String, val: &DynamicVal, spec: &str) {
         out.push_str(&val.as_string());
         return;
     }
-    let zero_pad = spec.starts_with('0');
-    let last = spec.chars().last().unwrap_or('\0');
-    let width: usize = spec
-        .trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.')
-        .split('.')
-        .next()
-        .and_then(|w| {
-            w.trim_start_matches(['<', '>', '^', '+', '-', ' ', '0'])
-                .parse()
-                .ok()
-        })
-        .unwrap_or(0);
-    let prec: Option<usize> = spec
-        .split_once('.')
-        .and_then(|(_, p)| p.trim_end_matches(char::is_alphabetic).parse().ok());
+    let chars: Vec<char> = spec.chars().collect();
+    let (fill, align, mut idx) = if chars.len() >= 2 && matches!(chars[1], '<' | '>' | '^') {
+        (Some(chars[0]), Some(chars[1]), 2)
+    } else if !chars.is_empty() && matches!(chars[0], '<' | '>' | '^') {
+        (None, Some(chars[0]), 1)
+    } else {
+        (None, None, 0)
+    };
+    if idx < chars.len() && matches!(chars[idx], '+' | '-' | ' ') {
+        idx += 1;
+    }
+    let zero_pad = idx < chars.len() && chars[idx] == '0';
+    if zero_pad {
+        idx += 1;
+    }
+    let rest: String = chars[idx..].iter().collect();
+    let last = rest.chars().last().unwrap_or('\0');
+    let has_type = last.is_ascii_alphabetic();
+    let num_part = if has_type {
+        &rest[..rest.len() - last.len_utf8()]
+    } else {
+        rest.as_str()
+    };
+    let (w_str, p_str) = num_part.split_once('.').unwrap_or((num_part, ""));
+    let width: usize = w_str.parse().unwrap_or(0);
+    let prec: Option<usize> = if p_str.is_empty() {
+        None
+    } else {
+        p_str.parse().ok()
+    };
 
     let raw = match last {
         'd' | 'b' | 'x' | 'X' | 'o' => {
@@ -741,13 +758,38 @@ fn format_arg_with_spec(out: &mut String, val: &DynamicVal, spec: &str) {
             }
         }
     };
-    if raw.len() < width {
-        let pad_char = if zero_pad { '0' } else { ' ' };
-        for _ in raw.len()..width {
-            out.push(pad_char);
+    let raw_len = raw.chars().count();
+    if raw_len >= width {
+        out.push_str(&raw);
+        return;
+    }
+    let pad = width - raw_len;
+    let pad_char = fill.unwrap_or(if zero_pad { '0' } else { ' ' });
+    match align {
+        Some('<') => {
+            out.push_str(&raw);
+            for _ in 0..pad {
+                out.push(pad_char);
+            }
+        }
+        Some('^') => {
+            let left = pad / 2;
+            let right = pad - left;
+            for _ in 0..left {
+                out.push(pad_char);
+            }
+            out.push_str(&raw);
+            for _ in 0..right {
+                out.push(pad_char);
+            }
+        }
+        _ => {
+            for _ in 0..pad {
+                out.push(pad_char);
+            }
+            out.push_str(&raw);
         }
     }
-    let _ = write!(out, "{raw}");
 }
 
 /// Combines translation, rotation, and scale into a TRS [`Mat4`] (`FunctionNodeCombineTransform`).
@@ -826,7 +868,10 @@ pub fn foreach_map_components(
     }
 }
 
-fn foreach_map_point_components(mut geo: GeoData, mut f: impl FnMut(GeoData) -> GeoData) -> GeoData {
+fn foreach_map_point_components(
+    mut geo: GeoData,
+    mut f: impl FnMut(GeoData) -> GeoData,
+) -> GeoData {
     let instances = std::mem::take(&mut geo.instances);
     let named_grids = std::mem::take(&mut geo.named_grids);
     let bundle = geo.bundle.take();
@@ -861,9 +906,9 @@ fn foreach_map_point_components(mut geo: GeoData, mut f: impl FnMut(GeoData) -> 
         if let Some(existing) = out.grease_pencil.as_deref()
             && let Some(extra) = mapped_gp.as_deref()
         {
-            out.grease_pencil = Some(Arc::new(
-                crate::grease_pencil::GreasePencilData::join(&[existing, extra]),
-            ));
+            out.grease_pencil = Some(Arc::new(crate::grease_pencil::GreasePencilData::join(&[
+                existing, extra,
+            ])));
         } else if mapped_gp.is_some() {
             out.grease_pencil = mapped_gp;
         }
@@ -959,10 +1004,7 @@ fn extract_single_spline_point(sp: &EvaluatedSpline, pt_idx: usize) -> Evaluated
     single
 }
 
-fn extract_single_gp_point(
-    gp: &crate::grease_pencil::GreasePencilData,
-    idx: usize,
-) -> GeoData {
+fn extract_single_gp_point(gp: &crate::grease_pencil::GreasePencilData, idx: usize) -> GeoData {
     let Some((li, sp, pt_idx)) = gp.control_at(idx) else {
         return GeoData::default();
     };
@@ -1022,7 +1064,9 @@ fn map_gp_layers(
     if refs.is_empty() {
         None
     } else {
-        Some(Arc::new(crate::grease_pencil::GreasePencilData::join(&refs)))
+        Some(Arc::new(crate::grease_pencil::GreasePencilData::join(
+            &refs,
+        )))
     }
 }
 
@@ -1316,13 +1360,13 @@ fn collect_src_foreach_attrs(
     elem_idx: usize,
 ) -> Vec<(String, AttrValue)> {
     let mut names = BTreeSet::new();
-    for ((_, name), _) in &src.points.attributes {
+    for (_, name) in src.points.attributes.keys() {
         if !is_skipped_prop_attr(name) {
             names.insert(name.clone());
         }
     }
     if let Some(pc) = &src.point_cloud {
-        for ((_, name), _) in &pc.attributes {
+        for (_, name) in pc.attributes.keys() {
             if !is_skipped_prop_attr(name) {
                 names.insert(name.clone());
             }
@@ -1330,7 +1374,7 @@ fn collect_src_foreach_attrs(
     }
     if let Some(c) = &src.curves {
         for sp in &c.splines {
-            for ((_, name), _) in &sp.attributes {
+            for (_, name) in sp.attributes.keys() {
                 if !is_skipped_prop_attr(name) {
                     names.insert(name.clone());
                 }
@@ -1346,7 +1390,7 @@ fn collect_src_foreach_attrs(
         for layer in &gp.layers {
             if let Some(st) = &layer.strokes {
                 for sp in &st.splines {
-                    for ((_, name), _) in &sp.attributes {
+                    for (_, name) in sp.attributes.keys() {
                         if !is_skipped_prop_attr(name) {
                             names.insert(name.clone());
                         }
@@ -1432,9 +1476,11 @@ pub fn propagate_foreach_attributes(
         let n = gp_mut.layer_count();
         for (name, val) in &items {
             let has_in_strokes = gp_mut.layers.iter().any(|l| {
-                l.strokes
-                    .as_ref()
-                    .is_some_and(|c| c.splines.iter().any(|s| s.attributes.keys().any(|(_, k)| k == name)))
+                l.strokes.as_ref().is_some_and(|c| {
+                    c.splines
+                        .iter()
+                        .any(|s| s.attributes.keys().any(|(_, k)| k == name))
+                })
             });
             if !gp_mut.has_layer_attr(name) && !has_in_strokes {
                 gp_mut.store_layer_attr(name.clone(), fill_const_col(*val, n));

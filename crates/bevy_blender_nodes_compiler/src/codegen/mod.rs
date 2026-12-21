@@ -328,6 +328,12 @@ struct SerializedStaticPayload {
     referenced_meshes: BTreeMap<String, bevy_blender_nodes_ir::MeshIr>,
     #[serde(default)]
     referenced_grease_pencils: BTreeMap<String, bevy_blender_nodes_ir::GreasePencilObjectIr>,
+    #[serde(default)]
+    referenced_images: BTreeMap<String, bevy_blender_nodes_ir::GeoImageIr>,
+    #[serde(default)]
+    referenced_armatures: BTreeMap<String, BTreeMap<String, bevy_blender_nodes_ir::ArmatureBoneIr>>,
+    #[serde(default)]
+    referenced_cameras: BTreeMap<String, bevy_blender_nodes_ir::CameraInfoIr>,
     input_mesh: Option<bevy_blender_nodes_ir::MeshIr>,
     #[serde(default)]
     input_grease_pencil: Option<bevy_blender_nodes_ir::GreasePencilObjectIr>,
@@ -442,6 +448,9 @@ fn build_static_payload_and_pngs(
         referenced_curves: bundle.project.referenced_curves.clone(),
         referenced_meshes: bundle.project.referenced_meshes.clone(),
         referenced_grease_pencils: bundle.project.referenced_grease_pencils.clone(),
+        referenced_images: bundle.project.referenced_images.clone(),
+        referenced_armatures: bundle.project.referenced_armatures.clone(),
+        referenced_cameras: bundle.project.referenced_cameras.clone(),
         input_mesh: bundle.project.input_mesh.clone(),
         input_grease_pencil: bundle.project.input_grease_pencil.clone(),
         collections: bundle.project.collections.clone(),

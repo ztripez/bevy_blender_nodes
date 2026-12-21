@@ -507,6 +507,9 @@ fn is_dyn_instr(prog: &GeoSsaProgram, r: GeoReg) -> bool {
                 | ZonesVolInstr::SwitchDyn { .. }
                 | ZonesVolInstr::IndexSwitchDyn { .. }
         ) || matches!(zv.as_ref(), ZonesVolInstr::Cb(cb) if cb.is_cached_dyn())
+    ) || matches!(
+        prog.instructions.get(r.0 as usize),
+        Some(GeoInstr::SpatialScene(op)) if op.is_dyn()
     )
 }
 
@@ -2013,12 +2016,35 @@ pub(super) fn eval_dyn_reg_readonly(
     let Some(instr) = state.prog.instructions.get(reg.0 as usize) else {
         return DynamicVal::Empty;
     };
+    if let GeoInstr::SpatialScene(op) = instr
+        && let Some(v) = super::spatial_scene::eval_dyn_readonly(state, op, ectx)
+    {
+        return v;
+    }
     if let GeoInstr::ZonesVol(zv) = instr {
         match zv.as_ref() {
             ZonesVolInstr::ConstString(s) => return DynamicVal::String(s.clone()),
             ZonesVolInstr::ValueToString { .. }
             | ZonesVolInstr::StringJoin { .. }
             | ZonesVolInstr::FormatString { .. } => return eval_dyn_readonly(state, zv, ectx),
+            ZonesVolInstr::SwitchDyn {
+                cond,
+                if_false,
+                if_true,
+            } => {
+                let b = crate::interpreter::eval_field(state, *cond, ectx).as_bool();
+                return eval_dyn_reg_readonly(state, if b { *if_true } else { *if_false }, ectx);
+            }
+            ZonesVolInstr::IndexSwitchDyn { index, branches } => {
+                if branches.is_empty() {
+                    return DynamicVal::Empty;
+                }
+                let idx = (crate::interpreter::eval_field(state, *index, ectx)
+                    .as_i32()
+                    .max(0) as usize)
+                    .min(branches.len() - 1);
+                return eval_dyn_reg_readonly(state, branches[idx], ectx);
+            }
             ZonesVolInstr::Cb(cb) => {
                 if let Some(v) = super::closures_bundles::eval_dyn_readonly(state, reg, cb, ectx) {
                     return v;
@@ -2160,6 +2186,11 @@ pub(super) fn eval_dyn_mut(
     };
     if instr.produces_geometry() {
         return DynamicVal::Geometry(crate::interpreter::eval_geo_reg(state, reg));
+    }
+    if let GeoInstr::SpatialScene(op) = &instr
+        && let Some(v) = super::spatial_scene::eval_dyn_mut_instr(state, op, ectx)
+    {
+        return v;
     }
     if let GeoInstr::ZonesVol(zv) = &instr {
         match zv.as_ref() {

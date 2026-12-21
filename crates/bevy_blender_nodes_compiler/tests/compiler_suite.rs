@@ -1307,25 +1307,29 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
             vec![sock(out, "NodeSocketGeometry", None)],
         )
     };
-    let mut cases = vec![(op("GeometryNodeObjectInfo", "Location"), None, "Location")];
-    let mut relative = op("GeometryNodeObjectInfo", "Geometry");
+    let mut cases = vec![(
+        op("GeometryNodeObjectInfo", "Geometry"),
+        None,
+        "requires an Object socket",
+    )];
+    let mut relative = op("GeometryNodeCollectionInfo", "Instances");
     relative.properties.insert(
         "transform_space".into(),
         SocketValue::Str("RELATIVE".into()),
     );
     cases.push((relative, None, "RELATIVE"));
-    let mut rotate = op("GeometryNodeRotateInstances", "Instances");
-    rotate.inputs.push(sock(
-        "Pivot Point",
-        "NodeSocketVector",
-        Some(SocketValue::Vec3([1.0; 3])),
+    let mut realize = op("GeometryNodeRealizeInstances", "Geometry");
+    realize.inputs.push(sock(
+        "Preserve Normals",
+        "NodeSocketBool",
+        Some(SocketValue::Bool(true)),
     ));
-    cases.push((rotate, None, "Pivot Point"));
-    let mut scale = op("GeometryNodeScaleInstances", "Instances");
-    scale
+    cases.push((realize, None, "Preserve Normals"));
+    let mut translate = op("GeometryNodeTranslateInstances", "Instances");
+    translate
         .inputs
         .push(sock("Local Space", "NodeSocketBool", None));
-    cases.push((scale, Some("Local Space"), "linked `Local Space`"));
+    cases.push((translate, Some("Local Space"), "linked `Local Space`"));
 
     for (operation, linked_socket, diagnostic) in cases {
         let mut project = ProjectIr::new("GeometryModes", "Main");

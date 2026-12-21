@@ -33,18 +33,20 @@ impl GeoData {
     /// Position for a mesh element, cloud point, curve control or spline centroid.
     pub fn domain_position(&self, domain: Domain, i: usize) -> Vec3 {
         match domain {
-            Domain::Curve if self.curves.is_some() => self.spline_at(domain, i).map_or(Vec3::ZERO, |s| {
-                (0..s.control_point_count)
-                    .map(|j| {
-                        if s.curve_type == CurveType::Nurbs {
-                            s.control_positions.get(j).copied().unwrap_or(Vec3::ZERO)
-                        } else {
-                            s.polyline[s.control_sample(j)]
-                        }
-                    })
-                    .sum::<Vec3>()
-                    / s.control_point_count.max(1) as f32
-            }),
+            Domain::Curve if self.curves.is_some() => {
+                self.spline_at(domain, i).map_or(Vec3::ZERO, |s| {
+                    (0..s.control_point_count)
+                        .map(|j| {
+                            if s.curve_type == CurveType::Nurbs {
+                                s.control_positions.get(j).copied().unwrap_or(Vec3::ZERO)
+                            } else {
+                                s.polyline[s.control_sample(j)]
+                            }
+                        })
+                        .sum::<Vec3>()
+                        / s.control_point_count.max(1) as f32
+                })
+            }
             Domain::Point if self.points.is_empty() && self.curves.is_some() => {
                 self.control_at(i).map_or(Vec3::ZERO, |(s, j)| {
                     if s.curve_type == CurveType::Nurbs {

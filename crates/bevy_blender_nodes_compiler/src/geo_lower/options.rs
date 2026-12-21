@@ -35,8 +35,6 @@ impl Options<'_> {
     }
 
     fn instances(&self) -> Result<(), String> {
-        let origin = SocketValue::Vec3([0.0; 3]);
-        let local = SocketValue::Bool(true);
         match self.node.bl_idname.as_str() {
             "GeometryNodeCollectionInfo" => {
                 self.property("transform_space", "ORIGINAL", &["ORIGINAL"])?;
@@ -50,14 +48,6 @@ impl Options<'_> {
             }
             "GeometryNodeTranslateInstances" => {
                 self.literal("Local Space")?;
-            }
-            "GeometryNodeRotateInstances" => {
-                self.fixed("Pivot Point", &origin)?;
-                self.fixed("Local Space", &local)?;
-            }
-            "GeometryNodeScaleInstances" => {
-                self.fixed("Center", &origin)?;
-                self.fixed("Local Space", &local)?;
             }
             _ => {}
         }
@@ -191,9 +181,11 @@ impl Options<'_> {
     }
 
     fn object_info(&self, out: &str) -> Result<(), String> {
-        output(out, &["Geometry"])?;
+        output(
+            out,
+            &["Transform", "Location", "Rotation", "Scale", "Geometry"],
+        )?;
         self.property("transform_space", "ORIGINAL", &["ORIGINAL", "RELATIVE"])?;
-        self.fixed("As Instance", &SocketValue::Bool(false))?;
         if crate::sockets::input(self.node, "Object").is_none()
             && !self.node.properties.contains_key("object_name")
         {
@@ -229,6 +221,18 @@ impl Options<'_> {
         }
     }
 
+    const SAMPLE_DATA_TYPES: &[&str] = &[
+        "FLOAT",
+        "INT",
+        "BOOLEAN",
+        "FLOAT_VECTOR",
+        "FLOAT_COLOR",
+        "BYTE_COLOR",
+        "FLOAT2",
+        "QUATERNION",
+        "FLOAT4X4",
+    ];
+
     /// Nodes whose kernel covers a subset of their data types or modes.
     fn value_modes(&self, out: &str) -> Result<(), String> {
         match self.node.bl_idname.as_str() {
@@ -252,56 +256,39 @@ impl Options<'_> {
             "GeometryNodeMeshLine" if node_prop_str(self.node, "mode", "") == "END_POINTS" => {
                 self.property("count_mode", "TOTAL", &["TOTAL"])
             }
-            "FunctionNodeCombineColor" => {
-                self.property("mode", "RGB", &["RGB"])?;
-                self.fixed("Alpha", &SocketValue::Float(1.0))
-            }
+            "FunctionNodeCombineColor" => self.property("mode", "RGB", &["RGB", "HSV", "HSL"]),
             "FunctionNodeSeparateColor" => {
-                self.property("mode", "RGB", &["RGB"])?;
-                output(out, &["Red", "Green", "Blue"])
+                self.property("mode", "RGB", &["RGB", "HSV", "HSL"])?;
+                output(
+                    out,
+                    &[
+                        "Red",
+                        "Green",
+                        "Blue",
+                        "Hue",
+                        "Saturation",
+                        "Value",
+                        "Lightness",
+                        "Alpha",
+                    ],
+                )
             }
             "GeometryNodeCurveSpiral" => self.literal("Reverse").map(drop),
             "GeometryNodeCurveToMesh" => self.literal("Fill Caps").map(drop),
             "GeometryNodeProximity" => {
                 self.property("target_element", "FACES", &["POINTS", "EDGES", "FACES"])
             }
-            "GeometryNodeSampleNearestSurface" | "GeometryNodeSampleUVSurface" => self.property(
-                "data_type",
-                "FLOAT",
-                &[
-                    "FLOAT",
-                    "INT",
-                    "BOOLEAN",
-                    "FLOAT_VECTOR",
-                    "FLOAT_COLOR",
-                    "BYTE_COLOR",
-                    "FLOAT2",
-                    "QUATERNION",
-                    "FLOAT4X4",
-                ],
-            ),
+            "GeometryNodeSampleNearestSurface" | "GeometryNodeSampleUVSurface" => {
+                self.property("data_type", "FLOAT", Self::SAMPLE_DATA_TYPES)
+            }
             "GeometryNodeRaycast" => {
-                self.property(
-                    "data_type",
-                    "FLOAT",
-                    &[
-                        "FLOAT",
-                        "INT",
-                        "BOOLEAN",
-                        "FLOAT_VECTOR",
-                        "FLOAT_COLOR",
-                        "BYTE_COLOR",
-                        "FLOAT2",
-                        "QUATERNION",
-                        "FLOAT4X4",
-                    ],
-                )?;
-                if let Some(m) = self.literal("Interpolation")?.and_then(SocketValue::as_str)
-                    && !matches!(m.to_ascii_uppercase().as_str(), "INTERPOLATED" | "NEAREST")
-                {
-                    return Err(format!("unsupported Raycast `Interpolation` `{m}`"));
-                }
-                self.property("mapping", "INTERPOLATED", &["INTERPOLATED", "NEAREST"])
+                self.property("data_type", "FLOAT", Self::SAMPLE_DATA_TYPES)?;
+                self.menu_or_prop(
+                    "Interpolation",
+                    "mapping",
+                    "INTERPOLATED",
+                    &["INTERPOLATED", "NEAREST"],
+                )
             }
             "GeometryNodeUVTangent" => {
                 self.menu_or_prop("Method", "method", "EXACT", &["EXACT", "FAST"])

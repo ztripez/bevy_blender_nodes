@@ -166,7 +166,12 @@ def needs_collection_sources(root, modifier=None):
 
 def collect_references(geo_trees, root, modifier):
     """Find referenced datablocks in node sockets, modifier overrides and material slots."""
-    references = {bpy.types.Object: set(), bpy.types.Collection: set(), bpy.types.Material: set()}
+    references = {
+        bpy.types.Object: set(),
+        bpy.types.Collection: set(),
+        bpy.types.Material: set(),
+        bpy.types.Image: set(),
+    }
 
     def add(value):
         for kind, group in references.items():
@@ -178,12 +183,21 @@ def collect_references(geo_trees, root, modifier):
                 add(node.collection)
             if node.bl_idname == "GeometryNodeInputObject":
                 add(node.object)
+            if node.bl_idname == "GeometryNodeInputImage":
+                add(getattr(node, "image", None))
+            if node.bl_idname == "GeometryNodeInputMaterial":
+                add(getattr(node, "material", None))
+            if node.bl_idname == "GeometryNodeInputActiveCamera":
+                add(bpy.context.scene.camera)
             for socket in node.inputs:
                 if socket.enabled and not socket.is_linked:
                     add(getattr(socket, "default_value", None))
         for item in tree.interface.items_tree:
             if (item.item_type == "SOCKET" and item.in_out == "INPUT"
-                    and item.socket_type in {"NodeSocketObject", "NodeSocketCollection", "NodeSocketMaterial"}):
+                    and item.socket_type in {
+                        "NodeSocketObject", "NodeSocketCollection",
+                        "NodeSocketMaterial", "NodeSocketImage",
+                    }):
                 add(graphs.interface_value(item, modifier if tree == modifier.node_group else None))
     for obj in [root, *references[bpy.types.Object]]:
         references[bpy.types.Material].update(slot.material for slot in obj.material_slots if slot.material)
@@ -196,16 +210,30 @@ def collect_references(geo_trees, root, modifier):
         for collection in needs_collection_sources(modifier.node_group, modifier):
             collections.update(collection.children_recursive)
             references[bpy.types.Object].update(collection.all_objects)
+        if any(n.bl_idname == "GeometryNodeCollectionChildren" for t in geo_trees for n in t.nodes):
+            for col in list(collections):
+                collections.update(col.children_recursive)
     for collection in references[bpy.types.Collection]:
         for obj in collection.all_objects:
             references[bpy.types.Material].update(slot.material for slot in obj.material_slots if slot.material)
-    return (*references.values(), collection_excluded, object_targets)
+    return (
+        references[bpy.types.Object],
+        references[bpy.types.Collection],
+        references[bpy.types.Material],
+        references[bpy.types.Image],
+        collection_excluded,
+        object_targets,
+    )
 
 
 def object_relative_transforms(root, objects, trees):
     """Capture full source-to-host matrices without changing shared original-space geometry."""
-    if not any(n.bl_idname == "GeometryNodeObjectInfo" and n.transform_space == "RELATIVE"
-               for t in trees for n in t.nodes):
+    needs_relative = any(
+        n.bl_idname in ("GeometryNodeObjectInfo", "GeometryNodeBoneInfo")
+        and getattr(n, "transform_space", "ORIGINAL") == "RELATIVE"
+        for t in trees for n in t.nodes
+    )
+    if not needs_relative:
         return {}
     try:
         world_to_host = root.matrix_world.inverted()
@@ -216,6 +244,100 @@ def object_relative_transforms(root, objects, trees):
         transform = world_to_host @ obj.matrix_world
         result[obj.name] = [value for column in transform.col for value in column]
     return result
+
+
+def object_world_transforms(objects):
+    """Capture world matrices (`object_to_world`) for referenced objects."""
+    return {
+        obj.name: [value for column in obj.matrix_world.col for value in column]
+        for obj in sorted(objects, key=lambda o: o.name)
+    }
+
+
+def _srgb_to_linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def geo_image_record(image):
+    """Export an image's linear float RGBA buffer for GeometryNodeImageTexture / ImageInfo."""
+    w, h = int(image.size[0]), int(image.size[1])
+    cs = image.colorspace_settings.name
+    is_data = cs in {"Non-Color", "Raw", "Linear Rec.709", "Linear"} and cs in {"Non-Color", "Raw"}
+    raw = list(image.pixels[:]) if (w > 0 and h > 0) else []
+    if not image.is_float and cs == "sRGB" and raw:
+        for i in range(0, len(raw), 4):
+            raw[i] = _srgb_to_linear(raw[i])
+            raw[i + 1] = _srgb_to_linear(raw[i + 1])
+            raw[i + 2] = _srgb_to_linear(raw[i + 2])
+    return {
+        "name": image.name,
+        "width": w,
+        "height": h,
+        "has_alpha": bool(image.channels >= 4 and image.depth in {32, 64, 128}),
+        "alpha_mode": str(image.alpha_mode),
+        "is_data": is_data,
+        "pixels_rgba": [float(v) for v in raw],
+    }
+
+
+def armature_record(obj):
+    """Export evaluated pose/rest bone matrices for GeometryNodeBoneInfo."""
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = obj.evaluated_get(deps)
+    if not ev.pose:
+        return {}
+    ident = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+    def mat_cols(m):
+        return [float(v) for col in m.col for v in col]
+    bones = {}
+    for pb in ev.pose.bones:
+        b = pb.bone
+        bones[pb.name] = {
+            "pose_mat": mat_cols(pb.matrix),
+            "rest_mat": mat_cols(b.matrix_local),
+            "parent_pose_mat": mat_cols(pb.parent.matrix) if pb.parent else ident,
+            "parent_rest_mat": mat_cols(b.parent.matrix_local) if b.parent else ident,
+            "transform_pose": mat_cols(pb.matrix_basis),
+            "rest_length": float(b.length),
+        }
+    return bones
+
+
+def camera_record(obj):
+    """Export evaluated camera projection and lens properties for GeometryNodeCameraInfo."""
+    scene = bpy.context.scene
+    deps = bpy.context.evaluated_depsgraph_get()
+    cam = obj.data
+    proj = obj.calc_matrix_camera(
+        deps,
+        x=scene.render.resolution_x,
+        y=scene.render.resolution_y,
+        scale_x=scene.render.pixel_aspect_x,
+        scale_y=scene.render.pixel_aspect_y,
+    )
+    res_x = scene.render.resolution_x * scene.render.pixel_aspect_x
+    res_y = scene.render.resolution_y * scene.render.pixel_aspect_y
+    aspect = res_x / res_y if res_y else 1.0
+    fit = cam.sensor_fit
+    if fit == "AUTO":
+        fit = "HORIZONTAL" if res_x >= res_y else "VERTICAL"
+    sensor_size = cam.sensor_height if fit == "VERTICAL" else cam.sensor_width
+    sensor = [sensor_size, sensor_size / aspect] if fit == "HORIZONTAL" else [sensor_size * aspect, sensor_size]
+    shift = [cam.shift_x, cam.shift_y * aspect] if fit == "HORIZONTAL" else [cam.shift_x / aspect, cam.shift_y]
+    focus_dist = float(cam.dof.focus_distance)
+    if cam.dof.focus_object is not None:
+        focus_dist = float((cam.dof.focus_object.matrix_world.translation - obj.matrix_world.translation).length)
+    return {
+        "projection_matrix": [float(v) for col in proj.col for v in col],
+        "focal_length": float(cam.lens),
+        "sensor": [float(sensor[0]), float(sensor[1])],
+        "shift": [float(shift[0]), float(shift[1])],
+        "clip_start": float(cam.clip_start),
+        "clip_end": float(cam.clip_end),
+        "focus_distance": focus_dist,
+        "is_orthographic": cam.type == "ORTHO",
+        "orthographic_scale": float(cam.ortho_scale),
+    }
 
 
 def image_slot(node, image, out_dir, image_paths, export_pack):
@@ -342,8 +464,11 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         record["interface_inputs"] = graphs.tree_inputs(tree)
         geo_trees[tree.name] = record
 
-    objects, collections, material_set, collection_excluded, object_targets = collect_references(
+    objects, collections, material_set, geo_images, collection_excluded, object_targets = collect_references(
         trees, root_obj, modifier)
+    has_self_object = any(n.bl_idname == "GeometryNodeSelfObject" for t in trees for n in t.nodes)
+    if has_self_object:
+        object_targets.add(root_obj)
     # Material index zero is the default for generated primitives. Give the
     # object's first material slot that index when one is assigned.
     materials = sorted(material_set, key=lambda m: m.name)
@@ -358,9 +483,9 @@ def extract_project(root_obj, out_json_path, export_pack=True):
 
     def read_mesh(obj):
         slots = [material_index.get(s.material, 0) for s in obj.material_slots]
-        return mesh.geometry_mesh(obj.data, slots)
+        return mesh.geometry_mesh(obj.data, slots, vertex_groups=obj.vertex_groups)
 
-    curves, meshes, grease_pencils = {}, {}, {}
+    curves, meshes, grease_pencils, armatures, cameras = {}, {}, {}, {}, {}
     for obj in sorted(objects, key=lambda o: o.name):
         if obj.type == "CURVE":
             curves[obj.name] = mesh.curve_object(obj)
@@ -370,8 +495,20 @@ def extract_project(root_obj, out_json_path, export_pack=True):
             has_mods = any(m.show_viewport for m in obj.modifiers)
             gp_data = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data if has_mods else obj.data
             grease_pencils[obj.name] = mesh.grease_pencil_object(obj, gp_data)
+        elif obj.type == "ARMATURE":
+            armatures[obj.name] = armature_record(obj)
+        elif obj.type == "CAMERA":
+            cameras[obj.name] = camera_record(obj)
+        elif obj.type in {"EMPTY", "LIGHT"}:
+            pass
         else:
             raise ValueError(f"{obj.name}: unsupported Object Info target type {obj.type}")
+    referenced_images = {
+        im.name: geo_image_record(im)
+        for im in sorted(geo_images, key=lambda i: i.name)
+    }
+    active_cam = bpy.context.scene.camera
+    active_camera_name = active_cam.name if active_cam is not None else None
 
     mesh_ids, blobs = {}, []
     ao_bakes = {mat: occlusion.material_bake(mat) for mat in material_set - collection_excluded}
@@ -415,6 +552,11 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "referenced_curves": curves, "referenced_meshes": meshes,
         "referenced_grease_pencils": grease_pencils,
         "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
+        "object_world_transforms": object_world_transforms(object_targets),
+        "referenced_images": referenced_images,
+        "referenced_armatures": armatures,
+        "referenced_cameras": cameras,
+        "active_camera": active_camera_name,
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
         **({"output_attributes": output_attributes} if output_attributes else {}),
     }

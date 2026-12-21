@@ -313,7 +313,9 @@ fn attr_domain_priority(domain: AttrDomainIr) -> u8 {
     }
 }
 
-fn resolve_table_attr_domains(tables: &[&PointTable]) -> BTreeMap<String, (AttrDomainIr, AttrColumn)> {
+fn resolve_table_attr_domains(
+    tables: &[&PointTable],
+) -> BTreeMap<String, (AttrDomainIr, AttrColumn)> {
     let mut best: BTreeMap<String, (AttrDomainIr, AttrColumn)> = BTreeMap::new();
     for table in tables {
         for ((dom, name), col) in &table.attributes {

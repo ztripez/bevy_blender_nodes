@@ -20,6 +20,7 @@ pub mod mesh_ops_w4;
 mod options;
 pub(crate) mod scene_time;
 pub(crate) mod spatial_queries;
+pub(crate) mod spatial_scene;
 mod strings;
 mod textures;
 pub(crate) mod volume_ops;
@@ -1883,6 +1884,8 @@ pub enum GeoInstr {
     VolumeField(volume_ops::VolumeFieldInstr),
     /// Spatial proximity, raycast, and surface-sampling field queries.
     SpatialQuery(spatial_queries::SpatialQueryInstr),
+    /// Text, string/list, scene/image/bone, and enable-output operations.
+    SpatialScene(Box<spatial_scene::SpatialSceneInstr>),
 }
 
 /// Complete lowered Geometry Nodes SSA program for a [`ProjectIr`].
@@ -2030,6 +2033,7 @@ impl GeoInstr {
             || matches!(self, Self::CurveNode(op) if op.produces_geometry())
             || matches!(self, Self::InstanceNode(op) if op.produces_geometry())
             || matches!(self, Self::GpSim(op) if op.produces_geometry())
+            || matches!(self, Self::SpatialScene(op) if op.produces_geometry())
             || matches!(self, Self::VolumeOp(_))
     }
 
@@ -2105,6 +2109,7 @@ impl GeoInstr {
             || matches!(self, Self::CurveNode(op) if op.produces_geometry())
             || matches!(self, Self::InstanceNode(op) if op.produces_geometry())
             || matches!(self, Self::GpSim(op) if op.produces_geometry())
+            || matches!(self, Self::SpatialScene(op) if op.is_creation_anchor())
             || matches!(self, Self::VolumeOp(op) if op.is_creation_anchor())
     }
 
@@ -2824,6 +2829,7 @@ impl GeoInstr {
             Self::VolumeField(op) => op.operand_regs(),
             Self::MeshTopo(op) => op.operand_regs(),
             Self::SpatialQuery(op) => op.operand_regs(),
+            Self::SpatialScene(op) => op.operand_regs(),
             _ => matrices_utils::operand_regs(self),
         }
     }
@@ -3208,6 +3214,33 @@ fn literal_to_reg(val: &SocketValue, bl_idname: &str, prog: &mut GeoSsaProgram) 
         && let SocketValue::Str(name) = val
     {
         collections::binding(prog, name)
+    } else if bl_idname == "NodeSocketImage"
+        && let SocketValue::Str(name) = val
+    {
+        prog.push(GeoInstr::SpatialScene(Box::new(
+            spatial_scene::SpatialSceneInstr::ConstImage((!name.is_empty()).then(|| name.clone())),
+        )))
+    } else if bl_idname == "NodeSocketMaterial"
+        && let SocketValue::Str(name) = val
+    {
+        prog.push(GeoInstr::SpatialScene(Box::new(
+            spatial_scene::SpatialSceneInstr::ConstMaterial(
+                (!name.is_empty()).then(|| name.clone()),
+            ),
+        )))
+    } else if bl_idname == "NodeSocketFont"
+        && let SocketValue::Str(name) = val
+    {
+        prog.push(GeoInstr::SpatialScene(Box::new(
+            spatial_scene::SpatialSceneInstr::ConstFont((!name.is_empty()).then(|| name.clone())),
+        )))
+    } else if bl_idname.contains("Color")
+        && let SocketValue::Vec4(c) = val
+        && (c[3] - 1.0).abs() > 1e-6
+    {
+        prog.push(GeoInstr::SpatialScene(Box::new(
+            spatial_scene::SpatialSceneInstr::ConstColor(*c),
+        )))
     } else if bl_idname.contains("Vector")
         || bl_idname.contains("Rotation")
         || bl_idname.contains("Color")
@@ -3366,6 +3399,10 @@ fn lower_resolved_node(
         });
         ctx.prog.push(GeoInstr::ConstFloat(0.0))
     } else if let Some(r) = zones_vol::intercept_node(node, out_ident, out_name, scope, ctx, depth)
+    {
+        r
+    } else if let Some(r) =
+        spatial_scene::intercept_node(node, out_ident, out_name, scope, ctx, depth)
     {
         r
     } else if let Ok(Some(value)) = strings::query(scope.tree, node, out_ident) {

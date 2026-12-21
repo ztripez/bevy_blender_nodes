@@ -325,6 +325,77 @@ pub struct MaterialIr {
     pub expressions: Option<ExprGraph>,
 }
 
+/// Exported 2D image payload for Geometry Nodes (`GeometryNodeImageTexture`, `GeometryNodeImageInfo`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeoImageIr {
+    /// Blender `Image` datablock name.
+    pub name: String,
+    /// Image width in pixels.
+    pub width: u32,
+    /// Image height in pixels.
+    pub height: u32,
+    /// Whether the source image can contain alpha.
+    #[serde(default = "default_true")]
+    pub has_alpha: bool,
+    /// Blender `alpha_mode` (`STRAIGHT`, `PREMUL`, `CHANNEL_PACKED`, `NONE`).
+    #[serde(default)]
+    pub alpha_mode: String,
+    /// True when the colorspace is non-color/data (so `alpha_mode` behaves as `CHANNEL_PACKED`).
+    #[serde(default)]
+    pub is_data: bool,
+    /// Linear float RGBA pixels in Blender row-major bottom-to-top order (`width * height * 4`).
+    #[serde(default)]
+    pub pixels_rgba: Vec<f32>,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Exported bone pose/rest data for `GeometryNodeBoneInfo`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArmatureBoneIr {
+    /// Evaluated pose matrix in armature space (`pchan.matrix`, column-major).
+    pub pose_mat: [f32; 16],
+    /// Rest pose matrix in armature space (`bone.matrix_local`, column-major).
+    pub rest_mat: [f32; 16],
+    /// Parent bone evaluated pose matrix (identity if root bone).
+    #[serde(default = "default_identity_mat4")]
+    pub parent_pose_mat: [f32; 16],
+    /// Parent bone rest pose matrix (identity if root bone).
+    #[serde(default = "default_identity_mat4")]
+    pub parent_rest_mat: [f32; 16],
+    /// Local bone transform properties matrix (`pchan.matrix_basis`, column-major).
+    #[serde(default = "default_identity_mat4")]
+    pub transform_pose: [f32; 16],
+    /// Original rest length (`bone.length`).
+    #[serde(default)]
+    pub rest_length: f32,
+}
+
+/// Exported scene camera parameters for `GeometryNodeCameraInfo`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CameraInfoIr {
+    /// Camera projection matrix (`winmat`, column-major).
+    pub projection_matrix: [f32; 16],
+    /// Perspective focal length in millimeters.
+    pub focal_length: f32,
+    /// Effective sensor size `[width, height]`.
+    pub sensor: [f32; 2],
+    /// Effective lens shift `[x, y]`.
+    pub shift: [f32; 2],
+    /// Near clipping distance.
+    pub clip_start: f32,
+    /// Far clipping distance.
+    pub clip_end: f32,
+    /// Depth-of-field focus distance.
+    pub focus_distance: f32,
+    /// Whether the camera uses orthographic projection.
+    pub is_orthographic: bool,
+    /// Orthographic scale.
+    pub orthographic_scale: f32,
+}
+
 /// Top-level `bevy_blender_nodes` project IR bundle (`.bbn.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectIr {
@@ -365,6 +436,21 @@ pub struct ProjectIr {
     /// Required for `RELATIVE` Object Info. Original-space geometry remains in source space.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub object_relative_transforms: BTreeMap<String, [f32; 16]>,
+    /// Source object world transforms (`object_to_world`), column-major in authoring space.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub object_world_transforms: BTreeMap<String, [f32; 16]>,
+    /// Exported 2D images referenced by Geometry Nodes (`ImageTexture` / `ImageInfo`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub referenced_images: BTreeMap<String, GeoImageIr>,
+    /// Exported armature bone tables keyed by armature object name -> bone name (`BoneInfo`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub referenced_armatures: BTreeMap<String, BTreeMap<String, ArmatureBoneIr>>,
+    /// Exported camera parameters keyed by camera object name (`CameraInfo`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub referenced_cameras: BTreeMap<String, CameraInfoIr>,
+    /// Name of the active scene camera object (`GeometryNodeInputActiveCamera`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_camera: Option<String>,
     /// Collections referenced by `GeometryNodeCollectionInfo` keyed by collection name.
     #[serde(default)]
     pub collections: BTreeMap<String, PrototypeCollectionIr>,
@@ -391,7 +477,7 @@ pub struct ModifierOutputAttrIr {
     pub attribute_name: String,
     /// Attribute storage domain (`POINT`, `EDGE`, `FACE`, `CORNER`, `CURVE`, `INSTANCE`, `LAYER`).
     pub domain: String,
-    /// Blender socket bl_idname or data_type (`NodeSocketFloat`, `NodeSocketBool`, ...).
+    /// Blender socket `bl_idname` or `data_type` (`NodeSocketFloat`, `NodeSocketBool`, ...).
     pub data_type: String,
 }
 
@@ -413,6 +499,11 @@ impl ProjectIr {
             referenced_meshes: BTreeMap::new(),
             referenced_grease_pencils: BTreeMap::new(),
             object_relative_transforms: BTreeMap::new(),
+            object_world_transforms: BTreeMap::new(),
+            referenced_images: BTreeMap::new(),
+            referenced_armatures: BTreeMap::new(),
+            referenced_cameras: BTreeMap::new(),
+            active_camera: None,
             collections: BTreeMap::new(),
             root_drivers: Vec::new(),
             modifier_drivers: Vec::new(),

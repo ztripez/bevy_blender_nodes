@@ -124,6 +124,7 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
         GeoInstr::CurveNode(op) => op.val_kind(),
         GeoInstr::InstanceNode(op) => op.val_kind(),
         GeoInstr::GpSim(op) => op.val_kind(),
+        GeoInstr::SpatialScene(op) => op.val_kind(),
         _ => fixed_scalar_kind(instr)
             .or_else(|| fixed_compound_kind(instr))
             .unwrap_or(RustValKind::Float),
@@ -1285,6 +1286,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::emit_geo_expr(kinds, op),
         GeoInstr::InstanceNode(op) => crate::geo_lower::instance_nodes::emit_geo_expr(kinds, op),
         GeoInstr::GpSim(op) => crate::geo_lower::gp_sim::emit_geo_expr(kinds, op),
+        GeoInstr::SpatialScene(op) => crate::geo_lower::spatial_scene::emit_geo_expr(kinds, op),
         GeoInstr::VolumeOp(op) => Some(crate::geo_lower::volume_ops::emit(kinds, op)),
         _ => None,
     }
@@ -2006,7 +2008,7 @@ fn emit_field_instr_rust(
         let ty = kind.rust_type_str();
         let _ = writeln!(
             out,
-            "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
+            "        let reg_{id}: &dyn Fn(&GeoData, AttrDomainIr, usize) -> {ty} = &|g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
         );
         return;
     }
@@ -2085,7 +2087,7 @@ fn emit_field_instr_rust(
 
     let _ = writeln!(
         out,
-        "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
+        "        let reg_{id}: &dyn Fn(&GeoData, AttrDomainIr, usize) -> {ty} = &|g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
     );
 }
 
@@ -3061,6 +3063,9 @@ fn emit_field_wave_or_switch_body(
             format!("{{ let p = {pos}; {body} }}")
         }
         GeoInstr::ZonesVol(zv) => crate::geo_lower::zones_vol::rust_field_expr(kinds, out_kind, zv),
+        GeoInstr::SpatialScene(op) => {
+            crate::geo_lower::spatial_scene::emit_field_body(kinds, out_kind, op)
+        }
         GeoInstr::SwitchValue {
             cond,
             if_false,

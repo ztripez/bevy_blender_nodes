@@ -570,7 +570,10 @@ impl GreasePencilData {
             if sp.curve_type == crate::curves::ops::CurveType::Nurbs {
                 sp.control_positions.get(j).copied().unwrap_or(Vec3::ZERO)
             } else {
-                sp.polyline.get(sp.control_sample(j)).copied().unwrap_or(Vec3::ZERO)
+                sp.polyline
+                    .get(sp.control_sample(j))
+                    .copied()
+                    .unwrap_or(Vec3::ZERO)
             }
         };
         match domain {

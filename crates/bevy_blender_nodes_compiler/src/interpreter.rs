@@ -1088,6 +1088,7 @@ fn eval_geo_curve_or_instance(state: &mut InterpState<'_>, instr: &GeoInstr) -> 
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::eval_geo(state, op),
         GeoInstr::InstanceNode(op) => crate::geo_lower::instance_nodes::eval_geo(state, op),
         GeoInstr::GpSim(op) => crate::geo_lower::gp_sim::eval_geo(state, op),
+        GeoInstr::SpatialScene(op) => crate::geo_lower::spatial_scene::eval_geo(state, op),
         GeoInstr::SeparateComponents { geo, component } => {
             Some(eval_geo_reg(state, *geo).component(*component))
         }
@@ -1975,6 +1976,9 @@ fn eval_field_leaf_or_query(
             crate::geo_lower::instance_nodes::eval_field_val(state, op, ectx)
         }
         GeoInstr::GpSim(op) => crate::geo_lower::gp_sim::eval_field_val(state, op, ectx),
+        GeoInstr::SpatialScene(op) => {
+            crate::geo_lower::spatial_scene::eval_field_val(state, op, ectx)
+        }
         GeoInstr::FieldId => Some(FieldVal::Int(ectx.geo.element_id(ectx.domain, ectx.idx))),
         GeoInstr::FieldRadius => Some(FieldVal::Float(
             ectx.geo.domain_radius(ectx.domain, ectx.idx),

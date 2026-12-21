@@ -48,15 +48,32 @@ pub(super) fn compare(
             .or_else(|| unsupported_operation(operation, node, scope, ctx))?,
     };
     if ty == "STRING" {
+        if !matches!(op, CompareOp::Equal | CompareOp::NotEqual) {
+            return unsupported_operation(operation, node, scope, ctx);
+        }
         let read = |id| super::strings::input(scope.tree, node, id);
-        let (Ok(a), Ok(b)) = (read("A"), read("B")) else {
-            return unsupported_operation("Compare requires constant strings", node, scope, ctx);
-        };
-        return Some(ctx.prog.push(GeoInstr::ConstBool(match op {
-            CompareOp::Equal => a == b,
-            CompareOp::NotEqual => a != b,
-            _ => return unsupported_operation(operation, node, scope, ctx),
-        })));
+        if let (Ok(a), Ok(b)) = (read("A"), read("B")) {
+            return Some(
+                ctx.prog
+                    .push(GeoInstr::ConstBool(if op == CompareOp::Equal {
+                        a == b
+                    } else {
+                        a != b
+                    })),
+            );
+        }
+        let a = eval_geo_socket_in(node, "A", 0, scope, ctx, depth + 1);
+        let b = eval_geo_socket_in(node, "B", 1, scope, ctx, depth + 1);
+        let is_list = super::spatial_scene::is_list_reg(ctx.prog, a)
+            || super::spatial_scene::is_list_reg(ctx.prog, b);
+        return Some(ctx.prog.push(GeoInstr::SpatialScene(Box::new(
+            super::spatial_scene::SpatialSceneInstr::StringCompare {
+                a,
+                b,
+                not_equal: op == CompareOp::NotEqual,
+                is_list,
+            },
+        ))));
     }
     if matches!(
         ty,
