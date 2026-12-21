@@ -3,19 +3,22 @@
 //! transforms, scene/image/bone inputs, and `GeometryNodeStringToCurves`.
 
 use super::{
-    GeoInstr, GeoLowerCtx, GeoReg, GeoSsaProgram, GraphNodeIr, SocketValue, SwitchValueType,
-    TreeScope, eval_geo_socket, eval_geo_socket_in, eval_geo_socket_optional, has_incoming_link,
-    node_prop_str, parse_domain, sockets,
+    GeoInstr, GeoLowerCtx, GeoReg, GeoSsaProgram, GraphNodeIr, SeparateTransformOut, SocketValue,
+    SwitchValueType, TreeScope, collections, eval_geo_socket, eval_geo_socket_in,
+    eval_geo_socket_optional, has_incoming_link, node_error, node_prop_str, parse_domain, sockets,
     zones_vol::{ZonesVolInstr, eval_dyn_mut, eval_dyn_reg_readonly},
 };
 use crate::codegen::rust_ssa::{self, RustValKind, call_field_as, coerce_expr, domain_tokens};
-use crate::interpreter::{EvalContext, FieldVal, InterpState, eval_field, eval_geo_reg};
+use crate::interpreter::{
+    EvalContext, FieldVal, InterpState, eval_field, eval_geo_reg, prewarm_geo_deps,
+};
 use bevy_blender_nodes_core::domain::scene_inputs::{self, ColorMode, StringMatchOp};
 use bevy_blender_nodes_core::volume::{self, DynType, DynamicVal, GeoList};
 use bevy_blender_nodes_core::{AttributeFilterSpec, GeoData, menu_tag};
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// SSA instructions for text/string ops, dynamic attribute name lists, color models,
@@ -162,20 +165,63 @@ pub enum SpatialSceneInstr {
         /// Output channel index (`0..=3`, where `3` is `Alpha`).
         channel: u8,
     },
+    /// `GeometryNodeRotateInstances` with per-instance `Pivot Point` and `Local Space`.
+    RotateInstances {
+        /// Input instances geometry.
+        instances: GeoReg,
+        /// Optional instance selection field.
+        selection: Option<GeoReg>,
+        /// Rotation field (quaternion or Euler).
+        rotation: GeoReg,
+        /// Pivot point field.
+        pivot: GeoReg,
+        /// Local space boolean field.
+        local_space: GeoReg,
+    },
+    /// `GeometryNodeScaleInstances` with per-instance `Center` and `Local Space`.
+    ScaleInstances {
+        /// Input instances geometry.
+        instances: GeoReg,
+        /// Optional instance selection field.
+        selection: Option<GeoReg>,
+        /// Scale vector field.
+        scale: GeoReg,
+        /// Center point field.
+        center: GeoReg,
+        /// Local space boolean field.
+        local_space: GeoReg,
+    },
+    /// Wraps geometry as a single inline instance (`GeometryNodeObjectInfo` with `As Instance=true`).
+    ObjectAsInstance {
+        /// Source object geometry.
+        geo: GeoReg,
+        /// Optional column-major relative transform applied to the instance.
+        transform: Option<[f32; 16]>,
+    },
 }
 
 impl SpatialSceneInstr {
     /// Returns `true` when this instruction produces a [`GeoData`] stream.
     #[must_use]
     pub const fn produces_geometry(&self) -> bool {
-        let _ = self;
-        false
+        matches!(
+            self,
+            Self::RotateInstances { .. }
+                | Self::ScaleInstances { .. }
+                | Self::ObjectAsInstance { .. }
+        )
     }
 
     /// Returns `true` when this instruction anchors upstream params into CPU creation stage.
     #[must_use]
     pub const fn is_creation_anchor(&self) -> bool {
-        matches!(self, Self::GetAttributeNames { .. })
+        matches!(
+            self,
+            Self::GetAttributeNames { .. }
+                | Self::RotateInstances { .. }
+                | Self::ScaleInstances { .. }
+                | Self::ObjectAsInstance { .. }
+        )
     }
 
     /// Returns `true` when this instruction produces a [`DynamicVal`] (String, List, etc.).
@@ -263,6 +309,31 @@ impl SpatialSceneInstr {
                 c0, c1, c2, alpha, ..
             } => vec![*c0, *c1, *c2, *alpha],
             Self::SeparateColor { color, .. } => vec![*color],
+            Self::RotateInstances {
+                instances,
+                selection,
+                rotation,
+                pivot,
+                local_space,
+            } => {
+                let mut v = vec![*instances];
+                v.extend(selection);
+                v.extend([*rotation, *pivot, *local_space]);
+                v
+            }
+            Self::ScaleInstances {
+                instances,
+                selection,
+                scale,
+                center,
+                local_space,
+            } => {
+                let mut v = vec![*instances];
+                v.extend(selection);
+                v.extend([*scale, *center, *local_space]);
+                v
+            }
+            Self::ObjectAsInstance { geo, .. } => vec![*geo],
         }
     }
 
@@ -281,6 +352,9 @@ impl SpatialSceneInstr {
             | Self::ConstColor(_)
             | Self::CombineColor { .. } => RustValKind::Dyn,
             Self::SeparateColor { .. } => RustValKind::Float,
+            Self::RotateInstances { .. }
+            | Self::ScaleInstances { .. }
+            | Self::ObjectAsInstance { .. } => RustValKind::Geo,
             Self::StringToValue {
                 is_int,
                 want_length,
@@ -337,6 +411,9 @@ pub(super) fn intercept_node(
         "FunctionNodeSeparateColor" => {
             Some(lower_separate_color(node, out_ident, out_name, scope, ctx, depth))
         }
+        "GeometryNodeRotateInstances" => Some(lower_rotate_instances(node, scope, ctx, depth)),
+        "GeometryNodeScaleInstances" => Some(lower_scale_instances(node, scope, ctx, depth)),
+        "GeometryNodeObjectInfo" => Some(lower_object_info(node, out_name, scope, ctx, depth)),
         _ => None,
     }
 }
@@ -759,6 +836,316 @@ fn lower_separate_color(
     )
 }
 
+fn lower_rotate_instances(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let instances = eval_geo_socket_in(node, "Instances", 0, scope, ctx, depth + 1);
+    let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+    let rotation = eval_geo_socket_in(node, "Rotation", 2, scope, ctx, depth + 1);
+    let pivot = eval_geo_socket_in(node, "Pivot Point", 3, scope, ctx, depth + 1);
+    let local_space = eval_geo_socket_in(node, "Local Space", 4, scope, ctx, depth + 1);
+    push(
+        ctx,
+        SpatialSceneInstr::RotateInstances {
+            instances,
+            selection,
+            rotation,
+            pivot,
+            local_space,
+        },
+    )
+}
+
+fn lower_scale_instances(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let instances = eval_geo_socket_in(node, "Instances", 0, scope, ctx, depth + 1);
+    let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+    let scale = eval_geo_socket_in(node, "Scale", 2, scope, ctx, depth + 1);
+    let center = eval_geo_socket_in(node, "Center", 3, scope, ctx, depth + 1);
+    let local_space = eval_geo_socket_in(node, "Local Space", 4, scope, ctx, depth + 1);
+    push(
+        ctx,
+        SpatialSceneInstr::ScaleInstances {
+            instances,
+            selection,
+            scale,
+            center,
+            local_space,
+        },
+    )
+}
+
+const IDENTITY_MAT4: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
+fn lower_object_info(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let source = if let Some(socket) = sockets::input(node, "Object") {
+        eval_geo_socket(node, socket, scope, ctx, depth + 1)
+    } else {
+        collections::object_binding(ctx.prog, node_prop_str(node, "object_name", ""))
+    };
+    let relative = node_prop_str(node, "transform_space", "ORIGINAL") == "RELATIVE";
+    if out_name != "Geometry" {
+        let mut memo = BTreeMap::new();
+        let mat_reg = match specialize_object_transform(source, relative, ctx, &mut memo) {
+            Ok(r) => r,
+            Err(msg) => {
+                node_error(msg, node, scope, ctx);
+                return ctx.prog.push(GeoInstr::ConstMat4(IDENTITY_MAT4));
+            }
+        };
+        return match out_name {
+            "Location" => ctx.prog.push(GeoInstr::SeparateTransform {
+                transform: mat_reg,
+                output: SeparateTransformOut::Translation,
+            }),
+            "Rotation" => ctx.prog.push(GeoInstr::SeparateTransform {
+                transform: mat_reg,
+                output: SeparateTransformOut::Rotation,
+            }),
+            "Scale" => ctx.prog.push(GeoInstr::SeparateTransform {
+                transform: mat_reg,
+                output: SeparateTransformOut::Scale,
+            }),
+            _ => mat_reg,
+        };
+    }
+    let as_instance = sockets::input(node, "As Instance")
+        .map(|s| eval_geo_socket(node, s, scope, ctx, depth + 1));
+    let mut memo = BTreeMap::new();
+    match specialize_object_geo(source, relative, as_instance, ctx, &mut memo) {
+        Ok(reg) => reg,
+        Err(msg) => {
+            node_error(msg, node, scope, ctx);
+            ctx.prog.push(GeoInstr::JoinGeometry { inputs: vec![] })
+        }
+    }
+}
+
+fn object_matrix(
+    project: &bevy_blender_nodes_ir::ProjectIr,
+    name: &str,
+    relative: bool,
+) -> Result<[f32; 16], String> {
+    let matrix = if relative {
+        project.object_relative_transforms.get(name).ok_or_else(|| {
+            format!("RELATIVE Object Info requires the object-to-host transform of {name:?}. Re-export the Blender asset with the current exporter.")
+        })?
+    } else {
+        project.object_world_transforms.get(name).ok_or_else(|| {
+            format!("Object Info transform requires the world transform of {name:?}. Re-export the Blender asset with the current exporter.")
+        })?
+    };
+    if !matrix.iter().all(|v| v.is_finite()) {
+        return Err(format!("non-finite Object Info transform for {name:?}"));
+    }
+    Ok(*matrix)
+}
+
+fn specialize_object_transform(
+    source: GeoReg,
+    relative: bool,
+    ctx: &mut GeoLowerCtx<'_>,
+    memo: &mut BTreeMap<GeoReg, GeoReg>,
+) -> Result<GeoReg, String> {
+    if let Some(&reg) = memo.get(&source) {
+        return Ok(reg);
+    }
+    let instr = match ctx.prog.instructions[source.0 as usize].clone() {
+        GeoInstr::ConstObject(None) => GeoInstr::ConstMat4(IDENTITY_MAT4),
+        GeoInstr::ConstObject(Some(name)) => {
+            GeoInstr::ConstMat4(object_matrix(ctx.project, &name, relative)?)
+        }
+        GeoInstr::SwitchValue {
+            ty: SwitchValueType::Object,
+            cond,
+            if_false,
+            if_true,
+        } => match ctx.prog.instructions[cond.0 as usize] {
+            GeoInstr::ConstBool(v) => {
+                return specialize_object_transform(
+                    if v { if_true } else { if_false },
+                    relative,
+                    ctx,
+                    memo,
+                );
+            }
+            _ => GeoInstr::SwitchValue {
+                ty: SwitchValueType::Mat4,
+                cond,
+                if_false: specialize_object_transform(if_false, relative, ctx, memo)?,
+                if_true: specialize_object_transform(if_true, relative, ctx, memo)?,
+            },
+        },
+        GeoInstr::IndexSwitchValue {
+            ty: SwitchValueType::Object,
+            index,
+            branches,
+        } => match ctx.prog.instructions[index.0 as usize] {
+            GeoInstr::ConstInt(i) => {
+                if let Some(&sel) = branches.get(i as usize) {
+                    return specialize_object_transform(sel, relative, ctx, memo);
+                }
+                GeoInstr::ConstMat4(IDENTITY_MAT4)
+            }
+            _ => GeoInstr::IndexSwitchValue {
+                ty: SwitchValueType::Mat4,
+                index,
+                branches: branches
+                    .into_iter()
+                    .map(|r| specialize_object_transform(r, relative, ctx, memo))
+                    .collect::<Result<_, _>>()?,
+            },
+        },
+        _ => return Err("Object Info requires an exported object binding".into()),
+    };
+    let reg = ctx.prog.push(instr);
+    memo.insert(source, reg);
+    Ok(reg)
+}
+
+fn build_object_geo_leaf(
+    name: &str,
+    relative: bool,
+    as_instance: Option<GeoReg>,
+    ctx: &mut GeoLowerCtx<'_>,
+) -> Result<GeoReg, String> {
+    let has_geo = ctx.project.referenced_curves.contains_key(name)
+        || ctx.project.referenced_meshes.contains_key(name)
+        || ctx.project.referenced_grease_pencils.contains_key(name);
+    let has_transform = ctx.project.object_world_transforms.contains_key(name)
+        || ctx.project.object_relative_transforms.contains_key(name);
+    if !has_geo && !has_transform {
+        return Err(format!(
+            "Object Info requires an exported mesh or curve for `{name}`"
+        ));
+    }
+    let rel = if relative {
+        Some(object_matrix(ctx.project, name, true)?)
+    } else {
+        None
+    };
+    let make_geo = |ctx: &mut GeoLowerCtx<'_>, inst: bool| -> GeoReg {
+        if inst {
+            let base = if has_geo {
+                ctx.prog.push(GeoInstr::ObjectInfoGeometry {
+                    object_name: name.to_owned(),
+                    relative_transform: None,
+                })
+            } else {
+                ctx.prog.push(GeoInstr::JoinGeometry { inputs: vec![] })
+            };
+            push(
+                ctx,
+                SpatialSceneInstr::ObjectAsInstance {
+                    geo: base,
+                    transform: rel,
+                },
+            )
+        } else if has_geo {
+            ctx.prog.push(GeoInstr::ObjectInfoGeometry {
+                object_name: name.to_owned(),
+                relative_transform: rel,
+            })
+        } else {
+            ctx.prog.push(GeoInstr::JoinGeometry { inputs: vec![] })
+        }
+    };
+    match as_instance {
+        None => Ok(make_geo(ctx, false)),
+        Some(cond) => {
+            if let GeoInstr::ConstBool(flag) = ctx.prog.instructions[cond.0 as usize] {
+                Ok(make_geo(ctx, flag))
+            } else {
+                let if_false = make_geo(ctx, false);
+                let if_true = make_geo(ctx, true);
+                Ok(ctx.prog.push(GeoInstr::SwitchGeometry {
+                    cond,
+                    if_false,
+                    if_true,
+                }))
+            }
+        }
+    }
+}
+
+fn specialize_object_geo(
+    source: GeoReg,
+    relative: bool,
+    as_instance: Option<GeoReg>,
+    ctx: &mut GeoLowerCtx<'_>,
+    memo: &mut BTreeMap<GeoReg, GeoReg>,
+) -> Result<GeoReg, String> {
+    if let Some(&reg) = memo.get(&source) {
+        return Ok(reg);
+    }
+    let reg = match ctx.prog.instructions[source.0 as usize].clone() {
+        GeoInstr::ConstObject(None) => ctx.prog.push(GeoInstr::JoinGeometry { inputs: vec![] }),
+        GeoInstr::ConstObject(Some(name)) => {
+            build_object_geo_leaf(&name, relative, as_instance, ctx)?
+        }
+        GeoInstr::SwitchValue {
+            ty: SwitchValueType::Object,
+            cond,
+            if_false,
+            if_true,
+        } => {
+            if let GeoInstr::ConstBool(v) = ctx.prog.instructions[cond.0 as usize] {
+                return specialize_object_geo(
+                    if v { if_true } else { if_false },
+                    relative,
+                    as_instance,
+                    ctx,
+                    memo,
+                );
+            }
+            let if_false = specialize_object_geo(if_false, relative, as_instance, ctx, memo)?;
+            let if_true = specialize_object_geo(if_true, relative, as_instance, ctx, memo)?;
+            ctx.prog.push(GeoInstr::SwitchGeometry {
+                cond,
+                if_false,
+                if_true,
+            })
+        }
+        GeoInstr::IndexSwitchValue {
+            ty: SwitchValueType::Object,
+            index,
+            branches,
+        } => {
+            if let GeoInstr::ConstInt(i) = ctx.prog.instructions[index.0 as usize] {
+                if let Some(&sel) = branches.get(i as usize) {
+                    return specialize_object_geo(sel, relative, as_instance, ctx, memo);
+                }
+                ctx.prog.push(GeoInstr::JoinGeometry { inputs: vec![] })
+            } else {
+                let branches = branches
+                    .into_iter()
+                    .map(|r| specialize_object_geo(r, relative, as_instance, ctx, memo))
+                    .collect::<Result<_, _>>()?;
+                ctx.prog
+                    .push(GeoInstr::IndexSwitchGeometry { index, branches })
+            }
+        }
+        _ => return Err("Object Info requires an exported object binding".into()),
+    };
+    memo.insert(source, reg);
+    Ok(reg)
+}
+
 fn normalize_attr_type(s: &str) -> String {
     match s.to_ascii_uppercase().replace(' ', "_").as_str() {
         "INT" | "INTEGER" => "INT".to_owned(),
@@ -904,8 +1291,57 @@ fn eval_string_compare_list_mut(
 }
 
 /// Evaluates a geometry-producing [`SpatialSceneInstr`].
-pub(crate) fn eval_geo(_state: &mut InterpState<'_>, _instr: &SpatialSceneInstr) -> Option<GeoData> {
-    None
+pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &SpatialSceneInstr) -> Option<GeoData> {
+    let at = |st: &InterpState<'_>, r: GeoReg, g: &GeoData, i: usize| {
+        eval_field(st, r, EvalContext::on(g, AttrDomainIr::Instance, i))
+    };
+    match instr {
+        SpatialSceneInstr::RotateInstances {
+            instances,
+            selection,
+            rotation,
+            pivot,
+            local_space,
+        } => {
+            for dep in selection.iter().chain([rotation, pivot, local_space]) {
+                prewarm_geo_deps(state, *dep);
+            }
+            let base = eval_geo_reg(state, *instances);
+            let st = &*state;
+            Some((*base).clone().rotate_instances_with_pivot(
+                &st.project.collections,
+                |g, i| selection.is_none_or(|r| at(st, r, g, i).as_bool()),
+                |g, i| at(st, *rotation, g, i).as_quat(),
+                |g, i| at(st, *pivot, g, i).as_vec3(),
+                |g, i| at(st, *local_space, g, i).as_bool(),
+            ))
+        }
+        SpatialSceneInstr::ScaleInstances {
+            instances,
+            selection,
+            scale,
+            center,
+            local_space,
+        } => {
+            for dep in selection.iter().chain([scale, center, local_space]) {
+                prewarm_geo_deps(state, *dep);
+            }
+            let base = eval_geo_reg(state, *instances);
+            let st = &*state;
+            Some((*base).clone().scale_instances_with_center(
+                &st.project.collections,
+                |g, i| selection.is_none_or(|r| at(st, r, g, i).as_bool()),
+                |g, i| at(st, *scale, g, i).as_vec3(),
+                |g, i| at(st, *center, g, i).as_vec3(),
+                |g, i| at(st, *local_space, g, i).as_bool(),
+            ))
+        }
+        SpatialSceneInstr::ObjectAsInstance { geo, transform } => {
+            let base = eval_geo_reg(state, *geo);
+            Some((*base).clone().as_single_instance(*transform))
+        }
+        _ => None,
+    }
 }
 
 /// Evaluates a scalar/vector field [`SpatialSceneInstr`] in read-only interpreter context.
@@ -1253,11 +1689,44 @@ fn eval_dyn_mut_string_or_color(
 const SI: &str = "bevy_blender_nodes::core::domain::scene_inputs";
 
 /// Emits Rust SSA geometry expression for a geometry-producing [`SpatialSceneInstr`].
-pub(crate) fn emit_geo_expr(
-    _kinds: &[RustValKind],
-    _instr: &SpatialSceneInstr,
-) -> Option<String> {
-    None
+pub(crate) fn emit_geo_expr(kinds: &[RustValKind], instr: &SpatialSceneInstr) -> Option<String> {
+    let dom = domain_tokens(AttrDomainIr::Instance);
+    let at = |r: GeoReg, kind: RustValKind| call_field_as(r, kinds, kind, "g", dom, "k");
+    Some(match instr {
+        SpatialSceneInstr::RotateInstances {
+            instances,
+            selection,
+            rotation,
+            pivot,
+            local_space,
+        } => format!(
+            "Arc::new((*reg_{}).clone().rotate_instances_with_pivot(&ctx.collections, |g, k| {}, |g, k| {}, |g, k| {}, |g, k| {}))",
+            instances.0,
+            selection.map_or_else(|| "true".to_owned(), |r| at(r, RustValKind::Bool)),
+            at(*rotation, RustValKind::Quat),
+            at(*pivot, RustValKind::Vec3),
+            at(*local_space, RustValKind::Bool),
+        ),
+        SpatialSceneInstr::ScaleInstances {
+            instances,
+            selection,
+            scale,
+            center,
+            local_space,
+        } => format!(
+            "Arc::new((*reg_{}).clone().scale_instances_with_center(&ctx.collections, |g, k| {}, |g, k| {}, |g, k| {}, |g, k| {}))",
+            instances.0,
+            selection.map_or_else(|| "true".to_owned(), |r| at(r, RustValKind::Bool)),
+            at(*scale, RustValKind::Vec3),
+            at(*center, RustValKind::Vec3),
+            at(*local_space, RustValKind::Bool),
+        ),
+        SpatialSceneInstr::ObjectAsInstance { geo, transform } => format!(
+            "Arc::new((*reg_{}).clone().as_single_instance({transform:?}))",
+            geo.0
+        ),
+        _ => return None,
+    })
 }
 
 fn dyn_str_expr(reg: GeoReg, kinds: &[RustValKind]) -> String {

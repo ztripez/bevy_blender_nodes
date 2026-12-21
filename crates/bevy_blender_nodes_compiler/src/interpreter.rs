@@ -288,6 +288,8 @@ fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
                 GeoData::from_curves(Arc::clone(c))
             } else if let Some(m) = state.project.referenced_meshes.get(object_name) {
                 GeoData::from_mesh_ir(m)
+            } else if let Some(gp) = state.project.referenced_grease_pencils.get(object_name) {
+                GeoData::from_grease_pencil_ir(gp)
             } else {
                 GeoData::default()
             };

@@ -204,8 +204,12 @@ def collect_references(geo_trees, root, modifier):
 
 def object_relative_transforms(root, objects, trees):
     """Capture full source-to-host matrices without changing shared original-space geometry."""
-    if not any(n.bl_idname == "GeometryNodeObjectInfo" and n.transform_space == "RELATIVE"
-               for t in trees for n in t.nodes):
+    needs_relative = any(
+        n.bl_idname in ("GeometryNodeObjectInfo", "GeometryNodeBoneInfo")
+        and getattr(n, "transform_space", "ORIGINAL") == "RELATIVE"
+        for t in trees for n in t.nodes
+    )
+    if not needs_relative:
         return {}
     try:
         world_to_host = root.matrix_world.inverted()
@@ -216,6 +220,14 @@ def object_relative_transforms(root, objects, trees):
         transform = world_to_host @ obj.matrix_world
         result[obj.name] = [value for column in transform.col for value in column]
     return result
+
+
+def object_world_transforms(objects):
+    """Capture world matrices (`object_to_world`) for referenced objects."""
+    return {
+        obj.name: [value for column in obj.matrix_world.col for value in column]
+        for obj in sorted(objects, key=lambda o: o.name)
+    }
 
 
 def image_slot(node, image, out_dir, image_paths, export_pack):
@@ -370,6 +382,8 @@ def extract_project(root_obj, out_json_path, export_pack=True):
             has_mods = any(m.show_viewport for m in obj.modifiers)
             gp_data = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data if has_mods else obj.data
             grease_pencils[obj.name] = mesh.grease_pencil_object(obj, gp_data)
+        elif obj.type in {"EMPTY", "ARMATURE", "CAMERA", "LIGHT"}:
+            pass
         else:
             raise ValueError(f"{obj.name}: unsupported Object Info target type {obj.type}")
 
@@ -400,6 +414,7 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "referenced_curves": curves, "referenced_meshes": meshes,
         "referenced_grease_pencils": grease_pencils,
         "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
+        "object_world_transforms": object_world_transforms(object_targets),
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
     }
     out_json_path.write_text(json.dumps(project, indent=2, allow_nan=False), encoding="utf-8")

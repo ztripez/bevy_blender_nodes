@@ -159,24 +159,10 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
         links: vec![geo_link],
     };
     let project = ProjectIr {
-        schema_version: 2,
-        asset_name: "Probe".into(),
         blender_version: Some("5.2.0".into()),
-        root_geo_tree: "Root".into(),
-        inputs: vec![],
         geo_trees: BTreeMap::from([("Root".into(), geo)]),
-        shader_groups: BTreeMap::new(),
         materials: vec![material(tree)],
-        collections: BTreeMap::new(),
-        referenced_meshes: BTreeMap::new(),
-        referenced_curves: BTreeMap::new(),
-        object_relative_transforms: BTreeMap::new(),
-        input_mesh: None,
-        input_grease_pencil: None,
-        referenced_grease_pencils: BTreeMap::new(),
-        root_drivers: vec![],
-        modifier_drivers: vec![],
-        variants: BTreeMap::new(),
+        ..ProjectIr::new("Probe", "Root")
     };
     analyze_project(&project)
 }

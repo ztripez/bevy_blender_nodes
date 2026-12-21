@@ -1,8 +1,13 @@
 //! Pure-Rust helpers for string operations, color space conversions, instance pivot
 //! transforms, and scene/image/bone inputs.
 
+use bevy_blender_nodes_ir::PrototypeCollectionIr;
 use bevy_math::{EulerRot, Mat3, Mat4, Quat, Vec3};
+use std::{collections::BTreeMap, sync::Arc};
 
+use super::{GeoData, InstanceSource, PlacedInstance};
+use crate::matrix_ops::separate_transform;
+use crate::rotations::quat_to_euler_xyz;
 use crate::volume::{DynType, DynamicVal, GeoList};
 
 /// Match mode for `FunctionNodeMatchString`.
@@ -472,5 +477,93 @@ pub fn scale_instance_matrix(m: Mat4, scale: Vec3, center: Vec3, local_space: bo
     } else {
         let s_mat = rescale(Mat4::from_translation(center), scale) * Mat4::from_translation(-center);
         s_mat * m
+    }
+}
+
+impl GeoData {
+    /// Rotates selected instances around per-instance `pivot` in local or global space
+    /// (`GeometryNodeRotateInstances`).
+    #[must_use]
+    pub fn rotate_instances_with_pivot(
+        mut self,
+        collections: &BTreeMap<String, PrototypeCollectionIr>,
+        selection: impl Fn(&Self, usize) -> bool,
+        rotation: impl Fn(&Self, usize) -> Quat,
+        pivot: impl Fn(&Self, usize) -> Vec3,
+        local_space: impl Fn(&Self, usize) -> bool,
+    ) -> Self {
+        let edits: Vec<Option<Mat4>> = (0..self.instances.len())
+            .map(|i| {
+                selection(&self, i).then(|| {
+                    let cur = self.instance_transform(i, collections);
+                    rotate_instance_matrix(
+                        cur,
+                        rotation(&self, i),
+                        pivot(&self, i),
+                        local_space(&self, i),
+                    )
+                })
+            })
+            .collect();
+        for (inst, edit) in self.instances.iter_mut().zip(edits) {
+            if let Some(m) = edit {
+                inst.set_transform(m, collections);
+            }
+        }
+        self
+    }
+
+    /// Scales selected instances around per-instance `center` in local or global space
+    /// (`GeometryNodeScaleInstances`).
+    #[must_use]
+    pub fn scale_instances_with_center(
+        mut self,
+        collections: &BTreeMap<String, PrototypeCollectionIr>,
+        selection: impl Fn(&Self, usize) -> bool,
+        scale: impl Fn(&Self, usize) -> Vec3,
+        center: impl Fn(&Self, usize) -> Vec3,
+        local_space: impl Fn(&Self, usize) -> bool,
+    ) -> Self {
+        let edits: Vec<Option<Mat4>> = (0..self.instances.len())
+            .map(|i| {
+                selection(&self, i).then(|| {
+                    let cur = self.instance_transform(i, collections);
+                    scale_instance_matrix(
+                        cur,
+                        scale(&self, i),
+                        center(&self, i),
+                        local_space(&self, i),
+                    )
+                })
+            })
+            .collect();
+        for (inst, edit) in self.instances.iter_mut().zip(edits) {
+            if let Some(m) = edit {
+                inst.set_transform(m, collections);
+            }
+        }
+        self
+    }
+
+    /// Wraps this geometry as a single inline instance (`GeometryNodeObjectInfo` with `As Instance=true`).
+    #[must_use]
+    pub fn as_single_instance(self, transform: Option<[f32; 16]>) -> Self {
+        let (position_zup, rotation_euler_zup, scale_zup) = match transform {
+            Some(cols) => {
+                let (t, r, s) = separate_transform(Mat4::from_cols_array(&cols));
+                (t, quat_to_euler_xyz(r), s)
+            }
+            None => (Vec3::ZERO, Vec3::ZERO, Vec3::ONE),
+        };
+        Self {
+            instances: vec![PlacedInstance {
+                position_zup,
+                rotation_euler_zup,
+                scale_zup,
+                source: InstanceSource::InlineGeometry(Arc::new(self)),
+                attributes: BTreeMap::new(),
+            }],
+            ..Self::default()
+        }
     }
 }

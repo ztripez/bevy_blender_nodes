@@ -33,8 +33,6 @@ impl Options<'_> {
     }
 
     fn instances(&self) -> Result<(), String> {
-        let origin = SocketValue::Vec3([0.0; 3]);
-        let local = SocketValue::Bool(true);
         match self.node.bl_idname.as_str() {
             "GeometryNodeCollectionInfo" => {
                 self.property("transform_space", "ORIGINAL", &["ORIGINAL"])?;
@@ -48,14 +46,6 @@ impl Options<'_> {
             }
             "GeometryNodeTranslateInstances" => {
                 self.literal("Local Space")?;
-            }
-            "GeometryNodeRotateInstances" => {
-                self.fixed("Pivot Point", &origin)?;
-                self.fixed("Local Space", &local)?;
-            }
-            "GeometryNodeScaleInstances" => {
-                self.fixed("Center", &origin)?;
-                self.fixed("Local Space", &local)?;
             }
             _ => {}
         }
@@ -166,9 +156,8 @@ impl Options<'_> {
     }
 
     fn object_info(&self, out: &str) -> Result<(), String> {
-        output(out, &["Geometry"])?;
+        output(out, &["Transform", "Location", "Rotation", "Scale", "Geometry"])?;
         self.property("transform_space", "ORIGINAL", &["ORIGINAL", "RELATIVE"])?;
-        self.fixed("As Instance", &SocketValue::Bool(false))?;
         if crate::sockets::input(self.node, "Object").is_none()
             && !self.node.properties.contains_key("object_name")
         {

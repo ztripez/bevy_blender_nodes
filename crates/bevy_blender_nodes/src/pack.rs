@@ -19,8 +19,9 @@ use bevy_blender_nodes_core::{
     TriangulatedMeshPart, blender_mat4_to_bevy_trs, zup_trs_to_mat4,
 };
 use bevy_blender_nodes_ir::{
-    AlphaModeIr, CurveObjectIr, MeshIr, ObjectTransformDriverIr, PrototypeCollectionIr,
-    PrototypePartIr, PrototypePivotIr, TransformChannelIr, pack::decode_mesh_pack,
+    AlphaModeIr, CurveObjectIr, GreasePencilObjectIr, MeshIr, ObjectTransformDriverIr,
+    PrototypeCollectionIr, PrototypePartIr, PrototypePivotIr, TransformChannelIr,
+    pack::decode_mesh_pack,
 };
 use bevy_math::{Mat4, Vec3};
 use openpbr_core::WrapMode;
@@ -146,6 +147,9 @@ pub struct EmbeddedStaticPayload {
     /// External `MESH` objects referenced by `GeometryNodeObjectInfo`.
     #[serde(default)]
     pub referenced_meshes: BTreeMap<String, MeshIr>,
+    /// External `GREASEPENCIL` objects referenced by `GeometryNodeObjectInfo`.
+    #[serde(default)]
+    pub referenced_grease_pencils: BTreeMap<String, GreasePencilObjectIr>,
     /// Root modifier's base input mesh (`NodeGroupInput.Geometry`).
     #[serde(default)]
     pub input_mesh: Option<MeshIr>,
@@ -168,6 +172,8 @@ pub struct StaticAssetContext {
     pub referenced_curves: BTreeMap<String, Arc<EvaluatedCurve>>,
     /// Referenced `MESH` objects keyed by Blender object name.
     pub referenced_meshes: BTreeMap<String, MeshIr>,
+    /// Referenced `GREASEPENCIL` objects keyed by Blender object name.
+    pub referenced_grease_pencils: BTreeMap<String, GreasePencilObjectIr>,
     /// Root object base mesh feeding `NodeGroupInput.Geometry`.
     pub input_mesh: Option<MeshIr>,
     /// Prototype collections keyed by Blender collection name.
@@ -194,6 +200,7 @@ impl StaticAssetContext {
         Ok(Self {
             referenced_curves,
             referenced_meshes: payload.referenced_meshes,
+            referenced_grease_pencils: payload.referenced_grease_pencils,
             input_mesh: payload.input_mesh,
             collections: payload.collections,
             materials_meta: payload.materials_meta,
@@ -208,12 +215,14 @@ impl StaticAssetContext {
             .map_or_else(GeoData::default, GeoData::from_mesh_ir)
     }
 
-    /// Resolves a `GeometryNodeObjectInfo` reference by object name (checking curves, then meshes).
+    /// Resolves a `GeometryNodeObjectInfo` reference by object name (curves, meshes, or Grease Pencil).
     pub fn object_geo(&self, name: &str) -> GeoData {
         if let Some(curve) = self.referenced_curves.get(name) {
             GeoData::from_curves(Arc::clone(curve))
         } else if let Some(mesh) = self.referenced_meshes.get(name) {
             GeoData::from_mesh_ir(mesh)
+        } else if let Some(gp) = self.referenced_grease_pencils.get(name) {
+            GeoData::from_grease_pencil_ir(gp)
         } else {
             GeoData::default()
         }
