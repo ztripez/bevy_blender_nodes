@@ -221,6 +221,22 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         "CORNER": len(mesh.loops),
     }
 
+    edge_remap = None
+    if faces and len(raw_edges) == len(mesh.edges) and len(raw_edges) > 0:
+        raw_map = {
+            (int(a), int(b)) if int(a) <= int(b) else (int(b), int(a)): idx
+            for idx, (a, b) in enumerate(raw_edges)
+        }
+        edge_remap = [
+            raw_map.get(
+                (e.vertices[0], e.vertices[1])
+                if e.vertices[0] <= e.vertices[1]
+                else (e.vertices[1], e.vertices[0]),
+                i,
+            )
+            for i, e in enumerate(mesh.edges)
+        ]
+
     for attr in mesh_data.get("attributes", []):
         name = attr["name"]
         domain = attr["domain"]
@@ -230,6 +246,8 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
             continue
         if len(values) != domain_counts[domain]:
             continue
+        if domain == "EDGE" and edge_remap is not None:
+            values = [values[idx] for idx in edge_remap]
         # Match expected attribute storage type when compatible (e.g. FLOAT2 / BYTE_COLOR).
         exp_attr = expected_mesh.attributes.get(name)
         target_type = dtype

@@ -218,14 +218,61 @@ impl MeshField {
                 let angle = n.dot(other).clamp(-1., 1.).acos();
                 let midpoint = (pos(e[0]) + pos(e[1])) * 0.5;
                 let concave = signed
-                    && second
-                        .iter()
-                        .find(|v| !e.contains(v))
-                        .is_some_and(|&v| n.dot(pos(v) - midpoint) >= 0.);
+                    && other_vert_in_edge_tri(&m.positions, second, e)
+                        .is_some_and(|v| n.dot(pos(v) - midpoint) >= 0.);
                 AttrValue::Float(if concave { -angle } else { angle })
             }
         }
     }
+}
+
+fn other_vert_in_edge_tri(positions: &[Vec3], face: &[u32], e: [u32; 2]) -> Option<u32> {
+    let n = face.len();
+    if n < 3 {
+        return None;
+    }
+    if n == 3 {
+        return face.iter().copied().find(|v| !e.contains(v));
+    }
+    if n == 4 {
+        let p = [
+            positions[face[0] as usize],
+            positions[face[1] as usize],
+            positions[face[2] as usize],
+            positions[face[3] as usize],
+        ];
+        let u1 = p[0] - p[1];
+        let u2 = p[2] - p[1];
+        let v1 = p[2] - p[3];
+        let v2 = p[0] - p[3];
+        let use_02 =
+            u1.cross(u2).length() * v1.dot(v2) + u1.dot(u2) * v1.cross(v2).length() >= -1.0e-6;
+        let tris = if use_02 {
+            [[0, 1, 2], [0, 2, 3]]
+        } else {
+            [[1, 2, 3], [1, 3, 0]]
+        };
+        for tri in tris {
+            let tv = [face[tri[0]], face[tri[1]], face[tri[2]]];
+            if tv.contains(&e[0]) && tv.contains(&e[1]) {
+                return tv.into_iter().find(|v| !e.contains(v));
+            }
+        }
+    }
+    let pos0 = face.iter().position(|&v| v == e[0]);
+    let pos1 = face.iter().position(|&v| v == e[1]);
+    if let (Some(i0), Some(i1)) = (pos0, pos1) {
+        let lo = i0.min(i1);
+        let hi = i0.max(i1);
+        if lo == 0 && hi == 1 {
+            return Some(face[2]);
+        }
+        if lo == 0 && hi == n - 1 {
+            return Some(face[n - 2]);
+        }
+        return Some(face[0]);
+    }
+    face.iter().copied().find(|v| !e.contains(v))
 }
 
 fn pairs(vertices: &[u32]) -> impl Iterator<Item = [u32; 2]> + '_ {

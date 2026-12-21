@@ -6,6 +6,7 @@ use bevy_blender_nodes_ir::{
 };
 
 mod curves;
+mod gp_sim;
 mod instances;
 mod mesh_w4;
 mod spatial;
@@ -30,6 +31,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(curves::all());
     cases.extend(instances::all());
     cases.extend(volumes::all());
+    cases.extend(gp_sim::all());
     cases.extend(spatial::all());
     cases.extend(mesh_w4::all());
     cases

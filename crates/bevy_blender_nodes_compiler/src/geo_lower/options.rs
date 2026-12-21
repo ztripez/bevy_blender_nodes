@@ -398,6 +398,30 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
             out,
             &["Mesh", "Point Cloud", "Curve", "Instances", "Grease Pencil"],
         )?,
+        "GeometryNodeDeformCurvesOnSurface" => {
+            return Err(
+                "Deform Curves on Surface requires a curves host object attached to a deforming surface mesh (surface_uv_map / rest_position), which is outside the export profile."
+                    .into(),
+            );
+        }
+        "GeometryNodeXPBDSolver" => {
+            return Err(
+                "XPBD Solver requires a full stateful multi-constraint XPBD physics runtime, which is outside the supported evaluation profile."
+                    .into(),
+            );
+        }
+        "GeometryNodeViewportTransform" => {
+            return Err(
+                "Viewport Transform is a viewport/tool-context node unavailable in offline modifier evaluation."
+                    .into(),
+            );
+        }
+        "GeometryNodeSampleSoundFrequencies" => {
+            return Err(
+                "Sample Sound Frequencies requires audio strips/FFmpeg decoding unavailable in the geometry export profile."
+                    .into(),
+            );
+        }
         "GeometryNodeRepeatOutput" => {}
         // Rotation and matrix sampling have no runtime interpolation yet.
         "GeometryNodeSampleCurve" if out == "Value" => opts.property(

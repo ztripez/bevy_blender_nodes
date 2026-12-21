@@ -3897,7 +3897,13 @@ fn lower_mesh_primitive_or_op_node(
                 eval_geo_socket_in(node, "Start Location", 2, scope, ctx, depth + 1);
             let end_points = node_prop_str(node, "mode", "OFFSET") == "END_POINTS";
             let offset = if end_points {
-                eval_geo_socket_in(node, "End Location", 3, scope, ctx, depth + 1)
+                if let Some(sock) =
+                    sockets::input(node, "End Location").or_else(|| sockets::input(node, "Offset"))
+                {
+                    eval_geo_socket(node, sock, scope, ctx, depth + 1)
+                } else {
+                    eval_geo_socket_in(node, "End Location", 3, scope, ctx, depth + 1)
+                }
             } else {
                 eval_geo_socket_in(node, "Offset", 3, scope, ctx, depth + 1)
             };
@@ -4887,6 +4893,25 @@ fn lower_math_or_rotation_node(
             {
                 return Some(volume_ops::lower_grid_math(op, [a, b, c], clamp, ctx));
             }
+            if [a, b, c]
+                .into_iter()
+                .any(|r| closures_bundles::is_list_reg_lower(ctx, r))
+            {
+                return Some(closures_bundles::lift_list_op(
+                    &[a, b, c],
+                    bevy_blender_nodes_core::volume::DynType::Float,
+                    ctx,
+                    |m, ctx| {
+                        ctx.prog.push(GeoInstr::Math {
+                            op,
+                            a: m[0],
+                            b: m[1],
+                            c: m[2],
+                            clamp,
+                        })
+                    },
+                ));
+            }
             Some(ctx.prog.push(GeoInstr::Math { op, a, b, c, clamp }))
         }
         "FunctionNodeBooleanMath" => {
@@ -5178,6 +5203,19 @@ fn lower_vector_and_rotation_node(
                 "Y" | "Green" => 1,
                 _ => 2,
             };
+            if closures_bundles::is_list_reg_lower(ctx, vec) {
+                return Some(closures_bundles::lift_list_op(
+                    &[vec],
+                    bevy_blender_nodes_core::volume::DynType::Float,
+                    ctx,
+                    |m, ctx| {
+                        ctx.prog.push(GeoInstr::SeparateXyz {
+                            vec: m[0],
+                            component,
+                        })
+                    },
+                ));
+            }
             Some(ctx.prog.push(GeoInstr::SeparateXyz { vec, component }))
         }
         "ShaderNodeVectorRotate" => {

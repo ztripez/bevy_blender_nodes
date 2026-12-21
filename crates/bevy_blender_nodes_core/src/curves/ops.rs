@@ -1085,8 +1085,18 @@ fn eval_nurbs_spline(sp: &EvaluatedSpline) -> (Vec<Vec3>, Vec<f32>, Vec<f32>, Ve
 
 /// Evaluates `sp` from its control-point arrays (`control_positions`, `control_radii`,
 /// `control_tilts`, Bézier handles/types, or NURBS order/knots/weights) into `polyline`,
-/// `tangents`, `normals`, `cumulative_lengths`, and `eval_offsets`.
+/// `tangents`, `normals`, `cumulative_lengths`, and `eval_offsets`, recalculating auto handles.
 pub fn evaluate_spline(sp: &mut EvaluatedSpline) {
+    evaluate_spline_impl(sp, true);
+}
+
+/// Evaluates `sp` while preserving authored Bézier handle positions verbatim (matching Blender
+/// when reading an unmodified `CURVE` datablock).
+pub fn evaluate_spline_keep_handles(sp: &mut EvaluatedSpline) {
+    evaluate_spline_impl(sp, false);
+}
+
+fn evaluate_spline_impl(sp: &mut EvaluatedSpline, recalc_handles: bool) {
     let n = sp.control_positions.len();
     sp.control_point_count = n;
     if n == 0 {
@@ -1114,10 +1124,12 @@ pub fn evaluate_spline(sp: &mut EvaluatedSpline) {
         if sp.bezier_handles.as_ref().is_none_or(|h| h.len() != n) {
             sp.bezier_handles = Some(sp.control_positions.iter().map(|&p| [p, p]).collect());
         }
-        if let (Some(types), Some(handles)) = (
-            sp.bezier_handle_types.as_deref(),
-            sp.bezier_handles.as_deref_mut(),
-        ) {
+        if recalc_handles
+            && let (Some(types), Some(handles)) = (
+                sp.bezier_handle_types.as_deref(),
+                sp.bezier_handles.as_deref_mut(),
+            )
+        {
             calculate_auto_handles(sp.cyclic, types, &sp.control_positions, handles);
         }
     }
@@ -2516,6 +2528,7 @@ struct FilletCorner {
 
 fn compute_fillet_corners(
     sp: &EvaluatedSpline,
+    mode: FilletMode,
     radii: &[f32],
     limit_radius: bool,
 ) -> Vec<FilletCorner> {
@@ -2551,7 +2564,20 @@ fn compute_fillet_corners(
         let u = (p_prev - p_curr) / len_p;
         let v = (p_next - p_curr) / len_n;
         let dot = u.dot(v).clamp(-1.0, 1.0);
-        if dot <= -1.0 + 1e-5 || dot >= 1.0 - 1e-5 {
+        if dot >= 1.0 - 1e-5 {
+            continue;
+        }
+        if dot <= -1.0 + 1e-5 {
+            if mode == FilletMode::Bezier {
+                *corner = FilletCorner {
+                    active: true,
+                    u,
+                    v,
+                    dist: 0.0,
+                    radius: r,
+                    phi: 0.0,
+                };
+            }
             continue;
         }
         let alpha = dot.acos();
@@ -2646,7 +2672,7 @@ fn fillet_spline(
     if n < 3 {
         return sp.clone();
     }
-    let corners = compute_fillet_corners(sp, radii, limit_radius);
+    let corners = compute_fillet_corners(sp, mode, radii, limit_radius);
     if corners.iter().all(|c| !c.active) {
         return sp.clone();
     }

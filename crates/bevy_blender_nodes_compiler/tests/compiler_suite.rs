@@ -47,6 +47,8 @@ mod fields_attrs;
 mod geo_textures;
 #[path = "cases/geometry_sources.rs"]
 mod geometry_sources;
+#[path = "cases/gp_sim.rs"]
+mod gp_sim;
 #[path = "cases/guides.rs"]
 mod guides;
 #[path = "cases/instance_nodes.rs"]

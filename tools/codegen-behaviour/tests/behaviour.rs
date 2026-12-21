@@ -428,3 +428,27 @@ fn sdf_grid_filters_agree() {
         assert!(both(name).points.face_count() > 0, "{name}");
     }
 }
+
+#[test]
+fn grease_pencil_ops_and_layers_agree() {
+    let geo = both("grease_pencil_ops_and_layers");
+    let Some(gp) = geo.grease_pencil.as_deref() else {
+        panic!("expected Grease Pencil component");
+    };
+    assert_eq!(gp.layer_count(), 2);
+    assert_eq!(
+        gp.attributes.get("n_layers"),
+        Some(&AttrColumn::Int(vec![2, 2]))
+    );
+}
+
+#[test]
+fn list_broadcast_ops_agree() {
+    let geo = both("list_broadcast_ops");
+    assert_eq!(
+        geo.points
+            .attributes
+            .get(&(Domain::Point, "list_val".to_string())),
+        Some(&AttrColumn::Float(vec![10., 11., 12., 10., 11., 12.]))
+    );
+}

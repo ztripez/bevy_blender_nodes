@@ -14,6 +14,8 @@ mod imports;
 mod lists;
 mod runtime;
 
+pub(crate) use lists::{is_list_reg_lower, lift_list_op};
+
 use super::zones_vol::{self, ZonesVolInstr};
 use super::{
     GeoInstr, GeoLowerCtx, GeoReg, GeoTreeIr, GraphNodeIr, NodeSocketIr, TreeScope,

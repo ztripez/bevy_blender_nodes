@@ -7,9 +7,134 @@ use crate::geo_lower::{
     GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, TreeScope, eval_geo_socket, eval_geo_socket_in,
     eval_geo_socket_optional, find_geo_node, node_error, node_prop_str,
 };
+use bevy_blender_nodes_core::math_ops::IntegerMathOp;
 use bevy_blender_nodes_core::volume::DynType;
 use bevy_blender_nodes_ir::NodeSocketIr;
 use std::collections::BTreeMap;
+
+/// Returns the element [`DynType`] if `reg` produces a `DynamicVal::List`, otherwise `None`.
+pub(crate) fn list_elem_ty(ctx: &GeoLowerCtx<'_>, reg: GeoReg) -> Option<DynType> {
+    let GeoInstr::ZonesVol(zv) = ctx.prog.instructions.get(reg.0 as usize)? else {
+        return None;
+    };
+    let ZonesVolInstr::Cb(cb) = zv.as_ref() else {
+        return None;
+    };
+    match cb.as_ref() {
+        CbInstr::FieldToList { ty, .. } => Some(ty.clone()),
+        CbInstr::FilterList { list, .. } | CbInstr::SortList { list, .. } => {
+            list_elem_ty(ctx, *list).or(Some(DynType::Float))
+        }
+        CbInstr::NestedBundlePaths { .. } => Some(DynType::String),
+        CbInstr::ListSlot { run, idx } => {
+            if let Some(GeoInstr::ZonesVol(rzv)) = ctx.prog.instructions.get(run.0 as usize)
+                && let ZonesVolInstr::Cb(rcb) = rzv.as_ref()
+                && let CbInstr::ClosureListRun { out_tys, .. } = rcb.as_ref()
+            {
+                return Some(out_tys.get(*idx).cloned().unwrap_or(DynType::Float));
+            }
+            Some(DynType::Float)
+        }
+        _ => None,
+    }
+}
+
+/// Returns `true` when `reg` produces a `DynamicVal::List` at lowering time.
+pub(crate) fn is_list_reg_lower(ctx: &GeoLowerCtx<'_>, reg: GeoReg) -> bool {
+    list_elem_ty(ctx, reg).is_some()
+}
+
+/// Lifts an elementwise field operation over one or more list operands into a `FieldToList`,
+/// matching Blender 5.2's modulo-wrapping broadcast semantics (`max` length if all lists are
+/// non-empty, `0` if any input list is empty).
+pub(crate) fn lift_list_op(
+    args: &[GeoReg],
+    out_ty: DynType,
+    ctx: &mut GeoLowerCtx<'_>,
+    build: impl FnOnce(&[GeoReg], &mut GeoLowerCtx<'_>) -> GeoReg,
+) -> GeoReg {
+    let mut list_lens: Vec<GeoReg> = Vec::new();
+    let idx_reg = ctx.prog.push(GeoInstr::FieldIndex);
+    let zero = ctx.prog.push(GeoInstr::ConstInt(0));
+    let mut mapped: Vec<GeoReg> = Vec::with_capacity(args.len());
+    for &arg in args {
+        if let Some(ety) = list_elem_ty(ctx, arg) {
+            let len_r = push_cb(ctx, CbInstr::ListLength { list: arg });
+            list_lens.push(len_r);
+            let mod_idx = ctx.prog.push(GeoInstr::IntegerMath {
+                op: IntegerMathOp::Modulo,
+                a: idx_reg,
+                b: len_r,
+                c: zero,
+            });
+            let item = if ety == DynType::Geometry {
+                push_cb(
+                    ctx,
+                    CbInstr::ListGetGeo {
+                        list: arg,
+                        index: mod_idx,
+                    },
+                )
+            } else if is_field_type(&ety) {
+                push_cb(
+                    ctx,
+                    CbInstr::ListGetItem {
+                        list: arg,
+                        index: mod_idx,
+                        ty: ety,
+                    },
+                )
+            } else {
+                push_cb(
+                    ctx,
+                    CbInstr::ListGetDyn {
+                        list: arg,
+                        index: mod_idx,
+                    },
+                )
+            };
+            mapped.push(item);
+        } else {
+            mapped.push(arg);
+        }
+    }
+    let mut count = list_lens.first().copied().unwrap_or(zero);
+    for &next_len in list_lens.iter().skip(1) {
+        let max_len = ctx.prog.push(GeoInstr::IntegerMath {
+            op: IntegerMathOp::Maximum,
+            a: count,
+            b: next_len,
+            c: zero,
+        });
+        let min_len = ctx.prog.push(GeoInstr::IntegerMath {
+            op: IntegerMathOp::Minimum,
+            a: count,
+            b: next_len,
+            c: zero,
+        });
+        let non_empty = ctx.prog.push(GeoInstr::IntegerMath {
+            op: IntegerMathOp::Sign,
+            a: min_len,
+            b: zero,
+            c: zero,
+        });
+        count = ctx.prog.push(GeoInstr::IntegerMath {
+            op: IntegerMathOp::Multiply,
+            a: max_len,
+            b: non_empty,
+            c: zero,
+        });
+    }
+    let field = build(&mapped, ctx);
+    push_cb(
+        ctx,
+        CbInstr::FieldToList {
+            count,
+            field,
+            ty: out_ty,
+        },
+    )
+}
 
 /// Maps a Blender `socket_type` enum string (`FLOAT`, `GEOMETRY`, ...) to a [`DynType`].
 pub(super) fn dyn_type_from_enum(s: &str) -> DynType {
@@ -68,9 +193,26 @@ pub(super) fn intercept_list_node(
             Some(push_cb(ctx, CbInstr::ListLength { list }))
         }
         "GeometryNodeListGetItem" => {
-            let ty = dyn_type_from_enum(node_prop_str(node, "socket_type", "FLOAT"));
+            let mut ty = dyn_type_from_enum(node_prop_str(node, "socket_type", "FLOAT"));
             let list = eval_geo_socket_in(node, "List", 0, scope, ctx, depth + 1);
             let index = eval_geo_socket_in(node, "Index", 1, scope, ctx, depth + 1);
+            if list_elem_ty(ctx, list) == Some(DynType::Geometry) {
+                ty = DynType::Geometry;
+            }
+            if ty != DynType::Geometry && is_list_reg_lower(ctx, index) {
+                return Some(lift_list_op(&[index], ty.clone(), ctx, move |m, c| {
+                    let inner = if is_field_type(&ty) {
+                        CbInstr::ListGetItem {
+                            list,
+                            index: m[0],
+                            ty,
+                        }
+                    } else {
+                        CbInstr::ListGetDyn { list, index: m[0] }
+                    };
+                    push_cb(c, inner)
+                }));
+            }
             let instr = if ty == DynType::Geometry {
                 CbInstr::ListGetGeo { list, index }
             } else if is_field_type(&ty) {

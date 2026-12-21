@@ -38,7 +38,14 @@ pub fn curve_to_mesh(
                 continue;
             }
             let start = pt.len();
+            let face_start = pt.face_count();
             sweep_single_spline_pair(&mut pt, path_sp, prof_sp, scale_mul, fill_caps);
+            let mat_idx = path_sp
+                .attributes
+                .get(&(AttrDomainIr::Curve, "material_index".to_owned()))
+                .map_or(0, |col| col.get(0).as_i32().max(0) as u16);
+            pt.face_materials
+                .resize(pt.face_count().max(face_start), mat_idx);
             path_sp.append_attributes(&mut pt, start);
         }
     }
@@ -223,49 +230,14 @@ impl GeoData {
             };
             points.normals.push(normal);
         }
-        let mut face_neighbors = None;
-        let mut edge_neighbors = None;
-        let mut endpoints = None;
+        let mut caches = AdaptCaches::default();
         for ((source, name), col) in &pt.attributes {
             if name == "radius" {
                 continue;
             }
-            let values = if *source == domain {
-                col.gather(&indices)
-            } else if *source == AttrDomainIr::Point && domain == AttrDomainIr::Corner {
-                col.gather(
-                    &indices
-                        .iter()
-                        .map(|&i| pt.face_corners[i] as usize)
-                        .collect::<Vec<_>>(),
-                )
-            } else if *source == AttrDomainIr::Point && domain == AttrDomainIr::Edge {
-                let pairs = endpoints.get_or_insert_with(|| {
-                    pt.edges
-                        .iter()
-                        .map(|&[a, b]| vec![a as usize, b as usize])
-                        .collect::<Vec<_>>()
-                });
-                col.adapted_column(domain, pairs, &indices)
-            } else if *source == AttrDomainIr::Edge && domain == AttrDomainIr::Point {
-                let adjacent = edge_neighbors.get_or_insert_with(|| {
-                    let mut edges = vec![Vec::new(); pt.len()];
-                    for (i, &[a, b]) in pt.edges.iter().enumerate() {
-                        edges[a as usize].push(i);
-                        edges[b as usize].push(i);
-                    }
-                    edges
-                });
-                col.adapted_column(domain, adjacent, &indices)
-            } else if matches!(
-                (*source, domain),
-                (AttrDomainIr::Point, AttrDomainIr::Face)
-                    | (AttrDomainIr::Face, AttrDomainIr::Point)
-            ) {
-                let adjacent =
-                    face_neighbors.get_or_insert_with(|| point_face_neighbors(pt, domain));
-                col.adapted_column(domain, adjacent, &indices)
-            } else {
+            let Some(values) =
+                adapt_mesh_attr_to_points(pt, *source, domain, col, &indices, &mut caches)
+            else {
                 continue;
             };
             points
@@ -277,6 +249,90 @@ impl GeoData {
             ..Self::default()
         }
     }
+}
+
+#[derive(Default)]
+struct AdaptCaches {
+    faces: Option<Vec<Vec<usize>>>,
+    edges: Option<Vec<Vec<usize>>>,
+    corners: Option<Vec<Vec<usize>>>,
+    endpoints: Option<Vec<Vec<usize>>>,
+}
+
+fn adapt_mesh_attr_to_points(
+    pt: &PointTable,
+    source: AttrDomainIr,
+    domain: AttrDomainIr,
+    col: &AttrColumn,
+    indices: &[usize],
+    caches: &mut AdaptCaches,
+) -> Option<AttrColumn> {
+    if source == domain {
+        return Some(col.gather(indices));
+    }
+    if source == AttrDomainIr::Point && domain == AttrDomainIr::Corner {
+        return Some(
+            col.gather(
+                &indices
+                    .iter()
+                    .map(|&i| pt.face_corners[i] as usize)
+                    .collect::<Vec<_>>(),
+            ),
+        );
+    }
+    if source == AttrDomainIr::Point && domain == AttrDomainIr::Edge {
+        let pairs = caches.endpoints.get_or_insert_with(|| {
+            pt.edges
+                .iter()
+                .map(|&[a, b]| vec![a as usize, b as usize])
+                .collect::<Vec<_>>()
+        });
+        return Some(col.adapted_column(domain, pairs, indices));
+    }
+    if source == AttrDomainIr::Edge && domain == AttrDomainIr::Point {
+        let adjacent = caches.edges.get_or_insert_with(|| {
+            let mut edges = vec![Vec::new(); pt.len()];
+            for (i, &[a, b]) in pt.edges.iter().enumerate() {
+                edges[a as usize].push(i);
+                edges[b as usize].push(i);
+            }
+            edges
+        });
+        return Some(col.adapted_column(domain, adjacent, indices));
+    }
+    if matches!(
+        (source, domain),
+        (AttrDomainIr::Point, AttrDomainIr::Face) | (AttrDomainIr::Face, AttrDomainIr::Point)
+    ) {
+        let adjacent = caches
+            .faces
+            .get_or_insert_with(|| point_face_neighbors(pt, domain));
+        return Some(col.adapted_column(domain, adjacent, indices));
+    }
+    if source == AttrDomainIr::Corner && matches!(domain, AttrDomainIr::Point | AttrDomainIr::Face)
+    {
+        let adjacent = caches
+            .corners
+            .get_or_insert_with(|| corner_to_domain_neighbors(pt, domain));
+        return Some(col.adapted_column(domain, adjacent, indices));
+    }
+    None
+}
+
+fn corner_to_domain_neighbors(pt: &PointTable, target: AttrDomainIr) -> Vec<Vec<usize>> {
+    let mut neighbors = vec![Vec::new(); pt.domain_len(target)];
+    if target == AttrDomainIr::Point {
+        for (c, &v) in pt.face_corners.iter().enumerate() {
+            if let Some(slot) = neighbors.get_mut(v as usize) {
+                slot.push(c);
+            }
+        }
+    } else if target == AttrDomainIr::Face {
+        for (face, range) in pt.face_offsets.windows(2).enumerate() {
+            neighbors[face].extend(range[0] as usize..range[1] as usize);
+        }
+    }
+    neighbors
 }
 
 // Compute the point/face incidence once, even when many named attributes cross domains.
