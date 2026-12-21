@@ -280,13 +280,13 @@ fn instance_copies_keep_references_and_reset_ids() {
 
 #[test]
 fn unsupported_duplicate_domain_is_diagnosed() {
-    let report = analyze_project(&project("LAYER")).report;
+    let report = analyze_project(&project("VOLUME")).report;
     assert!(report.has_errors());
     assert!(
         report
             .diagnostics
             .iter()
-            .any(|d| d.node == "Copies" && d.message.contains("LAYER"))
+            .any(|d| d.node == "Copies" && d.message.contains("VOLUME"))
     );
 }
 

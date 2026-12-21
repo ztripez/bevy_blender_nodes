@@ -263,12 +263,13 @@ impl GeoData {
             }
         }
         let mut splines = Vec::new();
+        let mut max_fill_id = 0_i32;
         let mut gp_parts: Vec<&crate::grease_pencil::GreasePencilData> = Vec::new();
         let mut bundles: Vec<&crate::volume::GeoBundle> = Vec::new();
         for input in inputs {
             result.instances.extend_from_slice(&input.instances);
             if let Some(curve) = &input.curves {
-                splines.extend_from_slice(&curve.splines);
+                max_fill_id = extend_splines_offset_fill_id(&mut splines, &curve.splines, max_fill_id);
             }
             if let Some(gp) = &input.grease_pencil {
                 gp_parts.push(gp.as_ref());
@@ -365,4 +366,28 @@ fn join_tables(tables: &[&PointTable]) -> PointTable {
         }
     }
     joined
+}
+
+fn extend_splines_offset_fill_id(
+    dst: &mut Vec<crate::EvaluatedSpline>,
+    src: &[crate::EvaluatedSpline],
+    prev_max: i32,
+) -> i32 {
+    let mut next_max = prev_max;
+    let key = (AttrDomainIr::Curve, "fill_id".to_owned());
+    for sp in src {
+        let mut cloned = sp.clone();
+        if let Some(super::AttrColumn::Int(ids)) = cloned.attributes.get_mut(&key) {
+            for id in ids.iter_mut() {
+                if *id > 0 {
+                    if prev_max > 0 {
+                        *id += prev_max;
+                    }
+                    next_max = next_max.max(*id);
+                }
+            }
+        }
+        dst.push(cloned);
+    }
+    next_max
 }

@@ -123,6 +123,7 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
         GeoInstr::SpatialQuery(op) => op.val_kind(),
         GeoInstr::CurveNode(op) => op.val_kind(),
         GeoInstr::InstanceNode(op) => op.val_kind(),
+        GeoInstr::GpSim(op) => op.val_kind(),
         _ => fixed_scalar_kind(instr)
             .or_else(|| fixed_compound_kind(instr))
             .unwrap_or(RustValKind::Float),
@@ -1283,6 +1284,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
         GeoInstr::MeshOp(op) => Some(crate::geo_lower::mesh_ops::emit_mesh_op_expr(kinds, op)),
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::emit_geo_expr(kinds, op),
         GeoInstr::InstanceNode(op) => crate::geo_lower::instance_nodes::emit_geo_expr(kinds, op),
+        GeoInstr::GpSim(op) => crate::geo_lower::gp_sim::emit_geo_expr(kinds, op),
         GeoInstr::VolumeOp(op) => Some(crate::geo_lower::volume_ops::emit(kinds, op)),
         _ => None,
     }
@@ -1797,7 +1799,7 @@ fn emit_geo_curve_value_or_convert_expr(kinds: &[RustValKind], instr: &GeoInstr)
             );
             let sc = call_scalar_as(*scale, kinds, RustValKind::Float);
             Some(format!(
-                "Arc::new(reg_{}.curves.as_ref().map_or_else(GeoData::default, |c| curve_to_mesh(c, {prof}, {sc}, {fill_caps})))",
+                "Arc::new(reg_{}.curves_to_mesh({prof}, {sc}, {fill_caps}))",
                 curves.0
             ))
         }
@@ -2181,6 +2183,7 @@ fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<St
         GeoInstr::InstanceNode(op) => {
             crate::geo_lower::instance_nodes::emit_field_body(kinds, op)
         }
+        GeoInstr::GpSim(op) => crate::geo_lower::gp_sim::emit_field_body(kinds, op),
         GeoInstr::FieldId => Some("g.element_id(dom, i)".to_string()),
         GeoInstr::FieldRadius => Some("g.domain_radius(dom, i)".to_string()),
         GeoInstr::SplineLength => Some("g.spline_at(dom, i).map_or(0.0_f32, |s| s.total_length)".to_string()),
@@ -2440,6 +2443,11 @@ fn emit_field_geometry_query_body(kinds: &[RustValKind], instr: &GeoInstr) -> Op
                     format!("reg_{g}.curves.as_ref().map_or(0, |c| c.splines.len()) as i32")
                 }
                 DomainSizeComponent::InstanceCount => format!("reg_{g}.instances.len() as i32"),
+                DomainSizeComponent::LayerCount => {
+                    format!(
+                        "reg_{g}.grease_pencil.as_deref().map_or(0, |gp| gp.layer_count()) as i32"
+                    )
+                }
             };
             Some(expr)
         }

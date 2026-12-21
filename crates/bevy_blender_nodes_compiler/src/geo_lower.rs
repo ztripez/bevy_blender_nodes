@@ -11,6 +11,7 @@ pub(crate) mod curve_nodes;
 mod curve_ops;
 mod duplicate;
 mod fields_attrs;
+pub(crate) mod gp_sim;
 pub(crate) mod instance_nodes;
 mod matrices_utils;
 mod mesh_fields;
@@ -239,6 +240,8 @@ pub enum DomainSizeComponent {
     SplineCount,
     /// Placed instance count.
     InstanceCount,
+    /// Grease Pencil layer count (`GREASEPENCIL`).
+    LayerCount,
 }
 
 /// Summary statistic output of `GeometryNodeAttributeStatistic`.
@@ -1869,6 +1872,8 @@ pub enum GeoInstr {
     CurveNode(curve_nodes::CurveNodeInstr),
     /// Instance and geometry component operations.
     InstanceNode(instance_nodes::InstanceNodeInstr),
+    /// Grease Pencil and simulation boundary operations.
+    GpSim(gp_sim::GpSimInstr),
     /// Mesh topology queries and shortest-path field nodes.
     MeshTopo(mesh_ops::MeshTopoInstr),
     /// Volume and grid nodes.
@@ -2023,6 +2028,7 @@ impl GeoInstr {
         ) || matches!(self, Self::MeshOp(op) if op.produces_geometry())
             || matches!(self, Self::CurveNode(op) if op.produces_geometry())
             || matches!(self, Self::InstanceNode(op) if op.produces_geometry())
+            || matches!(self, Self::GpSim(op) if op.produces_geometry())
             || matches!(self, Self::VolumeOp(_))
     }
 
@@ -2097,6 +2103,7 @@ impl GeoInstr {
         ) || matches!(self, Self::MeshOp(op) if op.is_creation_anchor())
             || matches!(self, Self::CurveNode(op) if op.produces_geometry())
             || matches!(self, Self::InstanceNode(op) if op.produces_geometry())
+            || matches!(self, Self::GpSim(op) if op.produces_geometry())
             || matches!(self, Self::VolumeOp(op) if op.is_creation_anchor())
     }
 
@@ -2811,6 +2818,7 @@ impl GeoInstr {
             Self::MeshOp(op) => op.operand_regs(),
             Self::CurveNode(op) => op.operand_regs(),
             Self::InstanceNode(op) => op.operand_regs(),
+            Self::GpSim(op) => op.operand_regs(),
             Self::VolumeOp(op) => op.operand_regs(),
             Self::VolumeField(op) => op.operand_regs(),
             Self::MeshTopo(op) => op.operand_regs(),
@@ -3210,6 +3218,7 @@ pub(super) fn parse_domain(s: &str) -> AttrDomainIr {
         "CORNER" | "CORNERS" => AttrDomainIr::Corner,
         "CURVE" | "SPLINE" => AttrDomainIr::Curve,
         "INSTANCE" | "INSTANCES" => AttrDomainIr::Instance,
+        "LAYER" | "LAYERS" => AttrDomainIr::Layer,
         _ => AttrDomainIr::Point,
     }
 }
@@ -3344,6 +3353,8 @@ fn lower_resolved_node(
     } else if let Some(r) = curve_nodes::lower(node, out_name, scope, ctx, depth) {
         r
     } else if let Some(r) = instance_nodes::lower(node, out_ident, out_name, scope, ctx, depth) {
+        r
+    } else if let Some(r) = gp_sim::lower(node, scope, ctx, depth) {
         r
     } else if let Some(r) = mesh_ops::lower(node, out_ident, out_name, scope, ctx, depth) {
         r
@@ -3672,6 +3683,7 @@ fn lower_spatial_or_stat_query_node(
                 ("" | "MESH", "Face Corner Count") => DomainSizeComponent::CornerCount,
                 ("" | "CURVE", "Spline Count") => DomainSizeComponent::SplineCount,
                 ("" | "INSTANCES", "Instance Count") => DomainSizeComponent::InstanceCount,
+                ("" | "GREASEPENCIL", "Layer Count") => DomainSizeComponent::LayerCount,
                 _ => {
                     ctx.diagnostics.push(CompilerDiagnostic {
                         severity: DiagnosticSeverity::Error,
@@ -4505,6 +4517,7 @@ fn lower_instance_or_point_node(
                 "Point Cloud" => GeometryComponent::PointCloud,
                 "Curve" => GeometryComponent::Curve,
                 "Instances" => GeometryComponent::Instances,
+                "Grease Pencil" => GeometryComponent::GreasePencil,
                 _ => return None,
             };
             let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);

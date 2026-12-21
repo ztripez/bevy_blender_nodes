@@ -397,7 +397,9 @@ impl EvaluatedSpline {
         for ((domain, name), col) in &self.attributes {
             // Curve evaluation settings have no corresponding mesh or point-cloud
             // attribute. Keep them on the spline for subsequent curve operations.
-            if *domain == Domain::Curve && matches!(name.as_str(), "resolution" | "cyclic") {
+            if *domain == Domain::Curve
+                && matches!(name.as_str(), "resolution" | "cyclic" | "material_index")
+            {
                 continue;
             }
             let column = points

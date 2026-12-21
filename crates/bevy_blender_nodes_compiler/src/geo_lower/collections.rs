@@ -72,9 +72,10 @@ fn object_info(
 ) -> Result<GeoInstr, String> {
     if !project.referenced_curves.contains_key(&object_name)
         && !project.referenced_meshes.contains_key(&object_name)
+        && !project.referenced_grease_pencils.contains_key(&object_name)
     {
         return Err(format!(
-            "Object Info requires an exported mesh or curve for `{object_name}`"
+            "Object Info requires an exported mesh, curve, or Grease Pencil for `{object_name}`"
         ));
     }
     let relative_transform = if relative {

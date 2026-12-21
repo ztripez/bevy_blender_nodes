@@ -173,6 +173,7 @@ impl Lowering<'_, '_, '_> {
             Some("POINTCLOUD" | "Point Cloud") => GeometryComponent::PointCloud,
             Some("CURVE" | "Curve") => GeometryComponent::Curve,
             Some("INSTANCES" | "Instances") => GeometryComponent::Instances,
+            Some("GREASEPENCIL" | "Grease Pencil") => GeometryComponent::GreasePencil,
             Some(other) => {
                 self.report(format!("unsupported geometry component `{other}`"));
                 GeometryComponent::Mesh

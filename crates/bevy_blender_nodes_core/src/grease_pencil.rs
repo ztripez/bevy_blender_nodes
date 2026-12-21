@@ -919,6 +919,52 @@ impl GeoData {
             .is_some_and(|gp| gp.named_layer_selected(name, idx))
     }
 
+    /// Evaluates `GeometryNodeInputNamedLayerSelection` on `domain` at `idx`.
+    /// When evaluated on `Point` or `Curve` inside a single-layer context (such as
+    /// `SetGreasePencilColor` or `SetGreasePencilSoftness`), selects layer `0`.
+    #[must_use]
+    pub fn named_layer_selected_on(&self, name: &str, domain: AttrDomainIr, idx: usize) -> bool {
+        let Some(gp) = self.grease_pencil.as_deref() else {
+            return false;
+        };
+        if domain == AttrDomainIr::Layer {
+            gp.named_layer_selected(name, idx)
+        } else if gp.layers.len() == 1 {
+            gp.named_layer_selected(name, 0)
+        } else {
+            false
+        }
+    }
+
+    /// Converts `Curve` and `GreasePencil` components (recursing into inline instances)
+    /// into meshes and mesh instances (`GeometryNodeCurveToMesh`).
+    #[must_use]
+    pub fn curves_to_mesh(
+        &self,
+        profile: Option<&EvaluatedCurve>,
+        scale_mul: f32,
+        fill_caps: bool,
+    ) -> Self {
+        self.clone().map_inline_geometry(|mut g| {
+            let mesh_geo = g
+                .curves
+                .take()
+                .map(|c| crate::curve_to_mesh(&c, profile, scale_mul, fill_caps));
+            if g.grease_pencil.is_some() {
+                let gp_instances = g.grease_pencil_to_mesh_instances(profile, scale_mul, fill_caps);
+                g.instances.extend(gp_instances);
+                g.grease_pencil = None;
+            }
+            g.point_cloud = None;
+            if let Some(mesh) = mesh_geo {
+                g.points = mesh.points;
+            } else if g.points.is_point_cloud {
+                g.points = crate::domain::PointTable::default();
+            }
+            g
+        })
+    }
+
     /// Converts a Grease Pencil component into mesh instances (one per layer) as performed by
     /// Blender's `GeometryNodeCurveToMesh` when fed a Grease Pencil geometry set.
     #[must_use]

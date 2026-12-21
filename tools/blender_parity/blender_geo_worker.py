@@ -144,12 +144,17 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         if sel_attr in mesh.attributes and sel_attr not in expected_mesh.attributes:
             mesh.attributes.remove(mesh.attributes[sel_attr])
 
+    if len(mesh.edges) == 0 and ".edge_verts" in expected_mesh.attributes and ".edge_verts" not in mesh.attributes:
+        mesh.attributes.new(".edge_verts", "INT32_2D", "EDGE")
+
     # Face-less meshes created via `from_pydata` omit empty corner topology attributes that
     # Blender's C++ `BKE_mesh_new_nomain` allocates.
     if len(mesh.polygons) == 0:
         for cname in (".corner_vert", ".corner_edge"):
             if cname in expected_mesh.attributes and cname not in mesh.attributes:
                 mesh.attributes.new(cname, "INT", "CORNER")
+        if "material_index" in expected_mesh.attributes and "material_index" not in mesh.attributes:
+            mesh.attributes.new("material_index", "INT", "FACE")
 
     # Align material slot list so material_index values map cleanly.
     exp_mats = list(expected_mesh.materials)
@@ -171,6 +176,8 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         any(face_smooth) or "sharp_face" in expected_mesh.attributes
     ):
         mesh.polygons.foreach_set("use_smooth", face_smooth)
+        if all(face_smooth) and "sharp_face" in mesh.attributes and "sharp_face" not in expected_mesh.attributes:
+            mesh.attributes.remove(mesh.attributes["sharp_face"])
     elif "sharp_face" in mesh.attributes and "sharp_face" not in expected_mesh.attributes:
         mesh.attributes.remove(mesh.attributes["sharp_face"])
 

@@ -78,7 +78,12 @@ fn store_on(domain: &str) -> String {
 #[test]
 fn unknown_attribute_domain_is_diagnosed() {
     assert!(store_on("POINT").is_empty(), "{}", store_on("POINT"));
-    assert!(store_on("LAYER").contains("LAYER"), "{}", store_on("LAYER"));
+    assert!(store_on("LAYER").is_empty(), "{}", store_on("LAYER"));
+    assert!(
+        store_on("VOLUME").contains("VOLUME"),
+        "{}",
+        store_on("VOLUME")
+    );
 }
 
 fn set_material(socket: NodeSocketIr, extra: Vec<GraphNodeIr>, links: Vec<NodeLinkIr>) -> String {
