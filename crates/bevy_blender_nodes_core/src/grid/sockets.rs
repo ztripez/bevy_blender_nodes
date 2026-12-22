@@ -30,6 +30,15 @@ pub fn socket_grid(value: &GeoData) -> Option<&Arc<VolumeGrid>> {
 #[must_use]
 pub fn socket_grid_to_mesh(value: &GeoData, threshold: f32, adaptivity: f32) -> GeoData {
     socket_grid(value).map_or_else(GeoData::default, |grid| {
+        // The `Grid` input is a float grid: Blender converts vector grids on the link.
+        if grid.value_type() == GridValueType::Vec3 {
+            let converted = VolumeGrid {
+                class: grid.class,
+                transform: grid.transform,
+                data: convert_storage(&grid.data, GridValueType::Float),
+            };
+            return grid_to_mesh(&converted, threshold, adaptivity);
+        }
         grid_to_mesh(grid, threshold, adaptivity)
     })
 }

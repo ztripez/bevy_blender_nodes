@@ -138,3 +138,34 @@ fn distribute_points_in_grid_converts_non_float_grids() {
     );
     assert_eq!(points.points.positions.len(), 8);
 }
+
+/// `Grid to Mesh` takes a float grid; Blender converts a vector grid on the link by averaging
+/// its components, so it meshes like the equivalent float grid.
+#[test]
+fn grid_to_mesh_converts_vector_grids() {
+    use bevy_blender_nodes_core::grid::{
+        cube_grid_topology, field_to_grid_context, field_to_grid_float, field_to_grid_vec3,
+        socket_grid_to_mesh,
+    };
+    let topology = cube_grid_topology(Vec3::splat(-1.0), Vec3::splat(1.0), [6, 6, 6], [0, 0, 0]);
+    let plan = field_to_grid_context(&topology);
+    let positions = &plan.context.points.positions;
+    let count = plan.sample_count();
+    let scalar: Vec<f32> = (0..count)
+        .map(|i| {
+            if i + 1 == count {
+                0.0
+            } else {
+                1.0 - positions[i].length()
+            }
+        })
+        .collect();
+    let vector: Vec<Vec3> = scalar
+        .iter()
+        .map(|&v| Vec3::new(v * 0.5, v, v * 1.5))
+        .collect();
+    let from_float = socket_grid_to_mesh(&field_to_grid_float(&plan, &scalar), 0.2, 0.0);
+    let from_vector = socket_grid_to_mesh(&field_to_grid_vec3(&plan, &vector), 0.2, 0.0);
+    assert!(!from_float.points.positions.is_empty());
+    assert_eq!(from_vector.points.positions, from_float.points.positions);
+}
