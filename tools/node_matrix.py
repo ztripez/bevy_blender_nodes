@@ -43,6 +43,13 @@ GEO_NA: dict[str, str] = {
     "GeometryNodeToolSelection": "Operator/tool-mode node; unavailable in modifiers.",
     "GeometryNodeToolSetFaceSet": "Operator/tool-mode node; unavailable in modifiers.",
     "GeometryNodeToolSetSelection": "Operator/tool-mode node; unavailable in modifiers.",
+    "GeometryNodeCurvesToGreasePencil": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
+    "GeometryNodeGreasePencilToCurves": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
+    "GeometryNodeMergeLayers": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
+    "GeometryNodeInputNamedLayerSelection": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
+    "GeometryNodeSetGreasePencilColor": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
+    "GeometryNodeSetGreasePencilDepth": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
+    "GeometryNodeSetGreasePencilSoftness": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
 }
 
 SHADER_NA: dict[str, str] = {

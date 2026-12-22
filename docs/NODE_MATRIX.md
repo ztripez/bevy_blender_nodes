@@ -18,7 +18,7 @@ Coverage describes compiler handling. Supported means a handler exists with no r
 
 | Node Tree | Total Built-in | Applicable (excl. N/A) | ✅ Supported | 🟡 Partial | ❌ Missing | ⚪ N/A | Handled / Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Geometry Nodes** (`GeometryNodeTree`) | 360 | 346 | 186 | 109 | 51 | 14 | **295/346 (85.3%)** |
+| **Geometry Nodes** (`GeometryNodeTree`) | 360 | 339 | 186 | 109 | 44 | 21 | **295/339 (87.0%)** |
 | **Shader Nodes** (`ShaderNodeTree`) | 118 | 109 | 44 | 46 | 19 | 9 | **90/109 (82.6%)** |
 
 ### Compiler Legacy Aliases (Not Registered in Blender)
@@ -45,9 +45,9 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Attribute | 9 | 1 | 8 | 0 | 0 | 100.0% |
 | Color | 7 | 2 | 5 | 0 | 0 | 100.0% |
-| Curve | 43 | 35 | 6 | 2 | 0 | 95.3% |
+| Curve | 43 | 35 | 6 | 1 | 1 | 97.6% |
 | Geometry | 39 | 18 | 18 | 0 | 3 | 100.0% |
-| Grease Pencil | 6 | 0 | 0 | 6 | 0 | 0.0% |
+| Grease Pencil | 6 | 0 | 0 | 0 | 6 | — |
 | Group | 1 | 1 | 0 | 0 | 0 | 100.0% |
 | Input | 37 | 12 | 9 | 11 | 5 | 65.6% |
 | Instances | 12 | 5 | 7 | 0 | 0 | 100.0% |
@@ -59,7 +59,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Texture | 10 | 7 | 2 | 1 | 0 | 90.0% |
 | Utilities | 90 | 59 | 26 | 4 | 1 | 95.5% |
 | Volume | 32 | 0 | 9 | 23 | 0 | 28.1% |
-| **Total** | **360** | **186** | **109** | **51** | **14** | **85.3%** |
+| **Total** | **360** | **186** | **109** | **44** | **21** | **87.0%** |
 
 ### Shader Nodes Rollup by Top-Level Category
 
@@ -110,8 +110,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 ### Geometry Nodes
 
-- **Curve (2)** — Curves to Grease Pencil, Deform Curves on Surface
-- **Grease Pencil (6)** — Grease Pencil to Curves, Merge Layers, Named Layer Selection, Set Grease Pencil Color, Set Grease Pencil Depth, Set Grease Pencil Softness
+- **Curve (1)** — Deform Curves on Surface
 - **Input (11)** — Active Camera, Bone Info, Camera Info, Collection Children, Font, Image, Image Info, Import VDB, Material, Self Object, Viewport Transform
 - **Mesh (2)** — Mesh Bevel, Mesh Boolean
 - **Output (1)** — Enable Output
@@ -158,13 +157,13 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | RGB Curves | `ShaderNodeRGBCurve` | ✅ Supported | 0/1 | [`node_shader_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_curves.cc) |  |
 | Separate Color | `FunctionNodeSeparateColor` | 🟡 Partial | 0/2 | [`node_fn_separate_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/function/nodes/node_fn_separate_color.cc) | `RGB` mode and channels only (`HSV`/`HSL` and the `Alpha` output rejected). |
 
-### Curve/Operations (9/11 applicable: 6 supported, 3 partial, 2 missing)
+### Curve/Operations (9/10 applicable: 6 supported, 3 partial, 1 missing, 1 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Curve to Mesh | `GeometryNodeCurveToMesh` | 🟡 Partial | 22/67 | [`node_geo_curve_to_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_to_mesh.cc) | `Fill Caps` must be literal (unlinked). |
 | Curve to Points | `GeometryNodeCurveToPoints` | ✅ Supported | 3/4 | [`node_geo_curve_to_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_to_points.cc) |  |
-| Curves to Grease Pencil | `GeometryNodeCurvesToGreasePencil` | ❌ Missing | 0/2 | [`node_geo_curves_to_grease_pencil.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curves_to_grease_pencil.cc) |  |
+| Curves to Grease Pencil | `GeometryNodeCurvesToGreasePencil` | ⚪ N/A | 0/2 | [`node_geo_curves_to_grease_pencil.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curves_to_grease_pencil.cc) | Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry. |
 | Deform Curves on Surface | `GeometryNodeDeformCurvesOnSurface` | ❌ Missing | — | [`node_geo_deform_curves_on_surface.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_deform_curves_on_surface.cc) | Needs a curves host object attached to a surface; neither the attachment nor the surface is exported. |
 | Fill Curve | `GeometryNodeFillCurve` | ✅ Supported | 0/3 | [`node_geo_curve_fill.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_fill.cc) |  |
 | Fillet Curve | `GeometryNodeFilletCurve` | ✅ Supported | 1/2 | [`node_geo_curve_fillet.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_curve_fillet.cc) |  |
@@ -300,26 +299,26 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Set Position | `GeometryNodeSetPosition` | 🟡 Partial | 19/61 | [`node_geo_set_position.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_position.cc) | Instances are not moved; the edit applies to inline instance geometry. |
 | Set Selection | `GeometryNodeToolSetSelection` | ⚪ N/A | — | [`node_geo_tool_set_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_tool_set_selection.cc) | Operator/tool-mode node; unavailable in modifiers. |
 
-### Grease Pencil/Operations (0/2 applicable: 0 supported, 0 partial, 2 missing)
+### Grease Pencil/Operations (0/0 applicable: 0 supported, 0 partial, 0 missing, 2 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Grease Pencil to Curves | `GeometryNodeGreasePencilToCurves` | ❌ Missing | 0/2 | [`node_geo_grease_pencil_to_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grease_pencil_to_curves.cc) |  |
-| Merge Layers | `GeometryNodeMergeLayers` | ❌ Missing | — | [`node_geo_merge_layers.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_merge_layers.cc) |  |
+| Grease Pencil to Curves | `GeometryNodeGreasePencilToCurves` | ⚪ N/A | 0/2 | [`node_geo_grease_pencil_to_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grease_pencil_to_curves.cc) | Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry. |
+| Merge Layers | `GeometryNodeMergeLayers` | ⚪ N/A | — | [`node_geo_merge_layers.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_merge_layers.cc) | Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry. |
 
-### Grease Pencil/Read (0/1 applicable: 0 supported, 0 partial, 1 missing)
-
-| Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
-| --- | --- | --- | ---: | --- | --- |
-| Named Layer Selection | `GeometryNodeInputNamedLayerSelection` | ❌ Missing | — | [`node_geo_input_named_layer_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_named_layer_selection.cc) |  |
-
-### Grease Pencil/Write (0/3 applicable: 0 supported, 0 partial, 3 missing)
+### Grease Pencil/Read (0/0 applicable: 0 supported, 0 partial, 0 missing, 1 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Set Grease Pencil Color | `GeometryNodeSetGreasePencilColor` | ❌ Missing | — | [`node_geo_set_grease_pencil_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grease_pencil_color.cc) |  |
-| Set Grease Pencil Depth | `GeometryNodeSetGreasePencilDepth` | ❌ Missing | — | [`node_geo_set_grease_pencil_depth_mode.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grease_pencil_depth_mode.cc) |  |
-| Set Grease Pencil Softness | `GeometryNodeSetGreasePencilSoftness` | ❌ Missing | — | [`node_geo_set_grease_pencil_softness.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grease_pencil_softness.cc) |  |
+| Named Layer Selection | `GeometryNodeInputNamedLayerSelection` | ⚪ N/A | — | [`node_geo_input_named_layer_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_named_layer_selection.cc) | Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry. |
+
+### Grease Pencil/Write (0/0 applicable: 0 supported, 0 partial, 0 missing, 3 N/A)
+
+| Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
+| --- | --- | --- | ---: | --- | --- |
+| Set Grease Pencil Color | `GeometryNodeSetGreasePencilColor` | ⚪ N/A | — | [`node_geo_set_grease_pencil_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grease_pencil_color.cc) | Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry. |
+| Set Grease Pencil Depth | `GeometryNodeSetGreasePencilDepth` | ⚪ N/A | — | [`node_geo_set_grease_pencil_depth_mode.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grease_pencil_depth_mode.cc) | Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry. |
+| Set Grease Pencil Softness | `GeometryNodeSetGreasePencilSoftness` | ⚪ N/A | — | [`node_geo_set_grease_pencil_softness.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grease_pencil_softness.cc) | Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry. |
 
 ### Group (1/1 applicable: 1 supported, 0 partial, 0 missing)
 
