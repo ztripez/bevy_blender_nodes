@@ -119,3 +119,22 @@ fn voxel_size_resamples_like_blender() {
     let mesh = volume_to_mesh(&cube.geo(sphere), VolumeResolution::Size(0.7), 0.1, 0.0);
     assert_mesh(&mesh, include_str!("fixtures/volume/sphere_size.txt"));
 }
+
+/// `Distribute Points in Grid` takes a float grid; Blender converts a boolean topology grid on
+/// the link, so every active `true` voxel gets a grid point.
+#[test]
+fn distribute_points_in_grid_converts_non_float_grids() {
+    use bevy_blender_nodes_core::grid::{
+        DistributeVolumeMode, cube_grid_topology, distribute_points_in_grid,
+    };
+    let topology = cube_grid_topology(Vec3::splat(-1.0), Vec3::splat(1.0), [2, 2, 2], [0, 0, 0]);
+    let points = distribute_points_in_grid(
+        &topology,
+        DistributeVolumeMode::Grid,
+        0.0,
+        0,
+        Vec3::ONE,
+        0.5,
+    );
+    assert_eq!(points.points.positions.len(), 8);
+}

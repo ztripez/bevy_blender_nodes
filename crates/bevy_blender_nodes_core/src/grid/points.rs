@@ -688,6 +688,18 @@ pub fn distribute_points_in_grid(
 ) -> GeoData {
     let mut positions = Vec::new();
     if let Some(grid) = socket_grid(grid_geo) {
+        // The `Grid` input is a float grid: Blender converts other grid types on the link.
+        let converted;
+        let grid = if grid.value_type() == GridValueType::Float {
+            grid
+        } else {
+            converted = VolumeGrid {
+                class: grid.class,
+                transform: grid.transform,
+                data: convert_storage(&grid.data, GridValueType::Float),
+            };
+            &converted
+        };
         distribute_on_grid(
             grid,
             mode,
