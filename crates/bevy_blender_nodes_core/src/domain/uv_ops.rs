@@ -94,6 +94,7 @@ fn adapt_vec3_from_corner(
                     / len as f32
             }
         }
+        // Blender mixes both corners of the edge in every face that uses it.
         AttrDomainIr::Edge => with_topo_maps(pt, |m| {
             let Some(cs) = m.edge_corners.get(idx) else {
                 return Vec3::ZERO;
@@ -101,10 +102,17 @@ fn adapt_vec3_from_corner(
             if cs.is_empty() {
                 return Vec3::ZERO;
             }
-            cs.iter()
-                .map(|&c| vals.get(c as usize).copied().unwrap_or(Vec3::ZERO))
-                .sum::<Vec3>()
-                / cs.len() as f32
+            let val = |c: usize| vals.get(c).copied().unwrap_or(Vec3::ZERO);
+            let mut sum = Vec3::ZERO;
+            for &c in cs {
+                let c = c as usize;
+                let f = m.corner_face[c] as usize;
+                let s = pt.face_offsets[f] as usize;
+                let len = pt.face_offsets[f + 1] as usize - s;
+                let next = s + (c - s + 1) % len;
+                sum += val(c) + val(next);
+            }
+            sum / (2 * cs.len()) as f32
         }),
         _ => Vec3::ZERO,
     }

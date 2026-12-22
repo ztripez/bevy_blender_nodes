@@ -1637,3 +1637,69 @@ fn uv_unwrap_pack_and_tangent() {
     assert!(t_exact.iter().all(|v| v.length() > 0.9));
     assert!(t_fast.iter().all(|v| v.length() > 0.9));
 }
+
+/// Corner-to-edge adaptation of UV node outputs mixes both corners of each edge, per face,
+/// as Blender's `adapt_mesh_domain_corner_to_edge` does.
+#[test]
+fn uv_pack_edge_domain_mixes_both_edge_corners() {
+    let mut project = ProjectIr::new("UvEdgeTest", "Main");
+    let mut nodes = uv_ops_nodes();
+    nodes.push(store_attr(
+        "StoreEdge",
+        "EDGE",
+        "FLOAT_VECTOR",
+        "uv_edge",
+        vec_sock("Value", [0.0; 3]),
+    ));
+    let tree = GeoTreeIr {
+        name: "UvEdgeTree".into(),
+        interface_inputs: vec![],
+        nodes,
+        links: vec![
+            link("Idx", "Index", "Lt", "A", 0),
+            link("Lt", "Result", "Unwrap", "Seam", 0),
+            link("Unwrap", "UV", "Pack", "UV", 0),
+            link("Cube", "Mesh", "StoreUv", "Geometry", 0),
+            link("Pack", "UV", "StoreUv", "Value", 0),
+            link("StoreUv", "Geometry", "StoreEdge", "Geometry", 0),
+            link("Pack", "UV", "StoreEdge", "Value", 0),
+            link("StoreEdge", "Geometry", "Out", "Geometry", 0),
+        ],
+    };
+    project.geo_trees.insert("Main".into(), tree);
+    let bundle = analyze_project(&project);
+    assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
+    let out = eval_full_geometry(&bundle, &std::collections::BTreeMap::new());
+    let pt = &out.points;
+    let (Some(AttrColumn::Vec3(uvs)), Some(AttrColumn::Vec3(edge_uvs))) = (
+        pt.attributes
+            .get(&(AttrDomainIr::Corner, "uv_packed".into())),
+        pt.attributes.get(&(AttrDomainIr::Edge, "uv_edge".into())),
+    ) else {
+        panic!("missing uv attributes");
+    };
+    assert_eq!(edge_uvs.len(), pt.edges.len());
+    for (ei, &[a, b]) in pt.edges.iter().enumerate() {
+        let mut sum = Vec3::ZERO;
+        let mut n = 0.0;
+        for f in 0..pt.face_offsets.len() - 1 {
+            let s = pt.face_offsets[f] as usize;
+            let len = pt.face_offsets[f + 1] as usize - s;
+            for k in 0..len {
+                let c0 = s + k;
+                let c1 = s + (k + 1) % len;
+                let (v0, v1) = (pt.face_corners[c0], pt.face_corners[c1]);
+                if (v0, v1) == (a, b) || (v0, v1) == (b, a) {
+                    sum += uvs[c0] + uvs[c1];
+                    n += 2.0;
+                }
+            }
+        }
+        let expected = sum / n;
+        assert!(
+            (edge_uvs[ei] - expected).length() < 1e-5,
+            "edge {ei}: {:?} != {expected:?}",
+            edge_uvs[ei]
+        );
+    }
+}
