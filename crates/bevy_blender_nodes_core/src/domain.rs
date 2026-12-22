@@ -12,6 +12,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 mod adaptation;
 mod components;
+pub mod convex_hull;
 mod curve_fields;
 mod curve_nodes;
 pub use curve_nodes::HandleSides;
@@ -21,6 +22,7 @@ mod instance_nodes;
 mod interpolate_curves;
 mod mesh_fields;
 pub use mesh_fields::MeshField;
+pub mod mesh_normals;
 pub mod mesh_ops;
 pub mod mesh_topology;
 mod point_fields;
@@ -28,13 +30,22 @@ mod realize;
 mod sort;
 pub mod spatial;
 mod splines;
+pub mod uv_ops;
 
 pub use components::GeometryComponent;
+pub use convex_hull::{convex_hull, convex_hull_points};
 pub use fields_ops::{
     AccumulateMode, AttributeFilterSpec, FieldStatOp, FieldValueType, MergeDistanceMode,
     RenameAttrMode, TransferDomainIds, TransferPatternMode,
 };
-pub use spatial::{ProximityOutput, ProximityTarget, RaycastOutput};
+pub use mesh_normals::{
+    set_mesh_normal_free, set_mesh_normal_sharpness, set_mesh_normal_tangent_space,
+};
+pub use spatial::{
+    BaryMix, ProximityOutput, ProximityResult, ProximityTarget, RaycastHit, RaycastInterp,
+    RaycastOutput,
+};
+pub use uv_ops::{UvPackMethod, UvTangentMethod, UvUnwrapMethod};
 
 /// Dynamic value read from or written to a named geometry attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

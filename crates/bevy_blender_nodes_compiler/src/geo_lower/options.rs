@@ -126,6 +126,12 @@ impl Options<'_> {
                 output(out, &["Target"])?;
             }
             "GeometryNodeSetShadeSmooth" => self.property("domain", "FACE", &["FACE"])?,
+            "GeometryNodeSetMeshNormal" => {
+                self.property("mode", "SHARPNESS", &["SHARPNESS", "FREE", "TANGENT_SPACE"])?;
+                if node_prop_str(self.node, "mode", "SHARPNESS") == "FREE" {
+                    self.property("domain", "POINT", &["POINT", "FACE", "CORNER"])?;
+                }
+            }
             "GeometryNodeScaleElements" => {
                 self.property("domain", "FACE", &["FACE"])?;
                 self.property("scale_mode", "UNIFORM", &["UNIFORM"])?;
@@ -231,7 +237,85 @@ impl Options<'_> {
             }
             "GeometryNodeCurveSpiral" => self.literal("Reverse").map(drop),
             "GeometryNodeCurveToMesh" => self.literal("Fill Caps").map(drop),
+            "GeometryNodeProximity" => {
+                self.property("target_element", "FACES", &["POINTS", "EDGES", "FACES"])
+            }
+            "GeometryNodeSampleNearestSurface" | "GeometryNodeSampleUVSurface" => self.property(
+                "data_type",
+                "FLOAT",
+                &[
+                    "FLOAT",
+                    "INT",
+                    "BOOLEAN",
+                    "FLOAT_VECTOR",
+                    "FLOAT_COLOR",
+                    "BYTE_COLOR",
+                    "FLOAT2",
+                    "QUATERNION",
+                    "FLOAT4X4",
+                ],
+            ),
+            "GeometryNodeRaycast" => {
+                self.property(
+                    "data_type",
+                    "FLOAT",
+                    &[
+                        "FLOAT",
+                        "INT",
+                        "BOOLEAN",
+                        "FLOAT_VECTOR",
+                        "FLOAT_COLOR",
+                        "BYTE_COLOR",
+                        "FLOAT2",
+                        "QUATERNION",
+                        "FLOAT4X4",
+                    ],
+                )?;
+                if let Some(m) = self.literal("Interpolation")?.and_then(SocketValue::as_str)
+                    && !matches!(m.to_ascii_uppercase().as_str(), "INTERPOLATED" | "NEAREST")
+                {
+                    return Err(format!("unsupported Raycast `Interpolation` `{m}`"));
+                }
+                self.property("mapping", "INTERPOLATED", &["INTERPOLATED", "NEAREST"])
+            }
+            "GeometryNodeUVTangent" => {
+                self.menu_or_prop("Method", "method", "EXACT", &["EXACT", "FAST"])
+            }
+            "GeometryNodeUVUnwrap" => self.menu_or_prop(
+                "Method",
+                "method",
+                "ANGLE_BASED",
+                &["ANGLE_BASED", "CONFORMAL", "MINIMUM_STRETCH"],
+            ),
+            "GeometryNodeUVPackIslands" => {
+                self.menu_or_prop("Method", "method", "AABB", &["AABB", "CONVEX", "CONCAVE"])
+            }
             _ => Ok(()),
+        }
+    }
+
+    fn menu_or_prop(
+        &self,
+        sock: &str,
+        prop: &str,
+        default: &str,
+        supported: &[&str],
+    ) -> Result<(), String> {
+        if let Some(m) = self.literal(sock)?.and_then(SocketValue::as_str) {
+            let norm = m.trim().to_ascii_uppercase().replace([' ', '-'], "_");
+            if !supported.contains(&norm.as_str()) {
+                return Err(format!("unsupported `{sock}` value `{m}`"));
+            }
+        }
+        let prop_val = node_prop_str(self.node, prop, default);
+        let norm_prop = prop_val
+            .trim()
+            .to_ascii_uppercase()
+            .replace([' ', '-'], "_");
+        if supported.contains(&norm_prop.as_str()) {
+            Ok(())
+        } else {
+            Err(format!("unsupported `{prop}` value `{prop_val}`"))
         }
     }
 

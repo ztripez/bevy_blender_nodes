@@ -16,23 +16,41 @@ use crate::{
 use bevy_blender_nodes_core::{
     CircleFillType,
     domain::{
-        GeoData,
+        GeoData, convex_hull,
+        mesh_normals::{
+            set_mesh_normal_free, set_mesh_normal_sharpness, set_mesh_normal_tangent_space,
+        },
         mesh_ops::{
             ConeAttrNames, ExtrudeAttrNames, ExtrudeMode, MeshToCurveMode, SubdivBoundarySmooth,
-            SubdivUvSmooth, TriangulateNgonMode, TriangulateQuadMode, dual_mesh, extrude_mesh,
-            mesh_circle_exact, mesh_cone_with_attrs, mesh_cube_with_attrs, mesh_grid_with_attrs,
-            mesh_ico_sphere_with_attrs, mesh_to_curve, mesh_uv_sphere_with_attrs, split_edges,
-            subdivide_mesh, subdivision_surface, triangulate_mesh,
+            SubdivUvSmooth, TriangulateNgonMode, TriangulateQuadMode, dual_mesh,
+            edge_paths_to_curves, extrude_mesh, mesh_circle_exact, mesh_cone_with_attrs,
+            mesh_cube_with_attrs, mesh_grid_with_attrs, mesh_ico_sphere_with_attrs, mesh_to_curve,
+            mesh_uv_sphere_with_attrs, split_edges, subdivide_mesh, subdivision_surface,
+            triangulate_mesh,
         },
         mesh_topology::{
-            corners_of_edge, corners_of_face, corners_of_vertex, domain_normal, edges_of_corner,
-            edges_of_vertex, edges_to_face_groups, face_group_boundaries, face_of_corner_query,
-            mesh_island, offset_corner_in_face, vertex_of_corner,
+            cluster_by_connected, corners_of_edge, corners_of_face, corners_of_vertex,
+            domain_normal, edge_paths_to_selection, edges_of_corner, edges_of_vertex,
+            edges_to_face_groups, face_group_boundaries, face_of_corner_query, mesh_island,
+            offset_corner_in_face, shortest_edge_paths, vertex_of_corner,
         },
+        uv_ops::{UvTangentMethod, UvUnwrapMethod, uv_pack_islands, uv_tangent, uv_unwrap},
     },
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
+use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
+
+/// Storage mode for `GeometryNodeSetMeshNormal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SetMeshNormalMode {
+    /// Set `sharp_edge` and `sharp_face` (`SHARPNESS`).
+    Sharpness,
+    /// Store free vector `custom_normal` on Point/Face/Corner (`FREE`).
+    Free,
+    /// Store tangent-space corner `custom_normal` (`TANGENT_SPACE`).
+    TangentSpace,
+}
 
 /// Mesh primitive and mesh editing instructions lowered outside the monolithic `GeoInstr` enum.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +235,37 @@ pub enum MeshOpInstr {
         /// Optional element selection field on `Edge` or `Face`.
         selection: Option<GeoReg>,
     },
+    /// Blender `GeometryNodeConvexHull`.
+    ConvexHull {
+        /// Upstream geometry.
+        geo: GeoReg,
+    },
+    /// Blender `GeometryNodeSetMeshNormal`.
+    SetMeshNormal {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// Storage mode (`SHARPNESS`, `FREE`, `TANGENT_SPACE`).
+        mode: SetMeshNormalMode,
+        /// Target domain for `FREE` mode.
+        domain: AttrDomainIr,
+        /// `Remove Custom` boolean register (`SHARPNESS`).
+        remove_custom: Option<GeoReg>,
+        /// `Edge Sharpness` boolean field (`SHARPNESS`).
+        edge_sharpness: Option<GeoReg>,
+        /// `Face Sharpness` boolean field (`SHARPNESS`).
+        face_sharpness: Option<GeoReg>,
+        /// `Custom Normal` vector field (`FREE` / `TANGENT_SPACE`).
+        custom_normal: Option<GeoReg>,
+    },
+    /// Blender `GeometryNodeEdgePathsToCurves`.
+    EdgePathsToCurves {
+        /// Upstream mesh geometry.
+        mesh: GeoReg,
+        /// `Start Vertices` boolean field on `Point`.
+        start_vertices: GeoReg,
+        /// `Next Vertex Index` integer field on `Point`.
+        next_vertex: GeoReg,
+    },
 }
 
 /// Mesh topology query and path field instructions lowered outside the monolithic `GeoInstr` enum.
@@ -311,6 +360,89 @@ pub enum MeshTopoInstr {
         /// Unique instruction cache key per lowered node instance.
         cache_key: u64,
     },
+    /// `GeometryNodeInputShortestEdgePaths` (`Next Vertex Index` or `Total Cost`).
+    ShortestEdgePaths {
+        /// `End Vertex` boolean field on `Point`.
+        end_vertex: GeoReg,
+        /// `Edge Cost` float field on `Edge`.
+        edge_cost: GeoReg,
+        /// When `true`, returns `Total Cost`; otherwise `Next Vertex Index`.
+        is_cost: bool,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
+    /// `GeometryNodeEdgePathsToSelection` (`Selection`).
+    EdgePathsToSelection {
+        /// `Start Vertices` boolean field on `Point`.
+        start_vertices: GeoReg,
+        /// `Next Vertex Index` integer field on `Point`.
+        next_vertex: GeoReg,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
+    /// `GeometryNodeClusterByConnected` (`Cluster ID`).
+    ClusterByConnected {
+        /// `Selection` boolean field on `Edge`.
+        selection: GeoReg,
+        /// `Position` vector field on `Point`.
+        position: GeoReg,
+        /// `Distance` float scalar.
+        distance: GeoReg,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
+    /// `GeometryNodeClusterByDistance` (`Cluster ID`).
+    ClusterByDistance {
+        /// `Selection` boolean field.
+        selection: GeoReg,
+        /// `Group ID` integer field.
+        group_id: GeoReg,
+        /// `Position` vector field.
+        position: GeoReg,
+        /// `Distance` float scalar.
+        distance: GeoReg,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
+    /// `GeometryNodeUVTangent` (`Tangent`).
+    UvTangent {
+        /// `UV` vector field on `Corner`.
+        uv: GeoReg,
+        /// Tangent calculation method (`EXACT` or `FAST`).
+        method: UvTangentMethod,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
+    /// `GeometryNodeUVUnwrap` (`UV`).
+    UvUnwrap {
+        /// `Selection` boolean field on `Face`.
+        selection: GeoReg,
+        /// `Seam` boolean field on `Edge`.
+        seam: GeoReg,
+        /// `Margin` float scalar.
+        margin: GeoReg,
+        /// Unwrap algorithm.
+        method: UvUnwrapMethod,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
+    /// `GeometryNodeUVPackIslands` (`UV`).
+    UvPackIslands {
+        /// `UV` vector field on `Corner`.
+        uv: GeoReg,
+        /// `Selection` boolean field on `Face`.
+        selection: GeoReg,
+        /// `Margin` float scalar.
+        margin: GeoReg,
+        /// `Rotate` boolean scalar.
+        rotate: GeoReg,
+        /// `Bottom Left` UV bounds vector scalar.
+        bottom: GeoReg,
+        /// `Top Right` UV bounds vector scalar.
+        top: GeoReg,
+        /// Shared node cache key.
+        cache_key: u64,
+    },
 }
 
 impl MeshOpInstr {
@@ -333,6 +465,7 @@ impl MeshOpInstr {
                 | Self::MeshUvSphere { .. }
                 | Self::MeshIcoSphere { .. }
                 | Self::MeshCircle { .. }
+                | Self::ConvexHull { .. }
         )
     }
 
@@ -354,7 +487,79 @@ impl MeshOpInstr {
     /// Returns all SSA registers referenced as operands by this instruction.
     #[must_use]
     pub fn operand_regs(&self) -> Vec<GeoReg> {
+        if let Some(regs) = self.primitive_operand_regs() {
+            return regs;
+        }
         match self {
+            Self::SplitEdges { mesh, selection }
+            | Self::Triangulate {
+                mesh, selection, ..
+            }
+            | Self::MeshToCurve {
+                mesh, selection, ..
+            } => {
+                let mut v = vec![*mesh];
+                v.extend(*selection);
+                v
+            }
+            Self::DualMesh {
+                mesh,
+                keep_boundaries,
+            } => vec![*mesh, *keep_boundaries],
+            Self::SubdivideMesh { mesh, level } => vec![*mesh, *level],
+            Self::SubdivisionSurface {
+                mesh,
+                level,
+                edge_crease,
+                vert_crease,
+                limit_surface,
+                ..
+            } => {
+                let mut v = vec![*mesh, *level, *limit_surface];
+                v.extend(*edge_crease);
+                v.extend(*vert_crease);
+                v
+            }
+            Self::ExtrudeMesh {
+                mesh,
+                individual,
+                selection,
+                offset,
+                offset_scale,
+                ..
+            } => {
+                let mut v = vec![*mesh, *individual, *offset_scale];
+                v.extend(*selection);
+                v.extend(*offset);
+                v
+            }
+            Self::ConvexHull { geo } => vec![*geo],
+            Self::SetMeshNormal {
+                mesh,
+                remove_custom,
+                edge_sharpness,
+                face_sharpness,
+                custom_normal,
+                ..
+            } => {
+                let mut v = vec![*mesh];
+                v.extend(*remove_custom);
+                v.extend(*edge_sharpness);
+                v.extend(*face_sharpness);
+                v.extend(*custom_normal);
+                v
+            }
+            Self::EdgePathsToCurves {
+                mesh,
+                start_vertices,
+                next_vertex,
+            } => vec![*mesh, *start_vertices, *next_vertex],
+            _ => Vec::new(),
+        }
+    }
+
+    fn primitive_operand_regs(&self) -> Option<Vec<GeoReg>> {
+        let regs = match self {
             Self::MeshCube {
                 size, vx, vy, vz, ..
             } => vec![*size, *vx, *vy, *vz],
@@ -403,49 +608,9 @@ impl MeshOpInstr {
             Self::MeshCircle {
                 vertices, radius, ..
             } => vec![*vertices, *radius],
-            Self::SplitEdges { mesh, selection }
-            | Self::Triangulate {
-                mesh, selection, ..
-            }
-            | Self::MeshToCurve {
-                mesh, selection, ..
-            } => {
-                let mut v = vec![*mesh];
-                v.extend(*selection);
-                v
-            }
-            Self::DualMesh {
-                mesh,
-                keep_boundaries,
-            } => vec![*mesh, *keep_boundaries],
-            Self::SubdivideMesh { mesh, level } => vec![*mesh, *level],
-            Self::SubdivisionSurface {
-                mesh,
-                level,
-                edge_crease,
-                vert_crease,
-                limit_surface,
-                ..
-            } => {
-                let mut v = vec![*mesh, *level, *limit_surface];
-                v.extend(*edge_crease);
-                v.extend(*vert_crease);
-                v
-            }
-            Self::ExtrudeMesh {
-                mesh,
-                individual,
-                selection,
-                offset,
-                offset_scale,
-                ..
-            } => {
-                let mut v = vec![*mesh, *individual, *offset_scale];
-                v.extend(*selection);
-                v.extend(*offset);
-                v
-            }
-        }
+            _ => return None,
+        };
+        Some(regs)
     }
 }
 
@@ -454,7 +619,13 @@ impl MeshTopoInstr {
     #[must_use]
     pub(crate) const fn val_kind(&self) -> RustValKind {
         match self {
-            Self::FaceGroupBoundaries { .. } => RustValKind::Bool,
+            Self::FaceGroupBoundaries { .. } | Self::EdgePathsToSelection { .. } => {
+                RustValKind::Bool
+            }
+            Self::ShortestEdgePaths { is_cost: true, .. } => RustValKind::Float,
+            Self::UvTangent { .. } | Self::UvUnwrap { .. } | Self::UvPackIslands { .. } => {
+                RustValKind::Vec3
+            }
             _ => RustValKind::Int,
         }
     }
@@ -503,6 +674,45 @@ impl MeshTopoInstr {
                 boundary_edges.iter().copied().collect()
             }
             Self::FaceGroupBoundaries { face_set, .. } => face_set.iter().copied().collect(),
+            Self::ShortestEdgePaths {
+                end_vertex,
+                edge_cost,
+                ..
+            } => vec![*end_vertex, *edge_cost],
+            Self::EdgePathsToSelection {
+                start_vertices,
+                next_vertex,
+                ..
+            } => vec![*start_vertices, *next_vertex],
+            Self::ClusterByConnected {
+                selection,
+                position,
+                distance,
+                ..
+            } => vec![*selection, *position, *distance],
+            Self::ClusterByDistance {
+                selection,
+                group_id,
+                position,
+                distance,
+                ..
+            } => vec![*selection, *group_id, *position, *distance],
+            Self::UvTangent { uv, .. } => vec![*uv],
+            Self::UvUnwrap {
+                selection,
+                seam,
+                margin,
+                ..
+            } => vec![*selection, *seam, *margin],
+            Self::UvPackIslands {
+                uv,
+                selection,
+                margin,
+                rotate,
+                bottom,
+                top,
+                ..
+            } => vec![*uv, *selection, *margin, *rotate, *bottom, *top],
         }
     }
 }
@@ -738,6 +948,21 @@ fn sock_index_default(
     }
 }
 
+fn topo_node_cache_key(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &GeoLowerCtx<'_>,
+) -> u64 {
+    if let Some(&existing) = scope.node_primary_geo.get(&node.name) {
+        return u64::from(existing.0) + 1;
+    }
+    let key = (ctx.prog.instructions.len() as u64) + 1;
+    scope
+        .node_primary_geo
+        .insert(node.name.clone(), GeoReg(key as u32));
+    key
+}
+
 fn lower_mesh_topo(
     node: &GraphNodeIr,
     out_name: &str,
@@ -803,9 +1028,140 @@ fn lower_mesh_topo(
                 cache_key: ctx.prog.instructions.len() as u64 + 1,
             }
         }
-        _ => return None,
+        _ => {
+            let instr = lower_extra_topo(node, out_name, scope, ctx, depth)?;
+            return Some(ctx.prog.push(GeoInstr::MeshTopo(instr)));
+        }
     };
     Some(ctx.prog.push(GeoInstr::MeshTopo(instr)))
+}
+
+fn lower_extra_topo(
+    node: &GraphNodeIr,
+    out_name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<MeshTopoInstr> {
+    let instr = match node.bl_idname.as_str() {
+        "GeometryNodeInputShortestEdgePaths" => {
+            let end_vertex = eval_geo_socket_optional(node, "End Vertex", scope, ctx, depth + 1)
+                .unwrap_or_else(|| {
+                    let def = sockets::input(node, "End Vertex")
+                        .and_then(|s| s.default_value.as_ref())
+                        .is_some_and(super::SocketValue::as_bool);
+                    ctx.prog.push(GeoInstr::ConstBool(def))
+                });
+            let edge_cost = eval_geo_socket_in(node, "Edge Cost", 1, scope, ctx, depth + 1);
+            let cache_key = topo_node_cache_key(node, scope, ctx);
+            MeshTopoInstr::ShortestEdgePaths {
+                end_vertex,
+                edge_cost,
+                is_cost: out_name == "Total Cost",
+                cache_key,
+            }
+        }
+        "GeometryNodeEdgePathsToSelection" => {
+            let start_vertices =
+                eval_geo_socket_in(node, "Start Vertices", 0, scope, ctx, depth + 1);
+            let next_vertex =
+                eval_geo_socket_in(node, "Next Vertex Index", 1, scope, ctx, depth + 1);
+            let cache_key = topo_node_cache_key(node, scope, ctx);
+            MeshTopoInstr::EdgePathsToSelection {
+                start_vertices,
+                next_vertex,
+                cache_key,
+            }
+        }
+        "GeometryNodeClusterByConnected" => {
+            let selection = eval_geo_socket_in(node, "Selection", 0, scope, ctx, depth + 1);
+            let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1)
+                .unwrap_or_else(|| ctx.prog.push(GeoInstr::FieldPosition));
+            let distance = sock_float(node, "Distance", 0.001, scope, ctx, depth + 1);
+            let cache_key = topo_node_cache_key(node, scope, ctx);
+            MeshTopoInstr::ClusterByConnected {
+                selection,
+                position,
+                distance,
+                cache_key,
+            }
+        }
+        "GeometryNodeClusterByDistance" => {
+            let selection = eval_geo_socket_in(node, "Selection", 0, scope, ctx, depth + 1);
+            let group_id = eval_geo_socket_in(node, "Group ID", 1, scope, ctx, depth + 1);
+            let position = eval_geo_socket_optional(node, "Position", scope, ctx, depth + 1)
+                .unwrap_or_else(|| ctx.prog.push(GeoInstr::FieldPosition));
+            let distance = sock_float(node, "Distance", 0.001, scope, ctx, depth + 1);
+            let cache_key = topo_node_cache_key(node, scope, ctx);
+            MeshTopoInstr::ClusterByDistance {
+                selection,
+                group_id,
+                position,
+                distance,
+                cache_key,
+            }
+        }
+        _ => return lower_uv_topo(node, scope, ctx, depth),
+    };
+    Some(instr)
+}
+
+fn lower_uv_topo(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<MeshTopoInstr> {
+    let instr = match node.bl_idname.as_str() {
+        "GeometryNodeUVTangent" => {
+            let m = resolve_menu_str(node, "Method", "method", "EXACT", scope).ok()?;
+            let method = match m
+                .trim()
+                .to_ascii_uppercase()
+                .replace([' ', '-'], "_")
+                .as_str()
+            {
+                "FAST" => UvTangentMethod::Fast,
+                _ => UvTangentMethod::Exact,
+            };
+            MeshTopoInstr::UvTangent {
+                uv: sock_vec3(node, "UV", [0.0, 0.0, 0.0], scope, ctx, depth + 1),
+                method,
+                cache_key: topo_node_cache_key(node, scope, ctx),
+            }
+        }
+        "GeometryNodeUVUnwrap" => {
+            let m = resolve_menu_str(node, "Method", "method", "ANGLE_BASED", scope).ok()?;
+            let method = match m
+                .trim()
+                .to_ascii_uppercase()
+                .replace([' ', '-'], "_")
+                .as_str()
+            {
+                "CONFORMAL" => UvUnwrapMethod::Conformal,
+                "MINIMUM_STRETCH" => UvUnwrapMethod::MinimumStretch,
+                _ => UvUnwrapMethod::AngleBased,
+            };
+            MeshTopoInstr::UvUnwrap {
+                selection: sock_bool(node, "Selection", true, scope, ctx, depth + 1),
+                seam: sock_bool(node, "Seam", false, scope, ctx, depth + 1),
+                margin: sock_float(node, "Margin", 0.001, scope, ctx, depth + 1),
+                method,
+                cache_key: topo_node_cache_key(node, scope, ctx),
+            }
+        }
+        "GeometryNodeUVPackIslands" => MeshTopoInstr::UvPackIslands {
+            uv: sock_vec3(node, "UV", [0.0, 0.0, 0.0], scope, ctx, depth + 1),
+            selection: sock_bool(node, "Selection", true, scope, ctx, depth + 1),
+            margin: sock_float(node, "Margin", 0.001, scope, ctx, depth + 1),
+            rotate: sock_bool(node, "Rotate", true, scope, ctx, depth + 1),
+            bottom: sock_vec3(node, "Bottom Left", [0.0, 0.0, 0.0], scope, ctx, depth + 1),
+            top: sock_vec3(node, "Top Right", [1.0, 1.0, 0.0], scope, ctx, depth + 1),
+            cache_key: topo_node_cache_key(node, scope, ctx),
+        },
+        _ => return None,
+    };
+    Some(instr)
 }
 
 /// Lowers Track-2 mesh primitives, mesh topology queries, and mesh operations.
@@ -839,6 +1195,9 @@ pub(super) fn lower(
             | "GeometryNodeSubdivideMesh"
             | "GeometryNodeSubdivisionSurface"
             | "GeometryNodeMeshToCurve"
+            | "GeometryNodeConvexHull"
+            | "GeometryNodeSetMeshNormal"
+            | "GeometryNodeEdgePathsToCurves"
     );
     if !handled {
         return None;
@@ -970,6 +1329,8 @@ pub(super) fn lower(
         }
         "GeometryNodeSplitEdges" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::SplitEdges {
                 mesh,
@@ -978,6 +1339,8 @@ pub(super) fn lower(
         }
         "GeometryNodeDualMesh" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let keep_boundaries = sock_bool(node, "Keep Boundaries", false, scope, ctx, depth + 1);
             ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::DualMesh {
                 mesh,
@@ -992,6 +1355,8 @@ pub(super) fn lower(
                 other => return unsupported_operation(other, node, scope, ctx),
             };
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let offset = eval_geo_socket_optional(node, "Offset", scope, ctx, depth + 1);
             let offset_scale = sock_float(node, "Offset Scale", 1.0, scope, ctx, depth + 1);
@@ -1012,6 +1377,8 @@ pub(super) fn lower(
         }
         "GeometryNodeTriangulate" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let quad_str = match resolve_menu_str(
                 node,
@@ -1043,12 +1410,16 @@ pub(super) fn lower(
         }
         "GeometryNodeSubdivideMesh" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let level = sock_int(node, "Level", 1, scope, ctx, depth + 1);
             ctx.prog
                 .push(GeoInstr::MeshOp(MeshOpInstr::SubdivideMesh { mesh, level }))
         }
         "GeometryNodeSubdivisionSurface" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let level = sock_int(node, "Level", 1, scope, ctx, depth + 1);
             let edge_crease = eval_float_if_nonzero(node, "Edge Crease", scope, ctx, depth + 1);
             let vert_crease = eval_float_if_nonzero(node, "Vertex Crease", scope, ctx, depth + 1);
@@ -1087,6 +1458,8 @@ pub(super) fn lower(
         }
         "GeometryNodeMeshToCurve" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let mode = match resolve_menu_str(node, "Mode", "mode", "EDGES", scope) {
                 Ok(s) => match s.trim().to_ascii_uppercase().as_str() {
@@ -1101,6 +1474,29 @@ pub(super) fn lower(
                 mode,
                 selection,
             }))
+        }
+        "GeometryNodeConvexHull" => {
+            let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
+            let geo =
+                super::collections::editable_input(geo, AttrDomainIr::Point, node, scope, ctx);
+            ctx.prog
+                .push(GeoInstr::MeshOp(MeshOpInstr::ConvexHull { geo }))
+        }
+        "GeometryNodeSetMeshNormal" => lower_set_mesh_normal(node, scope, ctx, depth),
+        "GeometryNodeEdgePathsToCurves" => {
+            let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+            let mesh =
+                super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
+            let start_vertices =
+                eval_geo_socket_in(node, "Start Vertices", 1, scope, ctx, depth + 1);
+            let next_vertex =
+                eval_geo_socket_in(node, "Next Vertex Index", 2, scope, ctx, depth + 1);
+            ctx.prog
+                .push(GeoInstr::MeshOp(MeshOpInstr::EdgePathsToCurves {
+                    mesh,
+                    start_vertices,
+                    next_vertex,
+                }))
         }
         _ => return None,
     };
@@ -1420,6 +1816,148 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
                     .is_none_or(|r| eval_field(state, r, EvalContext::on(g, dom, idx)).as_bool())
             })
         }
+        MeshOpInstr::ConvexHull { geo } => convex_hull((*eval_geo_reg(state, *geo)).clone()),
+        MeshOpInstr::SetMeshNormal { .. } => eval_set_mesh_normal(state, op),
+        MeshOpInstr::EdgePathsToCurves {
+            mesh,
+            start_vertices,
+            next_vertex,
+        } => {
+            let base = eval_geo_reg(state, *mesh);
+            prewarm_geo_deps(state, *start_vertices);
+            prewarm_geo_deps(state, *next_vertex);
+            edge_paths_to_curves(
+                (*base).clone(),
+                |g, vi| {
+                    eval_field(
+                        state,
+                        *start_vertices,
+                        EvalContext::on(g, AttrDomainIr::Point, vi),
+                    )
+                    .as_bool()
+                },
+                |g, vi| {
+                    eval_field(
+                        state,
+                        *next_vertex,
+                        EvalContext::on(g, AttrDomainIr::Point, vi),
+                    )
+                    .as_i32()
+                },
+            )
+        }
+    }
+}
+
+fn lower_set_mesh_normal(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
+    let mesh = super::collections::editable_input(mesh, AttrDomainIr::Point, node, scope, ctx);
+    let mode = match node_prop_str(node, "mode", "SHARPNESS") {
+        "FREE" => SetMeshNormalMode::Free,
+        "TANGENT_SPACE" => SetMeshNormalMode::TangentSpace,
+        _ => SetMeshNormalMode::Sharpness,
+    };
+    let domain = super::parse_domain(node_prop_str(node, "domain", "POINT"));
+    let (remove_custom, edge_sharpness, face_sharpness, custom_normal) = match mode {
+        SetMeshNormalMode::Sharpness => (
+            Some(eval_geo_socket_in(
+                node,
+                "Remove Custom",
+                1,
+                scope,
+                ctx,
+                depth + 1,
+            )),
+            Some(eval_geo_socket_in(
+                node,
+                "Edge Sharpness",
+                2,
+                scope,
+                ctx,
+                depth + 1,
+            )),
+            Some(eval_geo_socket_in(
+                node,
+                "Face Sharpness",
+                3,
+                scope,
+                ctx,
+                depth + 1,
+            )),
+            None,
+        ),
+        SetMeshNormalMode::Free | SetMeshNormalMode::TangentSpace => (
+            None,
+            None,
+            None,
+            Some(
+                eval_geo_socket_optional(node, "Custom Normal", scope, ctx, depth + 1)
+                    .unwrap_or_else(|| ctx.prog.push(GeoInstr::FieldNormal)),
+            ),
+        ),
+    };
+    ctx.prog.push(GeoInstr::MeshOp(MeshOpInstr::SetMeshNormal {
+        mesh,
+        mode,
+        domain,
+        remove_custom,
+        edge_sharpness,
+        face_sharpness,
+        custom_normal,
+    }))
+}
+
+fn eval_set_mesh_normal(state: &mut InterpState<'_>, op: &MeshOpInstr) -> GeoData {
+    let MeshOpInstr::SetMeshNormal {
+        mesh,
+        mode,
+        domain,
+        remove_custom,
+        edge_sharpness,
+        face_sharpness,
+        custom_normal,
+    } = op
+    else {
+        return GeoData::default();
+    };
+    let base = eval_geo_reg(state, *mesh);
+    for dep in op.operand_regs().into_iter().skip(1) {
+        prewarm_geo_deps(state, dep);
+    }
+    let rm = remove_custom.is_none_or(|r| eval_scalar(state, r).as_bool());
+    let ro: &InterpState<'_> = state;
+    match mode {
+        SetMeshNormalMode::Sharpness => set_mesh_normal_sharpness(
+            (*base).clone(),
+            rm,
+            |g, ei| {
+                edge_sharpness.is_some_and(|r| {
+                    eval_field(ro, r, EvalContext::on(g, AttrDomainIr::Edge, ei)).as_bool()
+                })
+            },
+            |g, fi| {
+                face_sharpness.is_some_and(|r| {
+                    eval_field(ro, r, EvalContext::on(g, AttrDomainIr::Face, fi)).as_bool()
+                })
+            },
+        ),
+        SetMeshNormalMode::Free => set_mesh_normal_free((*base).clone(), *domain, |g, dom, i| {
+            custom_normal.map_or(Vec3::Z, |r| {
+                eval_field(ro, r, EvalContext::on(g, dom, i)).as_vec3()
+            })
+        }),
+        SetMeshNormalMode::TangentSpace => {
+            set_mesh_normal_tangent_space((*base).clone(), |g, dom, i| {
+                custom_normal.map_or(Vec3::Z, |r| {
+                    eval_field(ro, r, EvalContext::on(g, dom, i)).as_vec3()
+                })
+            })
+        }
     }
 }
 
@@ -1558,6 +2096,222 @@ pub(crate) fn eval_mesh_topo(
             });
             FieldVal::Bool(b)
         }
+        MeshTopoInstr::ShortestEdgePaths {
+            end_vertex,
+            edge_cost,
+            is_cost,
+            cache_key,
+        } => {
+            let (next_v, cost) = shortest_edge_paths(
+                pt,
+                ectx.domain,
+                ectx.idx,
+                *cache_key,
+                |vi| {
+                    eval_field(
+                        state,
+                        *end_vertex,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Point, vi),
+                    )
+                    .as_bool()
+                },
+                |ei| {
+                    eval_field(
+                        state,
+                        *edge_cost,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei),
+                    )
+                    .as_f32()
+                },
+            );
+            if *is_cost {
+                FieldVal::Float(cost)
+            } else {
+                FieldVal::Int(next_v)
+            }
+        }
+        MeshTopoInstr::EdgePathsToSelection {
+            start_vertices,
+            next_vertex,
+            cache_key,
+        } => {
+            let sel = edge_paths_to_selection(
+                pt,
+                ectx.domain,
+                ectx.idx,
+                *cache_key,
+                |vi| {
+                    eval_field(
+                        state,
+                        *start_vertices,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Point, vi),
+                    )
+                    .as_bool()
+                },
+                |vi| {
+                    eval_field(
+                        state,
+                        *next_vertex,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Point, vi),
+                    )
+                    .as_i32()
+                },
+            );
+            FieldVal::Bool(sel)
+        }
+        MeshTopoInstr::ClusterByConnected {
+            selection,
+            position,
+            distance,
+            cache_key,
+        } => {
+            let dist = eval_field(state, *distance, ectx).as_f32();
+            let id = cluster_by_connected(
+                pt,
+                ectx.domain,
+                ectx.idx,
+                *cache_key,
+                dist,
+                |ei| {
+                    eval_field(
+                        state,
+                        *selection,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei),
+                    )
+                    .as_bool()
+                },
+                |vi| {
+                    eval_field(
+                        state,
+                        *position,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Point, vi),
+                    )
+                    .as_vec3()
+                },
+            );
+            FieldVal::Int(id)
+        }
+        MeshTopoInstr::ClusterByDistance {
+            selection,
+            group_id,
+            position,
+            distance,
+            cache_key,
+        } => {
+            let dist = eval_field(state, *distance, ectx).as_f32();
+            let dom = ectx.domain;
+            let id = ectx.geo.cluster_by_distance(
+                dom,
+                ectx.idx,
+                *cache_key,
+                dist,
+                |k| eval_field(state, *selection, EvalContext::on(ectx.geo, dom, k)).as_bool(),
+                |k| eval_field(state, *group_id, EvalContext::on(ectx.geo, dom, k)).as_i32(),
+                |k| eval_field(state, *position, EvalContext::on(ectx.geo, dom, k)).as_vec3(),
+            );
+            FieldVal::Int(id)
+        }
+        other => eval_uv_topo(state, other, ectx),
+    }
+}
+
+fn eval_uv_topo(state: &InterpState<'_>, op: &MeshTopoInstr, ectx: EvalContext<'_>) -> FieldVal {
+    match op {
+        MeshTopoInstr::UvTangent {
+            uv,
+            method,
+            cache_key,
+        } => FieldVal::Vec3(uv_tangent(
+            &ectx.geo.points,
+            ectx.domain,
+            ectx.idx,
+            *cache_key,
+            *method,
+            |ci| {
+                eval_field(
+                    state,
+                    *uv,
+                    EvalContext::on(ectx.geo, AttrDomainIr::Corner, ci),
+                )
+                .as_vec3()
+                .truncate()
+            },
+        )),
+        MeshTopoInstr::UvUnwrap {
+            selection,
+            seam,
+            margin,
+            method,
+            cache_key,
+        } => {
+            let m = eval_field(state, *margin, ectx).as_f32();
+            FieldVal::Vec3(uv_unwrap(
+                &ectx.geo.points,
+                ectx.domain,
+                ectx.idx,
+                *cache_key,
+                m,
+                *method,
+                |fi| {
+                    eval_field(
+                        state,
+                        *selection,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Face, fi),
+                    )
+                    .as_bool()
+                },
+                |ei| {
+                    eval_field(
+                        state,
+                        *seam,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Edge, ei),
+                    )
+                    .as_bool()
+                },
+            ))
+        }
+        MeshTopoInstr::UvPackIslands {
+            uv,
+            selection,
+            margin,
+            rotate,
+            bottom,
+            top,
+            cache_key,
+        } => {
+            let m = eval_field(state, *margin, ectx).as_f32();
+            let rot = eval_field(state, *rotate, ectx).as_bool();
+            let bot = eval_field(state, *bottom, ectx).as_vec3().truncate();
+            let tp = eval_field(state, *top, ectx).as_vec3().truncate();
+            FieldVal::Vec3(uv_pack_islands(
+                &ectx.geo.points,
+                ectx.domain,
+                ectx.idx,
+                *cache_key,
+                m,
+                rot,
+                bot,
+                tp,
+                |fi| {
+                    eval_field(
+                        state,
+                        *selection,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Face, fi),
+                    )
+                    .as_bool()
+                },
+                |ci| {
+                    eval_field(
+                        state,
+                        *uv,
+                        EvalContext::on(ectx.geo, AttrDomainIr::Corner, ci),
+                    )
+                    .as_vec3()
+                    .truncate()
+                },
+            ))
+        }
+        _ => FieldVal::Int(0),
     }
 }
 
@@ -1862,6 +2616,98 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
                 mesh.0
             )
         }
+        MeshOpInstr::ConvexHull { geo } => {
+            format!("Arc::new(convex_hull((*reg_{}).clone()))", geo.0)
+        }
+        MeshOpInstr::SetMeshNormal { .. } => emit_set_mesh_normal_expr(kinds, op),
+        MeshOpInstr::EdgePathsToCurves {
+            mesh,
+            start_vertices,
+            next_vertex,
+        } => {
+            let sv = call_field_as(
+                *start_vertices,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            let nv = call_field_as(
+                *next_vertex,
+                kinds,
+                RustValKind::Int,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            format!(
+                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::edge_paths_to_curves((*reg_{0}).clone(), |g: &GeoData, vi: usize| {sv}, |g: &GeoData, vi: usize| {nv}))",
+                mesh.0
+            )
+        }
+    }
+}
+
+fn emit_set_mesh_normal_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> String {
+    let MeshOpInstr::SetMeshNormal {
+        mesh,
+        mode,
+        domain,
+        remove_custom,
+        edge_sharpness,
+        face_sharpness,
+        custom_normal,
+    } = op
+    else {
+        return String::new();
+    };
+    let m = mesh.0;
+    match mode {
+        SetMeshNormalMode::Sharpness => {
+            let rm = remove_custom.map_or_else(
+                || "true".to_string(),
+                |r| call_scalar_as(r, kinds, RustValKind::Bool),
+            );
+            let es = edge_sharpness.map_or_else(
+                || "|_g: &GeoData, _i: usize| false".to_string(),
+                |r| {
+                    let c =
+                        call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            let fs = face_sharpness.map_or_else(
+                || "|_g: &GeoData, _i: usize| false".to_string(),
+                |r| {
+                    let c =
+                        call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Face", "i");
+                    format!("|g: &GeoData, i: usize| {c}")
+                },
+            );
+            format!("Arc::new(set_mesh_normal_sharpness((*reg_{m}).clone(), {rm}, {es}, {fs}))")
+        }
+        SetMeshNormalMode::Free => {
+            let dom = domain_tokens(*domain);
+            let cn = custom_normal.map_or_else(
+                || "|_g: &GeoData, _d: AttrDomainIr, _i: usize| Vec3::Z".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Vec3, "g", "d", "i");
+                    format!("|g: &GeoData, d: AttrDomainIr, i: usize| {c}")
+                },
+            );
+            format!("Arc::new(set_mesh_normal_free((*reg_{m}).clone(), {dom}, {cn}))")
+        }
+        SetMeshNormalMode::TangentSpace => {
+            let cn = custom_normal.map_or_else(
+                || "|_g: &GeoData, _d: AttrDomainIr, _i: usize| Vec3::Z".to_string(),
+                |r| {
+                    let c = call_field_as(r, kinds, RustValKind::Vec3, "g", "d", "i");
+                    format!("|g: &GeoData, d: AttrDomainIr, i: usize| {c}")
+                },
+            );
+            format!("Arc::new(set_mesh_normal_tangent_space((*reg_{m}).clone(), {cn}))")
+        }
     }
 }
 
@@ -2029,5 +2875,184 @@ pub(crate) fn emit_mesh_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> 
                 "bevy_blender_nodes::core::domain::mesh_topology::face_group_boundaries(&g.points, dom, i, {cache_key}_u64, {fs_fn})"
             )
         }
+        MeshTopoInstr::ShortestEdgePaths {
+            end_vertex,
+            edge_cost,
+            is_cost,
+            cache_key,
+        } => {
+            let ev = call_field_as(
+                *end_vertex,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            let ec = call_field_as(
+                *edge_cost,
+                kinds,
+                RustValKind::Float,
+                "g",
+                "AttrDomainIr::Edge",
+                "ei",
+            );
+            let sel = usize::from(*is_cost);
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::shortest_edge_paths(&g.points, dom, i, {cache_key}_u64, |vi: usize| {ev}, |ei: usize| {ec}).{sel}"
+            )
+        }
+        MeshTopoInstr::EdgePathsToSelection {
+            start_vertices,
+            next_vertex,
+            cache_key,
+        } => {
+            let sv = call_field_as(
+                *start_vertices,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            let nv = call_field_as(
+                *next_vertex,
+                kinds,
+                RustValKind::Int,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::edge_paths_to_selection(&g.points, dom, i, {cache_key}_u64, |vi: usize| {sv}, |vi: usize| {nv})"
+            )
+        }
+        MeshTopoInstr::ClusterByConnected {
+            selection,
+            position,
+            distance,
+            cache_key,
+        } => {
+            let sel = call_field_as(
+                *selection,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Edge",
+                "ei",
+            );
+            let pos = call_field_as(
+                *position,
+                kinds,
+                RustValKind::Vec3,
+                "g",
+                "AttrDomainIr::Point",
+                "vi",
+            );
+            let dist = call_scalar_as(*distance, kinds, RustValKind::Float);
+            format!(
+                "bevy_blender_nodes::core::domain::mesh_topology::cluster_by_connected(&g.points, dom, i, {cache_key}_u64, {dist}, |ei: usize| {sel}, |vi: usize| {pos})"
+            )
+        }
+        MeshTopoInstr::ClusterByDistance {
+            selection,
+            group_id,
+            position,
+            distance,
+            cache_key,
+        } => {
+            let sel = call_field_as(*selection, kinds, RustValKind::Bool, "g", "dom", "k");
+            let grp = call_field_as(*group_id, kinds, RustValKind::Int, "g", "dom", "k");
+            let pos = call_field_as(*position, kinds, RustValKind::Vec3, "g", "dom", "k");
+            let dist = call_scalar_as(*distance, kinds, RustValKind::Float);
+            format!(
+                "g.cluster_by_distance(dom, i, {cache_key}_u64, {dist}, |k: usize| {sel}, |k: usize| {grp}, |k: usize| {pos})"
+            )
+        }
+        other => emit_uv_topo_body(kinds, other),
+    }
+}
+
+fn emit_uv_topo_body(kinds: &[RustValKind], op: &MeshTopoInstr) -> String {
+    match op {
+        MeshTopoInstr::UvTangent {
+            uv,
+            method,
+            cache_key,
+        } => {
+            let uv_c = call_field_as(
+                *uv,
+                kinds,
+                RustValKind::Vec3,
+                "g",
+                "AttrDomainIr::Corner",
+                "ci",
+            );
+            format!(
+                "bevy_blender_nodes::core::domain::uv_ops::uv_tangent(&g.points, dom, i, {cache_key}_u64, UvTangentMethod::{method:?}, |ci: usize| {{ let v = {uv_c}; Vec2::new(v.x, v.y) }})"
+            )
+        }
+        MeshTopoInstr::UvUnwrap {
+            selection,
+            seam,
+            margin,
+            method,
+            cache_key,
+        } => {
+            let sel = call_field_as(
+                *selection,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Face",
+                "fi",
+            );
+            let seam_e = call_field_as(
+                *seam,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Edge",
+                "ei",
+            );
+            let m = call_scalar_as(*margin, kinds, RustValKind::Float);
+            format!(
+                "bevy_blender_nodes::core::domain::uv_ops::uv_unwrap(&g.points, dom, i, {cache_key}_u64, {m}, UvUnwrapMethod::{method:?}, |fi: usize| {sel}, |ei: usize| {seam_e})"
+            )
+        }
+        MeshTopoInstr::UvPackIslands {
+            uv,
+            selection,
+            margin,
+            rotate,
+            bottom,
+            top,
+            cache_key,
+        } => {
+            let sel = call_field_as(
+                *selection,
+                kinds,
+                RustValKind::Bool,
+                "g",
+                "AttrDomainIr::Face",
+                "fi",
+            );
+            let uv_c = call_field_as(
+                *uv,
+                kinds,
+                RustValKind::Vec3,
+                "g",
+                "AttrDomainIr::Corner",
+                "ci",
+            );
+            let m = call_scalar_as(*margin, kinds, RustValKind::Float);
+            let rot = call_scalar_as(*rotate, kinds, RustValKind::Bool);
+            let bot = call_scalar_as(*bottom, kinds, RustValKind::Vec3);
+            let tp = call_scalar_as(*top, kinds, RustValKind::Vec3);
+            format!(
+                "bevy_blender_nodes::core::domain::uv_ops::uv_pack_islands(&g.points, dom, i, {cache_key}_u64, {m}, {rot}, Vec2::new({bot}.x, {bot}.y), Vec2::new({tp}.x, {tp}.y), |fi: usize| {sel}, |ci: usize| {{ let v = {uv_c}; Vec2::new(v.x, v.y) }})"
+            )
+        }
+        _ => "0_i32".to_string(),
     }
 }

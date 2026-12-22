@@ -2844,3 +2844,107 @@ fn average_attr_groups(col: &AttrColumn, groups: &[Vec<usize>]) -> AttrColumn {
         ),
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct DistClusterKey {
+    cache_key: u64,
+    dom: u8,
+    geo_ptr: usize,
+    n: usize,
+}
+
+#[derive(Default)]
+struct DistClusterCache {
+    epoch: u64,
+    map: std::collections::HashMap<DistClusterKey, Vec<i32>>,
+}
+
+thread_local! {
+    static DIST_CLUSTER_CACHE: std::cell::RefCell<DistClusterCache> =
+        std::cell::RefCell::new(DistClusterCache::default());
+}
+
+const fn dom_tag(dom: AttrDomainIr) -> u8 {
+    match dom {
+        AttrDomainIr::Point => 0,
+        AttrDomainIr::Edge => 1,
+        AttrDomainIr::Face => 2,
+        AttrDomainIr::Corner => 3,
+        AttrDomainIr::Curve => 4,
+        AttrDomainIr::Instance => 5,
+    }
+}
+
+impl GeoData {
+    /// Evaluates `GeometryNodeClusterByDistance` on `domain` at `idx` (cached per `cache_key`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn cluster_by_distance(
+        &self,
+        domain: AttrDomainIr,
+        idx: usize,
+        cache_key: u64,
+        distance: f32,
+        sel_fn: impl Fn(usize) -> bool,
+        group_fn: impl Fn(usize) -> i32,
+        pos_fn: impl Fn(usize) -> Vec3,
+    ) -> i32 {
+        let n = self.attribute_domain_len(domain);
+        if n == 0 || idx >= n {
+            return idx as i32;
+        }
+        let epoch = super::mesh_topology::eval_epoch();
+        let key = DistClusterKey {
+            cache_key,
+            dom: dom_tag(domain),
+            geo_ptr: std::ptr::from_ref::<Self>(self).addr(),
+            n,
+        };
+        let cached = DIST_CLUSTER_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            if cache.epoch != epoch {
+                cache.epoch = epoch;
+                cache.map.clear();
+            }
+            cache.map.get(&key).and_then(|v| v.get(idx).copied())
+        });
+        if let Some(val) = cached {
+            return val;
+        }
+
+        let ids = compute_distance_clusters(n, distance, &sel_fn, &group_fn, &pos_fn);
+        let out = ids.get(idx).copied().unwrap_or(idx as i32);
+        DIST_CLUSTER_CACHE.with(|cell| {
+            cell.borrow_mut().map.insert(key, ids);
+        });
+        out
+    }
+}
+
+fn compute_distance_clusters(
+    n: usize,
+    distance: f32,
+    sel_fn: &impl Fn(usize) -> bool,
+    group_fn: &impl Fn(usize) -> i32,
+    pos_fn: &impl Fn(usize) -> Vec3,
+) -> Vec<i32> {
+    let mut ids: Vec<i32> = (0..n as i32).collect();
+    let mut by_group: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
+    for i in 0..n {
+        if sel_fn(i) {
+            by_group.entry(group_fn(i)).or_default().push(i);
+        }
+    }
+    for (_, group) in by_group {
+        if group.len() <= 1 {
+            continue;
+        }
+        let pos: Vec<Vec3> = group.iter().map(|&i| pos_fn(i)).collect();
+        let sel = vec![true; group.len()];
+        let local = cluster_indices_by_distance(&pos, &sel, distance);
+        for (k, &orig_i) in group.iter().enumerate() {
+            let root_local = local[k].max(0) as usize;
+            ids[orig_i] = group[root_local] as i32;
+        }
+    }
+    ids
+}

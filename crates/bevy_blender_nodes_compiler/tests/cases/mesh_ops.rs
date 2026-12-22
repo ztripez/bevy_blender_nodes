@@ -991,3 +991,649 @@ fn separate_edge_domain_and_face_group_boundaries() {
     assert_eq!(sep.points.face_count(), 0);
     assert_eq!(sep.points.edges.len(), 2);
 }
+
+#[test]
+fn convex_hull_handles_3d_2d_1d_and_point_clouds() {
+    use bevy_blender_nodes_core::convex_hull_points;
+
+    let mut cube_pts = vec![
+        Vec3::new(0., 0., 0.),
+        Vec3::new(1., 0., 0.),
+        Vec3::new(1., 1., 0.),
+        Vec3::new(0., 1., 0.),
+        Vec3::new(0., 0., 1.),
+        Vec3::new(1., 0., 1.),
+        Vec3::new(1., 1., 1.),
+        Vec3::new(0., 1., 1.),
+        Vec3::new(0.5, 0.5, 0.5),
+    ];
+    let cube_hull = convex_hull_points(&cube_pts);
+    assert_eq!(cube_hull.positions.len(), 8);
+    assert_eq!(cube_hull.face_count(), 6);
+    assert_eq!(cube_hull.edges.len(), 12);
+
+    cube_pts.truncate(4);
+    let quad_hull = convex_hull_points(&cube_pts);
+    assert_eq!(quad_hull.positions.len(), 4);
+    assert_eq!(quad_hull.face_count(), 1);
+
+    let line_hull = convex_hull_points(&[
+        Vec3::new(0., 0., 0.),
+        Vec3::new(1., 0., 0.),
+        Vec3::new(3., 0., 0.),
+    ]);
+    assert_eq!(line_hull.positions.len(), 2);
+    assert_eq!(line_hull.edges.len(), 1);
+    assert_eq!(line_hull.face_count(), 0);
+
+    let mut project = ProjectIr::new("ConvexHullGraph", "Main");
+    let tree = GeoTreeIr {
+        name: "Main".into(),
+        interface_inputs: vec![],
+        nodes: vec![
+            node(
+                "Cube",
+                "GeometryNodeMeshCube",
+                &[],
+                vec![
+                    vec_sock("Size", [2., 2., 2.]),
+                    int_sock("Vertices X", 3),
+                    int_sock("Vertices Y", 3),
+                    int_sock("Vertices Z", 3),
+                ],
+                vec![geo_sock("Mesh")],
+            ),
+            node(
+                "Hull",
+                "GeometryNodeConvexHull",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![geo_sock("Convex Hull")],
+            ),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![],
+            ),
+        ],
+        links: vec![
+            link("Cube", "Mesh", "Hull", "Geometry", 0),
+            link("Hull", "Convex Hull", "Out", "Geometry", 0),
+        ],
+    };
+    project.geo_trees.insert("Main".into(), tree);
+    let bundle = analyze_project(&project);
+    assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
+    let generated = must_codegen(&bundle, "hull_graph");
+    assert!(generated.lib_rs.contains("convex_hull("));
+    let out = eval_full_geometry(&bundle, &std::collections::BTreeMap::new());
+    assert_eq!(out.points.positions.len(), 8);
+    assert_eq!(out.points.face_count(), 6);
+}
+
+fn must_codegen(
+    bundle: &bevy_blender_nodes_compiler::CompiledAssetBundle,
+    name: &str,
+) -> bevy_blender_nodes_compiler::GeneratedCrateFiles {
+    match generate_bevy_plugin_crate(bundle, name, Path::new("../..")) {
+        Ok(c) => c,
+        Err(e) => panic!("codegen should succeed for {name}: {e}"),
+    }
+}
+
+fn store_attr(
+    node_name: &str,
+    domain: &str,
+    data_type: &str,
+    attr_name: &str,
+    val_sock: NodeSocketIr,
+) -> bevy_blender_nodes_ir::GraphNodeIr {
+    node(
+        node_name,
+        "GeometryNodeStoreNamedAttribute",
+        &[
+            ("domain", SocketValue::Str(domain.into())),
+            ("data_type", SocketValue::Str(data_type.into())),
+        ],
+        vec![
+            geo_sock("Geometry"),
+            bool_sock("Selection", true),
+            str_sock("Name", attr_name),
+            val_sock,
+        ],
+        vec![geo_sock("Geometry")],
+    )
+}
+
+#[test]
+fn set_mesh_normal_sharpness_and_free_custom_normals() {
+    let mut project = ProjectIr::new("SetMeshNormalTest", "Main");
+    let tree = GeoTreeIr {
+        name: "Main".into(),
+        interface_inputs: vec![],
+        nodes: vec![
+            grid_node_3x3("Grid", 2),
+            node(
+                "SetSharp",
+                "GeometryNodeSetMeshNormal",
+                &[("mode", SocketValue::Str("SHARPNESS".into()))],
+                vec![
+                    geo_sock("Mesh"),
+                    bool_sock("Remove Custom", true),
+                    bool_sock("Edge Sharpness", true),
+                    bool_sock("Face Sharpness", false),
+                ],
+                vec![geo_sock("Mesh")],
+            ),
+            node(
+                "ConstY",
+                "ShaderNodeCombineXYZ",
+                &[],
+                vec![
+                    float_sock("X", 0.0),
+                    float_sock("Y", 1.0),
+                    float_sock("Z", 0.0),
+                ],
+                vec![vec_sock("Vector", [0.0; 3])],
+            ),
+            node(
+                "SetFree",
+                "GeometryNodeSetMeshNormal",
+                &[
+                    ("mode", SocketValue::Str("FREE".into())),
+                    ("domain", SocketValue::Str("POINT".into())),
+                ],
+                vec![geo_sock("Mesh"), vec_sock("Custom Normal", [0.0, 0.0, 0.0])],
+                vec![geo_sock("Mesh")],
+            ),
+            node(
+                "ReadN",
+                "GeometryNodeInputNormal",
+                &[],
+                vec![],
+                vec![vec_sock("Normal", [0.0; 3])],
+            ),
+            store_attr(
+                "Store",
+                "POINT",
+                "FLOAT_VECTOR",
+                "read_normal",
+                vec_sock("Value", [0.0; 3]),
+            ),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![],
+            ),
+        ],
+        links: vec![
+            link("Grid", "Mesh", "SetSharp", "Mesh", 0),
+            link("SetSharp", "Mesh", "SetFree", "Mesh", 0),
+            link("ConstY", "Vector", "SetFree", "Custom Normal", 0),
+            link("SetFree", "Mesh", "Store", "Geometry", 0),
+            link("ReadN", "Normal", "Store", "Value", 0),
+            link("Store", "Geometry", "Out", "Geometry", 0),
+        ],
+    };
+    project.geo_trees.insert("Main".into(), tree);
+    let bundle = analyze_project(&project);
+    assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
+    let generated = must_codegen(&bundle, "set_normal_test");
+    assert!(generated.lib_rs.contains("set_mesh_normal_sharpness("));
+    assert!(generated.lib_rs.contains("set_mesh_normal_free("));
+
+    let out = eval_full_geometry(&bundle, &std::collections::BTreeMap::new());
+    assert_eq!(out.points.face_smooth, vec![true]);
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(AttrDomainIr::Edge, "sharp_edge".into())),
+        Some(&AttrColumn::Bool(vec![true; 4]))
+    );
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(AttrDomainIr::Point, "read_normal".into())),
+        Some(&AttrColumn::Vec3(vec![Vec3::Y; 4]))
+    );
+}
+
+fn grid_node_3x3(name: &str, verts: i32) -> bevy_blender_nodes_ir::GraphNodeIr {
+    node(
+        name,
+        "GeometryNodeMeshGrid",
+        &[],
+        vec![
+            float_sock("Size X", 2.0),
+            float_sock("Size Y", 2.0),
+            int_sock("Vertices X", verts),
+            int_sock("Vertices Y", verts),
+        ],
+        vec![geo_sock("Mesh")],
+    )
+}
+
+fn eq_int_node(name: &str, rhs: i32) -> bevy_blender_nodes_ir::GraphNodeIr {
+    node(
+        name,
+        "FunctionNodeCompare",
+        &[
+            ("data_type", SocketValue::Str("INT".into())),
+            ("operation", SocketValue::Str("EQUAL".into())),
+        ],
+        vec![int_sock("A", 0), int_sock("B", rhs)],
+        vec![bool_sock("Result", false)],
+    )
+}
+
+fn edge_paths_tree() -> GeoTreeIr {
+    GeoTreeIr {
+        name: "Main".into(),
+        interface_inputs: vec![],
+        nodes: vec![
+            grid_node_3x3("Grid", 3),
+            node(
+                "Idx",
+                "GeometryNodeInputIndex",
+                &[],
+                vec![],
+                vec![int_sock("Index", 0)],
+            ),
+            eq_int_node("IsEnd", 8),
+            eq_int_node("IsStart", 0),
+            node(
+                "Paths",
+                "GeometryNodeInputShortestEdgePaths",
+                &[],
+                vec![bool_sock("End Vertex", false), float_sock("Edge Cost", 1.0)],
+                vec![
+                    int_sock("Next Vertex Index", 0),
+                    float_sock("Total Cost", 0.0),
+                ],
+            ),
+            node(
+                "PathSel",
+                "GeometryNodeEdgePathsToSelection",
+                &[],
+                vec![
+                    bool_sock("Start Vertices", true),
+                    int_sock("Next Vertex Index", -1),
+                ],
+                vec![bool_sock("Selection", false)],
+            ),
+            store_attr(
+                "StoreCost",
+                "POINT",
+                "FLOAT",
+                "path_cost",
+                float_sock("Value", 0.0),
+            ),
+            store_attr(
+                "StoreEdgeSel",
+                "EDGE",
+                "BOOLEAN",
+                "path_edge",
+                bool_sock("Value", false),
+            ),
+            node(
+                "ToCurves",
+                "GeometryNodeEdgePathsToCurves",
+                &[],
+                vec![
+                    geo_sock("Mesh"),
+                    bool_sock("Start Vertices", true),
+                    int_sock("Next Vertex Index", -1),
+                ],
+                vec![geo_sock("Curves")],
+            ),
+            node(
+                "Join",
+                "GeometryNodeJoinGeometry",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![],
+            ),
+        ],
+        links: edge_paths_links(),
+    }
+}
+
+fn edge_paths_links() -> Vec<bevy_blender_nodes_ir::NodeLinkIr> {
+    vec![
+        link("Idx", "Index", "IsEnd", "A", 0),
+        link("Idx", "Index", "IsStart", "A", 0),
+        link("IsEnd", "Result", "Paths", "End Vertex", 0),
+        link("IsStart", "Result", "PathSel", "Start Vertices", 0),
+        link(
+            "Paths",
+            "Next Vertex Index",
+            "PathSel",
+            "Next Vertex Index",
+            0,
+        ),
+        link("Grid", "Mesh", "StoreCost", "Geometry", 0),
+        link("Paths", "Total Cost", "StoreCost", "Value", 0),
+        link("StoreCost", "Geometry", "StoreEdgeSel", "Geometry", 0),
+        link("PathSel", "Selection", "StoreEdgeSel", "Value", 0),
+        link("StoreEdgeSel", "Geometry", "ToCurves", "Mesh", 0),
+        link("IsStart", "Result", "ToCurves", "Start Vertices", 0),
+        link(
+            "Paths",
+            "Next Vertex Index",
+            "ToCurves",
+            "Next Vertex Index",
+            0,
+        ),
+        link("StoreEdgeSel", "Geometry", "Join", "Geometry", 0),
+        link("ToCurves", "Curves", "Join", "Geometry", 1),
+        link("Join", "Geometry", "Out", "Geometry", 0),
+    ]
+}
+
+#[test]
+fn shortest_edge_paths_selection_and_curves() {
+    let mut project = ProjectIr::new("EdgePathsTest", "Main");
+    project.geo_trees.insert("Main".into(), edge_paths_tree());
+    let bundle = analyze_project(&project);
+    assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
+    let generated = must_codegen(&bundle, "edge_paths_test");
+    assert!(generated.lib_rs.contains("shortest_edge_paths("));
+    assert!(generated.lib_rs.contains("edge_paths_to_selection("));
+    assert!(generated.lib_rs.contains("edge_paths_to_curves("));
+
+    let out = eval_full_geometry(&bundle, &std::collections::BTreeMap::new());
+    let Some(AttrColumn::Float(costs)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Point, "path_cost".into()))
+    else {
+        panic!("missing path_cost");
+    };
+    assert!((costs[0] - 4.0).abs() < 1e-5, "costs={costs:?}");
+    assert!((costs[8] - 0.0).abs() < 1e-5, "costs={costs:?}");
+    let Some(AttrColumn::Bool(edges)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Edge, "path_edge".into()))
+    else {
+        panic!("missing path_edge");
+    };
+    assert_eq!(edges.iter().filter(|&&b| b).count(), 4);
+    let Some(curves) = out.curves else {
+        panic!("expected curve from edge path");
+    };
+    assert_eq!(curves.splines.len(), 1);
+    assert_eq!(curves.splines[0].control_point_count, 5);
+}
+
+#[test]
+fn cluster_by_connected_and_distance_match_blender() {
+    let mut project = ProjectIr::new("ClusterTest", "Main");
+    project.input_mesh = Some(bevy_blender_nodes_ir::MeshIr {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [5.0, 0.0, 0.0],
+            [5.2, 0.0, 0.0],
+        ],
+        edges: vec![[0, 1], [1, 2], [2, 3]],
+        ..bevy_blender_nodes_ir::MeshIr::default()
+    });
+    let tree = GeoTreeIr {
+        name: "Main".into(),
+        interface_inputs: vec![],
+        nodes: vec![
+            node(
+                "In",
+                "NodeGroupInput",
+                &[],
+                vec![],
+                vec![geo_sock("Geometry")],
+            ),
+            node(
+                "Conn",
+                "GeometryNodeClusterByConnected",
+                &[],
+                vec![
+                    bool_sock("Selection", true),
+                    vec_sock("Position", [0.0; 3]),
+                    float_sock("Distance", 0.6),
+                ],
+                vec![int_sock("Cluster ID", 0)],
+            ),
+            node(
+                "Dist",
+                "GeometryNodeClusterByDistance",
+                &[],
+                vec![
+                    bool_sock("Selection", true),
+                    int_sock("Group ID", 0),
+                    vec_sock("Position", [0.0; 3]),
+                    float_sock("Distance", 0.6),
+                ],
+                vec![int_sock("Cluster ID", 0)],
+            ),
+            store_attr(
+                "StoreConn",
+                "POINT",
+                "INT",
+                "cid_conn",
+                int_sock("Value", 0),
+            ),
+            store_attr(
+                "StoreDist",
+                "POINT",
+                "INT",
+                "cid_dist",
+                int_sock("Value", 0),
+            ),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                &[],
+                vec![geo_sock("Geometry")],
+                vec![],
+            ),
+        ],
+        links: vec![
+            link("In", "Geometry", "StoreConn", "Geometry", 0),
+            link("Conn", "Cluster ID", "StoreConn", "Value", 0),
+            link("StoreConn", "Geometry", "StoreDist", "Geometry", 0),
+            link("Dist", "Cluster ID", "StoreDist", "Value", 0),
+            link("StoreDist", "Geometry", "Out", "Geometry", 0),
+        ],
+    };
+    project.geo_trees.insert("Main".into(), tree);
+    let bundle = analyze_project(&project);
+    assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
+    let generated = must_codegen(&bundle, "cluster_test");
+    assert!(generated.lib_rs.contains("cluster_by_connected("));
+    assert!(generated.lib_rs.contains("cluster_by_distance("));
+
+    let out = eval_full_geometry(&bundle, &std::collections::BTreeMap::new());
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(AttrDomainIr::Point, "cid_conn".into())),
+        Some(&AttrColumn::Int(vec![0, 0, 2, 2]))
+    );
+    assert_eq!(
+        out.points
+            .attributes
+            .get(&(AttrDomainIr::Point, "cid_dist".into())),
+        Some(&AttrColumn::Int(vec![0, 0, 2, 2]))
+    );
+}
+
+fn uv_ops_nodes() -> Vec<bevy_blender_nodes_ir::GraphNodeIr> {
+    let menu = |k: &str, v: &str| sock(k, "NodeSocketMenu", Some(SocketValue::Str(v.into())));
+    vec![
+        node(
+            "Cube",
+            "GeometryNodeMeshCube",
+            &[],
+            vec![vec_sock("Size", [2.0, 2.0, 2.0])],
+            vec![geo_sock("Mesh")],
+        ),
+        node(
+            "Idx",
+            "GeometryNodeInputIndex",
+            &[],
+            vec![],
+            vec![int_sock("Index", 0)],
+        ),
+        node(
+            "Lt",
+            "FunctionNodeCompare",
+            &[
+                ("data_type", SocketValue::Str("INT".into())),
+                ("operation", SocketValue::Str("LESS_THAN".into())),
+            ],
+            vec![
+                int_sock("A", 0),
+                sock("B", "NodeSocketInt", Some(SocketValue::Int(4))),
+            ],
+            vec![bool_sock("Result", false)],
+        ),
+        node(
+            "Unwrap",
+            "GeometryNodeUVUnwrap",
+            &[],
+            vec![
+                bool_sock("Selection", true),
+                bool_sock("Seam", false),
+                float_sock("Margin", 0.05),
+                menu("Method", "CONFORMAL"),
+            ],
+            vec![vec_sock("UV", [0.0; 3])],
+        ),
+        node(
+            "Pack",
+            "GeometryNodeUVPackIslands",
+            &[],
+            vec![
+                vec_sock("UV", [0.0; 3]),
+                bool_sock("Selection", true),
+                float_sock("Margin", 0.05),
+                bool_sock("Rotate", false),
+                menu("Method", "AABB"),
+                vec_sock("Bottom Left", [0.1, 0.1, 0.0]),
+                vec_sock("Top Right", [0.9, 0.9, 0.0]),
+            ],
+            vec![vec_sock("UV", [0.0; 3])],
+        ),
+        node(
+            "TangExact",
+            "GeometryNodeUVTangent",
+            &[],
+            vec![menu("Method", "EXACT"), vec_sock("UV", [0.0; 3])],
+            vec![vec_sock("Tangent", [0.0; 3])],
+        ),
+        node(
+            "TangFast",
+            "GeometryNodeUVTangent",
+            &[],
+            vec![menu("Method", "FAST"), vec_sock("UV", [0.0; 3])],
+            vec![vec_sock("Tangent", [0.0; 3])],
+        ),
+        store_attr(
+            "StoreUv",
+            "CORNER",
+            "FLOAT_VECTOR",
+            "uv_packed",
+            vec_sock("Value", [0.0; 3]),
+        ),
+        store_attr(
+            "StoreTan",
+            "CORNER",
+            "FLOAT_VECTOR",
+            "tan_exact",
+            vec_sock("Value", [0.0; 3]),
+        ),
+        store_attr(
+            "StoreTanF",
+            "CORNER",
+            "FLOAT_VECTOR",
+            "tan_fast",
+            vec_sock("Value", [0.0; 3]),
+        ),
+        node(
+            "Out",
+            "NodeGroupOutput",
+            &[],
+            vec![geo_sock("Geometry")],
+            vec![],
+        ),
+    ]
+}
+
+#[test]
+fn uv_unwrap_pack_and_tangent() {
+    let mut project = ProjectIr::new("UvTest", "Main");
+    let tree = GeoTreeIr {
+        name: "UvTree".into(),
+        interface_inputs: vec![],
+        nodes: uv_ops_nodes(),
+        links: vec![
+            link("Idx", "Index", "Lt", "A", 0),
+            link("Lt", "Result", "Unwrap", "Seam", 0),
+            link("Unwrap", "UV", "Pack", "UV", 0),
+            link("Pack", "UV", "TangExact", "UV", 0),
+            link("Pack", "UV", "TangFast", "UV", 0),
+            link("Cube", "Mesh", "StoreUv", "Geometry", 0),
+            link("Pack", "UV", "StoreUv", "Value", 0),
+            link("StoreUv", "Geometry", "StoreTan", "Geometry", 0),
+            link("TangExact", "Tangent", "StoreTan", "Value", 0),
+            link("StoreTan", "Geometry", "StoreTanF", "Geometry", 0),
+            link("TangFast", "Tangent", "StoreTanF", "Value", 0),
+            link("StoreTanF", "Geometry", "Out", "Geometry", 0),
+        ],
+    };
+    project.geo_trees.insert("Main".into(), tree);
+    let bundle = analyze_project(&project);
+    assert!(!bundle.report.has_errors(), "{:?}", bundle.report);
+    let generated = must_codegen(&bundle, "uv_test");
+    assert!(generated.lib_rs.contains("uv_unwrap("));
+    assert!(generated.lib_rs.contains("uv_pack_islands("));
+    assert!(generated.lib_rs.contains("uv_tangent("));
+
+    let out = eval_full_geometry(&bundle, &std::collections::BTreeMap::new());
+    let Some(AttrColumn::Vec3(uvs)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Corner, "uv_packed".into()))
+    else {
+        panic!("missing uv_packed attribute");
+    };
+    assert_eq!(uvs.len(), 24);
+    assert!(uvs.iter().all(|v| {
+        v.x >= 0.099 && v.x <= 0.901 && v.y >= 0.099 && v.y <= 0.901 && v.z.abs() < 1e-6
+    }));
+    let Some(AttrColumn::Vec3(t_exact)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Corner, "tan_exact".into()))
+    else {
+        panic!("missing tan_exact");
+    };
+    let Some(AttrColumn::Vec3(t_fast)) = out
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Corner, "tan_fast".into()))
+    else {
+        panic!("missing tan_fast");
+    };
+    assert!(t_exact.iter().all(|v| v.length() > 0.9));
+    assert!(t_fast.iter().all(|v| v.length() > 0.9));
+}

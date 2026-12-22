@@ -249,3 +249,99 @@ fn distribute_points_in_volume_and_grid_agree() {
     let geo = both("distribute_in_volume_and_grid");
     assert!(!geo.points.positions.is_empty());
 }
+
+#[test]
+fn proximity_and_sample_surface_agree() {
+    let geo = both("proximity_and_sample_surface");
+    let valid = geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "pvalid".to_string()));
+    assert_eq!(
+        valid,
+        Some(&AttrColumn::Bool(vec![true; 6])),
+        "proximity valid: {valid:?}"
+    );
+    let svalid = geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "svalid".to_string()));
+    assert_eq!(
+        svalid,
+        Some(&AttrColumn::Bool(vec![true; 6])),
+        "sample surface valid: {svalid:?}"
+    );
+}
+
+#[test]
+fn raycast_and_sample_uv_agree() {
+    let geo = both("raycast_and_sample_uv");
+    assert_eq!(
+        geo.points
+            .attributes
+            .get(&(Domain::Point, "hit".to_string())),
+        Some(&AttrColumn::Bool(vec![
+            true, true, false, true, true, false
+        ]))
+    );
+    assert_eq!(
+        geo.points
+            .attributes
+            .get(&(Domain::Point, "uvok".to_string())),
+        Some(&AttrColumn::Bool(vec![true; 6]))
+    );
+}
+
+#[test]
+fn convex_hull_and_normals_agree() {
+    let geo = both("convex_hull_and_normals");
+    assert_eq!(geo.points.face_count(), 1);
+    assert_eq!(geo.points.positions.len(), 4);
+    assert_eq!(
+        geo.points
+            .attributes
+            .get(&(Domain::Point, "out_n".to_string())),
+        Some(&AttrColumn::Vec3(vec![Vec3::Z; 4]))
+    );
+}
+
+#[test]
+fn edge_paths_and_curves_agree() {
+    let geo = both("edge_paths_and_curves");
+    let Some(curves) = geo.curves else {
+        panic!("expected curve");
+    };
+    assert_eq!(curves.splines.len(), 1);
+    assert_eq!(curves.splines[0].control_point_count, 4);
+}
+
+#[test]
+fn cluster_nodes_agree() {
+    let geo = both("cluster_nodes");
+    assert_eq!(ints(&geo, Domain::Point, "dist_id"), [0, 0, 2, 0, 4, 2]);
+}
+
+#[test]
+fn uv_nodes_agree() {
+    let geo = both("uv_nodes");
+    let Some(AttrColumn::Vec3(uvs)) = geo
+        .points
+        .attributes
+        .get(&(Domain::Corner, "uv_out".to_string()))
+    else {
+        panic!("missing uv_out");
+    };
+    assert_eq!(uvs.len(), 8);
+    assert!(uvs.iter().all(|v| {
+        v.x >= 0.199 && v.x <= 0.801 && v.y >= 0.199 && v.y <= 0.801 && v.z.abs() < 1e-6
+    }));
+    let Some(AttrColumn::Vec3(tans)) = geo
+        .points
+        .attributes
+        .get(&(Domain::Corner, "tan_out".to_string()))
+    else {
+        panic!("missing tan_out");
+    };
+    assert_eq!(tans.len(), 8);
+    assert!(tans.iter().all(|v| v.length() > 0.9 && v.z.abs() < 1e-4));
+}

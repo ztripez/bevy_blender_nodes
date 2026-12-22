@@ -542,9 +542,10 @@ use bevy_blender_nodes::{
         AccumulateMode, AlignAxis, AlignPivot, AttrColumn, AttrValue, AttributeFilterSpec, BlenderMathOp,
         BlenderVecMathOp, BooleanMathOp, CircleFillType, CompareOp, CoordSpace, DeleteMode,
         EvaluatedCurve, FieldStatOp, GeoData, IntegerMathOp, MergeDistanceMode, PointTable,
-        RenameAttrMode, TransferDomainIds, TransferPatternMode, VectorRotateMode, align_euler_to_vector,
+        ProximityTarget, RaycastInterp, RenameAttrMode, TransferDomainIds, TransferPatternMode,
+        UvPackMethod, UvTangentMethod, UvUnwrapMethod, VectorRotateMode, align_euler_to_vector,
         align_rotation_to_vector, axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix,
-        combine_transform, curve_to_mesh, curve_to_points, distribute_points_on_faces,
+        combine_transform, convex_hull, curve_to_mesh, curve_to_points, distribute_points_on_faces,
         euler_xyz_to_quat, eval_blender_math, eval_blender_vec_math, eval_boolean_math,
         eval_compare_f32, eval_integer_math, extrude_faces, flip_faces, hash_value_color,
         hash_value_float, hash_value_int, hash_value_mat4, hash_value_quat, hash_value_string,
@@ -556,7 +557,8 @@ use bevy_blender_nodes::{
         quat_to_euler_xyz, quaternion_to_rotation, radial_tiling, random_value_bool,
         random_value_float, random_value_int, random_value_vec3, rotate_euler, rotate_rotation,
         rotation_to_axis_angle, rotation_to_quaternion_elem, scale_elements_faces,
-        separate_matrix_element, separate_transform, set_material_index, set_shade_smooth,
+        separate_matrix_element, separate_transform, set_material_index, set_mesh_normal_free,
+        set_mesh_normal_sharpness, set_mesh_normal_tangent_space, set_shade_smooth,
         subdivide_mesh, transform_direction, transform_point, transpose_matrix, vector_rotate,
         volume::{self, DynType, DynamicVal, GeoBundle, GeoList, GridClass, GridValueType, VolumeGrid},
     },
@@ -567,7 +569,7 @@ use bevy_blender_nodes::{
         textures,
     },
 };
-use bevy_math::{Mat4, Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use std::{
     collections::BTreeMap,
     sync::{Arc, OnceLock},
