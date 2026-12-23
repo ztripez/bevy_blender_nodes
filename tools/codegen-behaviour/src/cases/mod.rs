@@ -12,6 +12,7 @@ mod instances;
 mod mesh_boolean;
 mod object_modifiers;
 mod output_attributes;
+mod primitives;
 mod spatial;
 mod statistics;
 mod strings;
@@ -42,6 +43,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(output_attributes::all());
     cases.extend(subdivision::all());
     cases.extend(object_modifiers::all());
+    cases.extend(primitives::all());
     cases
 }
 

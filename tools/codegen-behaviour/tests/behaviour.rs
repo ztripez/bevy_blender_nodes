@@ -653,3 +653,10 @@ fn index_switch_past_its_items_gives_the_default() {
     let geo = both("index_switch_out_of_range");
     assert_eq!(ints(&geo, Domain::Point, "picked"), [7, 9, 0, 0, 0, 0]);
 }
+
+#[test]
+fn mesh_line_end_points_reach_the_offset_socket() {
+    let geo = both("mesh_line_end_points");
+    let z: Vec<f32> = geo.points.positions.iter().map(|p| p.z).collect();
+    assert_eq!(z, [0.0, 1.0, 2.0]);
+}
