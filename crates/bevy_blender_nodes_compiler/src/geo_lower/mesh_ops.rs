@@ -237,6 +237,8 @@ pub enum MeshOpInstr {
     },
     /// Blender `GeometryNodeMeshBoolean`.
     MeshBoolean(super::mesh_boolean::MeshBooleanInstr),
+    /// Blender `GeometryNodeMeshBevel`.
+    MeshBevel(super::mesh_bevel::MeshBevelInstr),
     /// Blender `GeometryNodeConvexHull`.
     ConvexHull {
         /// Upstream geometry.
@@ -538,6 +540,7 @@ impl MeshOpInstr {
             }
             Self::ConvexHull { geo } => vec![*geo],
             Self::MeshBoolean(op) => op.operand_regs(),
+            Self::MeshBevel(op) => op.operand_regs(),
             Self::SetMeshNormal {
                 mesh,
                 remove_custom,
@@ -932,6 +935,16 @@ fn finish_prim_output(
             domain: None,
             ty: AttrStorageType::Bool,
         }),
+        "Vertex Face" | "Edge Face" | "Outer Edge" | "Mid Edge" => {
+            match super::mesh_bevel::output_attr_name(out_name, primary_reg) {
+                Some(name) => ctx.prog.push(GeoInstr::FieldNamedAttribute {
+                    name,
+                    domain: None,
+                    ty: AttrStorageType::Bool,
+                }),
+                None => primary_reg,
+            }
+        }
         "Bottom" => ctx.prog.push(GeoInstr::FieldNamedAttribute {
             name: format!("\0bottom_{}", primary_reg.0),
             domain: None,
@@ -1206,6 +1219,7 @@ pub(super) fn lower(
             | "GeometryNodeMeshToCurve"
             | "GeometryNodeConvexHull"
             | "GeometryNodeMeshBoolean"
+            | "GeometryNodeMeshBevel"
             | "GeometryNodeSetMeshNormal"
             | "GeometryNodeEdgePathsToCurves"
     );
@@ -1494,6 +1508,7 @@ pub(super) fn lower(
         }
         "GeometryNodeSetMeshNormal" => lower_set_mesh_normal(node, scope, ctx, depth),
         "GeometryNodeMeshBoolean" => super::mesh_boolean::lower(node, out_name, scope, ctx, depth)?,
+        "GeometryNodeMeshBevel" => super::mesh_bevel::lower(node, out_name, scope, ctx, depth)?,
         "GeometryNodeEdgePathsToCurves" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
             let mesh =
@@ -1829,6 +1844,7 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
         }
         MeshOpInstr::ConvexHull { geo } => convex_hull((*eval_geo_reg(state, *geo)).clone()),
         MeshOpInstr::MeshBoolean(op) => super::mesh_boolean::eval(state, op),
+        MeshOpInstr::MeshBevel(op) => super::mesh_bevel::eval(state, op),
         MeshOpInstr::SetMeshNormal { .. } => eval_set_mesh_normal(state, op),
         MeshOpInstr::EdgePathsToCurves {
             mesh,
@@ -2629,6 +2645,7 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             )
         }
         MeshOpInstr::MeshBoolean(op) => super::mesh_boolean::emit(kinds, op),
+        MeshOpInstr::MeshBevel(op) => super::mesh_bevel::emit(kinds, op),
         MeshOpInstr::ConvexHull { geo } => {
             format!("Arc::new(convex_hull((*reg_{}).clone()))", geo.0)
         }

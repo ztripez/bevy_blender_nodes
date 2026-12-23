@@ -479,6 +479,42 @@ fn mesh_boolean_solvers_agree() {
     );
 }
 
+fn bools(geo: &GeoData, domain: Domain, name: &str) -> usize {
+    match geo.points.attributes.get(&(domain, name.to_string())) {
+        Some(AttrColumn::Bool(v)) => v.iter().filter(|&&b| b).count(),
+        other => panic!("{name}: expected a boolean column, got {other:?}"),
+    }
+}
+
+#[test]
+fn mesh_bevel_edges_agree() {
+    let geo = both("mesh_bevel_edges");
+    // Every edge of the cube beveled once: 6 shrunk faces, 12 edge strips, 8 corner triangles.
+    assert_eq!(geo.points.positions.len(), 24);
+    assert_eq!(geo.points.face_count(), 26);
+    assert_eq!(geo.points.edges.len(), 48);
+    assert_eq!(bools(&geo, Domain::Face, "ef"), 12);
+    assert_eq!(bools(&geo, Domain::Face, "vf"), 8);
+    assert_eq!(bools(&geo, Domain::Edge, "oe"), 24);
+    assert!(geo.points.positions.iter().all(|p| {
+        let a = p.abs();
+        let mut c = [a.x, a.y, a.z];
+        c.sort_by(f32::total_cmp);
+        (c[0] - 0.75).abs() < 1e-6 && (c[1] - 0.75).abs() < 1e-6 && (c[2] - 1.0).abs() < 1e-6
+    }));
+}
+
+#[test]
+fn mesh_bevel_vertices_agree() {
+    let geo = both("mesh_bevel_vertices");
+    // Every corner cut off: 6 octagons and 8 triangles.
+    assert_eq!(geo.points.positions.len(), 24);
+    assert_eq!(geo.points.face_count(), 14);
+    assert_eq!(geo.points.edges.len(), 36);
+    assert_eq!(bools(&geo, Domain::Face, "vf"), 8);
+    assert_eq!(bools(&geo, Domain::Face, "ef"), 0);
+}
+
 #[test]
 fn uv_unwrap_in_a_repeat_zone_sees_each_iterations_positions() {
     let looped = both("repeat_uv_unwrap");
