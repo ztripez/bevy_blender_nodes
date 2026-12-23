@@ -3547,13 +3547,10 @@ fn lower_group_or_io_node(
                     let r = eval_geo_socket(node, sock, scope, ctx, depth + 1);
                     sub_inputs.insert(sock.identifier.clone(), r);
                 }
-                Some(lower_tree_output(
-                    sub_tree,
-                    &sub_inputs,
-                    Some(out_ident),
-                    ctx,
-                    depth + 1,
-                ))
+                closures_bundles::enter_group(ctx);
+                let out = lower_tree_output(sub_tree, &sub_inputs, Some(out_ident), ctx, depth + 1);
+                closures_bundles::exit_group(ctx);
+                Some(out)
             } else {
                 ctx.diagnostics.push(CompilerDiagnostic {
                     severity: DiagnosticSeverity::Error,

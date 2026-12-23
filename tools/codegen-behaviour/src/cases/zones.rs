@@ -9,6 +9,8 @@ pub(super) fn all() -> Vec<Case> {
         field_at_index(),
         index_of_nearest(),
         for_each(),
+        closure_anonymous_attributes(),
+        closure_recursion(),
     ]
 }
 
@@ -202,6 +204,169 @@ fn for_each() -> Case {
             ("main.Geometry", "Join.Geometry"),
             ("piece.Geometry", "Join.Geometry"),
             ("Join.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// Closure item socket: identifier `Item_<index>`, display name `name`.
+fn item(index: usize, name: &str, ty: &str) -> bevy_blender_nodes_ir::NodeSocketIr {
+    bevy_blender_nodes_ir::NodeSocketIr {
+        identifier: format!("Item_{index}"),
+        ..sock(name, ty)
+    }
+}
+
+/// A closure whose body offsets by a value captured outside it and captures the moved
+/// positions, read after the evaluation: both anonymous attributes must reach the right
+/// geometry.
+fn closure_anonymous_attributes() -> Case {
+    let capture = |name: &str| {
+        let mut n = node(
+            name,
+            "GeometryNodeCaptureAttribute",
+            &[("domain", "POINT")],
+            vec![sock("Geometry", "Geometry"), item(0, "Value", "Vector")],
+            vec![sock("Geometry", "Geometry"), item(0, "Value", "Vector")],
+        );
+        n.dynamic_items = vec![bevy_blender_nodes_ir::DynamicItemIr {
+            identifier: "Item_0".to_string(),
+            name: "Value".to_string(),
+            data_type: "FLOAT_VECTOR".to_string(),
+        }];
+        n
+    };
+    let mut lift = capture("Lift");
+    lift.inputs[1].default_value = Some(SocketValue::Vec3([0.0, 0.0, 1.0]));
+    let mut body_in = node(
+        "BodyIn",
+        "NodeClosureInput",
+        &[],
+        vec![],
+        vec![item(0, "Geometry", "Geometry")],
+    );
+    body_in.paired_output_node = Some("BodyOut".to_string());
+    let set_position = |name: &str| {
+        node(
+            name,
+            "GeometryNodeSetPosition",
+            &[],
+            vec![sock("Geometry", "Geometry"), sock("Offset", "Vector")],
+            vec![sock("Geometry", "Geometry")],
+        )
+    };
+    let mut raise = set_position("Raise");
+    raise.inputs[1].default_value = Some(SocketValue::Vec3([0.0, 0.0, 1.0]));
+    case(
+        "closure_anonymous_attributes",
+        two_quads(vec![]),
+        vec![
+            lift,
+            body_in,
+            set_position("Move"),
+            node(
+                "Position",
+                "GeometryNodeInputPosition",
+                &[],
+                vec![],
+                vec![sock("Position", "Vector")],
+            ),
+            capture("Before"),
+            node(
+                "BodyOut",
+                "NodeClosureOutput",
+                &[],
+                vec![item(0, "Geometry", "Geometry"), item(1, "Moved", "Vector")],
+                vec![sock("Closure", "Closure")],
+            ),
+            node(
+                "Eval",
+                "NodeEvaluateClosure",
+                &[],
+                vec![sock("Closure", "Closure"), item(0, "Geometry", "Geometry")],
+                vec![item(0, "Geometry", "Geometry"), item(1, "Moved", "Vector")],
+            ),
+            raise,
+            store("moved", "POINT", "FLOAT_VECTOR", "Vector"),
+        ],
+        &[
+            ("In.Geometry", "Lift.Geometry"),
+            ("BodyIn.Item_0", "Move.Geometry"),
+            ("Lift.Item_0", "Move.Offset"),
+            ("Move.Geometry", "Before.Geometry"),
+            ("Position.Position", "Before.Item_0"),
+            ("Before.Geometry", "BodyOut.Item_0"),
+            ("Before.Item_0", "BodyOut.Item_1"),
+            ("BodyOut.Closure", "Eval.Closure"),
+            ("Lift.Geometry", "Eval.Item_0"),
+            ("Eval.Item_0", "Raise.Geometry"),
+            ("Raise.Geometry", "moved.Geometry"),
+            ("Eval.Item_1", "moved.Value"),
+            ("moved.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// A closure that evaluates itself and then moves the result up by 0.02, like Blender's
+/// `closure/recursive_closure` test: the recursion stops at Blender's stack limit.
+fn closure_recursion() -> Case {
+    let mut body_in = node(
+        "BodyIn",
+        "NodeClosureInput",
+        &[],
+        vec![],
+        vec![item(0, "Self", "Closure"), item(1, "Geometry", "Geometry")],
+    );
+    body_in.paired_output_node = Some("BodyOut".to_string());
+    let evaluate = |name: &str| {
+        node(
+            name,
+            "NodeEvaluateClosure",
+            &[],
+            vec![
+                sock("Closure", "Closure"),
+                item(0, "Geometry", "Geometry"),
+                item(1, "Self", "Closure"),
+            ],
+            vec![item(0, "Geometry", "Geometry")],
+        )
+    };
+    case(
+        "closure_recursion",
+        two_quads(vec![]),
+        vec![
+            body_in,
+            evaluate("Inner"),
+            node(
+                "Lift",
+                "GeometryNodeTransform",
+                &[],
+                vec![
+                    sock("Geometry", "Geometry"),
+                    value("Translation", SocketValue::Vec3([0.0, 0.0, 0.02])),
+                    value("Rotation", SocketValue::Vec3([0.0, 0.0, 0.0])),
+                    value("Scale", SocketValue::Vec3([1.0, 1.0, 1.0])),
+                ],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            node(
+                "BodyOut",
+                "NodeClosureOutput",
+                &[],
+                vec![item(0, "Geometry", "Geometry")],
+                vec![sock("Closure", "Closure")],
+            ),
+            evaluate("Outer"),
+        ],
+        &[
+            ("BodyIn.Item_0", "Inner.Closure"),
+            ("BodyIn.Item_1", "Inner.Item_0"),
+            ("BodyIn.Item_0", "Inner.Item_1"),
+            ("Inner.Item_0", "Lift.Geometry"),
+            ("Lift.Geometry", "BodyOut.Item_0"),
+            ("BodyOut.Closure", "Outer.Closure"),
+            ("In.Geometry", "Outer.Item_0"),
+            ("BodyOut.Closure", "Outer.Item_1"),
+            ("Outer.Item_0", "Out.Geometry"),
         ],
     )
 }

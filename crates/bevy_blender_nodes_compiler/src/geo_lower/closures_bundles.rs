@@ -26,8 +26,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use emit::{emit_rust_field_instr, emit_rust_geo_instr, infer_kind, rust_field_expr};
 pub(crate) use runtime::{eval_dyn_mut, eval_dyn_readonly, eval_field_val, eval_geo, prewarm};
 
-/// Maximum nested evaluations of one `Evaluate Closure` node before it becomes pass-through.
-const CLOSURE_RECURSION_LIMIT: usize = 3;
+/// Blender's default `geometry_nodes_stack_limit` (100 compute contexts, the modifier's own
+/// included): an `Evaluate Closure` nested inside this many closure and group contexts becomes
+/// pass-through.
+const STACK_LIMIT: usize = 100 - 1;
 
 /// Instructions owned by the closure / list / bundle / importer lowering.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -388,7 +390,27 @@ pub(crate) struct ClosureDef {
 pub(crate) struct CbLower {
     closures: Vec<ClosureDef>,
     eval_stack: Vec<(String, String)>,
+    /// Lowered closure bodies by closure, evaluate node and argument registers, so every
+    /// output of one evaluation reads the same body (and the same anonymous attributes).
+    bodies: BTreeMap<BodyKey, BodyMemo>,
+    /// Node groups being lowered around the current node (each is a compute context).
+    group_depth: usize,
 }
+
+/// Counts a node group's compute context while its tree is lowered.
+pub(super) fn enter_group(ctx: &mut GeoLowerCtx<'_>) {
+    ctx.zones_vol.cb.group_depth += 1;
+}
+
+/// Ends a node group context opened by [`enter_group`].
+pub(super) fn exit_group(ctx: &mut GeoLowerCtx<'_>) {
+    ctx.zones_vol.cb.group_depth = ctx.zones_vol.cb.group_depth.saturating_sub(1);
+}
+
+/// Identifies one evaluation of a closure: closure id, evaluate node and argument registers.
+type BodyKey = (u32, String, String, Vec<GeoReg>);
+/// The lowered nodes of a closure body: socket memo and primary geometry registers.
+type BodyMemo = (BTreeMap<(String, String), GeoReg>, BTreeMap<String, GeoReg>);
 
 pub(super) fn push_cb(ctx: &mut GeoLowerCtx<'_>, instr: CbInstr) -> GeoReg {
     ctx.prog
@@ -522,21 +544,15 @@ fn lower_evaluate_closure(
         return pass_through(node, out_sock, scope, ctx, depth);
     };
     let key = (scope.tree.name.clone(), node.name.clone());
-    let nested = ctx
-        .zones_vol
-        .cb
-        .eval_stack
-        .iter()
-        .filter(|k| **k == key)
-        .count();
-    if nested >= CLOSURE_RECURSION_LIMIT {
+    let cb = &ctx.zones_vol.cb;
+    if cb.eval_stack.len() + cb.group_depth >= STACK_LIMIT {
         return pass_through(node, out_sock, scope, ctx, depth);
     }
     let Some(def) = ctx.zones_vol.cb.closures.get(id as usize).cloned() else {
         return pass_through(node, out_sock, scope, ctx, depth);
     };
     ctx.zones_vol.cb.eval_stack.push(key);
-    let reg = inline_closure_output(node, out_sock, &def, scope, ctx, depth);
+    let reg = inline_closure_output(node, out_sock, (id, &def), scope, ctx, depth);
     ctx.zones_vol.cb.eval_stack.pop();
     reg
 }
@@ -587,7 +603,7 @@ pub(super) fn resolve_closure<'a>(
 fn inline_closure_output(
     node: &GraphNodeIr,
     out_sock: &NodeSocketIr,
-    def: &ClosureDef,
+    (id, def): (u32, &ClosureDef),
     scope: &mut TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
@@ -621,6 +637,43 @@ fn inline_closure_output(
     else {
         return default_reg(ctx, &out_sock.bl_idname);
     };
-    let mut body_scope = closure_body_scope(def, tree, in_node, out_node, &args);
-    eval_geo_socket(out_node, target, &mut body_scope, ctx, depth + 1)
+    let live = live_definition(def, scope);
+    let mut body_scope = closure_body_scope(&live, tree, in_node, out_node, &args);
+    let body_key: BodyKey = (
+        id,
+        scope.tree.name.clone(),
+        node.name.clone(),
+        args.values().copied().collect(),
+    );
+    if let Some((memo, primary)) = ctx.zones_vol.cb.bodies.get(&body_key) {
+        body_scope
+            .memo
+            .extend(memo.iter().map(|(k, &v)| (k.clone(), v)));
+        body_scope
+            .node_primary_geo
+            .extend(primary.iter().map(|(k, &v)| (k.clone(), v)));
+    }
+    let reg = eval_geo_socket(out_node, target, &mut body_scope, ctx, depth + 1);
+    ctx.zones_vol
+        .cb
+        .bodies
+        .insert(body_key, (body_scope.memo, body_scope.node_primary_geo));
+    reg
+}
+
+/// The closure definition as seen from `scope`. A closure evaluated in the tree instance that
+/// defined it sees every node lowered there since the definition (for example a Capture
+/// Attribute feeding both the body and the evaluated geometry), so those nodes are shared
+/// instead of lowered again with fresh anonymous attribute names.
+fn live_definition(def: &ClosureDef, scope: &TreeScope<'_>) -> ClosureDef {
+    let mut live = def.clone();
+    if scope.tree.name == def.tree && scope.inputs == def.inputs {
+        for (key, &reg) in &scope.memo {
+            live.memo.entry(key.clone()).or_insert(reg);
+        }
+        for (name, &reg) in &scope.node_primary_geo {
+            live.primary.entry(name.clone()).or_insert(reg);
+        }
+    }
+    live
 }

@@ -578,3 +578,32 @@ fn star_outer_points_selection_stays_anonymous() {
         .collect();
     assert_eq!(outer, [true, false, true, false, true, false]);
 }
+
+/// Blender 5.2: the body moves the points by the vector captured outside the closure (+1 in z),
+/// and the positions it captures there are read after the closure, below the final +1.
+#[test]
+fn closure_bodies_share_anonymous_attributes() {
+    let geo = both("closure_anonymous_attributes");
+    let moved = match geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "moved".to_string()))
+    {
+        Some(AttrColumn::Vec3(v)) => v.clone(),
+        other => panic!("moved: {other:?}"),
+    };
+    for (p, m) in geo.points.positions.iter().zip(&moved) {
+        assert!((p.z - 2.0).abs() < 1e-6, "position {p}");
+        assert_eq!(*m, Vec3::new(p.x, p.y, 1.0));
+    }
+}
+
+/// Blender 5.2 evaluates the self-recursive closure 99 times (stack limit 100, the modifier
+/// context included) before the innermost evaluation becomes pass-through: z rises by 1.98.
+#[test]
+fn closure_recursion_stops_at_blenders_stack_limit() {
+    let geo = both("closure_recursion");
+    for p in &geo.points.positions {
+        assert!((p.z - 1.98).abs() < 1e-4, "position {p}");
+    }
+}
