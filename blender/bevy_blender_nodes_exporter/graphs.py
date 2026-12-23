@@ -215,6 +215,11 @@ def node_record(node):
         for sock in node.inputs:
             if sock.identifier == "Path" and isinstance(getattr(sock, "default_value", None), str):
                 props["bbn_resolved_path"] = bpy.path.abspath(sock.default_value)
+    if node.bl_idname == "GeometryNodeImportVDB":
+        # The key of the grids exported for this file, also when the blend file is unsaved.
+        path = getattr(node.inputs.get("Path"), "default_value", None)
+        if isinstance(path, str):
+            props["bbn_resolved_path"] = bpy.path.abspath(path)
     if node.bl_idname == "FunctionNodeInputIntVector":
         vec = list(getattr(node, "vector", (0, 0, 0)))
         props["vector"] = [float(vec[0]), float(vec[1]), float(vec[2]) if len(vec) > 2 else 0.0]

@@ -170,6 +170,7 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
         collections: BTreeMap::new(),
         geo_images: BTreeMap::new(),
         fonts: BTreeMap::new(),
+        volume_files: BTreeMap::new(),
         collection_children: BTreeMap::new(),
         referenced_meshes: BTreeMap::new(),
         referenced_curves: BTreeMap::new(),

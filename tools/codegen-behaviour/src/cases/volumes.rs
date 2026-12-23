@@ -1,7 +1,7 @@
 //! Volume and grid nodes.
 
 use super::{Case, case, node, sock, two_quads, value};
-use bevy_blender_nodes_ir::{DynamicItemIr, GraphNodeIr, SocketValue};
+use bevy_blender_nodes_ir::{DynamicItemIr, GraphNodeIr, GridIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
     vec![
@@ -19,6 +19,7 @@ pub(super) fn all() -> Vec<Case> {
         sdf_booleans(),
         advect_sdf(),
         grid_math_switch_repeat(),
+        import_vdb(),
     ]
 }
 
@@ -1224,4 +1225,74 @@ fn grid_math_switch_repeat() -> Case {
         ("grid_val.Geometry", "Out.Geometry"),
     ];
     case("grid_math_switch_repeat", two_quads(vec![]), nodes, &wires)
+}
+
+/// Import VDB -> Get Named Grid -> Grid to Points over a grid the exporter packed: two voxels
+/// (one more inactive), and an 8³ tile, with 0.25 voxels.
+fn import_vdb() -> Case {
+    const PATH: &str = "/data/cloud.vdb";
+    let mut transform = [0.0; 16];
+    for i in 0..3 {
+        transform[i * 5] = 0.25;
+    }
+    transform[15] = 1.0;
+    let grid = GridIr {
+        name: "density".into(),
+        value_type: "FLOAT".into(),
+        class: "FOG_VOLUME".into(),
+        transform,
+        background: vec![0.5],
+        blocks: vec![[1, 2, 3, 1], [4, 2, 3, 1], [-9, 0, 5, 1], [16, 16, 16, 8]],
+        active: vec![true, false, true, true],
+        values: vec![2.0, 7.0, -1.5, 3.0],
+    };
+    let nodes = vec![
+        node(
+            "Import",
+            "GeometryNodeImportVDB",
+            &[("bbn_resolved_path", PATH)],
+            vec![value("Path", SocketValue::Str(PATH.into()))],
+            vec![sock("Volume", "Geometry")],
+        ),
+        node(
+            "Get",
+            "GeometryNodeGetNamedGrid",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Volume", "Geometry"),
+                value("Name", SocketValue::Str("density".into())),
+                value("Remove", SocketValue::Bool(true)),
+            ],
+            vec![sock("Volume", "Geometry"), sock("Grid", "Float")],
+        ),
+        node(
+            "G2P",
+            "GeometryNodeGridToPoints",
+            &[("data_type", "FLOAT")],
+            vec![sock("Grid", "Float")],
+            vec![sock("Points", "Geometry"), sock("Value", "Float")],
+        ),
+        node(
+            "StoreVal",
+            "GeometryNodeStoreNamedAttribute",
+            &[("data_type", "FLOAT"), ("domain", "POINT")],
+            vec![
+                sock("Geometry", "Geometry"),
+                value("Selection", SocketValue::Bool(true)),
+                value("Name", SocketValue::Str("grid_val".into())),
+                sock("Value", "Float"),
+            ],
+            vec![sock("Geometry", "Geometry")],
+        ),
+    ];
+    let wires = [
+        ("Import.Volume", "Get.Volume"),
+        ("Get.Grid", "G2P.Grid"),
+        ("G2P.Points", "StoreVal.Geometry"),
+        ("G2P.Value", "StoreVal.Value"),
+        ("StoreVal.Geometry", "Out.Geometry"),
+    ];
+    let mut fixture = case("import_vdb", two_quads(vec![]), nodes, &wires);
+    fixture.project.volume_files.insert(PATH.into(), vec![grid]);
+    fixture
 }

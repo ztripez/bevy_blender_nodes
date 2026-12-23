@@ -49,6 +49,8 @@ mod geo_textures;
 mod geometry_sources;
 #[path = "cases/guides.rs"]
 mod guides;
+#[path = "cases/import_vdb.rs"]
+mod import_vdb;
 #[path = "cases/instance_nodes.rs"]
 mod instance_nodes;
 #[path = "cases/matrices_utils.rs"]

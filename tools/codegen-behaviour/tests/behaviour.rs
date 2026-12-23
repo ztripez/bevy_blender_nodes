@@ -351,6 +351,26 @@ fn cube_topology_field_to_grid_and_grid_to_points_agree() {
 }
 
 #[test]
+fn import_vdb_points_match_blender() {
+    // Blender 5.2 gives these points and values for the same file, in this order.
+    let geo = both("import_vdb");
+    assert_eq!(
+        geo.points.positions,
+        [
+            Vec3::new(4.0, 4.0, 4.0),
+            Vec3::new(-2.25, 0.0, 1.25),
+            Vec3::new(0.25, 0.5, 0.75)
+        ]
+    );
+    assert_eq!(
+        geo.points
+            .attributes
+            .get(&(Domain::Point, "grid_val".to_string())),
+        Some(&AttrColumn::Float(vec![3.0, -1.5, 2.0]))
+    );
+}
+
+#[test]
 fn distribute_points_in_volume_and_grid_agree() {
     let geo = both("distribute_in_volume_and_grid");
     assert!(!geo.points.positions.is_empty());

@@ -334,6 +334,12 @@ pub enum StrInstr {
         /// Names in Blender's order.
         names: Vec<String>,
     },
+    /// `GeometryNodeImportVDB`: the volume of the grids exported from the `.vdb` file at `path`.
+    ImportVdb {
+        /// Absolute path the exporter read, the key of
+        /// [`bevy_blender_nodes_ir::ProjectIr::volume_files`].
+        path: String,
+    },
     /// `Curve Instances` or `Remainder` of `GeometryNodeStringToCurves`.
     Text(Box<super::text_ops::TextInstr>),
 }
@@ -341,7 +347,8 @@ pub enum StrInstr {
 impl StrInstr {
     /// `true` for the `Curve Instances` output.
     pub(super) const fn produces_geometry(&self) -> bool {
-        matches!(self, Self::Text(t) if t.produces_geometry())
+        matches!(self, Self::ImportVdb { .. })
+            || matches!(self, Self::Text(t) if t.produces_geometry())
     }
 
     /// Operand registers.
@@ -358,7 +365,7 @@ impl StrInstr {
                 characters,
                 flags,
             } => [*text, *characters].into_iter().chain(*flags).collect(),
-            Self::NameList { .. } => Vec::new(),
+            Self::NameList { .. } | Self::ImportVdb { .. } => Vec::new(),
             Self::Text(t) => t.operand_regs(),
         }
     }
@@ -417,6 +424,7 @@ impl StrInstr {
                     items: names.iter().map(|n| item(Some(n.clone()))).collect(),
                 }))
             }
+            Self::ImportVdb { .. } => DynamicVal::Empty,
             Self::Text(t) => t.eval_remainder(dyn_at, field_at, fonts),
         }
     }
@@ -520,6 +528,7 @@ pub(super) fn rust_str_expr(
                 items.join(", ")
             )
         }
+        StrInstr::ImportVdb { .. } => "DynamicVal::Empty".to_owned(),
         StrInstr::Text(t) => t.rust_remainder_expr(kinds),
     };
     rust_ssa::coerce_expr(&raw, RustValKind::Dyn, out_kind)
@@ -674,6 +683,54 @@ pub(super) fn lower_collection_children(
     )
 }
 
+/// Lowers `GeometryNodeImportVDB` to the grids the exporter read from its literal `Path`.
+pub(super) fn lower_import_vdb(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+) -> Option<GeoReg> {
+    if node.bl_idname != "GeometryNodeImportVDB" {
+        return None;
+    }
+    let linked = sockets::input(node, "Path")
+        .is_some_and(|s| has_incoming_link(scope.tree, &node.name, &s.identifier));
+    let path = node_prop_str(node, "bbn_resolved_path", "").to_owned();
+    let error = if linked {
+        Some("the `Path` must be a literal, so the exporter can read the file".to_owned())
+    } else if let Some(grids) = ctx.project.volume_files.get(&path) {
+        grids
+            .iter()
+            .find_map(|g| bevy_blender_nodes_core::grid::grid_from_ir(g).err())
+    } else {
+        Some(format!(
+            "the grids of `{path}` were not exported; re-export with the current exporter"
+        ))
+    };
+    if let Some(message) = error {
+        crate::geo_lower::node_error(message, node, scope, ctx);
+    }
+    let instr = StrInstr::ImportVdb { path };
+    Some(
+        ctx.prog
+            .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::Str(Box::new(
+                instr,
+            ))))),
+    )
+}
+
+/// Interpreter volume of a [`StrInstr::ImportVdb`].
+pub(super) fn eval_import_vdb(
+    state: &InterpState<'_>,
+    path: &str,
+) -> bevy_blender_nodes_core::GeoData {
+    state
+        .project
+        .volume_files
+        .get(path)
+        .and_then(|grids| bevy_blender_nodes_core::grid::volume_from_ir(grids).ok())
+        .unwrap_or_default()
+}
+
 /// The names and index of a `Get List Item` reading a `Collection Children` list.
 pub(in crate::geo_lower) fn name_list_item(
     prog: &crate::geo_lower::GeoSsaProgram,
@@ -704,6 +761,7 @@ pub(super) fn emit_rust_geo(out: &mut String, kinds: &[RustValKind], id: u32, in
     use std::fmt::Write as _;
     let expr = match instr {
         StrInstr::Text(t) if t.produces_geometry() => t.rust_curves_expr(kinds),
+        StrInstr::ImportVdb { path } => format!("ctx.volume_file({path:?})"),
         _ => "Arc::new(GeoData::default())".to_owned(),
     };
     let _ = writeln!(out, "        let reg_{id}: Arc<GeoData> = {expr};");

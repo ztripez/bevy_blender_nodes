@@ -641,6 +641,7 @@ fn intercept_query_or_dyn_name(
             .or_else(|| string_ops::lower_str(node, scope, ctx, depth))
             .or_else(|| text_ops::lower(node, out_ident, scope, ctx, depth))
             .or_else(|| string_ops::lower_collection_children(node, out_ident, scope, ctx, depth))
+            .or_else(|| string_ops::lower_import_vdb(node, scope, ctx))
             .or_else(|| image_ops::lower(node, out_ident, scope, ctx, depth))
             .or_else(|| {
                 super::closures_bundles::intercept_node(node, out_ident, scope, ctx, depth)
@@ -1730,6 +1731,9 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &ZonesVolInstr) -> Op
         ZonesVolInstr::Str(s) => match s.as_ref() {
             string_ops::StrInstr::Text(t) if t.produces_geometry() => {
                 Some(text_ops::eval_curves(state, t))
+            }
+            string_ops::StrInstr::ImportVdb { path } => {
+                Some(string_ops::eval_import_vdb(state, path))
             }
             _ => None,
         },

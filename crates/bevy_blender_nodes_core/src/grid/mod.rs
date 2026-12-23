@@ -11,6 +11,7 @@ mod diff;
 mod edit;
 mod filter;
 mod function;
+mod ir;
 mod level_set;
 pub mod mesher;
 mod morph;
@@ -37,6 +38,7 @@ pub use edit::{
 };
 pub use filter::{grid_mean, grid_median};
 pub use function::grid_function_context;
+pub use ir::{grid_from_ir, volume_from_ir};
 pub use level_set::{
     sdf_grid_fillet, sdf_grid_laplacian, sdf_grid_mean, sdf_grid_mean_curvature, sdf_grid_median,
     sdf_grid_offset,

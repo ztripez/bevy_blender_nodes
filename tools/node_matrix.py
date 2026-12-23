@@ -178,6 +178,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeFieldOnDomain": "`QUATERNION` data type rejected.",
     "GeometryNodeGetAttributeNames": "Only usable as the Transfer Attributes `Attribute Names` source.",
     "GeometryNodeImportCSV": "Reads the file at run time; `//` resolves against the exporting .blend directory. Columns are Int or Float only.",
+    "GeometryNodeImportVDB": "The exporter reads the file and packs its grids with the asset, so `Path` must be a literal and the file is not read at run time. Float, Int, Bool and Vector grids with linear transforms only; tiles up to 128³ are stored as 8³ blocks, larger ones and duplicate grid names are errors. Re-export after the file changes.",
     "GeometryNodeImportOBJ": "Reads the file at run time; `//` resolves against the exporting .blend directory. Drops `vn` normals, `l` edges and material definitions (`usemtl` only sets the slot index).",
     "GeometryNodeImportPLY": "Reads the file at run time; `//` resolves against the exporting .blend directory. Only positions, faces and vertex UVs are kept.",
     "GeometryNodeImportSTL": "Reads the file at run time; `//` resolves against the exporting .blend directory.",

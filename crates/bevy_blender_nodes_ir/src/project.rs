@@ -366,6 +366,10 @@ pub struct ProjectIr {
     /// Fonts read by `String to Curves`, keyed by font name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fonts: BTreeMap<String, crate::font::FontIr>,
+    /// Grids of the `.vdb` files read by `GeometryNodeImportVDB`, keyed by absolute path, in
+    /// file order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub volume_files: BTreeMap<String, Vec<crate::grid::GridIr>>,
     /// F-Curve drivers on the root object's own transform channels.
     #[serde(default)]
     pub root_drivers: Vec<ObjectTransformDriverIr>,
@@ -415,6 +419,7 @@ impl ProjectIr {
             collection_children: BTreeMap::new(),
             geo_images: BTreeMap::new(),
             fonts: BTreeMap::new(),
+            volume_files: BTreeMap::new(),
             root_drivers: Vec::new(),
             modifier_drivers: Vec::new(),
             variants: BTreeMap::new(),

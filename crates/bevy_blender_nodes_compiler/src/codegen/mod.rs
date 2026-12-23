@@ -334,6 +334,8 @@ struct SerializedStaticPayload {
     geo_images: BTreeMap<String, bevy_blender_nodes_ir::GeoImageIr>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     fonts: BTreeMap<String, bevy_blender_nodes_ir::FontIr>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    volume_files: BTreeMap<String, Vec<bevy_blender_nodes_ir::GridIr>>,
 }
 
 fn serialize_resolved_slot(slot: &ResolvedTexSlot) -> SerializedTexSlot {
@@ -452,6 +454,7 @@ fn build_static_payload_and_pngs(
         root_drivers: bundle.project.root_drivers.clone(),
         geo_images: bundle.project.geo_images.clone(),
         fonts: bundle.project.fonts.clone(),
+        volume_files: bundle.project.volume_files.clone(),
     };
     Ok((payload, baked_pngs))
 }

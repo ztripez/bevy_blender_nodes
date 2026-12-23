@@ -3,6 +3,7 @@
 pub mod drivers;
 pub mod font;
 pub mod graph;
+pub mod grid;
 pub mod pack;
 pub mod project;
 
@@ -16,6 +17,7 @@ pub use graph::{
     AssetInputIr, ColorRampIr, ColorRampStopIr, CurveMapIr, DynamicItemIr, ExecStage, GeoTreeIr,
     GraphNodeIr, InputSourceIr, NodeLinkIr, NodeSocketIr, RawShaderTreeIr, SocketValue, ValueType,
 };
+pub use grid::GridIr;
 pub use pack::{
     AttributeFormatIr, IrIoError, PACK_MAGIC, PackedMesh, PackedMorphTarget, PackedVertexAttribute,
     load_mesh_pack, save_mesh_pack,

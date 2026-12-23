@@ -223,6 +223,47 @@ def check_collection_children(directory):
     assert not export_object_info(directory, upper.objects[0]).get("collection_children")
 
 
+def check_import_vdb(directory):
+    """Import VDB exports every stored voxel and tile of its file, and rejects what it cannot."""
+    import openvdb
+    directory.mkdir(parents=True, exist_ok=True)
+    density = openvdb.FloatGrid(background=0.5)
+    density.name = "density"
+    density.gridClass = openvdb.GridClass.FOG_VOLUME
+    access = density.getAccessor()
+    access.setValueOn((1, 2, 3), 2.0)
+    access.setValueOff((4, 2, 3), 7.0)
+    density.fill((16, 16, 16), (23, 23, 23), 3.0, True)
+    density.transform = openvdb.createLinearTransform(voxelSize=0.25)
+    velocity = openvdb.Vec3SGrid((0.0, 0.0, 0.0))
+    velocity.name = "velocity"
+    velocity.getAccessor().setValueOn((0, -1, 0), (1.0, 2.0, 3.0))
+    path = directory / "cloud.vdb"
+    openvdb.write(str(path), grids=[density, velocity])
+    obj, _, tree, output = make_graph("Cloud")
+    node = tree.nodes.new("GeometryNodeImportVDB")
+    node.inputs["Path"].default_value = str(path)
+    tree.links.new(node.outputs[0], output.inputs[0])
+    project = extractor.extract_project(obj, directory / "Cloud.bbn.json", export_pack=False)
+    grids = {g["name"]: g for g in project["volume_files"][str(path)]}
+    record = grids["density"]
+    assert record["class"] == "FOG_VOLUME" and record["background"] == [0.5], record["class"]
+    stored = sorted(zip(map(tuple, record["blocks"]), record["active"], record["values"]))
+    assert stored == [((1, 2, 3, 1), True, 2.0), ((4, 2, 3, 1), False, 7.0), ((16, 16, 16, 8), True, 3.0)], stored
+    assert record["transform"][0] == 0.25 and record["transform"][15] == 1.0, record["transform"]
+    assert grids["velocity"]["values"] == [1.0, 2.0, 3.0] and grids["velocity"]["value_type"] == "VECTOR"
+
+    doubled = openvdb.DoubleGrid()
+    doubled.name = "precise"
+    openvdb.write(str(path), grids=[doubled])
+    try:
+        extractor.extract_project(obj, directory / "Cloud.bbn.json", export_pack=False)
+    except ValueError as error:
+        assert "DoubleGrid grids are unsupported" in str(error), error
+    else:
+        raise AssertionError("a double grid must be rejected")
+
+
 def check_attribute_inputs():
     """A modifier input set to an attribute becomes a Named Attribute read and leaves the parameter table."""
     tree = bpy.data.node_groups.new("Attribute offset", "GeometryNodeTree")
@@ -855,6 +896,7 @@ def main():
     check_repeated_input_names(out / "repeated")
     check_fonts(out / "fonts")
     check_collection_children(out / "children")
+    check_import_vdb(out / "volumes")
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")

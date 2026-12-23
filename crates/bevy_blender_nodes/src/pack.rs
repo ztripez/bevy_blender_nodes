@@ -164,6 +164,9 @@ pub struct EmbeddedStaticPayload {
     /// Glyph tables of the fonts read by `String to Curves`.
     #[serde(default)]
     pub fonts: BTreeMap<String, bevy_blender_nodes_ir::FontIr>,
+    /// Grids of the `.vdb` files read by `Import VDB`, keyed by path.
+    #[serde(default)]
+    pub volume_files: BTreeMap<String, Vec<bevy_blender_nodes_ir::GridIr>>,
 }
 
 /// Pre-parsed static geometry, prototype collection tables, material metadata, and root drivers
@@ -186,6 +189,8 @@ pub struct StaticAssetContext {
     pub geo_images: BTreeMap<String, GeoImageIr>,
     /// Glyph tables of the fonts read by `String to Curves`, keyed by font name.
     pub fonts: BTreeMap<String, bevy_blender_nodes_ir::FontIr>,
+    /// Volumes of the `.vdb` files read by `Import VDB`, keyed by path.
+    pub volume_files: BTreeMap<String, Arc<GeoData>>,
 }
 
 impl StaticAssetContext {
@@ -210,12 +215,27 @@ impl StaticAssetContext {
             root_drivers: payload.root_drivers,
             geo_images: payload.geo_images,
             fonts: payload.fonts,
+            // The compiler checked that every exported grid converts.
+            volume_files: payload
+                .volume_files
+                .iter()
+                .map(|(path, grids)| {
+                    let geo =
+                        bevy_blender_nodes_core::grid::volume_from_ir(grids).unwrap_or_default();
+                    (path.clone(), Arc::new(geo))
+                })
+                .collect(),
         })
     }
 
     /// The glyph table of a font read by `String to Curves`.
     pub fn font(&self, name: &str) -> Option<&bevy_blender_nodes_ir::FontIr> {
         self.fonts.get(name)
+    }
+
+    /// The volume `Import VDB` reads from `path`, or an empty geometry.
+    pub fn volume_file(&self, path: &str) -> Arc<GeoData> {
+        self.volume_files.get(path).cloned().unwrap_or_default()
     }
 
     /// Returns the root object's base [`GeoData`] feeding `NodeGroupInput.Geometry`.
