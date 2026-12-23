@@ -166,9 +166,14 @@ impl Options<'_> {
     }
 
     fn object_info(&self, out: &str) -> Result<(), String> {
-        output(out, &["Geometry"])?;
+        output(
+            out,
+            &["Geometry", "Transform", "Location", "Rotation", "Scale"],
+        )?;
         self.property("transform_space", "ORIGINAL", &["ORIGINAL", "RELATIVE"])?;
-        self.fixed("As Instance", &SocketValue::Bool(false))?;
+        if out == "Geometry" {
+            self.fixed("As Instance", &SocketValue::Bool(false))?;
+        }
         if crate::sockets::input(self.node, "Object").is_none()
             && !self.node.properties.contains_key("object_name")
         {

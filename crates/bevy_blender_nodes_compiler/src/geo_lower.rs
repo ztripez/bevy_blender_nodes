@@ -3613,6 +3613,9 @@ fn lower_group_or_io_node(
             ctx.prog,
             node_prop_str(node, "collection", ""),
         )),
+        "GeometryNodeObjectInfo" if out_ident != "Geometry" => Some(
+            collections::lower_info_transform(node, out_ident, scope, ctx, depth),
+        ),
         "GeometryNodeCollectionInfo" | "GeometryNodeObjectInfo" => {
             Some(collections::lower_info(node, scope, ctx, depth))
         }

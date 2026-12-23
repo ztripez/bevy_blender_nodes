@@ -449,6 +449,8 @@ def extract_project(root_obj, out_json_path, export_pack=True):
             curves[obj.name] = mesh.curve_object(obj)
         elif obj.type == "MESH":
             meshes[obj.name] = read_mesh(obj)
+        elif obj.type == "EMPTY" and obj in object_targets:
+            pass  # No geometry; Object Info reads its transform from object_world_transforms.
         else:
             raise ValueError(f"{obj.name}: unsupported Object Info target type {obj.type}")
 
@@ -477,6 +479,10 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "input_mesh": read_mesh(root_obj) if root_obj.type == "MESH" else None,
         "referenced_curves": curves, "referenced_meshes": meshes,
         "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
+        "object_world_transforms": {
+            obj.name: [value for column in obj.matrix_world.col for value in column]
+            for obj in sorted(object_targets, key=lambda o: o.name) if obj.type in {"MESH", "CURVE", "EMPTY"}
+        },
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
         "output_attributes": output_attributes(modifier),
         "geo_images": {im.name: geo_image_record(im)

@@ -333,6 +333,11 @@ pub struct ProjectIr {
     /// Required for `RELATIVE` Object Info. Original-space geometry remains in source space.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub object_relative_transforms: BTreeMap<String, [f32; 16]>,
+    /// World matrices of objects referenced by `GeometryNodeObjectInfo`, stored column-major.
+    /// They feed the `ORIGINAL` space `Transform`, `Location`, `Rotation` and `Scale` outputs.
+    /// Empties appear here without geometry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub object_world_transforms: BTreeMap<String, [f32; 16]>,
     /// Collections referenced by `GeometryNodeCollectionInfo` keyed by collection name.
     #[serde(default)]
     pub collections: BTreeMap<String, PrototypeCollectionIr>,
@@ -383,6 +388,7 @@ impl ProjectIr {
             referenced_curves: BTreeMap::new(),
             referenced_meshes: BTreeMap::new(),
             object_relative_transforms: BTreeMap::new(),
+            object_world_transforms: BTreeMap::new(),
             collections: BTreeMap::new(),
             geo_images: BTreeMap::new(),
             root_drivers: Vec::new(),

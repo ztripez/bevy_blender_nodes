@@ -1309,7 +1309,7 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
             vec![sock(out, "NodeSocketGeometry", None)],
         )
     };
-    let mut cases = vec![(op("GeometryNodeObjectInfo", "Location"), None, "Location")];
+    let mut cases = Vec::new();
     let mut relative = op("GeometryNodeObjectInfo", "Geometry");
     relative.properties.insert(
         "transform_space".into(),

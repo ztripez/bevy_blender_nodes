@@ -613,3 +613,21 @@ fn color_and_rotation_parameters_reach_the_graph() {
         other => panic!("turned: expected a vector column, got {other:?}"),
     }
 }
+
+#[test]
+fn object_info_outputs_the_target_transform_and_an_empty_adds_no_geometry() {
+    let geo = both("object_info_transform");
+    assert_eq!(geo.points.positions.len(), 6);
+    assert!(
+        geo.points.positions[0].abs_diff_eq(Vec3::new(1., 2., 3.), 1e-6),
+        "{:?}",
+        geo.points.positions
+    );
+    match geo.points.attributes.get(&(Domain::Point, "scale".into())) {
+        Some(AttrColumn::Vec3(values)) => assert!(
+            values.iter().all(|v| v.abs_diff_eq(Vec3::splat(2.), 1e-6)),
+            "{values:?}"
+        ),
+        other => panic!("scale: expected a vector column, got {other:?}"),
+    }
+}

@@ -65,6 +65,70 @@ pub(super) fn lower_info(
     }
 }
 
+/// Lowers the `Transform`, `Location`, `Rotation` or `Scale` output of Object Info.
+///
+/// Blender reads the target's world matrix (`ORIGINAL`) or its matrix relative to the
+/// modifier object (`RELATIVE`) and splits it like Separate Transform. Both matrices are
+/// exported constants, so the target must be a fixed object.
+pub(super) fn lower_info_transform(
+    node: &GraphNodeIr,
+    output: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let source = if let Some(socket) = sockets::input(node, "Object") {
+        eval_geo_socket(node, socket, scope, ctx, depth + 1)
+    } else {
+        object_binding(ctx.prog, node_prop_str(node, "object_name", ""))
+    };
+    let relative = node_prop_str(node, "transform_space", "ORIGINAL") == "RELATIVE";
+    let matrix = match ctx.prog.instructions[source.0 as usize].clone() {
+        GeoInstr::ConstObject(Some(name)) => {
+            let table = if relative {
+                &ctx.project.object_relative_transforms
+            } else {
+                &ctx.project.object_world_transforms
+            };
+            table.get(&name).copied().ok_or_else(|| {
+                format!("Object Info `{output}` needs the exported transform of {name:?}; re-export the Blender asset with the current exporter")
+            })
+        }
+        _ => Err(format!(
+            "Object Info `{output}` requires a fixed object; a switched or unassigned object is unsupported"
+        )),
+    };
+    let matrix = matrix.and_then(|m| {
+        if m.iter().all(|v| v.is_finite()) {
+            Ok(m)
+        } else {
+            Err("non-finite Object Info transform".to_string())
+        }
+    });
+    let matrix = match matrix {
+        Ok(m) => m,
+        Err(message) => {
+            ctx.diagnostics.push(CompilerDiagnostic {
+                severity: DiagnosticSeverity::Error,
+                tree: scope.tree.name.clone(),
+                node: node.name.clone(),
+                bl_idname: node.bl_idname.clone(),
+                message,
+            });
+            [0.0; 16]
+        }
+    };
+    let transform = ctx.prog.push(GeoInstr::ConstMat4(matrix));
+    let output = match output {
+        "Location" => super::SeparateTransformOut::Translation,
+        "Rotation" => super::SeparateTransformOut::Rotation,
+        "Scale" => super::SeparateTransformOut::Scale,
+        _ => return transform,
+    };
+    ctx.prog
+        .push(GeoInstr::SeparateTransform { transform, output })
+}
+
 fn object_info(
     project: &ProjectIr,
     object_name: String,
@@ -73,6 +137,10 @@ fn object_info(
     if !project.referenced_curves.contains_key(&object_name)
         && !project.referenced_meshes.contains_key(&object_name)
     {
+        if project.object_world_transforms.contains_key(&object_name) {
+            // An exported target without geometry is an empty, whose geometry is empty.
+            return Ok(GeoInstr::JoinGeometry { inputs: vec![] });
+        }
         return Err(format!(
             "Object Info requires an exported mesh or curve for `{object_name}`"
         ));
