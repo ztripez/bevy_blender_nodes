@@ -202,7 +202,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeRotateInstances": "`Local Space` must be literal (unlinked); `Pivot Point` may be a field.",
     "GeometryNodeSampleCurve": "Rotation and matrix `Value` types rejected; colors drop alpha.",
     "GeometryNodeSampleIndex": "No Grease Pencil `LAYER` domain.",
-    "GeometryNodeScaleElements": "`domain=FACE`, `scale_mode=UNIFORM`, and literal `Center=(0,0,0)` only (`EDGE`, `SINGLE_AXIS`, non-origin center rejected).",
+    "GeometryNodeScaleElements": "`FACE` and `EDGE` domains, Uniform and Single Axis modes, field Scale, Center and Axis; islands of connected elements scale about their mean center as in Blender. A linked `Scale Mode` is rejected.",
     "GeometryNodeScaleInstances": "`Local Space` must be literal (unlinked); `Center` may be a field; in global space `Scale` must be a constant uniform vector (instances are stored as TRS, which cannot hold shear).",
     "GeometryNodeSeparateComponents": "`Mesh`, `Point Cloud`, `Curve`, `Instances` only; `Grease Pencil` and `Volume` rejected.",
     "GeometryNodeSeparateGeometry": "No Grease Pencil `LAYER` domain.",

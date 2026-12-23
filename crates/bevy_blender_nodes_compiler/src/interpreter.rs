@@ -15,18 +15,20 @@ use bevy_blender_nodes_core::{
     AccumulateMode, AttrColumn, EvaluatedCurve, FieldStatOp, FieldValueType, GeoData, PointTable,
     TransferDomainIds, TransferPatternMode, align_euler_to_vector, align_rotation_to_vector,
     axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix, combine_transform,
-    curve_to_mesh, curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat,
-    eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
-    eval_integer_math, flip_faces, hash_value_color, hash_value_float, hash_value_int,
-    hash_value_mat4, hash_value_quat, hash_value_string, hash_value_vec3, invert_matrix,
-    matrix_determinant, matrix_multiply, matrix_svd, mesh_circle, mesh_cone, mesh_cube,
-    mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere,
-    primitives::extrude_faces_with_offset, project_point, quat_to_euler_xyz,
-    quaternion_to_rotation, radial_tiling, random_value_bool, random_value_float, random_value_int,
-    random_value_vec3, rotate_euler, rotate_rotation, rotation_to_axis_angle,
-    rotation_to_quaternion_elem, scale_elements_faces, separate_matrix_element, separate_transform,
-    set_material_index, set_shade_smooth, subdivide_mesh, transform_direction, transform_point,
-    transpose_matrix, vector_rotate,
+    curve_to_mesh,
+    curves::ops as curve_ops,
+    distribute_points_on_faces, euler_xyz_to_quat, eval_blender_math, eval_blender_vec_math,
+    eval_boolean_math, eval_compare_f32, eval_integer_math, flip_faces, hash_value_color,
+    hash_value_float, hash_value_int, hash_value_mat4, hash_value_quat, hash_value_string,
+    hash_value_vec3, invert_matrix, matrix_determinant, matrix_multiply, matrix_svd, mesh_circle,
+    mesh_cone, mesh_cube, mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere,
+    primitives::extrude_faces_with_offset,
+    project_point, quat_to_euler_xyz, quaternion_to_rotation, radial_tiling, random_value_bool,
+    random_value_float, random_value_int, random_value_vec3, rotate_euler, rotate_rotation,
+    rotation_to_axis_angle, rotation_to_quaternion_elem,
+    scale_elements::{ScaleElementsDomain, scale_elements},
+    separate_matrix_element, separate_transform, set_material_index, set_shade_smooth,
+    subdivide_mesh, transform_direction, transform_point, transpose_matrix, vector_rotate,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
@@ -950,37 +952,16 @@ fn eval_geo_mesh_ops_only(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
             *offset,
             *offset_scale,
         )),
-        GeoInstr::ScaleElementsFaces {
+        GeoInstr::ScaleElements {
             mesh,
+            edges,
             selection,
             scale,
-        } => {
-            if let Some(s) = selection {
-                prewarm_geo_deps(state, *s);
-            }
-            prewarm_geo_deps(state, *scale);
-            let base = (*eval_geo_reg(state, *mesh)).clone();
-            let fc = base.points.face_count();
-            let mask: Vec<bool> = (0..fc)
-                .map(|f| {
-                    selection.is_none_or(|sr| {
-                        eval_field(state, sr, EvalContext::on(&base, AttrDomainIr::Face, f))
-                            .as_bool()
-                    })
-                })
-                .collect();
-            let scales: Vec<f32> = (0..fc)
-                .map(|f| {
-                    eval_field(state, *scale, EvalContext::on(&base, AttrDomainIr::Face, f))
-                        .as_f32()
-                })
-                .collect();
-            Some(scale_elements_faces(
-                base,
-                |f| mask.get(f).copied().unwrap_or(false),
-                |f| scales.get(f).copied().unwrap_or(1.0),
-            ))
-        }
+            center,
+            axis,
+        } => Some(eval_scale_elements(
+            state, *mesh, *edges, *selection, *scale, *center, *axis,
+        )),
         GeoInstr::SubdivideMesh { mesh, level } => {
             let lvl = eval_scalar(state, *level).as_i32().clamp(0, 6) as u32;
             let base = (*eval_geo_reg(state, *mesh)).clone();
@@ -1427,6 +1408,53 @@ fn instance_transform_fields(
         })
         .unzip();
     (base, selected, values)
+}
+
+fn eval_scale_elements(
+    state: &mut InterpState<'_>,
+    mesh: GeoReg,
+    edges: bool,
+    selection: Option<GeoReg>,
+    scale: GeoReg,
+    center: Option<GeoReg>,
+    axis: Option<GeoReg>,
+) -> GeoData {
+    for reg in [Some(scale), selection, center, axis].into_iter().flatten() {
+        prewarm_geo_deps(state, reg);
+    }
+    let base = (*eval_geo_reg(state, mesh)).clone();
+    let (domain, dom, len) = if edges {
+        (
+            ScaleElementsDomain::Edge,
+            AttrDomainIr::Edge,
+            base.points.edges.len(),
+        )
+    } else {
+        (
+            ScaleElementsDomain::Face,
+            AttrDomainIr::Face,
+            base.points.face_count(),
+        )
+    };
+    let eval = |reg: GeoReg, i| eval_field(state, reg, EvalContext::on(&base, dom, i));
+    let mask: Vec<bool> = (0..len)
+        .map(|i| selection.is_none_or(|r| eval(r, i).as_bool()))
+        .collect();
+    let scales: Vec<f32> = (0..len).map(|i| eval(scale, i).as_f32()).collect();
+    let centers: Vec<Option<Vec3>> = (0..len)
+        .map(|i| center.map(|r| eval(r, i).as_vec3()))
+        .collect();
+    let axes: Vec<Option<Vec3>> = (0..len)
+        .map(|i| axis.map(|r| eval(r, i).as_vec3()))
+        .collect();
+    scale_elements(
+        base.clone(),
+        domain,
+        |i| mask[i],
+        |i| scales[i],
+        |i| centers[i],
+        |i| axes[i],
+    )
 }
 
 /// Per-instance values of a pivot or center field; empty when it is the origin.

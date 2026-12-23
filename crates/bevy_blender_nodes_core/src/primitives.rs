@@ -379,10 +379,10 @@ impl ExtrudeSideBuf {
     }
 }
 
-/// Scales selected polygon faces around their centroids (`GeometryNodeScaleElements`).
+/// Scales selected faces uniformly about their island centers (`GeometryNodeScaleElements`).
 #[must_use]
 pub fn scale_elements_faces<FSel, FScale>(
-    mut geo: GeoData,
+    geo: GeoData,
     select_face: FSel,
     scale_fn: FScale,
 ) -> GeoData
@@ -390,38 +390,14 @@ where
     FSel: Fn(usize) -> bool,
     FScale: Fn(usize) -> f32,
 {
-    let pt = &mut geo.points;
-    let fc = pt.face_count();
-    let mut delta_accum = vec![Vec3::ZERO; pt.positions.len()];
-    let mut delta_hits = vec![0u32; pt.positions.len()];
-    for f in 0..fc {
-        if !select_face(f) {
-            continue;
-        }
-        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
-        let corners = &pt.face_corners[s..e];
-        if corners.is_empty() {
-            continue;
-        }
-        let center: Vec3 = corners
-            .iter()
-            .map(|&vi| pt.positions[vi as usize])
-            .sum::<Vec3>()
-            / (corners.len() as f32);
-        let sc = scale_fn(f);
-        for &vi in corners {
-            let p = pt.positions[vi as usize];
-            delta_accum[vi as usize] += center + (p - center) * sc - p;
-            delta_hits[vi as usize] += 1;
-        }
-    }
-    for (i, p) in pt.positions.iter_mut().enumerate() {
-        if delta_hits[i] > 0 {
-            *p += delta_accum[i] / (delta_hits[i] as f32);
-        }
-    }
-    recompute_vertex_normals(pt);
-    geo
+    crate::scale_elements::scale_elements(
+        geo,
+        crate::scale_elements::ScaleElementsDomain::Face,
+        select_face,
+        scale_fn,
+        |_| None,
+        |_| None,
+    )
 }
 
 /// Uniformly quad-subdivides every polygon face `level` times (`GeometryNodeSubdivideMesh`).

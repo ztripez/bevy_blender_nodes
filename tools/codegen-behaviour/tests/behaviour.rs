@@ -5,7 +5,7 @@ use bevy_blender_nodes_compiler::{
 };
 use bevy_blender_nodes_core::{AttrColumn, GeoData};
 use bevy_blender_nodes_ir::AttrDomainIr as Domain;
-use bevy_math::{Mat4, Quat, Vec3, Vec4};
+use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec4};
 use codegen_behaviour::{cases, generated};
 
 /// Interpreted geometry of fixture `name`, after checking that the generated plugin agrees.
@@ -711,4 +711,49 @@ fn object_info_outputs_the_target_transform_and_an_empty_adds_no_geometry() {
         ),
         other => panic!("scale: expected a vector column, got {other:?}"),
     }
+}
+
+fn assert_positions(geo: &GeoData, expected: &[Vec3]) {
+    assert_eq!(geo.points.positions.len(), expected.len());
+    for (got, want) in geo.points.positions.iter().zip(expected) {
+        assert!(
+            got.abs_diff_eq(*want, 1e-5),
+            "{:?} != {expected:?}",
+            geo.points.positions
+        );
+    }
+}
+
+#[test]
+fn scale_elements_scales_each_face_island_about_its_center() {
+    let geo = both("scale_face_islands");
+    let quad = |center: Vec3, half: Vec2| {
+        [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)]
+            .map(|(x, y)| center + Vec3::new(x * half.x, y * half.y, 0.0))
+    };
+    let mut expected = quad(Vec3::new(0.5, 0.5, 0.0), Vec2::splat(0.25)).to_vec();
+    expected.extend(quad(Vec3::new(4.0, 1.0, 1.0), Vec2::splat(0.5)));
+    assert_positions(&geo, &expected);
+}
+
+#[test]
+fn scale_elements_scales_edges_along_one_axis() {
+    let geo = both("scale_edges_on_axis");
+    // Blender's single-axis transform: scale 2 along the normalized axis about the center.
+    let (center, axis) = (
+        Vec3::new(1.0, 0.0, 0.5),
+        Vec3::new(1.0, 1.0, 0.0).normalize(),
+    );
+    let expected: Vec<Vec3> = [
+        [0., 0., 0.],
+        [1., 0., 0.],
+        [3., 0., 0.],
+        [0., 1., 0.],
+        [1., 1., 0.],
+        [3., 1., 0.],
+    ]
+    .map(Vec3::from_array)
+    .map(|p| p + (p - center).dot(axis) * axis)
+    .to_vec();
+    assert_positions(&geo, &expected);
 }

@@ -1651,14 +1651,24 @@ pub enum GeoInstr {
         /// Per-face displacement multiplier.
         offset_scale: GeoReg,
     },
-    /// `GeometryNodeScaleElements` (`FACE` domain).
-    ScaleElementsFaces {
+    /// `GeometryNodeScaleElements`.
+    #[serde(alias = "ScaleElementsFaces")]
+    ScaleElements {
         /// Input mesh.
         mesh: GeoReg,
-        /// Optional face selection mask.
+        /// Scales edges instead of faces.
+        #[serde(default)]
+        edges: bool,
+        /// Optional element selection mask.
         selection: Option<GeoReg>,
-        /// Per-face scale factor.
+        /// Per-element scale factor.
         scale: GeoReg,
+        /// Per-element center; `None` is the element's own center.
+        #[serde(default)]
+        center: Option<GeoReg>,
+        /// Per-element axis in `Single Axis` mode; `None` scales uniformly.
+        #[serde(default)]
+        axis: Option<GeoReg>,
     },
     /// `GeometryNodeSubdivideMesh`.
     SubdivideMesh {
@@ -2063,7 +2073,7 @@ impl GeoInstr {
                 | Self::MeshCircle { .. }
                 | Self::MeshLine { .. }
                 | Self::ExtrudeMeshFaces { .. }
-                | Self::ScaleElementsFaces { .. }
+                | Self::ScaleElements { .. }
                 | Self::SubdivideMesh { .. }
                 | Self::TriangulateMesh { .. }
                 | Self::FlipFaces { .. }
@@ -2140,7 +2150,7 @@ impl GeoInstr {
                 | Self::MeshCircle { .. }
                 | Self::MeshLine { .. }
                 | Self::ExtrudeMeshFaces { .. }
-                | Self::ScaleElementsFaces { .. }
+                | Self::ScaleElements { .. }
                 | Self::SubdivideMesh { .. }
                 | Self::TriangulateMesh { .. }
                 | Self::FlipFaces { .. }
@@ -2808,12 +2818,21 @@ impl GeoInstr {
                 deps.extend(*offset);
                 deps
             }
-            Self::ScaleElementsFaces {
+            Self::ScaleElements {
                 mesh,
                 selection,
-                scale: val,
+                scale,
+                center,
+                axis,
+                ..
+            } => {
+                let mut deps = vec![*mesh, *scale];
+                deps.extend(*selection);
+                deps.extend(*center);
+                deps.extend(*axis);
+                deps
             }
-            | Self::SetShadeSmooth {
+            Self::SetShadeSmooth {
                 mesh,
                 selection,
                 shade_smooth: val,
@@ -4128,16 +4147,7 @@ fn lower_mesh_edit_node(
             }
         }
         "GeometryNodeExtrudeMesh" => Some(lower_extrude(node, out_name, scope, ctx, depth)),
-        "GeometryNodeScaleElements" => {
-            let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
-            let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-            let scale = eval_geo_socket_in(node, "Scale", 2, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::ScaleElementsFaces {
-                mesh,
-                selection,
-                scale,
-            }))
-        }
+        "GeometryNodeScaleElements" => Some(lower_scale_elements(node, scope, ctx, depth)),
         "GeometryNodeSubdivideMesh" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
             let level = eval_geo_socket_in(node, "Level", 1, scope, ctx, depth + 1);
@@ -4239,7 +4249,7 @@ fn only_triangle_quad_faces(ctx: &GeoLowerCtx<'_>, output: GeoReg) -> bool {
             | GeoInstr::ReplaceMaterial { geo, .. }
             | GeoInstr::StoreNamedAttribute { geo, .. }
             | GeoInstr::SetMaterialIndex { mesh: geo, .. }
-            | GeoInstr::ScaleElementsFaces { mesh: geo, .. }
+            | GeoInstr::ScaleElements { mesh: geo, .. }
             | GeoInstr::FlipFaces { mesh: geo, .. }
             | GeoInstr::SetShadeSmooth { mesh: geo, .. } => pending.push(*geo),
             GeoInstr::SwitchGeometry {
@@ -5056,6 +5066,34 @@ fn lower_math_or_rotation_node(
         _ => lower_mix_or_ramp_node(node, out_name, scope, ctx, depth)
             .or_else(|| lower_vector_and_rotation_node(node, out_name, scope, ctx, depth)),
     }
+}
+
+fn lower_scale_elements(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
+    let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
+    let scale = eval_geo_socket_in(node, "Scale", 2, scope, ctx, depth + 1);
+    // An unlinked Center is Blender's implicit Position field: the element's own center.
+    let center = sockets::input(node, "Center")
+        .filter(|s| has_incoming_link(scope.tree, &node.name, &s.identifier))
+        .map(|s| eval_geo_socket(node, s, scope, ctx, depth + 1));
+    let axis =
+        options::scale_elements_single_axis(node).then(|| match sockets::input(node, "Axis") {
+            Some(s) => eval_geo_socket(node, s, scope, ctx, depth + 1),
+            None => ctx.prog.push(GeoInstr::ConstVec3([1.0, 0.0, 0.0])),
+        });
+    ctx.prog.push(GeoInstr::ScaleElements {
+        mesh,
+        edges: node_prop_str(node, "domain", "FACE") == "EDGE",
+        selection,
+        scale,
+        center,
+        axis,
+    })
 }
 
 /// Pivot or center field of Rotate and Scale Instances; `None` when it is the origin.

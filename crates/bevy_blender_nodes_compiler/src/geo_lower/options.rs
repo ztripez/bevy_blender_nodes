@@ -58,7 +58,6 @@ impl Options<'_> {
     }
 
     fn mesh_and_domain_modes(&self, out: &str) -> Result<(), String> {
-        let origin = SocketValue::Vec3([0.0; 3]);
         match self.node.bl_idname.as_str() {
             "GeometryNodeExtrudeMesh" => {
                 self.property("mode", "FACES", &["VERTICES", "EDGES", "FACES"])?;
@@ -127,12 +126,7 @@ impl Options<'_> {
                     self.property("domain", "POINT", &["POINT", "FACE", "CORNER"])?;
                 }
             }
-            "GeometryNodeScaleElements" => {
-                self.property("domain", "FACE", &["FACE"])?;
-                self.property("scale_mode", "UNIFORM", &["UNIFORM"])?;
-                self.fixed("Scale Mode", &SocketValue::Str("Uniform".into()))?;
-                self.fixed("Center", &origin)?;
-            }
+            "GeometryNodeScaleElements" => self.scale_elements()?,
             "GeometryNodeMergeByDistance" => {
                 self.property("mode", "ALL", &["ALL", "CONNECTED"])?;
                 if let Some(m) = self.literal("Mode")?.and_then(SocketValue::as_str)
@@ -156,6 +150,17 @@ impl Options<'_> {
                 }
             }
             _ => self.instances()?,
+        }
+        Ok(())
+    }
+
+    fn scale_elements(&self) -> Result<(), String> {
+        self.property("domain", "FACE", &["FACE", "EDGE"])?;
+        self.property("scale_mode", "UNIFORM", &["UNIFORM", "SINGLE_AXIS"])?;
+        if let Some(mode) = self.literal("Scale Mode")?.and_then(SocketValue::as_str)
+            && !matches!(mode, "Uniform" | "Single Axis" | "UNIFORM" | "SINGLE_AXIS")
+        {
+            return Err(format!("unsupported Scale Elements `Scale Mode` `{mode}`"));
         }
         Ok(())
     }
@@ -405,4 +410,16 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
         _ => opts.mesh_and_domain_modes(out)?,
     }
     Ok(())
+}
+
+/// Whether a Scale Elements node scales along one axis, from its `Scale Mode` menu socket or
+/// the older `scale_mode` property.
+pub(super) fn scale_elements_single_axis(node: &GraphNodeIr) -> bool {
+    crate::sockets::input(node, "Scale Mode")
+        .and_then(|s| s.default_value.as_ref())
+        .and_then(SocketValue::as_str)
+        .map_or_else(
+            || node_prop_str(node, "scale_mode", "UNIFORM") == "SINGLE_AXIS",
+            |mode| matches!(mode, "Single Axis" | "SINGLE_AXIS"),
+        )
 }

@@ -1210,15 +1210,31 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
                 mesh.0
             ))
         }
-        GeoInstr::ScaleElementsFaces {
+        GeoInstr::ScaleElements {
             mesh,
+            edges,
             selection,
             scale,
+            center,
+            axis,
         } => {
-            let sel = face_selection(*selection, kinds);
-            let sc = face_field(*scale, kinds, RustValKind::Float);
+            let (domain, dom) = if *edges {
+                ("Edge", "AttrDomainIr::Edge")
+            } else {
+                ("Face", "AttrDomainIr::Face")
+            };
+            let field = |reg, ty| call_field_as(reg, kinds, ty, "&snap", dom, "f");
+            let sel = selection.map_or_else(|| "true".to_string(), |r| field(r, RustValKind::Bool));
+            let sc = field(*scale, RustValKind::Float);
+            let optional = |reg: Option<GeoReg>| {
+                reg.map_or_else(
+                    || "None::<Vec3>".to_string(),
+                    |r| format!("Some({})", field(r, RustValKind::Vec3)),
+                )
+            };
+            let (center, axis) = (optional(*center), optional(*axis));
             Some(format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new(scale_elements_faces((*reg_{0}).clone(), |f| {sel}, |f| {sc})) }}",
+                "{{ let snap = Arc::clone(&reg_{0}); Arc::new(bevy_blender_nodes::core::scale_elements::scale_elements((*reg_{0}).clone(), bevy_blender_nodes::core::scale_elements::ScaleElementsDomain::{domain}, |f| {sel}, |f| {sc}, |f| {center}, |f| {axis})) }}",
                 mesh.0
             ))
         }
