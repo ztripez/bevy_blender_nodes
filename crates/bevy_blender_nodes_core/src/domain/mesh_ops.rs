@@ -3237,6 +3237,51 @@ struct SubdivStepUvs {
     corner_edges: Vec<[f32; 2]>,
 }
 
+/// The next corner of `face` after corner `c`.
+fn next_corner(pt: &PointTable, face: usize, c: usize) -> usize {
+    let s = pt.face_offsets[face] as usize;
+    let len = pt.face_offsets[face + 1] as usize - s;
+    s + (c - s + 1) % len
+}
+
+/// For each manifold edge (two faces), the first two corners whose next edge it is.
+fn edge_corner_pairs(corner_edges: &[u32], edge_faces: &[Vec<usize>]) -> Vec<Option<[usize; 2]>> {
+    let mut found: Vec<Vec<usize>> = vec![Vec::new(); edge_faces.len()];
+    for (c, &e) in corner_edges.iter().enumerate() {
+        if let Some(list) = found.get_mut(e as usize)
+            && list.len() < 2
+        {
+            list.push(c);
+        }
+    }
+    found
+        .into_iter()
+        .zip(edge_faces)
+        .map(|(cs, faces)| (faces.len() == 2 && cs.len() == 2).then(|| [cs[0], cs[1]]))
+        .collect()
+}
+
+/// Whether each edge is continuous in UV space: manifold, with matching UVs at both ends on
+/// both of its faces.
+fn edge_uv_continuity(
+    pt: &PointTable,
+    corner_edges: &[u32],
+    edge_faces: &[Vec<usize>],
+    corner_face: &[usize],
+) -> Vec<bool> {
+    let uv = |c: usize| Vec2::from(pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]));
+    edge_corner_pairs(corner_edges, edge_faces)
+        .into_iter()
+        .map(|pair| {
+            pair.is_some_and(|[c0, c1]| {
+                let n0 = next_corner(pt, corner_face[c0], c0);
+                let n1 = next_corner(pt, corner_face[c1], c1);
+                uv(c0).distance(uv(n1)) < 1e-4 && uv(n0).distance(uv(c1)) < 1e-4
+            })
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_lines)]
 fn subdiv_step_uvs(
     pt: &PointTable,
@@ -3307,6 +3352,7 @@ fn subdiv_step_uvs(
         }
     }
 
+    let uv_continuous = edge_uv_continuity(pt, corner_edges, edge_faces, &corner_face);
     for corners_at_v in vert_corners {
         let mut visited = vec![false; corners_at_v.len()];
         for i in 0..corners_at_v.len() {
@@ -3322,16 +3368,14 @@ fn subdiv_step_uvs(
                     cluster.push(corners_at_v[j]);
                 }
             }
-            // Check whether every edge touching this UV vertex cluster is continuous (2 matching corners).
-            let mut is_interior = cluster.len() >= 3;
-            for &c in &cluster {
-                let e0 = corner_edges[c] as usize;
-                let e1 = corner_edges[corner_prev[c]] as usize;
-                if edge_faces[e0].len() != 2 || edge_faces[e1].len() != 2 {
-                    is_interior = false;
-                    break;
-                }
-            }
+            // A UV vertex is interior only when every edge around it is continuous in UV space
+            // too: an edge whose sides carry different UVs is a face-varying boundary for
+            // OpenSubdiv even when its end at this vertex shares one UV value.
+            let is_interior = cluster.len() >= 3
+                && cluster.iter().all(|&c| {
+                    uv_continuous[corner_edges[c] as usize]
+                        && uv_continuous[corner_edges[corner_prev[c]] as usize]
+                });
             if !is_interior && uv_smooth != SubdivUvSmooth::All {
                 continue;
             }
@@ -3352,38 +3396,19 @@ fn subdiv_step_uvs(
     }
 
     // Also smooth continuous interior edge midpoints if `uv_smooth != None`.
-    for (ei, inc) in edge_faces.iter().enumerate() {
-        if inc.len() != 2 {
+    for (ei, pair) in edge_corner_pairs(corner_edges, edge_faces)
+        .into_iter()
+        .enumerate()
+    {
+        let Some([c0, c1]) = pair.filter(|_| uv_continuous[ei]) else {
             continue;
-        }
-        let mut pair = [0usize; 2];
-        let mut found = 0;
-        for (c, &ce) in corner_edges.iter().enumerate() {
-            if ce as usize == ei && found < 2 {
-                pair[found] = c;
-                found += 1;
-            }
-        }
-        if found == 2 {
-            let c0 = pair[0];
-            let c1 = pair[1];
-            let s0 = pt.face_offsets[corner_face[c0]] as usize;
-            let l0 = pt.face_offsets[corner_face[c0] + 1] as usize - s0;
-            let n0 = s0 + (c0 - s0 + 1) % l0;
-            let s1 = pt.face_offsets[corner_face[c1]] as usize;
-            let l1 = pt.face_offsets[corner_face[c1] + 1] as usize - s1;
-            let n1 = s1 + (c1 - s1 + 1) % l1;
-            let u_c0 = Vec2::from(pt.corner_uvs.get(c0).copied().unwrap_or([0.0, 0.0]));
-            let u_n0 = Vec2::from(pt.corner_uvs.get(n0).copied().unwrap_or([0.0, 0.0]));
-            let u_c1 = Vec2::from(pt.corner_uvs.get(c1).copied().unwrap_or([0.0, 0.0]));
-            let u_n1 = Vec2::from(pt.corner_uvs.get(n1).copied().unwrap_or([0.0, 0.0]));
-            if u_c0.distance(u_n1) < 1e-4 && u_n0.distance(u_c1) < 1e-4 {
-                let smooth_e =
-                    (u_c0 + u_n0 + face_uvs[corner_face[c0]] + face_uvs[corner_face[c1]]) * 0.25;
-                edge_next_uv[c0] = smooth_e;
-                edge_next_uv[c1] = smooth_e;
-            }
-        }
+        };
+        let n0 = next_corner(pt, corner_face[c0], c0);
+        let uv = |c: usize| Vec2::from(pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]));
+        let smooth_e =
+            (uv(c0) + uv(n0) + face_uvs[corner_face[c0]] + face_uvs[corner_face[c1]]) * 0.25;
+        edge_next_uv[c0] = smooth_e;
+        edge_next_uv[c1] = smooth_e;
     }
     SubdivStepUvs {
         corner_verts: vert_uv_out.into_iter().map(|v| [v.x, v.y]).collect(),
@@ -3518,7 +3543,14 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
             let v_k = pt.face_corners[c_cur];
             let m_cur = edge_mid_vi[e_cur];
             let m_prev = edge_mid_vi[e_prev];
-            next_face_corners.extend_from_slice(&[v_k, m_cur, fc_vi, m_prev]);
+            // Blender builds the result from ptex grids: a quad's children follow its (u, v)
+            // grid, so child `k` is rotated to put the coarse vertex at its corner `k`
+            // (`subdiv_foreach_loops_of_face`); n-gon children start at the coarse vertex.
+            let rot = if len == 4 { k } else { 0 };
+            let rotated = |a: [usize; 4]| [0, 1, 2, 3].map(|i| a[(i + 4 - rot) % 4]);
+            let order = rotated([0, 1, 2, 3]);
+            let verts = [v_k, m_cur, fc_vi, m_prev];
+            next_face_corners.extend(order.map(|i| verts[i]));
             next_face_offsets.push(next_face_corners.len() as u32);
             face_src.push(f);
 
@@ -3527,12 +3559,18 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
                 let u_next = corner_edge_uvs[c_cur];
                 let u_center = face_uvs[f];
                 let u_prev = corner_edge_uvs[c_prev];
-                next_uvs.extend_from_slice(&[u_k, u_next, u_center, u_prev]);
+                let uvs = [u_k, u_next, u_center, u_prev];
+                next_uvs.extend(order.map(|i| uvs[i]));
             }
-            corner_groups.push(vec![c_cur]);
-            corner_groups.push(vec![c_cur, s + (k + 1) % len]);
-            corner_groups.push(face_c_range.clone());
-            corner_groups.push(vec![c_prev, c_cur]);
+            let mut groups = [
+                vec![c_cur],
+                vec![c_cur, s + (k + 1) % len],
+                face_c_range.clone(),
+                vec![c_prev, c_cur],
+            ];
+            for i in order {
+                corner_groups.push(std::mem::take(&mut groups[i]));
+            }
         }
     }
 
@@ -4249,4 +4287,135 @@ pub fn delete_mesh_domain(
         new_attrs.insert((*dom, name.clone()), mapped);
     }
     pt.attributes = new_attrs;
+}
+
+#[cfg(test)]
+mod subdivision_tests {
+    use super::*;
+
+    /// Blender's default cube with its standard UV layout, as the parity fixture
+    /// `mesh/subdivision/subdivision_surface` stores it.
+    fn uv_cube() -> GeoData {
+        let mut pt = PointTable {
+            positions: [
+                [1.0, 1.0, 1.0],
+                [1.0, 1.0, -1.0],
+                [1.0, -1.0, 1.0],
+                [1.0, -1.0, -1.0],
+                [-1.0, 1.0, 1.0],
+                [-1.0, 1.0, -1.0],
+                [-1.0, -1.0, 1.0],
+                [-1.0, -1.0, -1.0],
+            ]
+            .map(Vec3::from)
+            .to_vec(),
+            edges: vec![
+                [5, 7],
+                [1, 5],
+                [0, 1],
+                [7, 6],
+                [2, 3],
+                [4, 5],
+                [2, 6],
+                [0, 2],
+                [7, 3],
+                [6, 4],
+                [4, 0],
+                [3, 1],
+            ],
+            face_offsets: vec![0, 4, 8, 12, 16, 20, 24],
+            face_corners: vec![
+                0, 4, 6, 2, 3, 2, 6, 7, 7, 6, 4, 5, 5, 1, 3, 7, 1, 0, 2, 3, 5, 4, 0, 1,
+            ],
+            corner_uvs: vec![
+                [0.625, 0.5],
+                [0.875, 0.5],
+                [0.875, 0.75],
+                [0.625, 0.75],
+                [0.375, 0.75],
+                [0.625, 0.75],
+                [0.625, 1.0],
+                [0.375, 1.0],
+                [0.375, 0.0],
+                [0.625, 0.0],
+                [0.625, 0.25],
+                [0.375, 0.25],
+                [0.125, 0.5],
+                [0.375, 0.5],
+                [0.375, 0.75],
+                [0.125, 0.75],
+                [0.375, 0.5],
+                [0.625, 0.5],
+                [0.625, 0.75],
+                [0.375, 0.75],
+                [0.375, 0.25],
+                [0.625, 0.25],
+                [0.625, 0.5],
+                [0.375, 0.5],
+            ],
+            face_materials: vec![0; 6],
+            face_smooth: vec![false; 6],
+            ..PointTable::default()
+        };
+        pt.normals = vec![Vec3::Z; 8];
+        GeoData {
+            points: pt,
+            ..GeoData::default()
+        }
+    }
+
+    /// Expected corners come from Blender 5.2 (Subdivision Surface, level 1, Keep Boundaries):
+    /// each quad's children follow its ptex grid, and the cube corners sit on UV seams, so
+    /// their UVs stay put.
+    #[test]
+    fn subdivision_corners_match_blender() {
+        let out = subdivision_surface(
+            uv_cube(),
+            1,
+            false,
+            SubdivUvSmooth::KeepBoundaries,
+            SubdivBoundarySmooth::All,
+            |_, _| 0.0,
+            |_, _| 0.0,
+        );
+        assert_eq!(
+            out.points.face_corners[..24],
+            [
+                0, 18, 20, 15, 18, 4, 17, 20, 20, 17, 6, 14, 15, 20, 14, 2, 3, 12, 21, 16, 12, 2,
+                14, 21
+            ]
+        );
+        let want: [[f32; 2]; 24] = [
+            [0.625, 0.5],
+            [0.75, 0.5],
+            [0.75, 0.625],
+            [0.625, 0.625],
+            [0.75, 0.5],
+            [0.875, 0.5],
+            [0.875, 0.625],
+            [0.75, 0.625],
+            [0.75, 0.625],
+            [0.875, 0.625],
+            [0.875, 0.75],
+            [0.75, 0.75],
+            [0.625, 0.625],
+            [0.75, 0.625],
+            [0.75, 0.75],
+            [0.625, 0.75],
+            [0.375, 0.75],
+            [0.5, 0.75],
+            [0.5, 0.875],
+            [0.375, 0.875],
+            [0.5, 0.75],
+            [0.625, 0.75],
+            [0.625, 0.875],
+            [0.5, 0.875],
+        ];
+        for (c, (got, want)) in out.points.corner_uvs.iter().zip(want).enumerate() {
+            assert!(
+                (got[0] - want[0]).abs() < 1e-5 && (got[1] - want[1]).abs() < 1e-5,
+                "corner {c}: {got:?} != {want:?}"
+            );
+        }
+    }
 }
