@@ -75,6 +75,9 @@ def verify_export(work: Path, cli: Path) -> None:
     project = json.loads(ir.read_text())
     ids = Counter()
     for material in project["materials"]:
+        if material["name"] == "":
+            # The unnamed "no material" entry repeats the object's first material.
+            continue
         tree = material["raw_blender_tree"]
         rain = next(node for node in tree["nodes"] if node["name"] == "Rain")
         (driver,) = tree["drivers"]

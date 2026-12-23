@@ -88,11 +88,17 @@ pub(super) fn check(ir: &Path, reference: &Path, destination: &Path) -> Result<(
         compiled.push(measurement);
     }
     fs::write(destination, serde_json::to_string_pretty(&compiled)?)?;
+    // The unnamed "no material" entry repeats the first finish; it has no samples of its own.
+    let finishes: Vec<_> = bundle
+        .materials
+        .iter()
+        .filter(|m| !m.name.is_empty())
+        .collect();
     ensure!(
-        bundle.materials.len() == 6 && samples.len() == 30,
+        finishes.len() == 6 && samples.len() == 30,
         "expected five samples per finish"
     );
-    for entry in &bundle.materials {
+    for entry in finishes {
         for rain in [0.0_f32, 0.25, 0.5, 0.75, 1.0] {
             ensure!(
                 compared.contains(&(entry.name.as_str(), rain.to_bits())),
