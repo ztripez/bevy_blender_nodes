@@ -201,7 +201,9 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     # geo-bevy's face materials index the project-wide `materials` name table, while Blender's
     # `material_index` is local to each mesh's slot list. Rebuild the slots from the expected
     # mesh and point every face at the slot holding its material, appending materials Blender
-    # does not have; a face with a different material still gets a different index.
+    # does not have; a face with a different material still gets a different index. Index 0 is
+    # the exporter's default for generated geometry (the object's first slot), so when its name
+    # holds no slot it stays on slot 0, as it always did.
     exp_mats = list(expected_mesh.materials)
     for mat in exp_mats:
         mesh.materials.append(mat)
@@ -212,6 +214,9 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     geo_mats = geo.get("materials", [])
     local_index = {}
     for global_index, mat_name in enumerate(geo_mats):
+        if mat_name not in slot_of and global_index == 0 and exp_mats:
+            local_index[0] = 0
+            continue
         if mat_name not in slot_of:
             mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(mat_name)
             mesh.materials.append(mat)
