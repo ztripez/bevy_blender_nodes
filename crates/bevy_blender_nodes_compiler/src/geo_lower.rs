@@ -14,6 +14,7 @@ mod enable_output;
 mod fields_attrs;
 pub(crate) mod instance_nodes;
 mod matrices_utils;
+pub mod mesh_boolean;
 mod mesh_fields;
 pub mod mesh_ops;
 mod options;

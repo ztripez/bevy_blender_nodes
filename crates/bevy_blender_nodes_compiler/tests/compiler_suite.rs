@@ -53,6 +53,8 @@ mod guides;
 mod instance_nodes;
 #[path = "cases/matrices_utils.rs"]
 mod matrices_utils;
+#[path = "cases/mesh_boolean.rs"]
+mod mesh_boolean;
 #[path = "cases/mesh_ops.rs"]
 mod mesh_ops;
 #[path = "cases/occlusion.rs"]

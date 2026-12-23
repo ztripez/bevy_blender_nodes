@@ -407,3 +407,23 @@ fn grid_derivatives_agree() {
     let geo = both("grid_derivatives");
     assert!(!geo.points.positions.is_empty());
 }
+
+#[test]
+fn mesh_boolean_solvers_agree() {
+    let geo = both("mesh_boolean_solvers");
+    let count = |name: &str| match geo.points.attributes.get(&(Domain::Edge, name.to_string())) {
+        Some(AttrColumn::Bool(v)) => v.iter().filter(|&&b| b).count(),
+        other => panic!("missing {name}: {other:?}"),
+    };
+    // The notched cube survives the intersection with the original cube.
+    assert_eq!(geo.points.face_count(), 9);
+    assert_eq!(geo.points.positions.len(), 14);
+    assert_eq!(count("cut"), 6);
+    // Coincident faces keep the first operand's faces, so no edge separates two operands.
+    assert_eq!(count("cut2"), 0);
+    assert!(
+        geo.points
+            .attributes
+            .contains_key(&(Domain::Corner, "uv".to_string()))
+    );
+}
