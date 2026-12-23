@@ -191,7 +191,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeMenuSwitch": "A runtime menu selection does not support `STRING`, `MATERIAL`, `IMAGE`, `FONT`, `BUNDLE` or `CLOSURE` values.",
     "GeometryNodeMeshLine": "`OFFSET` and `END_POINTS` modes; `END_POINTS` with `count_mode=RESOLUTION` rejected.",
     "GeometryNodeMeshToPoints": "All four source domains. Some cross-domain attribute transfers are omitted.",
-    "GeometryNodeObjectInfo": "`Geometry` output only (no `Transform`/`Location`/`Rotation`/`Scale`), `As Instance=false` only, exported mesh/curve objects only.",
+    "GeometryNodeObjectInfo": "`As Instance=false` only; mesh, curve and empty targets only. The transform outputs are the matrices exported with the asset and need a fixed object (not switched).",
     "GeometryNodeRealizeInstances": "Supports `Selection`, `Realize All`, `Depth`; rejects `Preserve Normals=true`, driven meshes, or missing exported source meshes.",
     "GeometryNodeRemoveAttribute": "Constant name and literal pattern mode. Supports exact matching and a single wildcard.",
     "GeometryNodeRenameAttribute": "`Mode` must be literal; `Old`/`New` must be constant strings.",
