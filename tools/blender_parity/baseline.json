@@ -5802,7 +5802,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeTexWave"
       ],
-      "detail": "Same (max_diff=1.14e-05)"
+      "detail": "Same (max_diff=2.89e-06)"
     },
     "shader:shader/input_boolean": {
       "status": "PASS",
@@ -5889,7 +5889,7 @@
       "detail": "Same (max_diff=2.98e-09)"
     },
     "shader:shader/mix_color": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "NodeFrame",
         "NodeGroupOutput",
@@ -5910,7 +5910,7 @@
         "ShaderNodeValue",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Shader channel mismatch (max_diff=0.00109 at Divide[1].emission_color.G (got=4727.21300, cycles=4727.21191))"
+      "detail": "Same (max_diff=1.09e-03)"
     },
     "shader:shader/node_group_color": {
       "status": "PASS",
@@ -5978,7 +5978,7 @@
       "detail": "Same (max_diff=1.19e-08)"
     },
     "shader:shader/normal_map_transform": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeEmission",
         "ShaderNodeNormalMap",
@@ -5987,7 +5987,7 @@
         "ShaderNodeUVMap",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Shader channel mismatch (max_diff=0.42456 at Material[1].emission_color.G (got=0.00000, cycles=0.42456))"
+      "detail": "Same (max_diff=2.61e-07)"
     },
     "shader:shader/normal_mapping_light_leak": {
       "status": "PASS",
@@ -6173,7 +6173,7 @@
       "detail": "Same (max_diff=1.03e-08)"
     },
     "shader:shader/texture_coordinate_object_with_reference": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeCombineXYZ",
@@ -6184,7 +6184,7 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeTexCoord"
       ],
-      "detail": "Shader channel mismatch (max_diff=0.87017 at Object[2].emission_color.B (got=0.90909, cycles=0.03892))"
+      "detail": "Same (max_diff=6.74e-08)"
     },
     "shader:shader/texture_coordinate_reflection": {
       "status": "PASS",
@@ -6311,12 +6311,12 @@
       "detail": "Same (max_diff=2.89e-08)"
     },
     "shader:texture/image": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeOutputMaterial",
         "ShaderNodeTexImage"
       ],
-      "detail": "Shader channel mismatch (max_diff=0.23398 at Tube[3].emission_color.G (got=0.21404, cycles=0.44802))"
+      "detail": "Same (max_diff=1.67e-06)"
     },
     "shader:texture/magic": {
       "status": "PASS",
@@ -6337,7 +6337,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Same (max_diff=3.70e-06)"
+      "detail": "Same (max_diff=1.60e-07)"
     },
     "shader:texture/musgrave_hetero_terrain_36": {
       "status": "PASS",
@@ -6348,7 +6348,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Same (max_diff=4.46e-07)"
+      "detail": "Same (max_diff=2.75e-07)"
     },
     "shader:texture/musgrave_hybrid_multifractal_36": {
       "status": "PASS",
@@ -6358,7 +6358,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Same (max_diff=6.82e-07)"
+      "detail": "Same (max_diff=2.60e-08)"
     },
     "shader:texture/musgrave_multifractal_36": {
       "status": "PASS",
@@ -6370,7 +6370,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Same (max_diff=4.06e-06)"
+      "detail": "Same (max_diff=2.33e-07)"
     },
     "shader:texture/musgrave_ridged_multifractal_36": {
       "status": "PASS",
@@ -6380,10 +6380,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Same (max_diff=1.10e-06)"
+      "detail": "Same (max_diff=2.50e-08)"
     },
     "shader:texture/noise": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6392,10 +6392,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Shader channel mismatch (max_diff=0.00204 at High Deatil, High Roughness, High Distortion Color[3].emission_color.R (got=0.55027, cycles=0.54823))"
+      "detail": "Same (max_diff=2.91e-08)"
     },
     "shader:texture/noise_lacunarity": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupInput",
         "NodeGroupOutput",
@@ -6405,7 +6405,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexNoise"
       ],
-      "detail": "Shader channel mismatch (max_diff=0.01688 at High Deatil, High Roughness, High Distortion Color Normalize[0].emission_color.R (got=0.42376, cycles=0.44064))"
+      "detail": "Same (max_diff=2.73e-08)"
     },
     "shader:texture/sky_hosek_wilkie": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -6545,7 +6545,7 @@
       "detail": "Same (max_diff=3.01e-08)"
     },
     "shader:texture/voronoi_smooth_f1": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6554,10 +6554,10 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "Shader channel mismatch (max_diff=0.01810 at Voronoi - 2D - Position[2].emission_color.B (got=-0.01810, cycles=0.00000))"
+      "detail": "Same (max_diff=7.95e-08)"
     },
     "shader:texture/voronoi_smooth_f1_fractal": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "NodeGroupOutput",
         "ShaderNodeGroup",
@@ -6566,7 +6566,7 @@
         "ShaderNodeTexCoord",
         "ShaderNodeTexVoronoi"
       ],
-      "detail": "Shader channel mismatch (max_diff=0.00605 at Voronoi - 2D - Position[2].emission_color.B (got=-0.00605, cycles=0.00000))"
+      "detail": "Same (max_diff=3.38e-07)"
     },
     "shader:texture/wave_bands_saw": {
       "status": "PASS",
