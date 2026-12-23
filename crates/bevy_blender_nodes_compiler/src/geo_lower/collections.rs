@@ -182,6 +182,9 @@ fn specialize(
     if let Some(&reg) = memo.get(&source) {
         return Ok(reg);
     }
+    if let Some(result) = specialize_list_item(source, mode, ctx, memo) {
+        return result;
+    }
     let instr = match (mode, ctx.prog.instructions[source.0 as usize].clone()) {
         // An unset slot emits no instances. A *bound*, empty collection can still
         // produce one group instance when Separate Children is off.
@@ -263,6 +266,37 @@ fn specialize(
     let result = ctx.prog.push(instr);
     memo.insert(source, result);
     Ok(result)
+}
+
+/// Specializes an item of a Collection Children list: an Index Switch over the list's names,
+/// which gives no geometry for an index out of range like Get List Item's empty default.
+fn specialize_list_item(
+    source: GeoReg,
+    mode: Info,
+    ctx: &mut GeoLowerCtx<'_>,
+    memo: &mut BTreeMap<GeoReg, GeoReg>,
+) -> Option<Result<GeoReg, String>> {
+    let (names, index) = super::zones_vol::string_ops::name_list_item(ctx.prog, source)?;
+    let (ty, branches) = match mode {
+        Info::Collection { .. } => (
+            SwitchValueType::Collection,
+            names.iter().map(|n| binding(ctx.prog, n)).collect(),
+        ),
+        Info::Object { .. } => (
+            SwitchValueType::Object,
+            names.iter().map(|n| object_binding(ctx.prog, n)).collect(),
+        ),
+    };
+    let switch = ctx.prog.push(GeoInstr::IndexSwitchValue {
+        ty,
+        index,
+        branches,
+    });
+    let result = specialize(switch, mode, ctx, memo);
+    if let Ok(reg) = result {
+        memo.insert(source, reg);
+    }
+    Some(result)
 }
 
 pub(super) struct SourceRead {

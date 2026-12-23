@@ -640,6 +640,7 @@ fn intercept_query_or_dyn_name(
             .or_else(|| string_ops::lower(node, out_ident, scope, ctx, depth))
             .or_else(|| string_ops::lower_str(node, scope, ctx, depth))
             .or_else(|| text_ops::lower(node, out_ident, scope, ctx, depth))
+            .or_else(|| string_ops::lower_collection_children(node, out_ident, scope, ctx, depth))
             .or_else(|| image_ops::lower(node, out_ident, scope, ctx, depth))
             .or_else(|| {
                 super::closures_bundles::intercept_node(node, out_ident, scope, ctx, depth)

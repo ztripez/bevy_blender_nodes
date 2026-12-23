@@ -62,6 +62,7 @@ fn is_list(ctx: &GeoLowerCtx<'_>, reg: GeoReg) -> bool {
             op: StringOpKind::Split | StringOpKind::CompareList { .. },
             ..
         } => true,
+        ZonesVolInstr::Str(s) => matches!(s.as_ref(), StrInstr::NameList { .. }),
         ZonesVolInstr::Cb(cb) => matches!(
             cb.as_ref(),
             CbInstr::ClosureListRun { .. }
@@ -326,6 +327,13 @@ pub enum StrInstr {
         /// `Whitespace`, `Start` and `End`.
         flags: [GeoReg; 3],
     },
+    /// An output of `GeometryNodeCollectionChildren`: a constant list of datablock names.
+    NameList {
+        /// `true` for `Objects`, `false` for `Collections`.
+        objects: bool,
+        /// Names in Blender's order.
+        names: Vec<String>,
+    },
     /// `Curve Instances` or `Remainder` of `GeometryNodeStringToCurves`.
     Text(Box<super::text_ops::TextInstr>),
 }
@@ -350,6 +358,7 @@ impl StrInstr {
                 characters,
                 flags,
             } => [*text, *characters].into_iter().chain(*flags).collect(),
+            Self::NameList { .. } => Vec::new(),
             Self::Text(t) => t.operand_regs(),
         }
     }
@@ -396,6 +405,17 @@ impl StrInstr {
                 let chars = dyn_at(*characters).as_string();
                 let [whitespace, start, end] = flags.map(|f| field_at(f).as_bool());
                 DynamicVal::String(trim_string(&s, &chars, whitespace, start, end))
+            }
+            Self::NameList { objects, names } => {
+                let (elem_type, item): (_, fn(Option<String>) -> DynamicVal) = if *objects {
+                    (volume::DynType::Object, DynamicVal::Object)
+                } else {
+                    (volume::DynType::Collection, DynamicVal::Collection)
+                };
+                DynamicVal::List(std::sync::Arc::new(volume::GeoList {
+                    elem_type,
+                    items: names.iter().map(|n| item(Some(n.clone()))).collect(),
+                }))
             }
             Self::Text(t) => t.eval_remainder(dyn_at, field_at, fonts),
         }
@@ -485,6 +505,21 @@ pub(super) fn rust_str_expr(
                 dyn_at(*characters),
             )
         }
+        StrInstr::NameList { objects, names } => {
+            let (ty, item) = if *objects {
+                ("Object", "Object")
+            } else {
+                ("Collection", "Collection")
+            };
+            let items: Vec<String> = names
+                .iter()
+                .map(|n| format!("DynamicVal::{item}(Some({n:?}.to_owned()))"))
+                .collect();
+            format!(
+                "DynamicVal::List(std::sync::Arc::new(bevy_blender_nodes::core::volume::GeoList {{ elem_type: bevy_blender_nodes::core::volume::DynType::{ty}, items: vec![{}] }}))",
+                items.join(", ")
+            )
+        }
         StrInstr::Text(t) => t.rust_remainder_expr(kinds),
     };
     rust_ssa::coerce_expr(&raw, RustValKind::Dyn, out_kind)
@@ -571,6 +606,97 @@ pub(super) fn lower_str(
                 instr,
             ))))),
     )
+}
+
+/// Lowers `GeometryNodeCollectionChildren` to the constant list of its `out_ident` output.
+///
+/// The collection and `Recursive` must be known at compile time; the hierarchy comes from
+/// [`bevy_blender_nodes_ir::ProjectIr::collection_children`].
+pub(super) fn lower_collection_children(
+    node: &GraphNodeIr,
+    out_ident: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    if node.bl_idname != "GeometryNodeCollectionChildren" {
+        return None;
+    }
+    let collection = eval_geo_socket_in(node, "Collection", 0, scope, ctx, depth + 1);
+    let recursive = eval_geo_socket_in(node, "Recursive", 1, scope, ctx, depth + 1);
+    let instr = |r: GeoReg| ctx.prog.instructions.get(r.0 as usize);
+    let recursive = match instr(recursive) {
+        Some(GeoInstr::ConstBool(b)) => Some(*b),
+        Some(GeoInstr::ConstInt(i)) => Some(*i != 0),
+        _ => None,
+    };
+    let result = match (instr(collection), recursive) {
+        (Some(GeoInstr::ConstCollection(None)), _) => Ok(Vec::new()),
+        (Some(GeoInstr::ConstCollection(Some(name))), Some(recursive)) => {
+            if ctx.project.collection_children.contains_key(name) {
+                let (collections, objects) = bevy_blender_nodes_core::names::collection_children(
+                    &ctx.project.collection_children,
+                    name,
+                    recursive,
+                );
+                Ok(if out_ident == "Objects" {
+                    objects
+                } else {
+                    collections
+                })
+            } else {
+                Err(format!(
+                    "the children of collection `{name}` were not exported; re-export with the current exporter"
+                ))
+            }
+        }
+        (Some(GeoInstr::ConstCollection(_)), None) => {
+            Err("`Recursive` must be known at compile time".to_owned())
+        }
+        _ => Err("the `Collection` must be a fixed collection".to_owned()),
+    };
+    let names = match result {
+        Ok(names) => names,
+        Err(message) => {
+            crate::geo_lower::node_error(message, node, scope, ctx);
+            Vec::new()
+        }
+    };
+    let list = StrInstr::NameList {
+        objects: out_ident == "Objects",
+        names,
+    };
+    Some(
+        ctx.prog
+            .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::Str(Box::new(
+                list,
+            ))))),
+    )
+}
+
+/// The names and index of a `Get List Item` reading a `Collection Children` list.
+pub(in crate::geo_lower) fn name_list_item(
+    prog: &crate::geo_lower::GeoSsaProgram,
+    reg: GeoReg,
+) -> Option<(Vec<String>, GeoReg)> {
+    use crate::geo_lower::closures_bundles::CbInstr;
+    let zones = |r: GeoReg| match prog.instructions.get(r.0 as usize) {
+        Some(GeoInstr::ZonesVol(zv)) => Some(zv.as_ref()),
+        _ => None,
+    };
+    let ZonesVolInstr::Cb(cb) = zones(reg)? else {
+        return None;
+    };
+    let CbInstr::ListGetDyn { list, index } = cb.as_ref() else {
+        return None;
+    };
+    let ZonesVolInstr::Str(s) = zones(*list)? else {
+        return None;
+    };
+    let StrInstr::NameList { names, .. } = s.as_ref() else {
+        return None;
+    };
+    Some((names.clone(), *index))
 }
 
 /// Emits the `Curve Instances` statement of a geometry-valued [`StrInstr`].

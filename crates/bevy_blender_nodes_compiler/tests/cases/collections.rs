@@ -671,3 +671,117 @@ fn disabled_realization_cannot_force_a_missing_mesh() -> Result<()> {
     assert!(g.points.is_empty());
     Ok(())
 }
+
+/// Collection Info of item `Choice` of the children of `Shelf`, which holds `Second`, `First`
+/// and `Empty` in that order.
+fn children_project() -> ProjectIr {
+    let mut project = library();
+    let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect();
+    project.collection_children.insert(
+        "Shelf".into(),
+        bevy_blender_nodes_ir::CollectionChildrenIr {
+            collections: names(&["Second", "First", "Empty"]),
+            objects: names(&["Lamp", "Box"]),
+        },
+    );
+    project.inputs = vec![mod_input(
+        "Choice",
+        "choice",
+        ValueType::Int,
+        SocketValue::Int(0),
+    )];
+    let list = |id: &str| sock(id, "NodeSocketCollection", None);
+    let tree = GeoTreeIr {
+        name: project.root_geo_tree.clone(),
+        interface_inputs: project.inputs.clone(),
+        nodes: vec![
+            node(
+                "In",
+                "NodeGroupInput",
+                &[],
+                vec![],
+                vec![sock("Choice", "NodeSocketInt", None)],
+            ),
+            node(
+                "Children",
+                "GeometryNodeCollectionChildren",
+                &[],
+                vec![
+                    collection("Collection", Some("Shelf")),
+                    flag("Recursive", false),
+                ],
+                vec![
+                    list("Collections"),
+                    sock("Objects", "NodeSocketObject", None),
+                ],
+            ),
+            node(
+                "Item",
+                "GeometryNodeListGetItem",
+                &[("socket_type", SocketValue::Str("COLLECTION".into()))],
+                vec![list("List"), sock("Index", "NodeSocketInt", None)],
+                vec![collection("Value", None)],
+            ),
+            node(
+                "Info",
+                "GeometryNodeCollectionInfo",
+                &[],
+                vec![
+                    collection("Collection", None),
+                    flag("Separate Children", true),
+                ],
+                vec![geometry("Instances")],
+            ),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                &[],
+                vec![geometry("Geometry")],
+                vec![],
+            ),
+        ],
+        links: vec![
+            link("Children", "Collections", "Item", "List", 0),
+            link("In", "Choice", "Item", "Index", 0),
+            link("Item", "Value", "Info", "Collection", 0),
+            link("Info", "Instances", "Out", "Geometry", 0),
+        ],
+    };
+    project.geo_trees.insert(tree.name.clone(), tree);
+    project
+}
+
+#[test]
+fn collection_children_items_feed_collection_info_in_name_order() -> Result<()> {
+    let project = children_project();
+    let bundle = analyze_project(&project);
+    assert!(
+        !bundle.report.has_errors(),
+        "{:?}",
+        bundle.report.diagnostics
+    );
+    let mut params = default_param_map(&project);
+    // Sorted by name: Empty, First, Second.
+    for (index, count) in [(-1., 0), (0., 0), (1., 1), (2., 2), (3., 0)] {
+        params.insert("Choice".into(), index);
+        assert_eq!(
+            eval_full_geometry(&bundle, &params).instances.len(),
+            count,
+            "item {index}"
+        );
+    }
+    let files = generate_plugin(&bundle, "test_children", None, None)?;
+    syn::parse_file(&files.lib_rs)?;
+
+    let mut unexported = children_project();
+    unexported.collection_children.clear();
+    let report = analyze_project(&unexported).report;
+    assert!(
+        report.diagnostics.iter().any(|d| d
+            .message
+            .contains("children of collection `Shelf` were not exported")),
+        "{:?}",
+        report.diagnostics
+    );
+    Ok(())
+}

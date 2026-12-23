@@ -9,6 +9,7 @@ pub mod image_sample;
 pub mod importers;
 pub mod math_ops;
 pub mod matrix_ops;
+pub mod names;
 pub mod primitives;
 pub mod rotations;
 pub mod scale_elements;

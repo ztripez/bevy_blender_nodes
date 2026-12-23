@@ -1,12 +1,17 @@
-//! Text layout and string nodes whose input is only known at run time.
+//! Text layout, string nodes whose input is only known at run time, and Collection Children.
 
 use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::{
-    BezierPointIr, BezierSplineIr, CurveObjectIr, FontIr, GlyphIr, NodeSocketIr, SocketValue,
+    BezierPointIr, BezierSplineIr, CollectionChildrenIr, CurveObjectIr, FontIr, GlyphIr,
+    NodeSocketIr, PrototypeCollectionIr, PrototypeEntryIr, PrototypePivotIr, SocketValue,
 };
 
 pub(super) fn all() -> Vec<Case> {
-    vec![runtime_string_case(), string_to_curves()]
+    vec![
+        runtime_string_case(),
+        string_to_curves(),
+        collection_children(),
+    ]
 }
 
 fn text(ident: &str, text: &str) -> NodeSocketIr {
@@ -231,4 +236,118 @@ fn string_to_curves() -> Case {
         },
     );
     fixture
+}
+
+/// Collection Children of `Shelf`: the number of child collections and objects, and the
+/// instances of the second child collection by name.
+fn collection_children() -> Case {
+    let list = |id: &str, ty: &str| sock(id, ty);
+    let count = |name: &str| {
+        node(
+            name,
+            "GeometryNodeListLength",
+            &[],
+            vec![sock("List", "Collection")],
+            vec![sock("Length", "Int")],
+        )
+    };
+    let mut children = node(
+        "Children",
+        "GeometryNodeCollectionChildren",
+        &[],
+        vec![
+            NodeSocketIr {
+                default_value: Some(SocketValue::Str("Shelf".into())),
+                ..sock("Collection", "Collection")
+            },
+            value("Recursive", SocketValue::Bool(true)),
+        ],
+        vec![list("Collections", "Collection"), list("Objects", "Object")],
+    );
+    children.outputs[1].bl_idname = "NodeSocketObject".into();
+    let mut fixture = case(
+        "collection_children",
+        two_quads(vec![]),
+        vec![
+            children,
+            count("Kids"),
+            count("Things"),
+            node(
+                "Item",
+                "GeometryNodeListGetItem",
+                &[("socket_type", "COLLECTION")],
+                vec![
+                    sock("List", "Collection"),
+                    value("Index", SocketValue::Int(1)),
+                ],
+                vec![sock("Value", "Collection")],
+            ),
+            node(
+                "Info",
+                "GeometryNodeCollectionInfo",
+                &[],
+                vec![
+                    sock("Collection", "Collection"),
+                    value("Separate Children", SocketValue::Bool(true)),
+                ],
+                vec![sock("Instances", "Geometry")],
+            ),
+            node(
+                "Join",
+                "GeometryNodeJoinGeometry",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            store("kids", "POINT", "INT", "Int"),
+            store("things", "POINT", "INT", "Int"),
+        ],
+        &[
+            ("Children.Collections", "Kids.List"),
+            ("Children.Objects", "Things.List"),
+            ("Children.Collections", "Item.List"),
+            ("Item.Value", "Info.Collection"),
+            ("In.Geometry", "kids.Geometry"),
+            ("Kids.Length", "kids.Value"),
+            ("kids.Geometry", "things.Geometry"),
+            ("Things.Length", "things.Value"),
+            ("things.Geometry", "Join.Geometry"),
+            ("Info.Instances", "Join.Geometry"),
+            ("Join.Geometry", "Out.Geometry"),
+        ],
+    );
+    add_shelf(&mut fixture.project);
+    fixture
+}
+
+/// `Shelf` holds `Top` and `Bottom`, and `Bottom` holds `Top` again; `Top` has two entries.
+fn add_shelf(project: &mut bevy_blender_nodes_ir::ProjectIr) {
+    let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect();
+    for (name, collections, objects) in [
+        ("Shelf", &["Top", "Bottom"][..], &["b"][..]),
+        ("Top", &[][..], &["a", "b"][..]),
+        ("Bottom", &["Top"][..], &["c"][..]),
+    ] {
+        project.collection_children.insert(
+            name.into(),
+            CollectionChildrenIr {
+                collections: names(collections),
+                objects: names(objects),
+            },
+        );
+    }
+    let piece = |index: u32| PrototypeEntryIr {
+        index,
+        name: format!("Piece {index}"),
+        pivot: Some(PrototypePivotIr::Object),
+        parts: vec![],
+    };
+    project.collections.insert(
+        "Top".into(),
+        PrototypeCollectionIr {
+            collection_name: "Top".into(),
+            entries: vec![piece(0), piece(1)],
+            binary_pack_file: None,
+        },
+    );
 }

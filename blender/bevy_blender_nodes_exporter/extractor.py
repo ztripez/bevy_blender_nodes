@@ -226,10 +226,31 @@ def collect_references(geo_trees, root, modifier):
         for collection in needs_collection_sources(modifier.node_group, modifier):
             collections.update(collection.children_recursive)
             references[bpy.types.Object].update(collection.all_objects)
+    if uses_collection_children(geo_trees):
+        # Collection Children can pass any descendant collection to Collection Info, and its
+        # mesh or curve objects to Object Info.
+        for collection in list(references[bpy.types.Collection]):
+            references[bpy.types.Collection].update(collection.children_recursive)
+            targets = {o for o in collection.all_objects if o.type in {"MESH", "CURVE"}}
+            references[bpy.types.Object].update(targets)
+            object_targets.update(targets)
     for collection in references[bpy.types.Collection]:
         for obj in collection.all_objects:
             references[bpy.types.Material].update(slot.material for slot in obj.material_slots if slot.material)
     return (*references.values(), collection_excluded, object_targets)
+
+
+def uses_collection_children(geo_trees):
+    """Whether a tree in `geo_trees` has a Collection Children node."""
+    return any(n.bl_idname == "GeometryNodeCollectionChildren" for t in geo_trees for n in t.nodes)
+
+
+def collection_children(geo_trees, collections):
+    """Direct child collections and objects of `collections`, in Blender's order."""
+    if not uses_collection_children(geo_trees):
+        return {}
+    return {col.name: {"collections": [c.name for c in col.children], "objects": [o.name for o in col.objects]}
+            for col in sorted(collections, key=lambda c: c.name)}
 
 
 def collect_geo_images(geo_trees, modifier):
@@ -555,7 +576,8 @@ def write_project(root_obj, out_json_path, export_pack):
             obj.name: [value for column in obj.matrix_world.col for value in column]
             for obj in sorted(object_targets, key=lambda o: o.name) if obj.type in {"MESH", "CURVE", "CURVES", "EMPTY"}
         },
-        "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
+        "collections": collection_records, "collection_children": collection_children(trees, collections),
+        "root_drivers": transforms, "modifier_drivers": modifier_drivers,
         "output_attributes": output_attributes(modifier),
         "geo_images": {im.name: geo_image_record(im)
                        for im in sorted(collect_geo_images(trees, modifier), key=lambda im: im.name)},

@@ -104,7 +104,6 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 }
 
 GEO_MISSING_NOTES: dict[str, str] = {
-    "GeometryNodeCollectionChildren": "Fits the plugin model (static data), but needs the exported collection hierarchy and list-driven Collection/Object Info inputs.",
 }
 
 SHADER_MISSING_NOTES: dict[str, str] = {
@@ -113,6 +112,7 @@ SHADER_MISSING_NOTES: dict[str, str] = {
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
 GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeStringToCurves": "Port of Blender's text layout (`vfont_curve.cc`): wrapping, spacing, alignment, overflow modes and pivots. Glyph outlines and widths are measured with Blender's own node at export time (no font is bundled); only printable ASCII and the characters of the exported string literals are exported, so a runtime string with other characters is warned about and lays them out as missing glyphs. Combining marks are rejected. Menus and the `Font` must be literal or come from a Font node.",
+    "GeometryNodeCollectionChildren": "The `Collection` and `Recursive` must be known at compile time; the exporter writes the hierarchy and exports the child collections and their mesh and curve objects. Items read with Get List Item can feed Collection Info and Object Info (any index, including a runtime one).",
     "GeometryNodeInputFont": "Only as the `Font` of String to Curves, which exports its glyphs.",
     "GeometryNodeMeshBevel": "Port of Blender 5.2.0's mesh-native bevel (`geometry/intern/mesh_bevel.cc`): vertex and edge modes, per-edge offsets, miters, spread, segments and the superellipse shape. A custom `Profile` curve is not ported and is rejected at lowering. Byte colors on new corners mix like float colors.",
     "GeometryNodeMeshBoolean": "Uses the pure-Rust `manifold-rust` crate (Apache-2.0); Blender's triangle-to-polygon reassembly is ported. `Manifold` matches Blender's solver; `Exact` and `Float` use its exact-rational robust engine: on the Blender test files the polygons and positions match, but vertex and face order differ from Blender's mesh arrangement, and topology can differ on coplanar cases. Open operands give an empty mesh (with a warning when `Hole Tolerant` is on). Instance meshes in `Mesh 2` must be inline. Per-operand material slots are not remapped.",

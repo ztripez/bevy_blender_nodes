@@ -210,6 +210,15 @@ pub struct PrototypeEntryIr {
     pub parts: Vec<PrototypePartIr>,
 }
 
+/// Direct children of a collection, in Blender's order, read by `GeometryNodeCollectionChildren`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectionChildrenIr {
+    /// Names of the child collections.
+    pub collections: Vec<String>,
+    /// Names of the objects linked directly to the collection.
+    pub objects: Vec<String>,
+}
+
 /// Extracted Blender `Collection` referenced by `GeometryNodeCollectionInfo`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PrototypeCollectionIr {
@@ -348,6 +357,9 @@ pub struct ProjectIr {
     /// Collections referenced by `GeometryNodeCollectionInfo` keyed by collection name.
     #[serde(default)]
     pub collections: BTreeMap<String, PrototypeCollectionIr>,
+    /// Collection hierarchy read by `GeometryNodeCollectionChildren`, keyed by collection name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub collection_children: BTreeMap<String, CollectionChildrenIr>,
     /// Images read by geometry nodes, keyed by image name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub geo_images: BTreeMap<String, GeoImageIr>,
@@ -400,6 +412,7 @@ impl ProjectIr {
             object_relative_transforms: BTreeMap::new(),
             object_world_transforms: BTreeMap::new(),
             collections: BTreeMap::new(),
+            collection_children: BTreeMap::new(),
             geo_images: BTreeMap::new(),
             fonts: BTreeMap::new(),
             root_drivers: Vec::new(),

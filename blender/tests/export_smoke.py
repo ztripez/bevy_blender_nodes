@@ -195,6 +195,34 @@ def check_fonts(directory):
     assert not extractor.extract_project(plain, directory / "Unlettered.bbn.json", export_pack=False)["fonts"]
 
 
+def check_collection_children(directory):
+    """Collection Children exports the hierarchy, the child collections and their objects."""
+    shelf = bpy.data.collections.new("Shelf")
+    bpy.context.scene.collection.children.link(shelf)
+    upper, lower = bpy.data.collections.new("b10"), bpy.data.collections.new("B2")
+    shelf.children.link(upper)
+    shelf.children.link(lower)
+    for collection, name in ((shelf, "Lid"), (upper, "Jar"), (lower, "Pot")):
+        obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+        collection.objects.link(obj)
+    obj, _, tree, output = make_graph("Shelving")
+    children = tree.nodes.new("GeometryNodeCollectionChildren")
+    children.inputs["Collection"].default_value = shelf
+    item = tree.nodes.new("GeometryNodeListGetItem")
+    item.socket_type = "COLLECTION"
+    info = tree.nodes.new("GeometryNodeCollectionInfo")
+    tree.links.new(children.outputs["Collections"], item.inputs["List"])
+    tree.links.new(item.outputs[0], info.inputs["Collection"])
+    tree.links.new(info.outputs[0], output.inputs[0])
+    project = extractor.extract_project(obj, directory / "Shelving.bbn.json", export_pack=False)
+    hierarchy = project["collection_children"]
+    assert hierarchy["Shelf"] == {"collections": ["b10", "B2"], "objects": ["Lid"]}, hierarchy
+    assert hierarchy["b10"] == {"collections": [], "objects": ["Jar"]}, hierarchy
+    assert {"Shelf", "b10", "B2"} <= set(project["collections"]), project["collections"].keys()
+    assert {"Lid", "Jar", "Pot"} <= set(project["referenced_meshes"]), project["referenced_meshes"].keys()
+    assert not export_object_info(directory, upper.objects[0]).get("collection_children")
+
+
 def check_attribute_inputs():
     """A modifier input set to an attribute becomes a Named Attribute read and leaves the parameter table."""
     tree = bpy.data.node_groups.new("Attribute offset", "GeometryNodeTree")
@@ -826,6 +854,7 @@ def main():
     check_curves_targets(out / "curves")
     check_repeated_input_names(out / "repeated")
     check_fonts(out / "fonts")
+    check_collection_children(out / "children")
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")

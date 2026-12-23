@@ -842,3 +842,13 @@ fn string_to_curves_places_glyph_instances() {
         format!("{:?}", geo.instances[3].source)
     );
 }
+
+#[test]
+fn collection_children_lists_descendants_in_name_order() {
+    let geo = both("collection_children");
+    // `Bottom` and `Top`, and the objects `a`, `b` and `c` once each.
+    assert_eq!(ints(&geo, Domain::Point, "kids"), [2; 6]);
+    assert_eq!(ints(&geo, Domain::Point, "things"), [3; 6]);
+    // Item 1 is `Top`, whose two children become instances.
+    assert_eq!(geo.instances.len(), 2);
+}
