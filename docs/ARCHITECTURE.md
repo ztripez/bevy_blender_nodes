@@ -92,16 +92,19 @@ Cycles evaluates true displacement before scene ray queries are available. When 
 
 ## Graph profile in this checkout
 
-For the full node-by-node inventory against upstream Blender source code, see the [Blender node coverage matrix](NODE_MATRIX.md).
+For the full node-by-node inventory against upstream Blender source code, see the [Blender node coverage matrix](NODE_MATRIX.md). Many nodes in each area are partly supported; the matrix lists the modes and inputs each one accepts.
 
 | Area | Supported path or boundary |
 | --- | --- |
-| Asset interface | Float, integer, boolean and three-component vector parameters. The root mesh supplies geometry. Object and collection references bind to exported datablocks. |
-| Meshes and fields | Primitives, mesh edits, mesh and cloud separation, point conversion, duplication and sorting. Mesh to Points supports vertices and faces. Capture Attribute supports one captured item. Repeat Zone supports one geometry item. |
-| Curves and instancing | Spline length and sampling, curve-to-mesh, object geometry and collection prototypes. Collection instances preserve shared mesh references. |
+| Asset interface | Float, Integer, Boolean, Vector, Color (`Vec4` with alpha), Rotation (`Vec3` XYZ Euler, radians), Menu (`i32` tag with one constant per item) and Matrix (`Mat4`) modifier inputs become plugin component fields. A String input keeps its exported value. An input set to read an attribute reads that attribute as a field. Object and collection references bind to exported datablocks. The root mesh supplies the input geometry. |
+| Meshes and fields | Primitives, mesh edits, Mesh Bevel, Mesh Boolean (through `manifold-rust`), Triangulate, Subdivision Surface, Convex Hull, separation, point conversion, duplication and sorting. Attributes propagate the way Blender's nodes carry them. Function nodes run element-wise on fields, on grids voxel by voxel, and on lists item by item. |
+| Zones and graph structure | Repeat, Simulation and For Each Element zones, closures and bundles resolved at compile time, and node groups. Muted nodes pass their inputs through Blender's internal links. |
+| Curves, text and instancing | Curve primitives, sampling, resampling, fillet, trim, Curve to Mesh, String to Curves with exported font glyphs, Object Info on mesh, curve, `CURVES` and empty targets (geometry and transform), Collection Info and Collection Children. Collection instances keep shared mesh references. |
+| Volumes | Grids from Mesh to Volume, Points to Volume, primitives and Import VDB (grids packed at export), with grid math, sampling, Grid to Points and Grid to Mesh. |
 | Dynamic updates | Supported driver expressions change transforms and shape weights. Short terminal position expressions can run in the vertex shader. Four driven shape targets fit in the material uniform. |
-| Surfaces | Principled surface inputs, attribute and texture sampling, supported procedural expressions and UV-based bakes. The runtime binds base material data, generated shader parameters and deformation inputs to Bevy PBR. |
-| Diagnostics | Use `validate` before compilation. Errors identify the tree and affected node or interface input. Node support depends on its selected mode, inputs and outputs. |
+| Surfaces | Principled BSDF inputs (including Specular Tint), attribute and texture sampling, the procedural textures in the node matrix, and UV-based bakes. The runtime binds base material data, generated shader parameters and deformation inputs to Bevy PBR. An unconnected Surface shades black. |
+| Out of scope | Grease Pencil; volume, hair, OSL, ray portal, IES, sky and environment shading; Shader to RGB; Deform Curves on Surface; Sample Sound Frequencies; XPBD Solver. A graph that uses them is rejected with an error. |
+| Diagnostics | Use `validate` before compilation. Errors identify the tree and the affected node or interface input. Node support depends on the selected mode, inputs and outputs. An unsupported case is always an error, never silently different output. |
 
 ## Compatibility and conformance
 
