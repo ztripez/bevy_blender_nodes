@@ -471,3 +471,20 @@ fn constant_string_to_value_folds() {
     );
     assert_eq!(probe(parse, "FLOAT", "probe"), AttrValue::Float(-2.5));
 }
+
+#[test]
+fn enable_output_passes_or_defaults_on_a_single_enable() {
+    for (enable, expected) in [(true, 2.5), (false, 0.0)] {
+        let gate = node(
+            "Fn",
+            "GeometryNodeEnableOutput",
+            &[("data_type", SocketValue::Str("FLOAT".into()))],
+            vec![
+                sock("Enable", "NodeSocketBool", Some(SocketValue::Bool(enable))),
+                float("Value", 2.5),
+            ],
+            vec![float("Value", 0.0)],
+        );
+        assert_eq!(probe(gate, "FLOAT", "probe"), AttrValue::Float(expected));
+    }
+}

@@ -107,20 +107,30 @@ fn unknown_material_name_is_diagnosed() {
 }
 
 #[test]
-fn linked_set_material_input_is_diagnosed() {
-    let pick = node(
-        "Pick",
-        "GeometryNodeInputMaterial",
-        &[],
-        vec![],
-        vec![sock("Material", "NodeSocketMaterial", None)],
+fn material_input_node_resolves_and_other_links_are_diagnosed() {
+    let pick = |kind: &str| {
+        node(
+            "Pick",
+            kind,
+            &[("material", SocketValue::Str("Missing".into()))],
+            vec![],
+            vec![sock("Material", "NodeSocketMaterial", None)],
+        )
+    };
+    let linked = |kind: &str| {
+        set_material(
+            sock("Material", "NodeSocketMaterial", None),
+            vec![pick(kind)],
+            vec![link("Pick", "Material", "SetMaterial", "Material", 0)],
+        )
+    };
+    let message = linked("GeometryNodeInputMaterial");
+    assert!(message.contains("unknown material `Missing`"), "{message}");
+    let message = linked("GeometryNodeSwitch");
+    assert!(
+        message.contains("linked from GeometryNodeSwitch"),
+        "{message}"
     );
-    let message = set_material(
-        sock("Material", "NodeSocketMaterial", None),
-        vec![pick],
-        vec![link("Pick", "Material", "SetMaterial", "Material", 0)],
-    );
-    assert!(message.contains("linked `Material`"), "{message}");
 }
 
 #[test]
@@ -210,4 +220,47 @@ fn nested_bundle_paths_by_bundle_type_are_diagnosed() {
         ("Line", "Mesh"),
     );
     assert!(message.contains("Bundle Type"), "{message}");
+}
+
+#[test]
+fn enable_output_rejects_a_field_enable() {
+    let gate = node(
+        "Gate",
+        "GeometryNodeEnableOutput",
+        &[("data_type", text("GEOMETRY"))],
+        vec![sock("Enable", "NodeSocketBool", None), geo("Value")],
+        vec![geo("Value")],
+    );
+    let index = node(
+        "Index",
+        "GeometryNodeInputIndex",
+        &[],
+        vec![],
+        vec![sock("Index", "NodeSocketInt", None)],
+    );
+    let message = errors(
+        vec![cube(), gate, index],
+        vec![
+            link("Cube", "Mesh", "Gate", "Value", 0),
+            link("Index", "Index", "Gate", "Enable", 0),
+        ],
+        ("Gate", "Value"),
+    );
+    assert!(message.contains("single value"), "{message}");
+    let gate = node(
+        "Gate",
+        "GeometryNodeEnableOutput",
+        &[("data_type", text("GEOMETRY"))],
+        vec![
+            sock("Enable", "NodeSocketBool", Some(SocketValue::Bool(true))),
+            geo("Value"),
+        ],
+        vec![geo("Value")],
+    );
+    let message = errors(
+        vec![cube(), gate],
+        vec![link("Cube", "Mesh", "Gate", "Value", 0)],
+        ("Gate", "Value"),
+    );
+    assert!(message.is_empty(), "{message}");
 }

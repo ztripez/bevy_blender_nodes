@@ -63,11 +63,18 @@ pub(super) fn compare(
         "OBJECT" | "COLLECTION" | "IMAGE" | "MATERIAL" | "FONT" | "SOUND"
     ) {
         let literal = |id| {
+            if matches!(ty, "IMAGE" | "MATERIAL") {
+                return super::fields_attrs::datablock_name(scope.tree, node, id).ok();
+            }
             let socket = sockets::input(node, id)?;
             if has_incoming_link(scope.tree, &node.name, &socket.identifier) {
                 return None;
             }
-            socket.default_value.as_ref().and_then(SocketValue::as_str)
+            socket
+                .default_value
+                .as_ref()
+                .and_then(SocketValue::as_str)
+                .map(str::to_owned)
         };
         let (Some(a), Some(b)) = (literal("A"), literal("B")) else {
             return unsupported_operation(

@@ -603,11 +603,27 @@ fn resolve_material_name(
     node: &GraphNodeIr,
     sock_id: &str,
 ) -> Result<String, String> {
+    datablock_name(tree, node, sock_id)
+}
+
+/// Name of the material or image given to `sock_id`: its literal value, or the data-block of a
+/// linked `Material` or `Image` input node (through reroutes). Other links are rejected.
+pub(super) fn datablock_name(
+    tree: &GeoTreeIr,
+    node: &GraphNodeIr,
+    sock_id: &str,
+) -> Result<String, String> {
     let Some(sock) = sockets::input(node, sock_id) else {
         return Ok(String::new());
     };
-    if resolve_source_through_reroutes(tree, node, &sock.identifier).is_some() {
-        return Err(format!("linked `{sock_id}` Material input is unsupported"));
+    if let Some((src, _)) = resolve_source_through_reroutes(tree, node, &sock.identifier) {
+        return match src.bl_idname.as_str() {
+            "GeometryNodeInputMaterial" => Ok(node_prop_str(src, "material", "").to_owned()),
+            "GeometryNodeInputImage" => Ok(node_prop_str(src, "image", "").to_owned()),
+            other => Err(format!(
+                "`{sock_id}` linked from {other} is unsupported (only a constant data-block)"
+            )),
+        };
     }
     Ok(sock
         .default_value

@@ -364,7 +364,7 @@ pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Resul
     opts.value_modes(out)?;
     match node.bl_idname.as_str() {
         "GeometryNodeMaterialSelection" => {
-            opts.literal("Material")?;
+            super::fields_attrs::datablock_name(tree, node, "Material")?;
         }
         "GeometryNodeInputSceneTime" => output(out, &["Seconds", "Frame"])?,
         "GeometryNodeObjectInfo" => opts.object_info(out)?,

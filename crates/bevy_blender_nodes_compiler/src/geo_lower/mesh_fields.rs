@@ -1,7 +1,6 @@
 //! Mesh input sockets have distinct domains and result types.
 use super::{
-    AttrStorageType as T, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope,
-    eval_geo_socket_in, sockets,
+    AttrStorageType as T, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, TreeScope, eval_geo_socket_in,
 };
 use bevy_blender_nodes_core::domain::MeshField as M;
 
@@ -15,10 +14,14 @@ pub(super) fn lower(
     let (field, ty) = match (node.bl_idname.as_str(), output) {
         ("GeometryNodeInputMaterialIndex", _) => (M::MaterialIndex, T::Int),
         ("GeometryNodeMaterialSelection", _) => {
-            let slot = sockets::input(node, "Material")
-                .and_then(|s| s.default_value.as_ref())
-                .and_then(SocketValue::as_str)
-                .and_then(|name| ctx.project.materials.iter().position(|m| m.name == name))
+            // Validated in `options::validate`; an unknown material selects nothing.
+            let name = super::fields_attrs::datablock_name(scope.tree, node, "Material")
+                .unwrap_or_default();
+            let slot = ctx
+                .project
+                .materials
+                .iter()
+                .position(|m| m.name == name)
                 .map_or(-1, |i| i as i32);
             (M::MaterialSelection(slot), T::Bool)
         }

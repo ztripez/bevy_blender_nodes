@@ -10,6 +10,7 @@ mod curve_fields;
 pub(crate) mod curve_nodes;
 mod curve_ops;
 mod duplicate;
+mod enable_output;
 mod fields_attrs;
 pub(crate) mod instance_nodes;
 mod matrices_utils;
@@ -5257,6 +5258,7 @@ fn lower_gradient_or_switch_node(
             };
             Some(ctx.prog.push(GeoInstr::GradientTexture3d { vector, kind }))
         }
+        "GeometryNodeEnableOutput" => enable_output::lower(node, scope, ctx, depth),
         "GeometryNodeSwitch" => {
             let input_type = node_prop_str(node, "input_type", "FLOAT");
             let cond = eval_geo_socket_in(node, "Switch", 0, scope, ctx, depth + 1);
