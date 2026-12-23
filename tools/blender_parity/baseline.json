@@ -1958,7 +1958,7 @@
       "detail": "Suzanne: unsupported Object Info target type GREASEPENCIL"
     },
     "geo:list/basic_eval": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeFieldToList",
@@ -1969,7 +1969,7 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:list/closure_to_list": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -2013,7 +2013,7 @@
       "detail": "[Error] Geometry Nodes::Get Attribute Names (GeometryNodeGetAttributeNames): unsupported operation \"Get Attribute Names produces a list; connect it to Transfer Attributes\""
     },
     "geo:list/get_item_dynamic": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputInt",
         "FunctionNodeIntegerMath",
@@ -2024,10 +2024,10 @@
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:list/sort_reverse_list": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeIntegerMath",
@@ -2049,7 +2049,7 @@
         "NodeReroute",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:list/string_list": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -2072,10 +2072,10 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::Value to String (FunctionNodeValueToString): list operands of string nodes are unsupported"
+      "detail": "[Error] Geometry Nodes::Format String (FunctionNodeFormatString): list operands of string nodes are unsupported"
     },
     "geo:list/to_single_value": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeFieldToList",
         "GeometryNodeMeshLine",
@@ -2084,7 +2084,7 @@
         "GeometryNodeSetPosition",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/bevel/BentL_test": {
       "status": "PASS",
