@@ -810,6 +810,8 @@ def run(jobs: list[dict], out_path: Path) -> None:
                 for n in t.nodes:
                     node_ids.add(n.bl_idname)
         record["nodes"] = sorted(node_ids)
+        # Material index order of the exported project, for the render pass.
+        record["materials"] = [m.name for m in mats]
 
         try:
             proj = minimal_shader_project(test_id.replace("/", "_"), mats, ir_path.parent)
