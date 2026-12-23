@@ -4,6 +4,7 @@
 use super::{
     AttrColumn, EvaluatedCurve, GeoData, PointTable,
     mesh_topology::{corner_edges_from_table, default_column_like, gather_column, mix_column},
+    subdiv_order::SubdivOrder,
 };
 use crate::{
     CircleFillType, EvaluatedSpline,
@@ -3036,9 +3037,12 @@ pub fn subdivide_mesh(geo: GeoData, level: i32) -> GeoData {
             edge_sharp: vec![0.0; g.points.edges.len()],
             vert_sharp: vec![0.0; g.points.positions.len()],
         };
+        let mut order = SubdivOrder::new(&g.points, levels as u32);
         for _ in 0..levels {
+            order.step(&g.points);
             subdiv_refine_step(&mut g.points, &mut opts);
         }
+        order.apply(&mut g.points);
         g.points.normals.resize(g.points.positions.len(), Vec3::Z);
         recompute_vertex_normals(&mut g.points);
         g
@@ -3086,12 +3090,16 @@ pub fn subdivision_surface(
             edge_sharp,
             vert_sharp,
         };
+        let mut order = SubdivOrder::new(&g.points, levels as u32);
         for _ in 0..levels {
+            order.step(&g.points);
             subdiv_refine_step(&mut g.points, &mut opts);
         }
         if limit_surface && g.points.face_count() > 0 {
             apply_catmull_clark_limit_surface(&mut g.points, &opts);
         }
+        // The limit surface reads `opts` per refined vertex, so reorder afterwards.
+        order.apply(&mut g.points);
         g.points.normals.resize(g.points.positions.len(), Vec3::Z);
         recompute_vertex_normals(&mut g.points);
         g

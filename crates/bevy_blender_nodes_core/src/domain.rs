@@ -34,6 +34,7 @@ mod realize;
 mod sort;
 pub mod spatial;
 mod splines;
+mod subdiv_order;
 pub mod uv_ops;
 
 pub use components::GeometryComponent;
