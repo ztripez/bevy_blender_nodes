@@ -2,11 +2,8 @@
 //! attributes) and mesh geometry operations.
 
 use super::{
-    AttrColumn, AttrValue, EvaluatedCurve, GeoData, PointTable,
-    mesh_topology::{
-        adapt_attr_on_domain, corner_edges_from_table, default_column_like, gather_column,
-        mix_column,
-    },
+    AttrColumn, EvaluatedCurve, GeoData, PointTable,
+    mesh_topology::{corner_edges_from_table, default_column_like, gather_column, mix_column},
 };
 use crate::{
     CircleFillType, EvaluatedSpline,
@@ -3761,80 +3758,96 @@ pub enum MeshToCurveMode {
     Faces,
 }
 
+/// Mesh attributes as Blender's mesh-to-curve conversions read them on curve points
+/// (`create_curve_from_vert_indices`, `mesh_faces_to_curves_convert`): point attributes plus
+/// edge, face and corner attributes adapted to points, skipping mesh builtins. With
+/// `edges_only` only edge attributes are adapted (faces mode maps faces and corners directly).
+pub(crate) fn curve_point_sources(pt: &PointTable, edges_only: bool) -> Vec<(String, AttrColumn)> {
+    let builtin = super::point_adaptation::is_mesh_builtin;
+    let mut out: Vec<(String, AttrColumn)> = pt
+        .attributes
+        .iter()
+        .filter(|((dom, name), _)| *dom == AttrDomainIr::Point && !builtin(name))
+        .map(|((_, name), col)| (name.clone(), col.clone()))
+        .collect();
+    out.extend(pt.attributes_adapted_to_points(|name| {
+        !builtin(name)
+            && (!edges_only
+                || pt
+                    .attributes
+                    .contains_key(&(AttrDomainIr::Edge, name.to_owned())))
+    }));
+    out
+}
+
+/// Stores `sources` (from [`curve_point_sources`]) on a spline built from `vert_indices`. In
+/// faces mode, face attributes go to the curve and corner attributes to the points directly.
 pub(crate) fn push_adapted_point_attrs(
     pt: &PointTable,
+    sources: &[(String, AttrColumn)],
     vert_indices: &[usize],
-    corner_indices: Option<&[usize]>,
-    face_idx: Option<usize>,
+    face: Option<(usize, &[usize])>,
     spline: &mut EvaluatedSpline,
 ) {
+    let mut evaluation_changed = false;
+    for (name, col) in sources {
+        evaluation_changed |=
+            store_curve_point_attr(spline, name, gather_column(col, vert_indices));
+    }
+    let Some((f, corners)) = face else {
+        if evaluation_changed {
+            spline.recompute_evaluation();
+        }
+        return;
+    };
     for ((dom, name), col) in &pt.attributes {
-        if name.starts_with('.')
-            || matches!(name.as_str(), "position" | "sharp_edge" | "sharp_face")
-        {
+        if super::point_adaptation::is_mesh_builtin(name) {
             continue;
         }
-        if *dom == AttrDomainIr::Face
-            && let Some(f) = face_idx
-        {
-            spline.attributes.insert(
-                (AttrDomainIr::Curve, name.clone()),
-                gather_column(col, &[f]),
-            );
-            continue;
+        match dom {
+            AttrDomainIr::Face => {
+                spline.attributes.insert(
+                    (AttrDomainIr::Curve, name.clone()),
+                    gather_column(col, &[f]),
+                );
+            }
+            AttrDomainIr::Corner => {
+                evaluation_changed |=
+                    store_curve_point_attr(spline, name, gather_column(col, corners));
+            }
+            _ => {}
         }
-        let target_vals: Vec<AttrValue> = match (dom, corner_indices) {
-            (AttrDomainIr::Corner, Some(cs)) => cs.iter().map(|&c| col.get(c)).collect(),
-            (AttrDomainIr::Point, _) => vert_indices.iter().map(|&v| col.get(v)).collect(),
-            _ => vert_indices
-                .iter()
-                .map(|&v| adapt_attr_on_domain(pt, AttrDomainIr::Point, name, v))
-                .collect(),
-        };
-        spline.attributes.insert(
-            (AttrDomainIr::Point, name.clone()),
-            attr_column_from_values(col, &target_vals),
-        );
+    }
+    if evaluation_changed {
+        spline.recompute_evaluation();
     }
 }
 
-fn attr_column_from_values(template: &AttrColumn, vals: &[AttrValue]) -> AttrColumn {
-    match template {
-        AttrColumn::Float(_) => {
-            AttrColumn::Float(vals.iter().copied().map(AttrValue::as_f32).collect())
-        }
-        AttrColumn::Int(_) => {
-            AttrColumn::Int(vals.iter().copied().map(AttrValue::as_i32).collect())
-        }
-        AttrColumn::Bool(_) => {
-            AttrColumn::Bool(vals.iter().copied().map(AttrValue::as_bool).collect())
-        }
-        AttrColumn::Vec3(_) => {
-            AttrColumn::Vec3(vals.iter().copied().map(AttrValue::as_vec3).collect())
-        }
-        AttrColumn::Color(_) => AttrColumn::Color(
-            vals.iter()
-                .map(|v| {
-                    if let AttrValue::Color(c) = v {
-                        *c
-                    } else {
-                        let p = v.as_vec3();
-                        [p.x, p.y, p.z, 1.0]
-                    }
-                })
-                .collect(),
-        ),
-        AttrColumn::Quat(_) => {
-            AttrColumn::Quat(vals.iter().copied().map(AttrValue::as_quat).collect())
-        }
-        AttrColumn::Mat4(_) => {
-            AttrColumn::Mat4(vals.iter().copied().map(AttrValue::as_mat4).collect())
+/// Stores a point attribute on a curve. `radius` and `tilt` are builtin on curves, so they set
+/// the spline's own radii and tilts (returns true: the evaluation must be redone).
+fn store_curve_point_attr(spline: &mut EvaluatedSpline, name: &str, values: AttrColumn) -> bool {
+    let floats = || (0..values.len()).map(|i| values.get(i).as_f32()).collect();
+    match name {
+        "radius" => spline.control_radii = floats(),
+        "tilt" => spline.control_tilts = floats(),
+        _ => {
+            spline
+                .attributes
+                .insert((AttrDomainIr::Point, name.to_owned()), values);
+            return false;
         }
     }
+    true
+}
+
+/// The mesh a Mesh to Curve conversion reads, with its curve point attribute sources.
+struct CurveSource<'a> {
+    pt: &'a PointTable,
+    sources: &'a [(String, AttrColumn)],
 }
 
 fn push_edge_curve_chain(
-    pt: &PointTable,
+    src: &CurveSource<'_>,
     vert_adj: &[Vec<(usize, usize)>],
     visited: &mut [bool],
     splines: &mut Vec<EvaluatedSpline>,
@@ -3858,10 +3871,10 @@ fn push_edge_curve_chain(
     if cyclic {
         chain.pop();
     }
-    let pts: Vec<Vec3> = chain.iter().map(|&v| pt.positions[v]).collect();
+    let pts: Vec<Vec3> = chain.iter().map(|&v| src.pt.positions[v]).collect();
     let n = pts.len();
     let mut sp = EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], cyclic);
-    push_adapted_point_attrs(pt, &chain, None, None, &mut sp);
+    push_adapted_point_attrs(src.pt, src.sources, &chain, None, &mut sp);
     splines.push(sp);
 }
 
@@ -3883,6 +3896,7 @@ pub fn edge_paths_to_curves(
         let next_indices: Vec<i32> = (0..nv).map(|v| next_vert_fn(&g, v)).collect();
         let mut visited = vec![false; nv];
         let mut splines = Vec::new();
+        let sources = curve_point_sources(&g.points, false);
         for (first_v, &is_start) in start_verts.iter().enumerate() {
             if !is_start {
                 continue;
@@ -3911,7 +3925,7 @@ pub fn edge_paths_to_curves(
             let pts: Vec<Vec3> = path_verts.iter().map(|&v| g.points.positions[v]).collect();
             let n = pts.len();
             let mut sp = EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], false);
-            push_adapted_point_attrs(&g.points, &path_verts, None, None, &mut sp);
+            push_adapted_point_attrs(&g.points, &sources, &path_verts, None, &mut sp);
             splines.push(sp);
         }
         g.points = PointTable::default();
@@ -3934,6 +3948,7 @@ pub fn mesh_to_curve(
             return g;
         }
         let mut splines = Vec::new();
+        let sources = curve_point_sources(&g.points, mode == MeshToCurveMode::Faces);
         match mode {
             MeshToCurveMode::Edges => {
                 let ne = g.points.edges.len();
@@ -3949,6 +3964,10 @@ pub fn mesh_to_curve(
                     }
                 }
                 let mut visited = vec![false; ne];
+                let src = CurveSource {
+                    pt: &g.points,
+                    sources: &sources,
+                };
 
                 // Open paths starting at endpoints/junctions (`degree != 2`) first.
                 for (v, adj) in vert_adj.iter().enumerate() {
@@ -3958,7 +3977,7 @@ pub fn mesh_to_curve(
                     for &(ei, nxt) in adj {
                         if !visited[ei] {
                             push_edge_curve_chain(
-                                &g.points,
+                                &src,
                                 &vert_adj,
                                 &mut visited,
                                 &mut splines,
@@ -3973,7 +3992,7 @@ pub fn mesh_to_curve(
                 for (ei, &[a, b]) in g.points.edges.iter().enumerate() {
                     if sel[ei] && !visited[ei] {
                         push_edge_curve_chain(
-                            &g.points,
+                            &src,
                             &vert_adj,
                             &mut visited,
                             &mut splines,
@@ -4003,7 +4022,13 @@ pub fn mesh_to_curve(
                     let n = pts.len();
                     let mut sp =
                         EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], true);
-                    push_adapted_point_attrs(&g.points, &verts, Some(&corners), Some(f), &mut sp);
+                    push_adapted_point_attrs(
+                        &g.points,
+                        &sources,
+                        &verts,
+                        Some((f, &corners)),
+                        &mut sp,
+                    );
                     splines.push(sp);
                 }
             }

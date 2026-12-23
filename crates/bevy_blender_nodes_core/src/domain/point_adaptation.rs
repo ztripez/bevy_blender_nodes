@@ -179,4 +179,46 @@ mod tests {
             ]
         );
     }
+
+    /// Blender's Mesh to Curve keeps every non-builtin attribute on the curve points (hidden
+    /// `.select_*` ones included), reading edge and face values on points, and turns a mesh
+    /// `radius` attribute into the curve's builtin radius.
+    #[test]
+    fn mesh_to_curve_carries_hidden_and_adapted_attributes() {
+        use crate::domain::mesh_ops::{MeshToCurveMode, mesh_to_curve};
+        let mut mesh = quad();
+        mesh.points.attributes.insert(
+            (AttrDomainIr::Point, "radius".to_owned()),
+            AttrColumn::Float(vec![0.5, 1.0, 1.5, 2.0]),
+        );
+        let [a, b] = mesh.points.edges[0];
+        let curves = mesh_to_curve(mesh, MeshToCurveMode::Edges, |_, _| true);
+        let Some(curve) = curves.curves.as_ref() else {
+            panic!("no curve output");
+        };
+        let splines = &curve.splines;
+        assert_eq!(splines.len(), 1);
+        let sp = &splines[0];
+        let verts = quad().points.positions;
+        let chain: Vec<usize> = sp
+            .control_positions
+            .iter()
+            .filter_map(|p| verts.iter().position(|q| q == p))
+            .collect();
+        assert_eq!(chain.len(), 4);
+        assert_eq!(&chain[..2], &[a as usize, b as usize]);
+        let point = |name: &str| sp.attributes.get(&(AttrDomainIr::Point, name.to_owned()));
+        let Some(AttrColumn::Bool(sel)) = point(".select_edge") else {
+            panic!("missing .select_edge");
+        };
+        assert_eq!(sel, &vec![true, true, false, false]);
+        let Some(AttrColumn::Float(weight)) = point("weight") else {
+            panic!("missing weight");
+        };
+        assert_eq!(weight, &vec![4.0; 4]);
+        assert!(point("radius").is_none());
+        let radii = [0.5, 1.0, 1.5, 2.0];
+        let want: Vec<f32> = chain.iter().map(|&v| radii[v]).collect();
+        assert_eq!(sp.control_radii, want);
+    }
 }
