@@ -18,7 +18,7 @@ Coverage describes compiler handling. Supported means a handler exists with no r
 
 | Node Tree | Total Built-in | Applicable (excl. N/A) | ✅ Supported | 🟡 Partial | ❌ Missing | ⚪ N/A | Handled / Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Geometry Nodes** (`GeometryNodeTree`) | 360 | 334 | 198 | 127 | 9 | 26 | **325/334 (97.3%)** |
+| **Geometry Nodes** (`GeometryNodeTree`) | 360 | 334 | 198 | 128 | 8 | 26 | **326/334 (97.6%)** |
 | **Shader Nodes** (`ShaderNodeTree`) | 118 | 93 | 44 | 48 | 1 | 25 | **92/93 (98.9%)** |
 
 ### Compiler Legacy Aliases (Not Registered in Blender)
@@ -52,14 +52,14 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Input | 37 | 12 | 12 | 3 | 10 | 88.9% |
 | Instances | 12 | 5 | 7 | 0 | 0 | 100.0% |
 | Layout | 2 | 1 | 0 | 0 | 1 | 100.0% |
-| Mesh | 56 | 40 | 12 | 2 | 2 | 96.3% |
+| Mesh | 56 | 40 | 13 | 1 | 2 | 98.1% |
 | Output | 4 | 1 | 1 | 0 | 2 | 100.0% |
 | Point | 9 | 4 | 5 | 0 | 0 | 100.0% |
 | Simulation | 3 | 0 | 2 | 1 | 0 | 66.7% |
 | Texture | 10 | 7 | 3 | 0 | 0 | 100.0% |
 | Utilities | 90 | 59 | 28 | 2 | 1 | 97.8% |
 | Volume | 32 | 12 | 20 | 0 | 0 | 100.0% |
-| **Total** | **360** | **198** | **127** | **9** | **26** | **97.3%** |
+| **Total** | **360** | **198** | **128** | **8** | **26** | **97.6%** |
 
 ### Shader Nodes Rollup by Top-Level Category
 
@@ -112,7 +112,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 - **Curve (1)** — Deform Curves on Surface
 - **Input (3)** — Collection Children, Font, Import VDB
-- **Mesh (2)** — Mesh Bevel, Mesh Boolean
+- **Mesh (1)** — Mesh Bevel
 - **Simulation (1)** — XPBD Solver
 - **Utilities (2)** — Sample Sound Frequencies, String to Curves
 
@@ -405,7 +405,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Frame | `NodeFrame` | ⚪ N/A | 4/13 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) | Visual layout frame; no semantic effect. |
 | Reroute | `NodeReroute` | ✅ Supported | 3/25 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
 
-### Mesh/Operations (15/17 applicable: 9 supported, 6 partial, 2 missing)
+### Mesh/Operations (16/17 applicable: 9 supported, 7 partial, 1 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
@@ -414,8 +414,8 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Edge Paths to Selection | `GeometryNodeEdgePathsToSelection` | ✅ Supported | 1/1 | [`node_geo_edge_paths_to_selection.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_edge_paths_to_selection.cc) |  |
 | Extrude Mesh | `GeometryNodeExtrudeMesh` | ✅ Supported | 7/42 | [`node_geo_extrude_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_extrude_mesh.cc) |  |
 | Flip Faces | `GeometryNodeFlipFaces` | ✅ Supported | 0/2 | [`node_geo_flip_faces.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_flip_faces.cc) |  |
-| Mesh Bevel | `GeometryNodeMeshBevel` | ❌ Missing | 0/78 | [`node_geo_mesh_bevel.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_bevel.cc) |  |
-| Mesh Boolean | `GeometryNodeMeshBoolean` | ❌ Missing | 0/3 | [`node_geo_boolean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_boolean.cc) |  |
+| Mesh Bevel | `GeometryNodeMeshBevel` | ❌ Missing | 0/78 | [`node_geo_mesh_bevel.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_bevel.cc) | Needs a port of Blender 5.2's mesh-native bevel (`geometry/intern/mesh_bevel.cc`, ~270 KB: per-edge offsets, profiles, miters, vertex bevel); an approximation would silently change topology. |
+| Mesh Boolean | `GeometryNodeMeshBoolean` | 🟡 Partial | 0/3 | [`node_geo_boolean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_boolean.cc) | Uses the pure-Rust `manifold-rust` crate (Apache-2.0); Blender's triangle-to-polygon reassembly is ported. `Manifold` matches Blender's solver; `Exact` and `Float` use its exact-rational robust engine: on the Blender test files the polygons and positions match, but vertex and face order differ from Blender's mesh arrangement, and topology can differ on coplanar cases. Open operands give an empty mesh (with a warning when `Hole Tolerant` is on). Instance meshes in `Mesh 2` must be inline. Per-operand material slots are not remapped. |
 | Mesh to Curve | `GeometryNodeMeshToCurve` | ✅ Supported | 1/13 | [`node_geo_mesh_to_curve.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_to_curve.cc) |  |
 | Mesh to Density Grid | `GeometryNodeMeshToDensityGrid` | 🟡 Partial | 0/1 | [`node_geo_mesh_to_density_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_to_density_grid.cc) | Densities are computed directly from triangle distances, not with `OpenVDB`'s mesh converter; values near the surface can differ. |
 | Mesh to Points | `GeometryNodeMeshToPoints` | 🟡 Partial | 3/6 | [`node_geo_mesh_to_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_mesh_to_points.cc) | All four source domains. Some cross-domain attribute transfers are omitted. |
