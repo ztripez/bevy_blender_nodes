@@ -118,6 +118,12 @@ class ClusterKeyTest(unittest.TestCase):
         diff = {"missing_attrs": [], "extra_attrs": [], "count": {"POINT": [1, 2], "EDGE": [0, 1]}}
         self.assertEqual(cluster_key(diff), ("count", "domain POINT, EDGE"))
 
+    def test_empty_domain_clusters_by_count(self) -> None:
+        diff = {"missing_attrs": ["position", ".edge_verts", "sharp_edge"], "extra_attrs": [], "count": {"POINT": [16, 0]}}
+        self.assertEqual(cluster_key(diff), ("attribute set", "missing [sharp_edge] / extra []"))
+        diff["missing_attrs"] = ["position", ".edge_verts"]
+        self.assertEqual(cluster_key(diff), ("count", "domain POINT"))
+
     def test_value_cluster_and_missing_diff(self) -> None:
         diff = {"missing_attrs": [], "extra_attrs": [], "count": {}, "type_mismatch": [], "first_value_diff": {"attr": "position", "domain": "POINT"}}
         self.assertEqual(cluster_key(diff), ("value", "POINT `position`"))

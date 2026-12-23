@@ -31,6 +31,7 @@ DOMAIN_ORDER = ("POINT", "EDGE", "FACE", "CORNER", "CURVE", "INSTANCE", "LAYER")
 # Attributes whose values are topology that Blender's comparator matches up to a change of
 # indices, so an index-wise value diff would only report the reordering.
 TOPOLOGY_ATTRS = frozenset({".edge_verts", ".corner_vert", ".corner_edge"})
+LAYOUT_ATTRS = TOPOLOGY_ATTRS | {"position"}
 
 
 def ignored_attribute(name: str) -> bool:
@@ -197,10 +198,15 @@ def cluster_key(diff: dict | None, detail: str = "") -> tuple[str, str]:
         return ("error", str(diff["error"]).splitlines()[0][:120])
     missing = sorted(diff.get("missing_attrs") or [])
     extra = sorted(diff.get("extra_attrs") or [])
+    count = diff.get("count") or {}
+    if count:
+        # A domain that is empty on one side also lacks its position/topology layers; that is
+        # the count mismatch again, not a separate attribute-set cause.
+        missing = [n for n in missing if n not in LAYOUT_ATTRS]
+        extra = [n for n in extra if n not in LAYOUT_ATTRS]
     if missing or extra:
         label = f"missing [{', '.join(missing)}] / extra [{', '.join(extra)}]"
         return ("attribute set", label)
-    count = diff.get("count") or {}
     if count:
         return ("count", "domain " + ", ".join(sorted(count, key=_domain_rank)))
     types = diff.get("type_mismatch") or []

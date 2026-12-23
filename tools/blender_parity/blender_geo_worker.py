@@ -170,6 +170,12 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         for cname in (".corner_vert", ".corner_edge"):
             if cname in expected_mesh.attributes and cname not in mesh.attributes:
                 mesh.attributes.new(cname, "INT", "CORNER")
+    # Likewise edge-less meshes omit the empty `.edge_verts` layer and vertex-less ones the
+    # empty `position` layer, which `BKE_mesh_new_nomain` always allocates.
+    if len(mesh.edges) == 0 and ".edge_verts" in expected_mesh.attributes and ".edge_verts" not in mesh.attributes:
+        mesh.attributes.new(".edge_verts", "INT32_2D", "EDGE")
+    if len(mesh.vertices) == 0 and "position" in expected_mesh.attributes and "position" not in mesh.attributes:
+        mesh.attributes.new("position", "FLOAT_VECTOR", "POINT")
 
     # Align material slot list so material_index values map cleanly.
     exp_mats = list(expected_mesh.materials)
