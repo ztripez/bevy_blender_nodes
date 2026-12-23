@@ -357,6 +357,33 @@ def material_record(mat, root, targets, out_dir, export_pack, shader_groups, ima
             "openpbr": None, "expressions": None}
 
 
+# Meshes evaluated through an object's modifiers for this export, removed afterwards.
+_EVALUATED_MESHES = {}
+
+
+def has_modifiers(obj):
+    """Whether the viewport evaluates any modifier on the object."""
+    return any(m.show_viewport for m in obj.modifiers)
+
+
+def object_mesh(obj):
+    """Return the mesh Blender's nodes read from an object: evaluated through its modifiers."""
+    if not has_modifiers(obj):
+        return obj.data
+    if obj.name not in _EVALUATED_MESHES:
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        _EVALUATED_MESHES[obj.name] = bpy.data.meshes.new_from_object(
+            obj.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph)
+    return _EVALUATED_MESHES[obj.name]
+
+
+def release_evaluated_meshes():
+    """Remove the temporary evaluated meshes created by `object_mesh`."""
+    for evaluated in _EVALUATED_MESHES.values():
+        bpy.data.meshes.remove(evaluated)
+    _EVALUATED_MESHES.clear()
+
+
 def collection_record(col, root, targets, material_index, mesh_ids, blobs, export_pack, ao_bakes, baked_materials):
     """Build instance entries and pack the material primitives they reference."""
     entries = []
@@ -373,9 +400,11 @@ def collection_record(col, root, targets, material_index, mesh_ids, blobs, expor
         for obj in objects:
             if obj.type != "MESH":
                 raise ValueError(f"{col.name}.{obj.name}: unsupported collection object type {obj.type}")
-            if any(m.show_viewport for m in obj.modifiers):
-                raise ValueError(f"{col.name}.{obj.name}: mesh prototypes with modifiers are unsupported")
-            source = obj.data
+            if has_modifiers(obj) and drivers.morph_drivers(obj.data.shape_keys, root, targets):
+                # Shape keys apply before modifiers, so the evaluated mesh cannot carry them.
+                raise ValueError(f"{col.name}.{obj.name}: driven shape keys on a prototype with modifiers "
+                                 "are unsupported")
+            source = object_mesh(obj)
             loc, rot, scale = obj.matrix_world.decompose()
             loc -= offset
             transforms, _ = drivers.object_drivers(obj, root, targets)
@@ -408,6 +437,14 @@ def collection_record(col, root, targets, material_index, mesh_ids, blobs, expor
 
 def extract_project(root_obj, out_json_path, export_pack=True):
     """Write the selected modifier and its referenced geometry and materials as a schema 2 project."""
+    try:
+        return write_project(root_obj, out_json_path, export_pack)
+    finally:
+        release_evaluated_meshes()
+
+
+def write_project(root_obj, out_json_path, export_pack):
+    """Export the project; see `extract_project`."""
     out_json_path = Path(out_json_path).resolve()
     out_dir = out_json_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -439,9 +476,10 @@ def extract_project(root_obj, out_json_path, export_pack=True):
     material_records = [material_record(mat, root_obj, targets, out_dir, export_pack, shader_groups, image_paths)
                         for mat in materials]
 
-    def read_mesh(obj):
+    def read_mesh(obj, data=None):
         slots = [material_index.get(s.material, 0) for s in obj.material_slots]
-        return mesh.geometry_mesh(obj.data, slots, [vg.name for vg in obj.vertex_groups])
+        source = data if data is not None else object_mesh(obj)
+        return mesh.geometry_mesh(source, slots, [vg.name for vg in obj.vertex_groups])
 
     curves, meshes = {}, {}
     for obj in sorted(objects, key=lambda o: o.name):
@@ -476,7 +514,8 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "schema_version": 2, "asset_name": root_obj.name, "blender_version": bpy.app.version_string,
         "inputs": inputs, "root_geo_tree": root_tree.name, "geo_trees": geo_trees,
         "shader_groups": shader_groups, "materials": material_records,
-        "input_mesh": read_mesh(root_obj) if root_obj.type == "MESH" else None,
+        # The modifier's input is the original mesh; other enabled modifiers are rejected.
+        "input_mesh": read_mesh(root_obj, root_obj.data) if root_obj.type == "MESH" else None,
         "referenced_curves": curves, "referenced_meshes": meshes,
         "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
         "object_world_transforms": {

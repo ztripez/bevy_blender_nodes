@@ -59,6 +59,27 @@ def check_dynamic_sockets():
     bpy.data.node_groups.remove(tree)
 
 
+def check_evaluated_meshes():
+    """Referenced objects contribute their modifier-evaluated mesh; temporary meshes are removed."""
+    data = bpy.data.meshes.new("Arrayed")
+    data.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+    obj = bpy.data.objects.new("Arrayed", data)
+    bpy.context.scene.collection.objects.link(obj)
+    array = obj.modifiers.new("Array", "ARRAY")
+    array.count = 3
+    array.use_merge_vertices = False
+    meshes_before = len(bpy.data.meshes)
+    evaluated = extractor.object_mesh(obj)
+    assert len(evaluated.vertices) == 12 and len(evaluated.polygons) == 3, len(evaluated.vertices)
+    assert extractor.object_mesh(obj) is evaluated
+    extractor.release_evaluated_meshes()
+    assert len(bpy.data.meshes) == meshes_before
+    array.show_viewport = False
+    assert extractor.object_mesh(obj) is data
+    bpy.data.objects.remove(obj)
+    bpy.data.meshes.remove(data)
+
+
 def check_attribute_inputs():
     """A modifier input set to an attribute becomes a Named Attribute read and leaves the parameter table."""
     tree = bpy.data.node_groups.new("Attribute offset", "GeometryNodeTree")
@@ -686,6 +707,7 @@ def main():
     check_evaluation_mesh_attributes()
     check_muted_bypass()
     check_attribute_inputs()
+    check_evaluated_meshes()
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")

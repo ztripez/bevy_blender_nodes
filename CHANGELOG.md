@@ -7,6 +7,9 @@
 - Muted nodes now pass their inputs through like in Blender, instead of stopping the export. The exporter rejects a muted node only where Blender's value cannot be expressed as a link: a muted zone, an output with no pass-through, or a pass-through from an unlinked or multi-input socket.
 - Modifier inputs set to read an attribute now read that attribute as a field. They no longer appear as plugin parameters.
 - Color and Rotation modifier inputs are now plugin parameters. A Color becomes a `Vec4` field with alpha. A Rotation becomes a `Vec3` field of XYZ Euler angles in radians, as Blender shows them.
+- Object Info now reads a referenced mesh through its modifiers, as Blender does. Previously the exporter took the unmodified mesh. Collection prototypes with modifiers no longer stop the export. Re-export assets whose referenced objects have modifiers.
+- Added the Object Info `Transform`, `Location`, `Rotation` and `Scale` outputs, read from the transforms exported with the asset. Empties can be Object Info targets.
+- A material whose Material Output has no Surface link now shades black, as in Cycles and EEVEE, instead of failing.
 - Added a dependency on `manifold-rust` (Apache-2.0) for Mesh Boolean. Its dependencies are under MIT OR Apache-2.0, Apache-2.0 and BSL-1.0 licences.
 - Added the Magic, Brick and Gabor textures, and White Noise in shader trees. Noise, Voronoi, Wave and Mapping now support every dimension, type and setting in both shader and Geometry Nodes, evaluated like Blender `5.2`. Geometry Noise and Wave values change, because the previous ones did not match Blender. Image Texture now reports an error for a Mapping it cannot apply.
 - Added Duplicate Elements with field-driven Selection, Amount and Duplicate Index. Copies carry named attributes. ID and Random Value use the geometry's integer ID when one exists.
