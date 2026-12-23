@@ -987,7 +987,7 @@ def main() -> int:
         "--blender-src",
         required=True,
         type=Path,
-        help="Path to a Blender source checkout (outside /mnt/code).",
+        help="Path to a Blender source checkout, outside this repository.",
     )
     parser.add_argument(
         "--out",

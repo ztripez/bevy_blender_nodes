@@ -21,7 +21,7 @@ The `--filter` option works as usual, for example `--filter 'texture/*'`. The pa
 
 The result is not part of the ratchet: a fixture's status stays its channel-parity status.
 
-On astor, with an AMD RX 6800 driven by RADV over ssh with no display, both renderers run headless. The Flatpak Blender needs GPU access for EEVEE. The pass drops the `--nodevice` and software-GL options that the export and bake steps use.
+On a Linux machine with an AMD RX 6800 driven by RADV, over ssh with no display, both renderers run headless. The Flatpak Blender needs GPU access for EEVEE. The pass drops the `--nodevice` and software-GL options that the export and bake steps use.
 
 ## What the pass does
 
@@ -73,7 +73,7 @@ These differences between Bevy and EEVEE remain when the compiler is right.
 
 ## Results
 
-On 23 December 2026 the full run compared all 109 evaluated shader fixtures on astor. 78 were within tolerance. The median fixture had a mean ΔE₀₀ of 0.73 and a p95 of 1.78.
+On 23 December 2026 the full run compared all 109 evaluated shader fixtures on that machine. 78 were within tolerance. The median fixture had a mean ΔE₀₀ of 0.73 and a p95 of 1.78.
 
 The pass found two compiler bugs, both now fixed:
 

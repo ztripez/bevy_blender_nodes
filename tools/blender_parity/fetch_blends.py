@@ -22,8 +22,8 @@ SHADER_PREFIXES = tuple(f"tests/files/render/{sub}/" for sub in SHADER_SUBDIRS)
 
 def assert_outside_repo(path: Path, label: str) -> None:
     resolved = path.resolve()
-    if resolved.is_relative_to(ROOT) or str(resolved).startswith("/mnt/code"):
-        raise SystemExit(f"{label} ({resolved}) must live outside /mnt/code")
+    if resolved.is_relative_to(ROOT):
+        raise SystemExit(f"{label} ({resolved}) must live outside the source checkout")
 
 
 def list_blend_entries(blender_src: Path, suite: str, pattern: str | None) -> list[dict[str, str]]:
