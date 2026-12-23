@@ -145,6 +145,13 @@ fn object_info(
             "Object Info requires an exported mesh or curve for `{object_name}`"
         ));
     }
+    if let Some(error) = project
+        .referenced_curves
+        .get(&object_name)
+        .and_then(bevy_blender_nodes_core::curves::curve_attribute_error)
+    {
+        return Err(format!("Object Info target `{object_name}`: {error}"));
+    }
     let relative_transform = if relative {
         let matrix = project.object_relative_transforms.get(&object_name).ok_or_else(|| {
             format!("RELATIVE Object Info requires the object-to-host transform of {object_name:?}. Re-export the Blender asset with the current exporter.")

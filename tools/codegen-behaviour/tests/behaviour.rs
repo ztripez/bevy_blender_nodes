@@ -759,6 +759,34 @@ fn scale_elements_scales_edges_along_one_axis() {
 }
 
 #[test]
+fn object_info_carries_the_attributes_of_a_curves_target() {
+    let geo = both("object_info_curves");
+    let Some(curves) = geo.curves else {
+        panic!("expected curves");
+    };
+    let column = |i: usize, domain, name: &str| {
+        curves.splines[i]
+            .attributes
+            .get(&(domain, name.to_string()))
+            .cloned()
+    };
+    assert_eq!(curves.splines.len(), 2);
+    assert!(curves.splines[1].cyclic);
+    assert_eq!(
+        column(0, Domain::Point, "weight"),
+        Some(AttrColumn::Float(vec![0.1, 0.2, 0.3]))
+    );
+    assert_eq!(
+        column(1, Domain::Point, "weight"),
+        Some(AttrColumn::Float(vec![0.4, 0.5, 0.6]))
+    );
+    assert_eq!(
+        column(1, Domain::Curve, "group"),
+        Some(AttrColumn::Int(vec![9]))
+    );
+}
+
+#[test]
 fn mesh_line_end_points_reach_the_end_location() {
     let geo = both("mesh_line_end_points");
     let expected: Vec<Vec3> = (0..5u8)

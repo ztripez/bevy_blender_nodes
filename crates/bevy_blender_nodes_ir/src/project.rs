@@ -63,13 +63,17 @@ pub struct BezierSplineIr {
     pub points: Vec<BezierPointIr>,
 }
 
-/// Extracted Blender `CURVE` datablock referenced by `GeometryNodeObjectInfo`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Extracted Blender `CURVE` or `CURVES` datablock referenced by `GeometryNodeObjectInfo`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CurveObjectIr {
     /// Blender object name.
     pub name: String,
     /// All splines inside the curve datablock.
     pub splines: Vec<BezierSplineIr>,
+    /// Named attributes on the `Point` domain (one value per control point, splines in order)
+    /// or the `Curve` domain (one value per spline).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attributes: Vec<NamedAttributeIr>,
 }
 
 /// Topological domain of a named attribute on a [`MeshIr`].

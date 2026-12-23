@@ -6,8 +6,8 @@ use bevy_blender_nodes_compiler::{
 };
 use bevy_blender_nodes_core::EvaluatedSpline;
 use bevy_blender_nodes_ir::{
-    BezierPointIr, BezierSplineIr, CurveObjectIr, GeoTreeIr, NodeSocketIr, ProjectIr, SocketValue,
-    ValueType,
+    AttrDomainIr, AttributeValuesIr, BezierPointIr, BezierSplineIr, CurveObjectIr, GeoTreeIr,
+    NamedAttributeIr, NodeSocketIr, ProjectIr, SocketValue, ValueType,
 };
 use bevy_math::Vec3;
 
@@ -52,6 +52,7 @@ fn guide_project(space: &str) -> ProjectIr {
                     point([0., 3., 2.], 1.25),
                 ]),
             ],
+            attributes: vec![],
         },
     );
     // Scale X by 3, Z by 1.5 and add a translation in the host's axes.
@@ -272,6 +273,31 @@ fn relative_bindings_need_a_transform_but_empty_object_sockets_are_valid() -> Re
             .is_none()
     );
     Ok(())
+}
+
+#[test]
+fn curve_attributes_that_do_not_fit_the_splines_are_diagnosed() {
+    let mut project = guide_project("ORIGINAL");
+    let guide = project.referenced_curves.get_mut("Guide");
+    let Some(guide) = guide else {
+        panic!("guide curve")
+    };
+    // Five control points, but four values.
+    guide.attributes.push(NamedAttributeIr {
+        name: "weight".into(),
+        domain: AttrDomainIr::Point,
+        values: AttributeValuesIr::Float(vec![1.0; 4]),
+    });
+    let bundle = analyze_project(&project);
+    assert!(
+        bundle
+            .report
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("`weight` has 4 values for 5 elements")),
+        "{:?}",
+        bundle.report.diagnostics
+    );
 }
 
 #[test]

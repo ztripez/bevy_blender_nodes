@@ -80,6 +80,85 @@ def check_evaluated_meshes():
     bpy.data.meshes.remove(data)
 
 
+def curves_object(name, sizes, positions):
+    """Link a `CURVES` object whose curves have `sizes` points at `positions`."""
+    data = bpy.data.hair_curves.new(name)
+    data.add_curves(sizes=sizes)
+    data.position_data.foreach_set("vector", [c for p in positions for c in p])
+    obj = bpy.data.objects.new(name, data)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def set_layer(data, name, kind, domain, values):
+    """Store `values` in a new attribute of `data`."""
+    attr = data.attributes.new(name, kind, domain)
+    attr.data.foreach_set("value", values)
+
+
+def mesh_line_modifier(obj, join_input=False):
+    """Give `obj` a modifier that outputs a Mesh Line, joined with its curves if `join_input`."""
+    tree = bpy.data.node_groups.new(obj.name + " Mesh", "GeometryNodeTree")
+    tree.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    tree.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    line, output = tree.nodes.new("GeometryNodeMeshLine"), tree.nodes.new("NodeGroupOutput")
+    if join_input:
+        join = tree.nodes.new("GeometryNodeJoinGeometry")
+        tree.links.new(tree.nodes.new("NodeGroupInput").outputs[0], join.inputs[0])
+        tree.links.new(line.outputs[0], join.inputs[0])
+        tree.links.new(join.outputs[0], output.inputs[0])
+    else:
+        tree.links.new(line.outputs[0], output.inputs[0])
+    obj.modifiers.new("Mesh", "NODES").node_group = tree
+
+
+def export_object_info(directory, target):
+    """Export a graph whose output is Object Info of `target`."""
+    obj, _, tree, output = make_graph("Reads " + target.name)
+    info = tree.nodes.new("GeometryNodeObjectInfo")
+    info.inputs["Object"].default_value = target
+    tree.links.new(info.outputs["Geometry"], output.inputs[0])
+    return extractor.extract_project(obj, directory / f"{obj.name}.bbn.json", export_pack=False)
+
+
+def check_curves_targets(directory):
+    """`CURVES` Object Info targets export their curves, or the mesh their modifiers output."""
+    strands = curves_object("Strands", [3, 2], [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 0, 1), (0, 0, 2)])
+    data = strands.data
+    set_layer(data, "curve_type", "INT8", "CURVE", [1, 0])
+    set_layer(data, "cyclic", "BOOLEAN", "CURVE", [False, True])
+    set_layer(data, "radius", "FLOAT", "POINT", [0.5, 1.0, 1.5, 2.0, 2.5])
+    set_layer(data, "weight", "FLOAT", "POINT", [0.1, 0.2, 0.3, 0.4, 0.5])
+    set_layer(data, "group", "INT", "CURVE", [7, 9])
+    project = export_object_info(directory, strands)
+    record = project["referenced_curves"]["Strands"]
+    splines = record["splines"]
+    assert [s["spline_type"] for s in splines] == ["POLY", "CATMULL_ROM"], splines
+    assert [s["cyclic"] for s in splines] == [False, True]
+    assert [s["resolution_u"] for s in splines] == [12, 12]
+    assert [p["radius"] for s in splines for p in s["points"]] == [0.5, 1.0, 1.5, 2.0, 2.5]
+    assert splines[1]["points"][1]["co"] == [0.0, 0.0, 2.0]
+    attributes = {a["name"]: (a["domain"], a["values"]) for a in record["attributes"]}
+    assert attributes["group"] == ("Curve", {"Int": [7, 9]}), attributes
+    assert attributes["weight"][0] == "Point" and len(attributes["weight"][1]["Float"]) == 5
+    assert set(attributes) == {"weight", "group"}, attributes
+    assert "Strands" in project["object_world_transforms"]
+
+    meshed = curves_object("Meshed", [2], [(0, 0, 0), (1, 0, 0)])
+    mesh_line_modifier(meshed)
+    project = export_object_info(directory, meshed)
+    assert "Meshed" in project["referenced_meshes"] and "Meshed" not in project["referenced_curves"]
+
+    mixed = curves_object("Mixed", [2], [(0, 0, 0), (1, 0, 0)])
+    mesh_line_modifier(mixed, join_input=True)
+    try:
+        export_object_info(directory, mixed)
+    except ValueError as error:
+        assert "a mesh and curves" in str(error), error
+    else:
+        raise AssertionError("a CURVES target with a mesh and curves must be rejected")
+
+
 def check_attribute_inputs():
     """A modifier input set to an attribute becomes a Named Attribute read and leaves the parameter table."""
     tree = bpy.data.node_groups.new("Attribute offset", "GeometryNodeTree")
@@ -708,6 +787,7 @@ def main():
     check_muted_bypass()
     check_attribute_inputs()
     check_evaluated_meshes()
+    check_curves_targets(out / "curves")
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")

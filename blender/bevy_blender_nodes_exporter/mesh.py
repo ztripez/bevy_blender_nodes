@@ -145,6 +145,96 @@ def curve_object(obj):
     return {"name": obj.name, "splines": splines}
 
 
+# Blender `CurvesGeometry` enum values (`DNA_curves_types.h`), in RNA item order.
+CURVES_TYPES = ("CATMULL_ROM", "POLY", "BEZIER", "NURBS")
+CURVES_HANDLE_TYPES = ("FREE", "AUTO", "VECTOR", "ALIGN")
+CURVES_KNOTS_MODES = ("NORMAL", "ENDPOINT", "BEZIER", "ENDPOINT_BEZIER")
+# Built-in layers read into the spline fields, with Blender's value when the layer is absent.
+CURVES_BUILTIN = {
+    "position": None, "radius": 0.01, "tilt": 0.0, "handle_left": None, "handle_right": None,
+    "handle_type_left": 0, "handle_type_right": 0, "nurbs_weight": 1.0, "curve_type": 0,
+    "cyclic": False, "resolution": 12, "nurbs_order": 4, "knots_mode": 0, "normal_mode": 0,
+}
+# Element types `foreach_get` reads each built-in layer into.
+CURVES_LAYER_DTYPES = {"FLOAT": np.float32, "FLOAT_VECTOR": np.float32, "INT": np.int32,
+                       "INT8": np.int32, "BOOLEAN": np.bool_}
+
+
+def curves_layer(curves, name, count, width=1):
+    """A built-in `Curves` layer as an array, or its default when the layer is absent."""
+    attr = curves.attributes.get(name)
+    if attr is None:
+        default = CURVES_BUILTIN[name]
+        if default is None:
+            return None
+        return np.full((count, width) if width > 1 else count, default)
+    if attr.data_type not in CURVES_LAYER_DTYPES:
+        raise ValueError(f"{curves.name}.{name}: unexpected {attr.data_type} layer")
+    return column(attr.data, "vector" if width > 1 else "value", width, CURVES_LAYER_DTYPES[attr.data_type])
+
+
+def curves_geometry(name, curves):
+    """Extract a `CURVES` datablock (`bpy.types.Curves`) into the same splines as `curve_object`.
+
+    Built-in layers become spline fields; other attributes on the point and curve domains are
+    carried as named attributes. A setting the splines cannot hold raises an error.
+    """
+    offsets = column(curves.curve_offset_data, "value", 1, np.int32)
+    n_curves, n_points = len(curves.curves), len(curves.points)
+    position = curves_layer(curves, "position", n_points, 3)
+    left, right = curves_layer(curves, "handle_left", n_points, 3), curves_layer(curves, "handle_right", n_points, 3)
+    point = {k: curves_layer(curves, k, n_points) for k in ("radius", "tilt", "handle_type_left",
+                                                          "handle_type_right", "nurbs_weight")}
+    curve = {k: curves_layer(curves, k, n_curves) for k in ("curve_type", "cyclic", "resolution",
+                                                          "nurbs_order", "knots_mode", "normal_mode")}
+    if np.any(curve["normal_mode"] != 0):
+        raise ValueError(f"{name}: curves with a Z Up or Free normal mode are unsupported")
+    splines = []
+    for i in range(n_curves):
+        kind = int(curve["curve_type"][i])
+        if not 0 <= kind < len(CURVES_TYPES):
+            raise ValueError(f"{name}: unsupported curve type {kind}")
+        bezier, nurbs = CURVES_TYPES[kind] == "BEZIER", CURVES_TYPES[kind] == "NURBS"
+        if bezier and (left is None or right is None):
+            raise ValueError(f"{name}: Bézier curve {i} has no handle positions")
+        points = []
+        for p in range(int(offsets[i]), int(offsets[i + 1])):
+            co = position[p].tolist()
+            rec = {"co": co, "handle_left": left[p].tolist() if bezier else co,
+                   "handle_right": right[p].tolist() if bezier else co,
+                   "radius": float(point["radius"][p]), "tilt": float(point["tilt"][p])}
+            if bezier:
+                rec["handle_left_type"] = CURVES_HANDLE_TYPES[int(point["handle_type_left"][p])]
+                rec["handle_right_type"] = CURVES_HANDLE_TYPES[int(point["handle_type_right"][p])]
+            points.append(rec)
+        entry = {"spline_type": CURVES_TYPES[kind], "resolution_u": int(curve["resolution"][i]),
+                 "cyclic": bool(curve["cyclic"][i]), "points": points}
+        if nurbs:
+            knots = int(curve["knots_mode"][i])
+            if not 0 <= knots < len(CURVES_KNOTS_MODES):
+                raise ValueError(f"{name}: NURBS curve {i} has custom knots, which are unsupported")
+            entry["order_u"] = int(curve["nurbs_order"][i])
+            entry["knots_mode"] = CURVES_KNOTS_MODES[knots]
+            entry["weights"] = point["nurbs_weight"][int(offsets[i]):int(offsets[i + 1])].tolist()
+        splines.append(entry)
+    return {"name": name, "splines": splines, "attributes": list(curves_attributes(name, curves))}
+
+
+def curves_attributes(name, curves):
+    """Named point and curve attributes of a `Curves` datablock, without the built-in layers."""
+    for attr in curves.attributes:
+        if attr.name in CURVES_BUILTIN or getattr(attr, "is_required", False):
+            continue
+        if attr.is_internal and not carried_internal(attr.name):
+            continue
+        if attr.domain not in {"POINT", "CURVE"} or attr.data_type not in ATTRIBUTE_TYPES:
+            raise ValueError(f"{name}.{attr.name}: unsupported {attr.data_type} curves attribute on "
+                             f"{attr.domain}")
+        kind, field, width, dtype = ATTRIBUTE_TYPES[attr.data_type]
+        yield {"name": attr.name, "domain": attr.domain.title(),
+               "values": {kind: column(attr.data, field, width, dtype).tolist()}}
+
+
 def packed_string(value):
     """Encode one UTF-8 length-prefixed string for BBNDPK02."""
     encoded = value.encode("utf-8")

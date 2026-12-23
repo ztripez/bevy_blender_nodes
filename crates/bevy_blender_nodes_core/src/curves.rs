@@ -420,6 +420,31 @@ fn fallback_ortho(tangent: Vec3) -> Vec3 {
     }
 }
 
+/// Why the named attributes of `ir` cannot be split across its splines, if they cannot.
+#[must_use]
+pub fn curve_attribute_error(ir: &CurveObjectIr) -> Option<String> {
+    let points: usize = ir.splines.iter().map(|s| s.points.len()).sum();
+    ir.attributes.iter().find_map(|attr| {
+        let expected = match attr.domain {
+            AttrDomainIr::Point => points,
+            AttrDomainIr::Curve => ir.splines.len(),
+            other => {
+                return Some(format!(
+                    "curve attribute `{}` is on the {other:?} domain",
+                    attr.name
+                ));
+            }
+        };
+        let len = AttrColumn::from_ir(&attr.values).len();
+        (len != expected).then(|| {
+            format!(
+                "curve attribute `{}` has {len} values for {expected} elements",
+                attr.name
+            )
+        })
+    })
+}
+
 /// Multi-spline curve object supporting Blender curve primitives, resampling, trimming, and sweeping.
 #[derive(Debug, Clone, Default)]
 pub struct EvaluatedCurve {
@@ -428,15 +453,34 @@ pub struct EvaluatedCurve {
 }
 
 impl EvaluatedCurve {
-    /// Evaluates a serialized [`CurveObjectIr`].
+    /// Evaluates a serialized [`CurveObjectIr`], giving each spline its share of the named
+    /// `Point` and `Curve` attributes. Attributes on other domains, or of the wrong length,
+    /// are left out: [`curve_attribute_error`] reports them.
     pub fn from_ir(ir: &CurveObjectIr) -> Self {
-        Self {
-            splines: ir
-                .splines
-                .iter()
-                .map(EvaluatedSpline::from_bezier_ir)
-                .collect(),
+        let mut splines: Vec<EvaluatedSpline> = ir
+            .splines
+            .iter()
+            .map(EvaluatedSpline::from_bezier_ir)
+            .collect();
+        if curve_attribute_error(ir).is_none() {
+            let mut first = 0;
+            for (i, (spline, src)) in splines.iter_mut().zip(&ir.splines).enumerate() {
+                let points: Vec<usize> = (first..first + src.points.len()).collect();
+                first += src.points.len();
+                for attr in &ir.attributes {
+                    let column = AttrColumn::from_ir(&attr.values);
+                    let rows = if attr.domain == AttrDomainIr::Point {
+                        points.as_slice()
+                    } else {
+                        std::slice::from_ref(&i)
+                    };
+                    spline
+                        .attributes
+                        .insert((attr.domain, attr.name.clone()), column.gather(rows));
+                }
+            }
         }
+        Self { splines }
     }
 
     /// Builds a single straight line segment (`GeometryNodeCurvePrimitiveLine`).

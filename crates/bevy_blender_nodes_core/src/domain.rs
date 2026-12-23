@@ -212,6 +212,26 @@ impl AttrColumn {
         }
     }
 
+    /// Column holding exported values; a 2D vector gains a zero Z, as Blender's nodes read it.
+    #[must_use]
+    pub fn from_ir(values: &AttributeValuesIr) -> Self {
+        match values {
+            AttributeValuesIr::Float(v) => Self::Float(v.clone()),
+            AttributeValuesIr::Int(v) => Self::Int(v.clone()),
+            AttributeValuesIr::Bool(v) => Self::Bool(v.clone()),
+            AttributeValuesIr::Vec2(v) => Self::Vec3(
+                v.iter()
+                    .copied()
+                    .map(|[x, y]| Vec3::new(x, y, 0.0))
+                    .collect(),
+            ),
+            AttributeValuesIr::Vec3(v) => {
+                Self::Vec3(v.iter().copied().map(Vec3::from_array).collect())
+            }
+            AttributeValuesIr::Color(v) => Self::Color(v.clone()),
+        }
+    }
+
     pub(crate) fn gather(&self, indices: &[usize]) -> Self {
         match self {
             Self::Float(v) => Self::Float(gather_indices(v, indices)),
@@ -666,22 +686,10 @@ impl GeoData {
         let normals = vec![Vec3::Z; positions.len()];
         let mut attributes = BTreeMap::new();
         for attr in &ir.attributes {
-            let col = match &attr.values {
-                AttributeValuesIr::Float(v) => AttrColumn::Float(v.clone()),
-                AttributeValuesIr::Int(v) => AttrColumn::Int(v.clone()),
-                AttributeValuesIr::Bool(v) => AttrColumn::Bool(v.clone()),
-                AttributeValuesIr::Vec2(v) => AttrColumn::Vec3(
-                    v.iter()
-                        .copied()
-                        .map(|[x, y]| Vec3::new(x, y, 0.0))
-                        .collect(),
-                ),
-                AttributeValuesIr::Vec3(v) => {
-                    AttrColumn::Vec3(v.iter().copied().map(Vec3::from_array).collect())
-                }
-                AttributeValuesIr::Color(v) => AttrColumn::Color(v.clone()),
-            };
-            attributes.insert((attr.domain, attr.name.clone()), col);
+            attributes.insert(
+                (attr.domain, attr.name.clone()),
+                AttrColumn::from_ir(&attr.values),
+            );
         }
         let face_count = ir.face_offsets.len().saturating_sub(1);
         let face_materials = if ir.face_materials.len() == face_count {

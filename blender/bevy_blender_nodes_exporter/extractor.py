@@ -437,6 +437,30 @@ def collection_record(col, root, targets, material_index, mesh_ids, blobs, expor
             "binary_pack_file": "prototypes.pack" if export_pack and any(e["parts"] for e in entries) else None}
 
 
+def curves_target(obj, read_mesh):
+    """Export what Object Info reads from a `CURVES` object: its geometry after its modifiers.
+
+    Returns `("curves", record)` or `("mesh", record)`, for a modifier stack that outputs a mesh.
+    Geometry with more than one component, or with point clouds, volumes, Grease Pencil or
+    instances, raises an error.
+    """
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    geometry = obj.evaluated_get(depsgraph).evaluated_geometry()
+    others = {"point cloud": geometry.pointcloud, "volume": geometry.volume,
+              "Grease Pencil": geometry.grease_pencil, "instances": geometry.instances_pointcloud()}
+    present = [name for name, part in others.items() if part is not None]
+    if geometry.mesh is not None and geometry.curves is not None:
+        present.append("a mesh and curves")
+    if present:
+        raise ValueError(f"{obj.name}: Object Info on a CURVES object whose geometry holds "
+                         f"{', '.join(present)} is unsupported")
+    if geometry.mesh is not None:
+        return "mesh", read_mesh(obj, geometry.mesh)
+    if geometry.curves is None:
+        return "curves", {"name": obj.name, "splines": [], "attributes": []}
+    return "curves", mesh.curves_geometry(obj.name, geometry.curves)
+
+
 def extract_project(root_obj, out_json_path, export_pack=True):
     """Write the selected modifier and its referenced geometry and materials as a schema 2 project."""
     try:
@@ -489,6 +513,9 @@ def write_project(root_obj, out_json_path, export_pack):
             curves[obj.name] = mesh.curve_object(obj)
         elif obj.type == "MESH":
             meshes[obj.name] = read_mesh(obj)
+        elif obj.type == "CURVES" and obj in object_targets:
+            kind, record = curves_target(obj, read_mesh)
+            (curves if kind == "curves" else meshes)[obj.name] = record
         elif obj.type == "EMPTY" and obj in object_targets:
             # Object Info reads only the transform of a plain empty. Geometry produced by its
             # own modifiers, or an instanced collection, is not exported.
@@ -526,7 +553,7 @@ def write_project(root_obj, out_json_path, export_pack):
         "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
         "object_world_transforms": {
             obj.name: [value for column in obj.matrix_world.col for value in column]
-            for obj in sorted(object_targets, key=lambda o: o.name) if obj.type in {"MESH", "CURVE", "EMPTY"}
+            for obj in sorted(object_targets, key=lambda o: o.name) if obj.type in {"MESH", "CURVE", "CURVES", "EMPTY"}
         },
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
         "output_attributes": output_attributes(modifier),
