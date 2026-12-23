@@ -1390,7 +1390,8 @@ impl GeoData {
                 return Self::default();
             };
             let size = hi - lo;
-            crate::primitives::mesh_cube(size, 2, 2, 2).transform_geometry(
+            // Blender's `create_cuboid_mesh(scale, 2, 2, 2, "uv_map")`.
+            mesh_ops::mesh_cube_with_attrs(size, 2, 2, 2, Some("uv_map")).transform_geometry(
                 lo + size * 0.5,
                 Vec3::ZERO,
                 Vec3::ONE,

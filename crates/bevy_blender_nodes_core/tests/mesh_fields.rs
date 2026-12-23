@@ -144,3 +144,12 @@ fn raycasts_hit_blender_corner_triangles() {
     assert!(hit.is_hit);
     assert_eq!(hit.normal, Vec3::Z);
 }
+
+/// Blender's Bounding Box is `create_cuboid_mesh(scale, 2, 2, 2, "uv_map")`: a box that stores
+/// its UVs as `uv_map`.
+#[test]
+fn bounding_boxes_store_their_uv_map() {
+    let (bbox, _, _) = mesh_grid(2., 2., 3, 3).bounding_box_with_radius(false);
+    let uv = bbox.points.attributes.get(&(Corner, "uv_map".into()));
+    assert_eq!(uv.map(bevy_blender_nodes_core::AttrColumn::len), Some(24));
+}
