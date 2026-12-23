@@ -368,3 +368,44 @@ fn vector_displacement_offsets_vertices() {
         "{vertex}"
     );
 }
+
+#[test]
+fn bevel_returns_the_shading_normal_like_eevee() {
+    let bevel = converter(
+        "ShaderNodeBevel",
+        &[],
+        vec![float("Radius", 0.05), vector("Normal", [0.0; 3])],
+        &["Normal"],
+    );
+    let geometry = converter("ShaderNodeNewGeometry", &[], vec![], &["Normal"]);
+    let lowered = emission(vec![bevel], vec![], ("Node", "Normal"));
+    assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+    assert!(warnings(&lowered).contains("round corners"), "{lowered:?}");
+    close(
+        sample(&lowered, &viewed_context()),
+        viewed(geometry, "Normal"),
+    );
+}
+
+#[test]
+fn light_falloff_uses_the_camera_distance_as_ray_length() {
+    let falloff = || {
+        converter(
+            "ShaderNodeLightFalloff",
+            &[],
+            vec![float("Strength", 2.0), float("Smooth", 16.0)],
+            &["Quadratic", "Linear", "Constant"],
+        )
+    };
+    // The camera is 4 units away, so smoothing halves the strength.
+    close(viewed(falloff(), "Quadratic"), Vec3::splat(1.0));
+    close(viewed(falloff(), "Linear"), Vec3::splat(4.0));
+    close(viewed(falloff(), "Constant"), Vec3::splat(16.0));
+}
+
+#[test]
+fn raycast_is_rejected() {
+    let raycast = converter("ShaderNodeRaycast", &[], vec![], &["Is Hit"]);
+    let lowered = emission(vec![raycast], vec![], ("Node", "Is Hit"));
+    assert!(!errors(&lowered).is_empty(), "{lowered:?}");
+}

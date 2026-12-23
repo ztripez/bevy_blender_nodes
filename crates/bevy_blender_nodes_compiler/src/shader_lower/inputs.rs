@@ -8,7 +8,7 @@ use super::{
 };
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
 use openpbr_core::expr::{
-    CoordinateSpace, ExprGraph, ExprId, ExprNode, GeometryInput, TransformKind,
+    CoordinateSpace, ExprGraph, ExprId, ExprNode, GeometryInput, ScalarBinaryOp, TransformKind,
 };
 
 fn geometry_input(graph: &mut ExprGraph, input: GeometryInput) -> ExprId {
@@ -114,6 +114,14 @@ pub(super) fn lower(
         "ShaderNodeObjectInfo" => object_info(node, output, env, ctx),
         "ShaderNodeLightPath" => light_path(node, output, env, ctx),
         "ShaderNodeTangent" => tangent(node, env, ctx),
+        "ShaderNodeBevel" => bevel(node, env, ctx, depth),
+        "ShaderNodeLightFalloff" => light_falloff(node, output, env, ctx, depth),
+        "ShaderNodeRaycast" => reject(
+            node,
+            env,
+            ctx,
+            "Raycast needs scene ray queries, which Bevy materials cannot make",
+        ),
         "ShaderNodeWireframe" => reject(
             node,
             env,
@@ -228,6 +236,61 @@ fn tangent(node: &GraphNodeIr, env: &ScopeEnv<'_>, ctx: &mut LowerCtx<'_>) -> Ex
         );
     }
     geometry_input(ctx.graph, GeometryInput::WorldTangent)
+}
+
+fn is_linked(node: &GraphNodeIr, name: &str, env: &ScopeEnv<'_>) -> bool {
+    crate::sockets::input(node, name).is_some_and(|socket| {
+        env.tree
+            .links
+            .iter()
+            .any(|l| l.to_node == node.name && l.to_socket == socket.identifier)
+    })
+}
+
+/// EEVEE does not round corners: Bevel returns its `Normal` input, or the shading normal.
+fn bevel(
+    node: &GraphNodeIr,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    depth: usize,
+) -> ExprId {
+    shader_warning(
+        ctx,
+        env.tree,
+        node,
+        "Bevel does not round corners: like EEVEE it returns its Normal input",
+    );
+    if is_linked(node, "Normal", env) {
+        eval_socket_in(node, "Normal", 1, env, ctx, depth + 1)
+    } else {
+        geometry_input(ctx.graph, GeometryInput::WorldNormal)
+    }
+}
+
+/// Cycles' `svm_node_light_falloff`, with the camera distance as the ray length.
+fn light_falloff(
+    node: &GraphNodeIr,
+    output: &str,
+    env: &mut ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+    depth: usize,
+) -> ExprId {
+    let strength = eval_socket_in(node, "Strength", 0, env, ctx, depth + 1);
+    let smooth = eval_socket_in(node, "Smooth", 1, env, ctx, depth + 1);
+    let position = camera_position(ctx.graph);
+    let mut math = Math(ctx.graph);
+    let length = math.length(position);
+    let squared = math.mul(length, length);
+    let strength = match output {
+        "Linear" => math.mul(strength, length),
+        "Constant" => math.mul(strength, squared),
+        _ => strength,
+    };
+    let zero = math.k(0.0);
+    let smooth = math.bin(ScalarBinaryOp::Maximum, smooth, zero);
+    let denominator = math.add(smooth, squared);
+    let factor = math.div(squared, denominator);
+    math.mul(strength, factor)
 }
 
 /// The Z-up world offset of `ShaderNodeVectorDisplacement`.

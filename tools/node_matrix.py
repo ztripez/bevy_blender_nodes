@@ -78,6 +78,11 @@ SHADER_NA: dict[str, str] = {
     "ShaderNodeTexIES": "IES light profile; used by light shaders, outside surface-material profile.",
     "ShaderNodeTexSky": "World sky texture; outside surface-material profile.",
     "ShaderNodeTexEnvironment": "World environment texture; image textures can only be sampled by UV in the material model.",
+    "ShaderNodeRaycast": "Needs scene ray queries, which Bevy materials cannot make; rejected with an error.",
+    "ShaderNodePointInfo": "Point cloud shading input; Bevy has no point cloud rendering.",
+    "ShaderNodeParticleInfo": "Legacy particle system input; particle systems are not exported.",
+    "ShaderNodeHairInfo": "Hair/curves shading input; Bevy has no hair or curve shading.",
+    "ShaderNodeVolumeInfo": "Volume shading input; Bevy surface materials have no volume rendering.",
 }
 
 # Known mismatches or legacy aliases handled in compiler code that do not match
@@ -101,6 +106,7 @@ GEO_MISSING_NOTES: dict[str, str] = {
 }
 
 SHADER_MISSING_NOTES: dict[str, str] = {
+    "ShaderNodeShaderToRGB": "Needs Bevy's lighting evaluated for the inner shader in the middle of the graph; the compiler flattens closures into one surface lit once.",
 }
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
@@ -253,6 +259,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeBsdfToon": "`Size` maps to roughness; `Smooth` and `component` ignored (no toon banding).",
     "ShaderNodeBsdfTranslucent": "Approximated as diffuse transmission with the authored color.",
     "ShaderNodeBsdfTransparent": "Rendered as zero opacity; `Color` tints `base_color`, not the background seen through a masked or opaque material.",
+    "ShaderNodeBevel": "No rounding: returns its `Normal` input like EEVEE (warned); `Radius` and `samples` ignored.",
     "ShaderNodeBump": "Supports `Strength`, `Distance`, `Height`, `Normal`, `invert`; ignores Blender 5.2 `Filter Width`.",
     "ShaderNodeCameraData": "Camera space follows Cycles (+Z forward).",
     "ShaderNodeDisplacement": "Supports `Height`, `Midlevel`, `Scale`, and `OBJECT`/`WORLD` space; ignores custom `Normal` input socket.",
@@ -260,6 +267,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeFresnel": "Ignores custom `Normal` input socket.",
     "ShaderNodeHoldout": "Rendered as zero opacity; no film holdout.",
     "ShaderNodeLayerWeight": "Ignores custom `Normal` input socket.",
+    "ShaderNodeLightFalloff": "Follows Cycles with the camera distance as the ray length (EEVEE returns `Strength` unchanged).",
     "ShaderNodeLightPath": "Bevy shades camera rays only: `Is Camera Ray` is 1, `Ray Length` is the camera distance, other outputs are 0 (warned).",
     "ShaderNodeMixShader": "Blends surface parameters rather than closures.",
     "ShaderNodeNewGeometry": "`Position`, `Normal`, `True Normal` (same smoothed normal), radial `Tangent`, `Incoming` and `Backfacing`; `Parametric`, `Pointiness` and `Random Per Island` are errors.",
