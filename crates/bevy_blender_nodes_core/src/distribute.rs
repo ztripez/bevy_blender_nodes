@@ -100,36 +100,43 @@ pub(crate) fn corner_tris(pt: &PointTable) -> Vec<([usize; 3], usize)> {
     let mut tris = Vec::new();
     for face in 0..pt.face_count() {
         let start = pt.face_offsets[face] as usize;
-        let end = pt.face_offsets[face + 1] as usize;
-        let verts = &pt.face_corners[start..end];
-        let local: Vec<[usize; 3]> = match verts.len() {
-            0..=2 => Vec::new(),
-            3 => vec![[0, 1, 2]],
-            4 => {
-                let p = |i: usize| {
-                    pt.positions
-                        .get(verts[i] as usize)
-                        .copied()
-                        .unwrap_or_default()
-                };
-                // `is_quad_flip_v3_first_third_fast` flips out of a folded 0-2 split.
-                let d13 = p(2) - p(0);
-                let cross_a = (p(1) - p(0)).cross(d13);
-                let cross_b = (p(3) - p(0)).cross(d13);
-                if cross_a.dot(cross_b) > 0.0 {
-                    vec![[0, 1, 3], [1, 2, 3]]
-                } else {
-                    vec![[0, 1, 2], [0, 2, 3]]
-                }
-            }
-            _ => {
-                let normal = polyfill::face_normal(&pt.positions, verts);
-                polyfill::ngon_tris(&pt.positions, verts, normal, false)
-            }
-        };
+        let local = face_corner_tris(pt, face);
         tris.extend(local.into_iter().map(|t| (t.map(|k| start + k), face)));
     }
     tris
+}
+
+/// The triangles of one face in Blender's `corner_tris`, as corners counted from the face's
+/// first corner.
+pub(crate) fn face_corner_tris(pt: &PointTable, face: usize) -> Vec<[usize; 3]> {
+    let start = pt.face_offsets[face] as usize;
+    let end = pt.face_offsets[face + 1] as usize;
+    let verts = &pt.face_corners[start..end];
+    match verts.len() {
+        0..=2 => Vec::new(),
+        3 => vec![[0, 1, 2]],
+        4 => {
+            let p = |i: usize| {
+                pt.positions
+                    .get(verts[i] as usize)
+                    .copied()
+                    .unwrap_or_default()
+            };
+            // `is_quad_flip_v3_first_third_fast` flips out of a folded 0-2 split.
+            let d13 = p(2) - p(0);
+            let cross_a = (p(1) - p(0)).cross(d13);
+            let cross_b = (p(3) - p(0)).cross(d13);
+            if cross_a.dot(cross_b) > 0.0 {
+                vec![[0, 1, 3], [1, 2, 3]]
+            } else {
+                vec![[0, 1, 2], [0, 2, 3]]
+            }
+        }
+        _ => {
+            let normal = polyfill::face_normal(&pt.positions, verts);
+            polyfill::ngon_tris(&pt.positions, verts, normal, false)
+        }
+    }
 }
 
 /// One sampled point: position, barycentric weights and corner triangle.

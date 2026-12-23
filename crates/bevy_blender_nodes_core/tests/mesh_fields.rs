@@ -93,3 +93,28 @@ fn primitives_have_no_uv_map_and_join_with_zero_uvs() {
         .collect();
     assert_eq!(joined.points.corner_uvs, expected);
 }
+
+/// Blender's signed edge angle tests concavity with the vertex opposite the edge in the second
+/// face's triangle that holds it: here vertex 5 of triangle (0, 5, 1), below the first face, so
+/// the fold is convex although the face's other vertex 4 is above it.
+#[test]
+fn signed_edge_angle_uses_the_triangle_holding_the_edge() {
+    let m = bevy_blender_nodes_core::PointTable {
+        positions: vec![
+            Vec3::ZERO,
+            Vec3::Y,
+            Vec3::new(-1., 1., 0.),
+            Vec3::NEG_X,
+            Vec3::new(1., 0., 0.5),
+            Vec3::new(1., 1., -0.5),
+        ],
+        edges: vec![[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [4, 5], [5, 1]],
+        face_offsets: vec![0, 4, 8],
+        face_corners: vec![0, 1, 2, 3, 0, 4, 5, 1],
+        ..Default::default()
+    };
+    let read = |signed| M::EdgeAngle(signed).read(&m, Edge, 0, |_| 0.).as_f32();
+    let unsigned = read(false);
+    assert!(unsigned > 0.1);
+    assert_eq!(read(true), unsigned);
+}

@@ -223,7 +223,7 @@ fn safe_asinf(a: f32) -> f32 {
 }
 
 /// Blender's `angle_normalized_v3v3`: the angle between two unit vectors via the chord length.
-fn angle_normalized_v3v3(v1: Vec3, v2: Vec3) -> f32 {
+pub(crate) fn angle_normalized_v3v3(v1: Vec3, v2: Vec3) -> f32 {
     if v1.dot(v2) >= 0.0 {
         return 2.0 * safe_asinf(v1.distance(v2) / 2.0);
     }
