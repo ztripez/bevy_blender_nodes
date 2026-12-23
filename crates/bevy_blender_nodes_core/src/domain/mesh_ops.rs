@@ -2666,7 +2666,6 @@ pub fn triangulate_mesh(
     geo.map_inline_geometry(|g| triangulate_component(g, quad_mode, ngon_mode, &select))
 }
 
-#[allow(clippy::too_many_lines)]
 fn triangulate_component(
     mut g: GeoData,
     quad_mode: TriangulateQuadMode,
@@ -2677,132 +2676,171 @@ fn triangulate_component(
         return g;
     }
     let nf = g.points.face_count();
-    let sel: Vec<bool> = (0..nf).map(|f| select(&g, f)).collect();
-    let needs_work =
-        (0..nf).any(|f| sel[f] && (g.points.face_offsets[f + 1] - g.points.face_offsets[f]) >= 4);
-    if !needs_work {
+    let size = |pt: &PointTable, f: usize| (pt.face_offsets[f + 1] - pt.face_offsets[f]) as usize;
+    let sel: Vec<bool> = (0..nf)
+        .map(|f| size(&g.points, f) > 3 && select(&g, f))
+        .collect();
+    if !sel.iter().any(|&s| s) {
         return g;
     }
-
-    let mut edge_seen: HashMap<[u32; 2], u32> = HashMap::with_capacity(g.points.edges.len());
-    for (ei, &[a, b]) in g.points.edges.iter().enumerate() {
-        edge_seen.insert([a.min(b), a.max(b)], ei as u32);
-    }
-    let mut tri_seen: std::collections::HashSet<[u32; 3]> = std::collections::HashSet::new();
-    for f in 0..nf {
-        let s = g.points.face_offsets[f] as usize;
-        let e = g.points.face_offsets[f + 1] as usize;
-        if e - s == 3 {
-            let mut key = [
-                g.points.face_corners[s],
-                g.points.face_corners[s + 1],
-                g.points.face_corners[s + 2],
-            ];
-            key.sort_unstable();
-            tri_seen.insert(key);
-        }
-    }
-
-    let mut new_face_corners = Vec::with_capacity(g.points.face_corners.len() * 2);
-    let mut new_face_offsets = vec![0_u32];
-    let mut face_src = Vec::with_capacity(nf * 2);
-    let mut corner_src = Vec::with_capacity(g.points.face_corners.len() * 2);
-    let mut added_edges = 0usize;
-
-    for (f, &selected) in sel.iter().enumerate().take(nf) {
-        let s = g.points.face_offsets[f] as usize;
-        let e = g.points.face_offsets[f + 1] as usize;
-        let len = e - s;
-        if !selected || len <= 3 {
-            new_face_corners.extend_from_slice(&g.points.face_corners[s..e]);
-            new_face_offsets.push(new_face_corners.len() as u32);
-            face_src.push(f);
-            corner_src.extend(s..e);
-            continue;
-        }
-        let f_verts = &g.points.face_corners[s..e];
-        let local_tris = if len == 4 {
-            triangulate_quad_indices(&g.points.positions, f_verts, quad_mode)
-        } else {
-            triangulate_ngon_indices(
-                &g.points.positions,
-                f_verts,
-                ngon_mode == TriangulateNgonMode::Beauty,
-            )
-        };
-        for [k0, k1, k2] in local_tris {
-            let [v0, v1, v2] = [f_verts[k0], f_verts[k1], f_verts[k2]];
-            if v0 == v1 || v1 == v2 || v0 == v2 {
-                continue;
-            }
-            let mut tri_key = [v0, v1, v2];
-            tri_key.sort_unstable();
-            if !tri_seen.insert(tri_key) {
-                continue;
-            }
-            for [ea, eb] in [[v0, v1], [v1, v2], [v2, v0]] {
-                let key = [ea.min(eb), ea.max(eb)];
-                if let std::collections::hash_map::Entry::Vacant(slot) = edge_seen.entry(key) {
-                    slot.insert(g.points.edges.len() as u32);
-                    g.points.edges.push([ea, eb]);
-                    added_edges += 1;
-                }
-            }
-            new_face_corners.extend_from_slice(&[v0, v1, v2]);
-            new_face_offsets.push(new_face_corners.len() as u32);
-            face_src.push(f);
-            corner_src.extend([s + k0, s + k1, s + k2]);
-        }
-    }
-
-    let new_corner_uvs = if g.points.corner_uvs.is_empty() {
-        Vec::new()
-    } else {
-        corner_src
-            .iter()
-            .map(|&c| g.points.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]))
-            .collect()
+    // Blender's `mesh_triangulate`: n-gon triangles first, then quad triangles, each a triple of
+    // source corners.
+    let (tris, tri_face) = selected_face_tris(&g.points, &sel, quad_mode, ngon_mode);
+    let pt = &g.points;
+    let key = |tri: [usize; 3]| {
+        let mut k = tri.map(|c| pt.face_corners[c]);
+        k.sort_unstable();
+        k
     };
-    let new_mats = face_src
-        .iter()
-        .map(|&f| g.points.face_materials.get(f).copied().unwrap_or(0))
+    // Duplicates resolve greedily: the first new triangle wins and original triangles that
+    // match a new one are dropped.
+    let mut unique: HashSet<[u32; 3]> = HashSet::with_capacity(tris.len());
+    let kept: Vec<usize> = (0..tris.len())
+        .filter(|&t| unique.insert(key(tris[t])))
         .collect();
-    let new_smooth = face_src
-        .iter()
-        .map(|&f| g.points.face_smooth.get(f).copied().unwrap_or(false))
+    let kept_src: Vec<usize> = (0..nf)
+        .filter(|&f| {
+            if sel[f] {
+                return false;
+            }
+            let s = pt.face_offsets[f] as usize;
+            size(pt, f) != 3 || !unique.contains(&key([s, s + 1, s + 2]))
+        })
         .collect();
 
-    let old_attrs = std::mem::take(&mut g.points.attributes);
-    let mut new_attrs = std::collections::BTreeMap::new();
-    for ((dom, name), col) in &old_attrs {
-        match dom {
-            AttrDomainIr::Face => {
-                new_attrs.insert((*dom, name.clone()), gather_column(col, &face_src));
-            }
-            AttrDomainIr::Corner => {
-                new_attrs.insert((*dom, name.clone()), gather_column(col, &corner_src));
-            }
-            AttrDomainIr::Edge => {
-                let mut cloned = col.clone();
-                if added_edges > 0 {
-                    let ext = default_column_like(col, added_edges);
-                    append_column(&mut cloned, &ext);
-                }
-                new_attrs.insert((*dom, name.clone()), cloned);
-            }
-            _ => {
-                new_attrs.insert((*dom, name.clone()), col.clone());
+    let mut face_corners = Vec::with_capacity(kept.len() * 3 + pt.face_corners.len());
+    let mut face_offsets = Vec::with_capacity(kept.len() + kept_src.len() + 1);
+    face_offsets.push(0_u32);
+    let mut face_src = Vec::with_capacity(kept.len() + kept_src.len());
+    let mut corner_src = Vec::with_capacity(face_corners.capacity());
+    for &t in &kept {
+        corner_src.extend(tris[t]);
+        face_corners.extend(tris[t].map(|c| pt.face_corners[c]));
+        face_offsets.push(face_corners.len() as u32);
+        face_src.push(tri_face[t]);
+    }
+    for &f in &kept_src {
+        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
+        corner_src.extend(s..e);
+        face_corners.extend_from_slice(&pt.face_corners[s..e]);
+        face_offsets.push(face_corners.len() as u32);
+        face_src.push(f);
+    }
+    // `mesh_calc_edges` keeps the existing edges and adds the missing ones.
+    let mut edge_seen: HashSet<[u32; 2]> = pt
+        .edges
+        .iter()
+        .map(|&[a, b]| [a.min(b), a.max(b)])
+        .collect();
+    let mut new_edges = Vec::new();
+    for w in face_offsets.windows(2) {
+        let f = &face_corners[w[0] as usize..w[1] as usize];
+        for k in 0..f.len() {
+            let (a, b) = (f[k], f[(k + 1) % f.len()]);
+            if edge_seen.insert([a.min(b), a.max(b)]) {
+                new_edges.push([a, b]);
             }
         }
     }
-
-    g.points.face_corners = new_face_corners;
-    g.points.face_offsets = new_face_offsets;
-    g.points.face_materials = new_mats;
-    g.points.face_smooth = new_smooth;
-    g.points.corner_uvs = new_corner_uvs;
-    g.points.attributes = new_attrs;
+    remap_triangulated(&mut g.points, &face_src, &corner_src, new_edges.len());
+    g.points.edges.extend(new_edges);
+    g.points.face_corners = face_corners;
+    g.points.face_offsets = face_offsets;
     g
+}
+
+/// Triangles (as source corner triples) for the selected faces: n-gons first, then quads,
+/// in face order, with the face each came from.
+fn selected_face_tris(
+    pt: &PointTable,
+    sel: &[bool],
+    quad_mode: TriangulateQuadMode,
+    ngon_mode: TriangulateNgonMode,
+) -> (Vec<[usize; 3]>, Vec<usize>) {
+    let mut tris = Vec::new();
+    let mut tri_face = Vec::new();
+    let faces = |quads: bool| {
+        (0..sel.len()).filter(move |&f| {
+            let n = (pt.face_offsets[f + 1] - pt.face_offsets[f]) as usize;
+            sel[f] && (n == 4) == quads
+        })
+    };
+    for f in faces(false) {
+        let s = pt.face_offsets[f] as usize;
+        let verts = &pt.face_corners[s..pt.face_offsets[f + 1] as usize];
+        let normal = super::polyfill::face_normal(&pt.positions, verts);
+        let beauty = ngon_mode == TriangulateNgonMode::Beauty;
+        for [a, b, c] in super::polyfill::ngon_tris(&pt.positions, verts, normal, beauty) {
+            tris.push([s + a, s + b, s + c]);
+            tri_face.push(f);
+        }
+    }
+    for f in faces(true) {
+        let s = pt.face_offsets[f] as usize;
+        let p = [0, 1, 2, 3].map(|k| pt.positions[pt.face_corners[s + k] as usize]);
+        let local = if quad_uses_0_2(p, quad_mode) {
+            [[2, 0, 1], [0, 2, 3]]
+        } else {
+            [[1, 3, 0], [3, 1, 2]]
+        };
+        for tri in local {
+            tris.push(tri.map(|k| s + k));
+            tri_face.push(f);
+        }
+    }
+    (tris, tri_face)
+}
+
+/// `calc_quad_directions` (`mesh_triangulate.cc`): whether a quad splits along corners 0-2.
+fn quad_uses_0_2(p: [Vec3; 4], mode: TriangulateQuadMode) -> bool {
+    match mode {
+        TriangulateQuadMode::Fixed => true,
+        TriangulateQuadMode::FixedAlternate => false,
+        TriangulateQuadMode::ShortestDiagonal => {
+            p[0].distance_squared(p[2]) < p[1].distance_squared(p[3])
+        }
+        TriangulateQuadMode::LongestDiagonal => {
+            p[0].distance_squared(p[2]) > p[1].distance_squared(p[3])
+        }
+        TriangulateQuadMode::Beauty => {
+            super::polyfill::quad_beauty_uses_0_2(p[0], p[1], p[2], p[3])
+        }
+    }
+}
+
+/// Gathers face and corner data onto the triangulated faces and extends edge attributes for
+/// `added_edges` new edges with default values.
+fn remap_triangulated(
+    pt: &mut PointTable,
+    face_src: &[usize],
+    corner_src: &[usize],
+    added_edges: usize,
+) {
+    if !pt.corner_uvs.is_empty() {
+        pt.corner_uvs = corner_src
+            .iter()
+            .map(|&c| pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]))
+            .collect();
+    }
+    pt.face_materials = face_src
+        .iter()
+        .map(|&f| pt.face_materials.get(f).copied().unwrap_or(0))
+        .collect();
+    pt.face_smooth = face_src
+        .iter()
+        .map(|&f| pt.face_smooth.get(f).copied().unwrap_or(false))
+        .collect();
+    for ((dom, _), col) in &mut pt.attributes {
+        match dom {
+            AttrDomainIr::Face => *col = gather_column(col, face_src),
+            AttrDomainIr::Corner => *col = gather_column(col, corner_src),
+            AttrDomainIr::Edge if added_edges > 0 => {
+                let ext = default_column_like(col, added_edges);
+                append_column(col, &ext);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn tri_min_angle(a: Vec3, b: Vec3, c: Vec3) -> f32 {
@@ -2812,48 +2850,6 @@ fn tri_min_angle(a: Vec3, b: Vec3, c: Vec3) -> f32 {
         d1.dot(d2).clamp(-1.0, 1.0).acos()
     };
     min_cos(a, b, c).min(min_cos(b, c, a)).min(min_cos(c, a, b))
-}
-
-fn triangulate_quad_indices(
-    positions: &[Vec3],
-    verts: &[u32],
-    mode: TriangulateQuadMode,
-) -> Vec<[usize; 3]> {
-    let p = [
-        positions[verts[0] as usize],
-        positions[verts[1] as usize],
-        positions[verts[2] as usize],
-        positions[verts[3] as usize],
-    ];
-    let use_02 = match mode {
-        TriangulateQuadMode::Fixed => true,
-        TriangulateQuadMode::FixedAlternate => false,
-        TriangulateQuadMode::ShortestDiagonal => {
-            p[0].distance_squared(p[2]) <= p[1].distance_squared(p[3])
-        }
-        TriangulateQuadMode::LongestDiagonal => {
-            p[0].distance_squared(p[2]) >= p[1].distance_squared(p[3])
-        }
-        TriangulateQuadMode::Beauty => {
-            let n = polygon_normal(positions, verts);
-            let ok_02 = (p[1] - p[0]).cross(p[2] - p[0]).dot(n) >= 0.0
-                && (p[2] - p[0]).cross(p[3] - p[0]).dot(n) >= 0.0;
-            let ok_13 = (p[2] - p[1]).cross(p[3] - p[1]).dot(n) >= 0.0
-                && (p[3] - p[1]).cross(p[0] - p[1]).dot(n) >= 0.0;
-            if ok_02 == ok_13 {
-                let q02 = tri_min_angle(p[0], p[1], p[2]).min(tri_min_angle(p[0], p[2], p[3]));
-                let q13 = tri_min_angle(p[1], p[2], p[3]).min(tri_min_angle(p[1], p[3], p[0]));
-                q02 >= q13
-            } else {
-                ok_02
-            }
-        }
-    };
-    if use_02 {
-        vec![[0, 1, 2], [0, 2, 3]]
-    } else {
-        vec![[1, 2, 3], [1, 3, 0]]
-    }
 }
 
 #[allow(clippy::too_many_lines)]

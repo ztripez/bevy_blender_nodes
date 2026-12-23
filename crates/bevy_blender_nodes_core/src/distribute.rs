@@ -7,6 +7,7 @@
 //! interpolated onto the points; Normal and Rotation are stored under anonymous names.
 
 use crate::blender_hash::{hash_uint2, hash_uint3};
+use crate::domain::polyfill;
 use crate::domain::{AttrColumn, GeoData, PointTable};
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{Quat, Vec3};
@@ -121,7 +122,10 @@ pub(crate) fn corner_tris(pt: &PointTable) -> Vec<([usize; 3], usize)> {
                     vec![[0, 1, 2], [0, 2, 3]]
                 }
             }
-            _ => crate::domain::mesh_ops::triangulate_ngon_indices(&pt.positions, verts, false),
+            _ => {
+                let normal = polyfill::face_normal(&pt.positions, verts);
+                polyfill::ngon_tris(&pt.positions, verts, normal, false)
+            }
         };
         tris.extend(local.into_iter().map(|t| (t.map(|k| start + k), face)));
     }
@@ -421,7 +425,7 @@ pub fn distribute_points_on_faces(
             let constant = weights
                 .first()
                 .copied()
-                .filter(|&w| weights.iter().all(|&x| x == w));
+                .filter(|&w| weights.iter().all(|&x| x.to_bits() == w.to_bits()));
             let density = |t: [usize; 3]| {
                 constant.unwrap_or_else(|| (corner(t[0]) + corner(t[1]) + corner(t[2])) / 3.0)
             };
@@ -535,10 +539,10 @@ mod tests {
                 0,
                 13,
                 [
-                    Vec3::new(0.147452, -0.386976, 0.153256),
-                    Vec3::new(0.694337, 0.629066, 0.407266),
+                    Vec3::new(0.147_452, -0.386_976, 0.153_256),
+                    Vec3::new(0.694_337, 0.629_066, 0.407_266),
                 ],
-                [-280028743, -487791974, 1579583283],
+                [-280_028_743, -487_791_974, 1_579_583_283],
             ),
             (
                 DistributeMode::Random,
@@ -546,10 +550,10 @@ mod tests {
                 7,
                 10,
                 [
-                    Vec3::new(0.179509, -0.339054, 0.165237),
-                    Vec3::new(0.692631, 0.676979, 0.419245),
+                    Vec3::new(0.179_509, -0.339_054, 0.165_237),
+                    Vec3::new(0.692_631, 0.676_979, 0.419_245),
                 ],
-                [-1524168564, 1608971549, 894772504],
+                [-1_524_168_564, 1_608_971_549, 894_772_504],
             ),
             (
                 DistributeMode::Poisson {
@@ -560,10 +564,10 @@ mod tests {
                 3,
                 22,
                 [
-                    Vec3::new(0.914241, -0.0903779, 0.227406),
-                    Vec3::new(-0.193477, -0.616399, 0.0959002),
+                    Vec3::new(0.914_241, -0.090_377_9, 0.227_406),
+                    Vec3::new(-0.193_477, -0.616_399, 0.095_900_2),
                 ],
-                [1700034170, -1203392142, 751436492],
+                [1_700_034_170, -1_203_392_142, 751_436_492],
             ),
         ];
         for (mode, weight, seed, count, first, ids) in cases {
