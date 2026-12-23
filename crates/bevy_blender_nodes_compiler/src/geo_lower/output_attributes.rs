@@ -44,9 +44,9 @@ pub(super) fn lower_root_with_output_attributes(
         .output_attributes
         .iter()
         .filter(|o| !o.attribute_name.is_empty() && procedural_access_allowed(&o.attribute_name))
-        .filter_map(|o| match storage_type(&o.socket_type) {
-            Some(ty) => Some((o, ty)),
-            None => {
+        .filter_map(|o| {
+            let ty = storage_type(&o.socket_type);
+            if ty.is_none() {
                 unsupported_root_output(
                     root_tree,
                     &format!(
@@ -55,8 +55,8 @@ pub(super) fn lower_root_with_output_attributes(
                     ),
                     ctx,
                 );
-                None
             }
+            ty.map(|ty| (o, ty))
         })
         .collect();
     let requested: Vec<Option<&str>> = std::iter::once(None)
