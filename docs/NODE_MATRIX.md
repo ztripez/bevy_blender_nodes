@@ -19,7 +19,7 @@ Coverage describes compiler handling. Supported means a handler exists with no r
 | Node Tree | Total Built-in | Applicable (excl. N/A) | ✅ Supported | 🟡 Partial | ❌ Missing | ⚪ N/A | Handled / Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Geometry Nodes** (`GeometryNodeTree`) | 360 | 334 | 198 | 127 | 9 | 26 | **325/334 (97.3%)** |
-| **Shader Nodes** (`ShaderNodeTree`) | 118 | 98 | 44 | 46 | 8 | 20 | **90/98 (91.8%)** |
+| **Shader Nodes** (`ShaderNodeTree`) | 118 | 93 | 44 | 48 | 1 | 25 | **92/93 (98.9%)** |
 
 ### Compiler Legacy Aliases (Not Registered in Blender)
 
@@ -65,10 +65,10 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 | Category | Total | Supported | Partial | Missing | N/A | Coverage (Handled / Applicable) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Color | 14 | 11 | 1 | 2 | 0 | 85.7% |
+| Color | 14 | 11 | 2 | 1 | 0 | 92.9% |
 | Displacement | 4 | 0 | 4 | 0 | 0 | 100.0% |
 | Group | 3 | 3 | 0 | 0 | 0 | 100.0% |
-| Input | 27 | 7 | 12 | 6 | 2 | 76.0% |
+| Input | 27 | 7 | 13 | 0 | 7 | 100.0% |
 | Layout | 2 | 1 | 0 | 0 | 1 | 100.0% |
 | Legacy | 2 | 2 | 0 | 0 | 0 | 100.0% |
 | Other | 1 | 0 | 1 | 0 | 0 | 100.0% |
@@ -76,7 +76,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Shader | 23 | 1 | 14 | 0 | 8 | 100.0% |
 | Texture | 13 | 6 | 4 | 0 | 3 | 100.0% |
 | Utilities | 24 | 13 | 9 | 0 | 2 | 100.0% |
-| **Total** | **118** | **44** | **46** | **8** | **20** | **91.8%** |
+| **Total** | **118** | **44** | **48** | **1** | **25** | **98.9%** |
 
 ---
 
@@ -118,8 +118,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 ### Shader Nodes
 
-- **Color (2)** — Light Falloff, Shader to RGB
-- **Input (6)** — Bevel, Curves Info, Particle Info, Point Info, Raycast, Volume Info
+- **Color (1)** — Shader to RGB
 
 ---
 
@@ -764,7 +763,7 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 
 ## 5. Shader Nodes Matrix (118 Built-in Nodes)
 
-### Color (12/14 applicable: 11 supported, 1 partial, 2 missing)
+### Color (13/14 applicable: 11 supported, 2 partial, 1 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
@@ -775,12 +774,12 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Gamma | `ShaderNodeGamma` | ✅ Supported | 2/2 | [`node_shader_gamma.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_gamma.cc) |  |
 | Hue/Saturation/Value | `ShaderNodeHueSaturation` | ✅ Supported | 1/1 | [`node_shader_hueSatVal.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_hueSatVal.cc) |  |
 | Invert Color | `ShaderNodeInvert` | ✅ Supported | 2/2 | [`node_shader_invert.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_invert.cc) |  |
-| Light Falloff | `ShaderNodeLightFalloff` | ❌ Missing | — | [`node_shader_light_falloff.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_light_falloff.cc) |  |
+| Light Falloff | `ShaderNodeLightFalloff` | 🟡 Partial | — | [`node_shader_light_falloff.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_light_falloff.cc) | Follows Cycles with the camera distance as the ray length (EEVEE returns `Strength` unchanged). |
 | Mix | `ShaderNodeMix` | ✅ Supported | 4/8 | [`node_shader_mix.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_mix.cc) |  |
 | RGB Curves | `ShaderNodeRGBCurve` | ✅ Supported | 7/7 | [`node_shader_curves.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_curves.cc) |  |
 | RGB to BW | `ShaderNodeRGBToBW` | ✅ Supported | — | [`node_shader_rgb_to_bw.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_rgb_to_bw.cc) |  |
 | Separate Color | `ShaderNodeSeparateColor` | ✅ Supported | 2/3 | [`node_shader_sepcomb_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_sepcomb_color.cc) |  |
-| Shader to RGB | `ShaderNodeShaderToRGB` | ❌ Missing | — | [`node_shader_shader_to_rgb.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_shader_to_rgb.cc) |  |
+| Shader to RGB | `ShaderNodeShaderToRGB` | ❌ Missing | — | [`node_shader_shader_to_rgb.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_shader_to_rgb.cc) | Needs Bevy's lighting evaluated for the inner shader in the middle of the graph; the compiler flattens closures into one surface lit once. |
 | Wavelength | `ShaderNodeWavelength` | ✅ Supported | 1/1 | [`node_shader_wavelength.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_wavelength.cc) |  |
 
 ### Displacement (4/4 applicable: 0 supported, 4 partial, 0 missing)
@@ -800,30 +799,30 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Group Input | `NodeGroupInput` | ✅ Supported | 7/8 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
 | Group Output | `NodeGroupOutput` | ✅ Supported | 31/38 | [`node_common.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/intern/node_common.cc) |  |
 
-### Input (13/19 applicable: 1 supported, 12 partial, 6 missing, 2 N/A)
+### Input (14/14 applicable: 1 supported, 13 partial, 0 missing, 7 N/A)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Ambient Occlusion | `ShaderNodeAmbientOcclusion` | 🟡 Partial | 0/2 | [`node_shader_ambient_occlusion.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_ambient_occlusion.cc) | Static-baked only (requires exported `bbn_baked_ao` and undriven `Distance`/`Color`); sibling visibility only with `only_local=false` and a linked constant `Normal`. |
 | Attribute | `ShaderNodeAttribute` | 🟡 Partial | 0/4 | [`node_shader_attribute.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_attribute.cc) | `attribute_type=GEOMETRY` only (`OBJECT`, `INSTANCER`, `VIEW_LAYER` rejected); `Alpha` reads the attribute's fourth channel (1.0 when the mesh has none). |
-| Bevel | `ShaderNodeBevel` | ❌ Missing | 0/2 | [`node_shader_bevel.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bevel.cc) |  |
+| Bevel | `ShaderNodeBevel` | 🟡 Partial | 0/2 | [`node_shader_bevel.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_bevel.cc) | No rounding: returns its `Normal` input like EEVEE (warned); `Radius` and `samples` ignored. |
 | Camera Data | `ShaderNodeCameraData` | 🟡 Partial | 2/2 | [`node_shader_camera.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_camera.cc) | Camera space follows Cycles (+Z forward). |
 | Color Attribute | `ShaderNodeVertexColor` | 🟡 Partial | 1/1 | [`node_shader_vertex_color.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vertex_color.cc) | An empty layer name means `Col`, not the active color attribute. |
-| Curves Info | `ShaderNodeHairInfo` | ❌ Missing | — | [`node_shader_hair_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_hair_info.cc) |  |
+| Curves Info | `ShaderNodeHairInfo` | ⚪ N/A | — | [`node_shader_hair_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_hair_info.cc) | Hair/curves shading input; Bevy has no hair or curve shading. |
 | Fresnel | `ShaderNodeFresnel` | 🟡 Partial | 1/1 | [`node_shader_fresnel.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_fresnel.cc) | Ignores custom `Normal` input socket. |
 | Geometry | `ShaderNodeNewGeometry` | 🟡 Partial | 6/6 | [`node_shader_geometry.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_geometry.cc) | `Position`, `Normal`, `True Normal` (same smoothed normal), radial `Tangent`, `Incoming` and `Backfacing`; `Parametric`, `Pointiness` and `Random Per Island` are errors. |
 | Layer Weight | `ShaderNodeLayerWeight` | 🟡 Partial | 1/1 | [`node_shader_layer_weight.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_layer_weight.cc) | Ignores custom `Normal` input socket. |
 | Light Path | `ShaderNodeLightPath` | 🟡 Partial | — | [`node_shader_light_path.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_light_path.cc) | Bevy shades camera rays only: `Is Camera Ray` is 1, `Ray Length` is the camera distance, other outputs are 0 (warned). |
 | Object Info | `ShaderNodeObjectInfo` | 🟡 Partial | 0/1 | [`node_shader_object_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_object_info.cc) | `Random` is hashed from the object's position (warned); `Color`, `Alpha` and pass indices are not exported and are errors. |
-| Particle Info | `ShaderNodeParticleInfo` | ❌ Missing | — | [`node_shader_particle_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_particle_info.cc) |  |
-| Point Info | `ShaderNodePointInfo` | ❌ Missing | — | [`node_shader_point_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_point_info.cc) |  |
-| Raycast | `ShaderNodeRaycast` | ❌ Missing | — | [`node_shader_raycast.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_raycast.cc) |  |
+| Particle Info | `ShaderNodeParticleInfo` | ⚪ N/A | — | [`node_shader_particle_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_particle_info.cc) | Legacy particle system input; particle systems are not exported. |
+| Point Info | `ShaderNodePointInfo` | ⚪ N/A | — | [`node_shader_point_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_point_info.cc) | Point cloud shading input; Bevy has no point cloud rendering. |
+| Raycast | `ShaderNodeRaycast` | ⚪ N/A | — | [`node_shader_raycast.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_raycast.cc) | Needs scene ray queries, which Bevy materials cannot make; rejected with an error. |
 | Scene Time | `GeometryNodeInputSceneTime` | ✅ Supported | 1/1 | [`node_geo_input_scene_time.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_scene_time.cc) |  |
 | Tangent | `ShaderNodeTangent` | 🟡 Partial | — | [`node_shader_tangent.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tangent.cc) | Named UV maps are not exported; the primary one is used (warned). |
 | Texture Coordinate | `ShaderNodeTexCoord` | 🟡 Partial | 58/66 | [`node_shader_tex_coord.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_tex_coord.cc) | `Object` reference ignored; `Camera` follows Cycles; `Window` reads zero (warned); `Normal` is world space. |
 | UV Along Stroke | `ShaderNodeUVAlongStroke` | ⚪ N/A | — | [`node_shader_uv_along_stroke.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_uv_along_stroke.cc) | Freestyle line-style input; outside surface-material profile. |
 | UV Map | `ShaderNodeUVMap` | 🟡 Partial | 0/3 | [`node_shader_uvmap.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_uvmap.cc) | Always reads `Uv0` (ignores `uv_map` name). |
-| Volume Info | `ShaderNodeVolumeInfo` | ❌ Missing | — | [`node_shader_volume_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_volume_info.cc) |  |
+| Volume Info | `ShaderNodeVolumeInfo` | ⚪ N/A | — | [`node_shader_volume_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_volume_info.cc) | Volume shading input; Bevy surface materials have no volume rendering. |
 | Wireframe | `ShaderNodeWireframe` | ⚪ N/A | 0/4 | [`node_shader_wireframe.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_wireframe.cc) | Needs triangle edge distances, which Bevy meshes do not carry; rejected with an error. |
 
 ### Input/Constant (6/6 applicable: 6 supported, 0 partial, 0 missing)
