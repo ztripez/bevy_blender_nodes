@@ -54,6 +54,9 @@ GEO_NA: dict[str, str] = {
     "GeometryNodeInputActiveCamera": "Generated plugins evaluate geometry from parameters and exported data only; the scene camera is not an evaluation input.",
     "GeometryNodeCameraInfo": "Generated plugins evaluate geometry from parameters and exported data only; camera components are not evaluation inputs.",
     "GeometryNodeSelfObject": "Only useful through Object Info, but Blender refuses the host's own geometry and generated plugins do not feed the entity transform into evaluation.",
+    "GeometryNodeDeformCurvesOnSurface": "Out of scope for the first version: needs a curves object attached to an exported surface mesh with its UV map and rest positions.",
+    "GeometryNodeSampleSoundFrequencies": "Out of scope for the first version: needs sound data and playback time, which generated plugins do not receive.",
+    "GeometryNodeXPBDSolver": "Out of scope for the first version: a physics solver that steps scene state between frames, outside the plugin's parameter-driven evaluation.",
     "GeometryNodeBoneInfo": "Armatures are not exported, and generated plugins do not feed joint entity transforms into evaluation.",
 }
 
@@ -82,6 +85,7 @@ SHADER_NA: dict[str, str] = {
     "ShaderNodePointInfo": "Point cloud shading input; Bevy has no point cloud rendering.",
     "ShaderNodeParticleInfo": "Legacy particle system input; particle systems are not exported.",
     "ShaderNodeHairInfo": "Hair/curves shading input; Bevy has no hair or curve shading.",
+    "ShaderNodeShaderToRGB": "Out of scope for the first version: needs Bevy's lighting evaluated partway through the graph, while the compiler lights one flattened surface once.",
     "ShaderNodeVolumeInfo": "Volume shading input; Bevy surface materials have no volume rendering.",
 }
 
@@ -100,14 +104,12 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 }
 
 GEO_MISSING_NOTES: dict[str, str] = {
-    "GeometryNodeDeformCurvesOnSurface": "Needs a curves host object attached to a surface; neither the attachment nor the surface is exported.",
     "GeometryNodeStringToCurves": "Needs glyph outlines from Blender's built-in font plus a port of its text layout (kerning, text box, overflow, alignment) and outline-to-Bezier conversion; a different font would silently change the curves.",
     "GeometryNodeMeshBevel": "Needs a port of Blender 5.2's mesh-native bevel (`geometry/intern/mesh_bevel.cc`, ~270 KB: per-edge offsets, profiles, miters, vertex bevel); an approximation would silently change topology.",
     "GeometryNodeCollectionChildren": "Fits the plugin model (static data), but needs the exported collection hierarchy and list-driven Collection/Object Info inputs.",
 }
 
 SHADER_MISSING_NOTES: dict[str, str] = {
-    "ShaderNodeShaderToRGB": "Needs Bevy's lighting evaluated for the inner shader in the middle of the graph; the compiler flattens closures into one surface lit once.",
 }
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
