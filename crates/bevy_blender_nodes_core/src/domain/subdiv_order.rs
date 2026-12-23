@@ -11,6 +11,7 @@
 use super::PointTable;
 use super::mesh_topology::{corner_edges_from_table, gather_column};
 use bevy_blender_nodes_ir::AttrDomainIr;
+use bevy_math::Vec3;
 use std::collections::HashMap;
 
 /// Where a refined vertex lies on the coarse mesh.
@@ -485,9 +486,9 @@ impl SubdivOrder {
 
     /// Reorders the fully refined `pt` into Blender's element order. Leaves `pt` untouched when
     /// the refinement does not line up with Blender's ptex layout.
-    pub(crate) fn apply(&self, pt: &mut PointTable) {
+    pub(crate) fn apply(&self, pt: &mut PointTable) -> bool {
         let Some(perm) = self.permutation(pt) else {
-            return;
+            return false;
         };
         reorder(&mut pt.positions, &perm.verts);
         reorder(&mut pt.normals, &perm.verts);
@@ -512,6 +513,79 @@ impl SubdivOrder {
             .collect();
         pt.face_offsets = (0..=perm.faces.len() as u32).map(|f| f * 4).collect();
         pt.edges = perm.edge_verts;
+        true
+    }
+}
+
+/// Marks the coarse edges that belong to no face.
+pub(crate) fn loose_edges(pt: &PointTable) -> Vec<bool> {
+    let mut loose = vec![true; pt.edges.len()];
+    for e in corner_edges_from_table(pt) {
+        if let Some(flag) = loose.get_mut(e as usize) {
+            *flag = false;
+        }
+    }
+    loose
+}
+
+/// Blender's `key_curve_position_weights` for `KEY_BSPLINE` (`0.666_666_7` is its
+/// `0.66666666f` as an `f32`).
+fn bspline_weights(t: f32) -> [f32; 4] {
+    let (t2, t3) = (t * t, t * t * t);
+    [
+        -0.166_666_66 * t3 + 0.5 * t2 - 0.5 * t + 0.166_666_66,
+        0.5 * t3 - t2 + 0.666_666_7,
+        -0.5 * t3 + 0.5 * t2 + 0.5 * t + 0.166_666_66,
+        0.166_666_66 * t3,
+    ]
+}
+
+/// Places the vertices of loose coarse edges on Blender's uniform cubic B-spline through the
+/// edge chain (`mesh_interpolate_position_on_edge`), end points included. A vertex continues the
+/// chain only when it has exactly two edges; otherwise the curve is extrapolated, which keeps it
+/// in place. Expects `pt` in Blender's order (see [`SubdivOrder::apply`]).
+pub(crate) fn smooth_loose_edges(
+    pt: &mut PointTable,
+    coarse_positions: &[Vec3],
+    coarse_edges: &[[u32; 2]],
+    loose: &[bool],
+    levels: u32,
+) {
+    let mut vert_edges = vec![Vec::new(); coarse_positions.len()];
+    for (e, &[a, b]) in coarse_edges.iter().enumerate() {
+        vert_edges[a as usize].push(e);
+        vert_edges[b as usize].push(e);
+    }
+    let neighbor = |v: u32, e: usize| -> Option<Vec3> {
+        let edges = &vert_edges[v as usize];
+        let other = *edges
+            .iter()
+            .find(|&&o| o != e)
+            .filter(|_| edges.len() == 2)?;
+        let [a, b] = coarse_edges[other];
+        Some(coarse_positions[if a == v { b } else { a } as usize])
+    };
+    let grid = 1_u32 << levels;
+    let inv = 1.0 / grid as f32;
+    let nv = coarse_positions.len();
+    for (e, &[a, b]) in coarse_edges.iter().enumerate() {
+        if !loose[e] {
+            continue;
+        }
+        let (p1, p2) = (coarse_positions[a as usize], coarse_positions[b as usize]);
+        let p0 = neighbor(a, e).unwrap_or(p1 * 2.0 - p2);
+        let p3 = neighbor(b, e).unwrap_or(p2 * 2.0 - p1);
+        for i in 0..=grid {
+            let index = match i {
+                0 => a as usize,
+                i if i == grid => b as usize,
+                i => nv + e * (grid as usize - 1) + (i as usize - 1),
+            };
+            let w = bspline_weights(i as f32 * inv);
+            if let Some(position) = pt.positions.get_mut(index) {
+                *position = p0 * w[0] + p1 * w[1] + p2 * w[2] + p3 * w[3];
+            }
+        }
     }
 }
 

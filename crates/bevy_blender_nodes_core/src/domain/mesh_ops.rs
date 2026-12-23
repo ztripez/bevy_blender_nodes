@@ -4,7 +4,7 @@
 use super::{
     AttrColumn, EvaluatedCurve, GeoData, PointTable,
     mesh_topology::{corner_edges_from_table, default_column_like, gather_column, mix_column},
-    subdiv_order::SubdivOrder,
+    subdiv_order::{self, SubdivOrder},
 };
 use crate::{
     CircleFillType, EvaluatedSpline,
@@ -3036,13 +3036,14 @@ pub fn subdivide_mesh(geo: GeoData, level: i32) -> GeoData {
             uv_smooth: SubdivUvSmooth::None,
             edge_sharp: vec![0.0; g.points.edges.len()],
             vert_sharp: vec![0.0; g.points.positions.len()],
+            face_uv_winding: Vec::new(),
         };
         let mut order = SubdivOrder::new(&g.points, levels as u32);
         for _ in 0..levels {
             order.step(&g.points);
             subdiv_refine_step(&mut g.points, &mut opts);
         }
-        order.apply(&mut g.points);
+        let _ = order.apply(&mut g.points);
         g.points.normals.resize(g.points.positions.len(), Vec3::Z);
         recompute_vertex_normals(&mut g.points);
         g
@@ -3050,11 +3051,14 @@ pub fn subdivide_mesh(geo: GeoData, level: i32) -> GeoData {
 }
 
 /// Catmull-Clark subdivides a mesh (`GeometryNodeSubdivisionSurface`) with crease and limit-surface support.
+///
+/// `limit_quality` is `None` with Limit Surface off, otherwise the node's Quality input: the
+/// adaptive isolation level `OpenSubdiv` evaluates the limit patches at.
 #[must_use]
 pub fn subdivision_surface(
     geo: GeoData,
     level: i32,
-    limit_surface: bool,
+    limit_quality: Option<i32>,
     uv_smooth: SubdivUvSmooth,
     boundary_smooth: SubdivBoundarySmooth,
     edge_crease: impl Fn(&GeoData, usize) -> f32,
@@ -3077,29 +3081,52 @@ pub fn subdivision_surface(
                 c * c * 10.0
             })
             .collect();
-        let vert_sharp = (0..nv)
+        let mut vert_sharp: Vec<f32> = (0..nv)
             .map(|vi| {
                 let c = vert_crease(&g, vi).clamp(0.0, 1.0);
                 c * c * 10.0
             })
             .collect();
+        // Blender's mesh converter marks every vertex of a loose edge infinitely sharp.
+        let loose = subdiv_order::loose_edges(&g.points);
+        for (&[a, b], _) in g.points.edges.iter().zip(&loose).filter(|(_, l)| **l) {
+            vert_sharp[a as usize] = 10.0;
+            vert_sharp[b as usize] = 10.0;
+        }
+        let coarse_positions = g.points.positions.clone();
+        let coarse_edges = g.points.edges.clone();
         let mut opts = SubdivStepOpts {
             is_simple: false,
             boundary_smooth,
             uv_smooth,
             edge_sharp,
             vert_sharp,
+            face_uv_winding: Vec::new(),
         };
         let mut order = SubdivOrder::new(&g.points, levels as u32);
         for _ in 0..levels {
             order.step(&g.points);
             subdiv_refine_step(&mut g.points, &mut opts);
         }
-        if limit_surface && g.points.face_count() > 0 {
-            apply_catmull_clark_limit_surface(&mut g.points, &opts);
+        if let Some(quality) = limit_quality
+            && g.points.face_count() > 0
+        {
+            // Blender clamps Quality to 1..=10 before building the evaluator.
+            let isolation = quality.clamp(1, 10) - levels;
+            apply_catmull_clark_limit_surface(&mut g.points, &opts, isolation);
+            apply_catmull_clark_limit_uvs(&mut g.points, &opts);
         }
         // The limit surface reads `opts` per refined vertex, so reorder afterwards.
-        order.apply(&mut g.points);
+        if order.apply(&mut g.points) {
+            let levels = levels as u32;
+            subdiv_order::smooth_loose_edges(
+                &mut g.points,
+                &coarse_positions,
+                &coarse_edges,
+                &loose,
+                levels,
+            );
+        }
         g.points.normals.resize(g.points.positions.len(), Vec3::Z);
         recompute_vertex_normals(&mut g.points);
         g
@@ -3112,6 +3139,34 @@ struct SubdivStepOpts {
     uv_smooth: SubdivUvSmooth,
     edge_sharp: Vec<f32>,
     vert_sharp: Vec<f32>,
+    /// Per-face UV winding of the coarse face each face comes from; empty before the first
+    /// step. Blender's converter only joins UV corners of faces that wind the same way.
+    face_uv_winding: Vec<bool>,
+}
+
+/// Blender `cross_poly_v2(face_uvs) < 0` (trapezium rule), the winding
+/// `BKE_mesh_uv_vert_map_create` compares when building face-varying topology.
+fn face_uv_windings(pt: &PointTable) -> Vec<bool> {
+    let uv = |c: usize| pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]);
+    (0..pt.face_count())
+        .map(|f| {
+            let s = pt.face_offsets[f] as usize;
+            let e = pt.face_offsets[f + 1] as usize;
+            let mut prev = uv(e - 1);
+            let mut cross = 0.0_f32;
+            for c in s..e {
+                let cur = uv(c);
+                cross += (prev[0] - cur[0]) * (cur[1] + prev[1]);
+                prev = cur;
+            }
+            cross < 0.0
+        })
+        .collect()
+}
+
+/// Blender `STD_UV_CONNECT_LIMIT`: UV corners closer than this on both axes join.
+fn uvs_connect(a: Vec2, b: Vec2) -> bool {
+    (a.x - b.x).abs() < 0.0001 && (a.y - b.y).abs() < 0.0001
 }
 
 fn subdiv_uv_attr_names(pt: &PointTable) -> Vec<String> {
@@ -3276,6 +3331,7 @@ fn edge_uv_continuity(
     corner_edges: &[u32],
     edge_faces: &[Vec<usize>],
     corner_face: &[usize],
+    winding: &[bool],
 ) -> Vec<bool> {
     let uv = |c: usize| Vec2::from(pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]));
     edge_corner_pairs(corner_edges, edge_faces)
@@ -3284,7 +3340,9 @@ fn edge_uv_continuity(
             pair.is_some_and(|[c0, c1]| {
                 let n0 = next_corner(pt, corner_face[c0], c0);
                 let n1 = next_corner(pt, corner_face[c1], c1);
-                uv(c0).distance(uv(n1)) < 1e-4 && uv(n0).distance(uv(c1)) < 1e-4
+                winding.get(corner_face[c0]) == winding.get(corner_face[c1])
+                    && uvs_connect(uv(c0), uv(n1))
+                    && uvs_connect(uv(n0), uv(c1))
             })
         })
         .collect()
@@ -3296,6 +3354,7 @@ fn subdiv_step_uvs(
     corner_edges: &[u32],
     edge_faces: &[Vec<usize>],
     uv_smooth: SubdivUvSmooth,
+    winding: &[bool],
 ) -> SubdivStepUvs {
     let nc = pt.face_corners.len();
     let nf = pt.face_count();
@@ -3360,7 +3419,8 @@ fn subdiv_step_uvs(
         }
     }
 
-    let uv_continuous = edge_uv_continuity(pt, corner_edges, edge_faces, &corner_face);
+    let uv_continuous = edge_uv_continuity(pt, corner_edges, edge_faces, &corner_face, winding);
+    let wind = |c: usize| winding.get(corner_face[c]).copied();
     for corners_at_v in vert_corners {
         let mut visited = vec![false; corners_at_v.len()];
         for i in 0..corners_at_v.len() {
@@ -3371,7 +3431,11 @@ fn subdiv_step_uvs(
             let u_ref = vert_uv_out[corners_at_v[i]];
             let mut cluster = vec![corners_at_v[i]];
             for j in (i + 1)..corners_at_v.len() {
-                if !visited[j] && vert_uv_out[corners_at_v[j]].distance(u_ref) < 1e-4 {
+                let cj = corners_at_v[j];
+                if !visited[j]
+                    && wind(cj) == wind(corners_at_v[i])
+                    && uvs_connect(vert_uv_out[cj], u_ref)
+                {
                     visited[j] = true;
                     cluster.push(corners_at_v[j]);
                 }
@@ -3521,7 +3585,16 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
         faces: face_uvs,
         corner_edges: corner_edge_uvs,
     } = if has_uv {
-        subdiv_step_uvs(pt, &corner_edges, &edge_faces, opts.uv_smooth)
+        if opts.face_uv_winding.len() != nf {
+            opts.face_uv_winding = face_uv_windings(pt);
+        }
+        subdiv_step_uvs(
+            pt,
+            &corner_edges,
+            &edge_faces,
+            opts.uv_smooth,
+            &opts.face_uv_winding,
+        )
     } else {
         SubdivStepUvs {
             corner_verts: Vec::new(),
@@ -3678,6 +3751,9 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
     pt.attributes = new_attrs;
     opts.edge_sharp = new_edge_sharp;
     opts.vert_sharp = next_vert_sharp;
+    if has_uv {
+        opts.face_uv_winding = face_src.iter().map(|&f| opts.face_uv_winding[f]).collect();
+    }
 }
 
 /// For each vertex, the `(face, corner-in-face)` pairs that reference it.
@@ -3695,7 +3771,14 @@ fn vertex_face_corners(pt: &PointTable) -> Vec<Vec<(usize, usize)>> {
     vert_corners
 }
 
-fn apply_catmull_clark_limit_surface(pt: &mut PointTable, opts: &SubdivStepOpts) {
+/// `extra_levels` is the isolation level minus the refinement level: smooth boundary corners
+/// of a single face end on a corner patch `OpenSubdiv` approximates as sharp
+/// (`approxSmoothCornerWithSharp`), so their limit is the corner refined to the isolation level.
+fn apply_catmull_clark_limit_surface(
+    pt: &mut PointTable,
+    opts: &SubdivStepOpts,
+    extra_levels: i32,
+) {
     let nv = pt.positions.len();
     let corner_edges = corner_edges_from_table(pt);
     let edge_faces = build_edge_to_face_map(pt, &corner_edges);
@@ -3776,6 +3859,10 @@ fn apply_catmull_clark_limit_surface(pt: &mut PointTable, opts: &SubdivStepOpts)
             || (opts.boundary_smooth == SubdivBoundarySmooth::KeepCorners && inc.len() == 1)
         {
             p
+        } else if inc.len() == 1 {
+            let q0 = pt.positions[other_v(bnd_edges[0])];
+            let q1 = pt.positions[other_v(bnd_edges[1])];
+            smooth_corner_at_level(p, q0, q1, extra_levels)
         } else {
             let q0 = pt.positions[other_v(bnd_edges[0])];
             let q1 = pt.positions[other_v(bnd_edges[1])];
@@ -3793,6 +3880,153 @@ fn apply_catmull_clark_limit_surface(pt: &mut PointTable, opts: &SubdivStepOpts)
         limit_pos[vi] = lp;
     }
     pt.positions = limit_pos;
+}
+
+/// Face-varying limit for UVs, as Blender evaluates them on `OpenSubdiv` limit patches: each
+/// interior UV vertex (one UV value and winding around a closed fan of continuous UV edges) takes
+/// the Catmull-Clark limit mask of its UV neighbours, blended toward crease and corner sharpness
+/// like positions. UV vertices on island boundaries stay where refinement put them, the linear
+/// interpolation the boundary modes this refinement supports keep there.
+fn apply_catmull_clark_limit_uvs(pt: &mut PointTable, opts: &SubdivStepOpts) {
+    if pt.corner_uvs.is_empty() || opts.uv_smooth == SubdivUvSmooth::None {
+        return;
+    }
+    let corner_edges = corner_edges_from_table(pt);
+    let edge_faces = build_edge_to_face_map(pt, &corner_edges);
+    let mut corner_face = vec![0usize; pt.face_corners.len()];
+    for f in 0..pt.face_count() {
+        corner_face[pt.face_offsets[f] as usize..pt.face_offsets[f + 1] as usize].fill(f);
+    }
+    let continuous = edge_uv_continuity(
+        pt,
+        &corner_edges,
+        &edge_faces,
+        &corner_face,
+        &opts.face_uv_winding,
+    );
+    let fan = UvFan {
+        pt,
+        corner_face: &corner_face,
+    };
+    let mut vert_corners = vec![Vec::new(); pt.positions.len()];
+    for (c, &v) in pt.face_corners.iter().enumerate() {
+        vert_corners[v as usize].push(c);
+    }
+    let mut out = pt.corner_uvs.clone();
+    for (vi, cs) in vert_corners.iter().enumerate() {
+        let Some(&c0) = cs.first() else { continue };
+        let wind = |c: usize| opts.face_uv_winding.get(corner_face[c]);
+        let interior = cs.len() >= 3
+            && cs.iter().all(|&c| {
+                wind(c) == wind(c0)
+                    && uvs_connect(fan.uv(c), fan.uv(c0))
+                    && continuous[corner_edges[c] as usize]
+                    && continuous[corner_edges[fan.step(c, -1)] as usize]
+            });
+        if interior {
+            let lp = fan.interior_limit(opts, cs, &corner_edges, vi);
+            for &c in cs {
+                out[c] = [lp.x, lp.y];
+            }
+        }
+    }
+    pt.corner_uvs = out;
+    for name in subdiv_uv_attr_names(pt) {
+        let vecs = pt
+            .corner_uvs
+            .iter()
+            .map(|&[u, v]| Vec3::new(u, v, 0.0))
+            .collect();
+        pt.attributes
+            .insert((AttrDomainIr::Corner, name), AttrColumn::Vec3(vecs));
+    }
+}
+
+/// Corner navigation for [`apply_catmull_clark_limit_uvs`].
+struct UvFan<'a> {
+    pt: &'a PointTable,
+    corner_face: &'a [usize],
+}
+
+impl UvFan<'_> {
+    fn uv(&self, c: usize) -> Vec2 {
+        Vec2::from(self.pt.corner_uvs[c])
+    }
+
+    fn face_len(&self, c: usize) -> usize {
+        let f = self.corner_face[c];
+        (self.pt.face_offsets[f + 1] - self.pt.face_offsets[f]) as usize
+    }
+
+    /// The corner `step` places further round the face of corner `c`.
+    fn step(&self, c: usize, step: isize) -> usize {
+        let s = self.pt.face_offsets[self.corner_face[c]] as usize;
+        let len = self.face_len(c) as isize;
+        s + ((c - s) as isize + step).rem_euclid(len) as usize
+    }
+
+    /// The limit of one interior UV vertex `vi` with corners `cs`: the masks
+    /// [`apply_catmull_clark_limit_surface`] applies to an interior position.
+    fn interior_limit(
+        &self,
+        opts: &SubdivStepOpts,
+        cs: &[usize],
+        corner_edges: &[u32],
+        vi: usize,
+    ) -> Vec2 {
+        let p = self.uv(cs[0]);
+        let n = cs.len() as f32;
+        let mut sum_e = Vec2::ZERO;
+        let mut sum_d = Vec2::ZERO;
+        let all_quads = cs.iter().all(|&c| self.face_len(c) >= 4);
+        let mut sharp: Vec<(usize, f32, Vec2)> = Vec::new();
+        for &c in cs {
+            let next = self.step(c, 1);
+            sum_e += self.uv(next);
+            sum_d += self.uv(self.step(c, 2));
+            let ei = corner_edges[c] as usize;
+            let s = opts.edge_sharp.get(ei).copied().unwrap_or(0.0);
+            if s > 0.0 && !sharp.iter().any(|&(e, _, _)| e == ei) {
+                sharp.push((ei, s, self.uv(next)));
+            }
+        }
+        let smooth = if all_quads {
+            (n * n * p + 4.0 * sum_e + sum_d) / (n * (n + 5.0))
+        } else {
+            p
+        };
+        let mut lp = match sharp.as_slice() {
+            [] | [_] => smooth,
+            [(_, s0, q0), (_, s1, q1)] => {
+                let crease = (*q0 + 4.0 * p + *q1) / 6.0;
+                smooth.lerp(crease, f32::midpoint(*s0, *s1).clamp(0.0, 1.0))
+            }
+            many => {
+                let w = many.iter().map(|&(_, s, _)| s).sum::<f32>() / many.len() as f32;
+                smooth.lerp(p, w.clamp(0.0, 1.0))
+            }
+        };
+        let vs = opts
+            .vert_sharp
+            .get(vi)
+            .copied()
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        if vs > 0.0 {
+            lp = lp.lerp(p, vs);
+        }
+        lp
+    }
+}
+
+/// A smooth single-face boundary corner `p` with boundary neighbours `q0`, `q1`, moved
+/// `extra_levels` boundary refinements on (back when negative). Each step maps
+/// `p ← (q0 + 6p + q1) / 8` and the neighbours to edge midpoints, which divides the
+/// second difference `s = q0 + q1 - 2p` by 4, so `p_k = p + s·(1 - 4^-k) / 6`.
+fn smooth_corner_at_level(p: Vec3, q0: Vec3, q1: Vec3, extra_levels: i32) -> Vec3 {
+    let s = q0 + q1 - 2.0 * p;
+    let factor = (1.0 - 4f64.powi(-extra_levels)) / 6.0;
+    p + s * factor as f32
 }
 
 /// Element mode for `GeometryNodeMeshToCurve`.
@@ -4301,6 +4535,220 @@ pub fn delete_mesh_domain(
 mod subdivision_tests {
     use super::*;
 
+    /// Blender 5.2 Subdivision Surface (level 2, Quality 3, Keep Boundaries) of an open box
+    /// whose bottom has a proper UV face and whose sides are UV-degenerate (zero area): every
+    /// 7th corner UV. The bottom winds differently from the sides, so Blender's converter keeps
+    /// it a separate UV island (linear), and the sides take the face-varying limit.
+    const OPEN_BOX_UVS: [(usize, [f32; 2]); 46] = [
+        (0, [0.4375, 0.8125]),
+        (7, [0.5, 0.875]),
+        (14, [0.5625, 0.9375]),
+        (21, [0.375, 0.875]),
+        (28, [0.375, 0.9375]),
+        (35, [0.5, 0.9375]),
+        (42, [0.625, 1.0]),
+        (49, [0.5625, 0.875]),
+        (56, [0.5, 0.75]),
+        (63, [0.5, 0.75]),
+        (70, [0.388_021, 0.824_653]),
+        (77, [0.388_021, 0.824_653]),
+        (84, [0.375, 0.9375]),
+        (91, [0.379_774, 0.875]),
+        (98, [0.409_722, 0.784_722]),
+        (105, [0.403_646, 0.778_646]),
+        (112, [0.384_332, 0.928_765]),
+        (119, [0.375, 1.0]),
+        (126, [0.388_021, 0.925_347]),
+        (133, [0.446_235, 0.990_668]),
+        (140, [0.5, 0.993_056]),
+        (147, [0.596_354, 0.971_354]),
+        (154, [0.446_235, 0.990_668]),
+        (161, [0.403_646, 0.971_354]),
+        (168, [0.446_235, 0.990_668]),
+        (175, [0.5, 1.0]),
+        (182, [0.5625, 1.0]),
+        (189, [0.553_765, 0.990_668]),
+        (196, [0.620_226, 0.875]),
+        (203, [0.615_668, 0.821_235]),
+        (210, [0.615_668, 0.821_235]),
+        (217, [0.625, 0.9375]),
+        (224, [0.615_668, 0.928_765]),
+        (231, [0.615_668, 0.928_765]),
+        (238, [0.625, 0.9375]),
+        (245, [0.615_668, 0.821_235]),
+        (252, [0.596_354, 0.778_646]),
+        (259, [0.449_653, 0.763_021]),
+        (266, [0.5, 0.754_774]),
+        (273, [0.4375, 0.75]),
+        (280, [0.5, 0.75]),
+        (287, [0.553_765, 0.759_332]),
+        (294, [0.596_354, 0.778_646]),
+        (301, [0.553_765, 0.759_332]),
+        (308, [0.403_646, 0.778_646]),
+        (315, [0.403_646, 0.778_646]),
+    ];
+
+    fn open_box() -> GeoData {
+        let bottom = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+        let buv = [[0.375, 0.75], [0.375, 1.0], [0.625, 1.0], [0.625, 0.75]];
+        let positions = (0..8)
+            .map(|i| {
+                let [x, y] = bottom[i % 4];
+                Vec3::new(x, y, if i < 4 { 0.0 } else { 1.0 })
+            })
+            .collect();
+        let mut face_corners = vec![0, 1, 2, 3];
+        let mut corner_uvs = buv.to_vec();
+        for a in 0..4 {
+            let b = (a + 1) % 4;
+            face_corners.extend([b, a, a + 4, b + 4]);
+            corner_uvs.extend([
+                buv[b as usize],
+                buv[a as usize],
+                buv[a as usize],
+                buv[b as usize],
+            ]);
+        }
+        let pt = PointTable {
+            positions,
+            normals: vec![Vec3::Z; 8],
+            edges: vec![
+                [0, 3],
+                [0, 1],
+                [1, 2],
+                [2, 3],
+                [1, 5],
+                [0, 4],
+                [4, 5],
+                [2, 6],
+                [5, 6],
+                [3, 7],
+                [6, 7],
+                [4, 7],
+            ],
+            face_offsets: vec![0, 4, 8, 12, 16, 20],
+            face_corners,
+            corner_uvs,
+            face_materials: vec![0; 5],
+            face_smooth: vec![false; 5],
+            ..PointTable::default()
+        };
+        GeoData {
+            points: pt,
+            ..GeoData::default()
+        }
+    }
+
+    #[test]
+    fn uv_islands_split_by_winding_and_take_the_limit() {
+        let out = subdivision_surface(
+            open_box(),
+            2,
+            Some(3),
+            SubdivUvSmooth::KeepBoundaries,
+            SubdivBoundarySmooth::All,
+            |_, _| 0.0,
+            |_, _| 0.0,
+        );
+        assert_eq!(out.points.corner_uvs.len(), 320);
+        for (c, [u, v]) in OPEN_BOX_UVS {
+            let [au, av] = out.points.corner_uvs[c];
+            assert!(
+                (au - u).abs() < 1e-5 && (av - v).abs() < 1e-5,
+                "corner {c}: [{au}, {av}] != [{u}, {v}]"
+            );
+        }
+    }
+
+    /// Blender 5.2 Subdivision Surface (level 2, Quality 3) of a unit quad with a loose edge
+    /// chain hanging off its corner 2: every result position. The chain's vertices lie on its
+    /// cubic B-spline, the corner holding the loose edge stays put (infinitely sharp) and the
+    /// free quad corners sit at their Quality-level refinement.
+    const LOOSE_CHAIN_POSITIONS: [[f32; 3]; 37] = [
+        [0.164_063, 0.164_063, 0.0],
+        [0.835_938, 0.164_063, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.164_063, 0.835_938, 0.0],
+        [2.0, 1.333_333, 0.5],
+        [3.0, 1.25, 0.833_333],
+        [4.0, 2.0, 0.5],
+        [1.25, 1.122_396, 0.125],
+        [1.5, 1.229_167, 0.25],
+        [1.75, 1.304_688, 0.375],
+        [2.25, 1.308_594, 0.622_396],
+        [2.5, 1.260_417, 0.729_167],
+        [2.75, 1.227_865, 0.804_688],
+        [3.25, 1.355_469, 0.804_688],
+        [3.5, 1.531_25, 0.729_167],
+        [3.75, 1.753_906, 0.622_396],
+        [0.072_917, 0.317_708, 0.0],
+        [0.041_667, 0.5, 0.0],
+        [0.072_917, 0.682_292, 0.0],
+        [0.317_708, 0.072_917, 0.0],
+        [0.5, 0.041_667, 0.0],
+        [0.682_292, 0.072_917, 0.0],
+        [0.929_688, 0.320_313, 0.0],
+        [0.979_167, 0.520_833, 0.0],
+        [0.997_396, 0.752_604, 0.0],
+        [0.752_604, 0.997_396, 0.0],
+        [0.520_833, 0.979_167, 0.0],
+        [0.320_313, 0.929_688, 0.0],
+        [0.284_776, 0.284_777, 0.0],
+        [0.500_434, 0.271_267, 0.0],
+        [0.716_634, 0.286_079, 0.0],
+        [0.271_267, 0.500_434, 0.0],
+        [0.503_472, 0.503_472, 0.0],
+        [0.740_017, 0.510_851, 0.0],
+        [0.286_079, 0.716_634, 0.0],
+        [0.510_851, 0.740_017, 0.0],
+        [0.750_054, 0.750_054, 0.0],
+    ];
+
+    #[test]
+    fn loose_edges_follow_blenders_bspline() {
+        let pt = PointTable {
+            positions: vec![
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(2.0, 1.5, 0.5),
+                Vec3::new(3.0, 1.0, 1.0),
+                Vec3::new(4.0, 2.0, 0.5),
+            ],
+            normals: vec![Vec3::Z; 7],
+            edges: vec![[2, 4], [4, 5], [5, 6], [0, 3], [0, 1], [1, 2], [2, 3]],
+            face_offsets: vec![0, 4],
+            face_corners: vec![0, 1, 2, 3],
+            face_materials: vec![0],
+            face_smooth: vec![false],
+            ..PointTable::default()
+        };
+        let geo = GeoData {
+            points: pt,
+            ..GeoData::default()
+        };
+        let out = subdivision_surface(
+            geo,
+            2,
+            Some(3),
+            SubdivUvSmooth::KeepBoundaries,
+            SubdivBoundarySmooth::All,
+            |_, _| 0.0,
+            |_, _| 0.0,
+        );
+        assert_eq!(out.points.positions.len(), LOOSE_CHAIN_POSITIONS.len());
+        for (i, (p, e)) in out
+            .points
+            .positions
+            .iter()
+            .zip(LOOSE_CHAIN_POSITIONS)
+            .enumerate()
+        {
+            assert!(p.distance(Vec3::from(e)) < 1e-5, "vertex {i}: {p} != {e:?}");
+        }
+    }
+
     /// Blender's default cube with its standard UV layout, as the parity fixture
     /// `mesh/subdivision/subdivision_surface` stores it.
     fn uv_cube() -> GeoData {
@@ -4372,6 +4820,55 @@ mod subdivision_tests {
         }
     }
 
+    /// Blender 5.2 Subdivision Surface (limit surface) on a 2 m plane: the smooth corner sits
+    /// where `Quality` boundary refinements put it, whatever the level
+    /// (L2 Q3 → -0.671875, L3 Q1 → -0.75, L1 Q4 → -0.66796875, L2 Q2 → -0.6875).
+    #[test]
+    fn smooth_corner_follows_quality_not_level() {
+        let plane = || {
+            let pt = PointTable {
+                positions: vec![
+                    Vec3::new(-1.0, -1.0, 0.0),
+                    Vec3::new(1.0, -1.0, 0.0),
+                    Vec3::new(-1.0, 1.0, 0.0),
+                    Vec3::new(1.0, 1.0, 0.0),
+                ],
+                normals: vec![Vec3::Z; 4],
+                edges: vec![[2, 0], [0, 1], [1, 3], [3, 2]],
+                face_offsets: vec![0, 4],
+                face_corners: vec![0, 1, 3, 2],
+                face_materials: vec![0],
+                face_smooth: vec![false],
+                ..PointTable::default()
+            };
+            GeoData {
+                points: pt,
+                ..GeoData::default()
+            }
+        };
+        for (level, quality, expected) in [
+            (2, 3, -0.671_875_1_f32),
+            (3, 1, -0.75),
+            (1, 4, -0.667_968_8),
+            (2, 2, -0.687_5),
+        ] {
+            let out = subdivision_surface(
+                plane(),
+                level,
+                Some(quality),
+                SubdivUvSmooth::KeepBoundaries,
+                SubdivBoundarySmooth::All,
+                |_, _| 0.0,
+                |_, _| 0.0,
+            );
+            let c = out.points.positions[0];
+            assert!(
+                (c.x - expected).abs() < 1e-6 && (c.y - expected).abs() < 1e-6,
+                "level {level} quality {quality}: {c}"
+            );
+        }
+    }
+
     /// Expected corners come from Blender 5.2 (Subdivision Surface, level 1, Keep Boundaries):
     /// each quad's children follow its ptex grid, and the cube corners sit on UV seams, so
     /// their UVs stay put.
@@ -4380,7 +4877,7 @@ mod subdivision_tests {
         let out = subdivision_surface(
             uv_cube(),
             1,
-            false,
+            None,
             SubdivUvSmooth::KeepBoundaries,
             SubdivBoundarySmooth::All,
             |_, _| 0.0,

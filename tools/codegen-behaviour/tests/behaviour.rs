@@ -607,3 +607,15 @@ fn closure_recursion_stops_at_blenders_stack_limit() {
         assert!((p.z - 1.98).abs() < 1e-4, "position {p}");
     }
 }
+
+/// Blender 5.2 (level 2, Quality 1): the free corner of a 2 m quad sits at its first boundary
+/// refinement, 0.25 in from each side, not at the level-2 limit.
+#[test]
+fn subdivision_corner_follows_quality() {
+    let geo = both("subdivision_quality");
+    let corner = geo.points.positions[0];
+    assert!(
+        corner.abs_diff_eq(Vec3::new(-0.75, -0.75, 0.0), 1e-6),
+        "corner {corner}"
+    );
+}

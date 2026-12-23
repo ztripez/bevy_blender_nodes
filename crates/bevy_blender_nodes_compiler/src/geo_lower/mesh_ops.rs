@@ -221,6 +221,8 @@ pub enum MeshOpInstr {
         vert_crease: Option<GeoReg>,
         /// Whether to apply final Catmull-Clark limit surface positions.
         limit_surface: GeoReg,
+        /// Limit-surface `Quality` integer scalar (`OpenSubdiv` adaptive isolation level).
+        quality: GeoReg,
         /// UV boundary smoothing mode.
         uv_smooth: SubdivUvSmooth,
         /// Open mesh boundary smoothing mode.
@@ -516,9 +518,10 @@ impl MeshOpInstr {
                 edge_crease,
                 vert_crease,
                 limit_surface,
+                quality,
                 ..
             } => {
-                let mut v = vec![*mesh, *level, *limit_surface];
+                let mut v = vec![*mesh, *level, *limit_surface, *quality];
                 v.extend(*edge_crease);
                 v.extend(*vert_crease);
                 v
@@ -1434,6 +1437,7 @@ pub(super) fn lower(
             let edge_crease = eval_float_if_nonzero(node, "Edge Crease", scope, ctx, depth + 1);
             let vert_crease = eval_float_if_nonzero(node, "Vertex Crease", scope, ctx, depth + 1);
             let limit_surface = sock_bool(node, "Limit Surface", true, scope, ctx, depth + 1);
+            let quality = sock_int(node, "Quality", 3, scope, ctx, depth + 1);
             let uv_str = match resolve_menu_str(
                 node,
                 "UV Smooth",
@@ -1462,6 +1466,7 @@ pub(super) fn lower(
                     edge_crease,
                     vert_crease,
                     limit_surface,
+                    quality,
                     uv_smooth,
                     boundary_smooth,
                 }))
@@ -1779,12 +1784,14 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
             edge_crease,
             vert_crease,
             limit_surface,
+            quality,
             uv_smooth,
             boundary_smooth,
         } => {
             let base = eval_geo_reg(state, *mesh);
             let lv = eval_scalar(state, *level).as_i32();
             let lim = eval_scalar(state, *limit_surface).as_bool();
+            let quality = eval_scalar(state, *quality).as_i32();
             if let Some(ec) = edge_crease {
                 prewarm_geo_deps(state, *ec);
             }
@@ -1794,7 +1801,7 @@ pub(crate) fn eval_mesh_op(state: &mut InterpState<'_>, op: &MeshOpInstr) -> Geo
             subdivision_surface(
                 (*base).clone(),
                 lv,
-                lim,
+                lim.then_some(quality),
                 *uv_smooth,
                 *boundary_smooth,
                 |g, ei| {
@@ -2575,6 +2582,7 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             edge_crease,
             vert_crease,
             limit_surface,
+            quality,
             uv_smooth,
             boundary_smooth,
         } => {
@@ -2601,10 +2609,11 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
                 },
             );
             format!(
-                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::subdivision_surface((*reg_{0}).clone(), {1}, {2}, bevy_blender_nodes::core::domain::mesh_ops::SubdivUvSmooth::{uv_smooth:?}, bevy_blender_nodes::core::domain::mesh_ops::SubdivBoundarySmooth::{boundary_smooth:?}, {ec}, {vc}))",
+                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::subdivision_surface((*reg_{0}).clone(), {1}, ({2}).then_some({3}), bevy_blender_nodes::core::domain::mesh_ops::SubdivUvSmooth::{uv_smooth:?}, bevy_blender_nodes::core::domain::mesh_ops::SubdivBoundarySmooth::{boundary_smooth:?}, {ec}, {vc}))",
                 mesh.0,
                 scalar(*level, RustValKind::Int),
                 scalar(*limit_surface, RustValKind::Bool),
+                scalar(*quality, RustValKind::Int),
             )
         }
         MeshOpInstr::MeshToCurve {

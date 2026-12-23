@@ -14,6 +14,7 @@ mod output_attributes;
 mod spatial;
 mod statistics;
 mod strings;
+mod subdivision;
 mod textures;
 mod volumes;
 mod zones;
@@ -38,6 +39,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(colors::all());
     cases.extend(caches::all());
     cases.extend(output_attributes::all());
+    cases.extend(subdivision::all());
     cases
 }
 
