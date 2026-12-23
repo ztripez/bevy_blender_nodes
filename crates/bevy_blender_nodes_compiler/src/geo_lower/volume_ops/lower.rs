@@ -1,6 +1,6 @@
 //! Node to instruction lowering.
 
-use super::{GridDerivative, GridFilter, GridQueryInstr, VolumeMeshMode, VolumeOpInstr};
+use super::{GridDerivative, GridFilter, GridQueryInstr, SdfFilter, VolumeMeshMode, VolumeOpInstr};
 use crate::geo_lower::{
     AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope,
     eval_geo_socket, eval_geo_socket_in, has_incoming_link, node_prop_str, strings,
@@ -515,6 +515,30 @@ fn grid_filter(n: &mut Node<'_, '_, '_, '_, '_>, filter: GridFilter) -> Option<G
     Some(n.push(op))
 }
 
+fn sdf_filter(n: &mut Node<'_, '_, '_, '_, '_>, filter: SdfFilter) -> GeoReg {
+    let grid = n.grid("Grid");
+    let grid = n.push(VolumeOpInstr::ConvertGrid {
+        grid,
+        value_type: GridValueType::Float,
+    });
+    let amount = match filter {
+        SdfFilter::Offset => n.input("Distance"),
+        SdfFilter::Mean | SdfFilter::Median => n.input("Width"),
+        _ => n.ctx.prog.push(GeoInstr::ConstInt(0)),
+    };
+    let iterations = if filter == SdfFilter::Offset {
+        n.ctx.prog.push(GeoInstr::ConstInt(0))
+    } else {
+        n.input("Iterations")
+    };
+    n.push(VolumeOpInstr::SdfFilter {
+        grid,
+        filter,
+        amount,
+        iterations,
+    })
+}
+
 fn prune_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     let mode = match n.menu("Mode", "mode", "THRESHOLD")?.as_str() {
         "INACTIVE" => PruneMode::Inactive,
@@ -619,6 +643,12 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeGridClip" => clip_grid(n),
         "GeometryNodeGridDilateAndErode" => dilate_erode(n),
         "GeometryNodeGridMean" => grid_filter(n, GridFilter::Mean),
+        "GeometryNodeSDFGridOffset" => Some(sdf_filter(n, SdfFilter::Offset)),
+        "GeometryNodeSDFGridMean" => Some(sdf_filter(n, SdfFilter::Mean)),
+        "GeometryNodeSDFGridMedian" => Some(sdf_filter(n, SdfFilter::Median)),
+        "GeometryNodeSDFGridLaplacian" => Some(sdf_filter(n, SdfFilter::Laplacian)),
+        "GeometryNodeSDFGridMeanCurvature" => Some(sdf_filter(n, SdfFilter::MeanCurvature)),
+        "GeometryNodeSDFGridFillet" => Some(sdf_filter(n, SdfFilter::Fillet)),
         "GeometryNodeGridMedian" => grid_filter(n, GridFilter::Median),
         "GeometryNodeGridGradient" => Some(derivative(n, GridDerivative::Gradient)),
         "GeometryNodeGridDivergence" => Some(derivative(n, GridDerivative::Divergence)),

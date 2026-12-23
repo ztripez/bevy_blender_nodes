@@ -114,7 +114,7 @@ fn prune_inactive<T: VoxelMath>(tree: &mut Tree<T>) {
 }
 
 /// `pruneLevelSet`.
-fn prune_level_set<T: VoxelMath>(tree: &mut Tree<T>) {
+pub(super) fn prune_level_set<T: VoxelMath>(tree: &mut Tree<T>) {
     for origin in tree.block_origins() {
         if inactive_leaf(tree, origin) {
             let value = first_value_sign(tree, origin);

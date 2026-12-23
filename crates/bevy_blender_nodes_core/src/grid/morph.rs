@@ -33,7 +33,7 @@ pub enum TilePolicy {
     Preserve,
 }
 
-fn offsets(connectivity: Connectivity) -> Vec<IVec3> {
+pub(super) fn offsets(connectivity: Connectivity) -> Vec<IVec3> {
     let max = match connectivity {
         Connectivity::Face => 1,
         Connectivity::FaceEdge => 2,
@@ -90,7 +90,12 @@ fn set_active<T: Copy>(tree: &mut Tree<T>, c: IVec3, on: bool) {
     tree.leaf_mut(c).active.set(voxel_offset(c), on);
 }
 
-fn dilate<T: VoxelMath>(tree: &mut Tree<T>, steps: usize, nn: &[IVec3], policy: TilePolicy) {
+pub(super) fn dilate<T: VoxelMath>(
+    tree: &mut Tree<T>,
+    steps: usize,
+    nn: &[IVec3],
+    policy: TilePolicy,
+) {
     if policy == TilePolicy::Expand {
         voxelize(tree);
     }

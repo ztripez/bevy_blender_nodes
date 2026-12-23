@@ -1,6 +1,6 @@
 //! Rust code generation, mirroring the interpreter through the same core functions.
 
-use super::{GridFilter, VolumeMeshMode, VolumeOpInstr};
+use super::{GridFilter, SdfFilter, VolumeMeshMode, VolumeOpInstr};
 use crate::codegen::rust_ssa::{RustValKind, call_field_as, call_scalar_as};
 use bevy_blender_nodes_core::grid::GridValueType;
 
@@ -309,12 +309,54 @@ fn emit_grid_edit(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
             int(*width),
             int(*iterations)
         )),
+        VolumeOpInstr::SdfFilter {
+            grid,
+            filter,
+            amount,
+            iterations,
+        } => Some(emit_sdf_filter(kinds, *grid, *filter, *amount, *iterations)),
         VolumeOpInstr::Derivative { grid, op } => Some(format!(
             "Arc::new({GRID}::{}(&reg_{}))",
             op.function(),
             grid.0
         )),
         _ => None,
+    }
+}
+
+fn emit_sdf_filter(
+    kinds: &[RustValKind],
+    grid: GeoReg,
+    filter: SdfFilter,
+    amount: GeoReg,
+    iterations: GeoReg,
+) -> String {
+    let int = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Int);
+
+    let g = grid.0;
+    let i = int(iterations);
+    match filter {
+        SdfFilter::Offset => format!(
+            "Arc::new({GRID}::sdf_grid_offset(&reg_{g}, {}))",
+            call_scalar_as(amount, kinds, RustValKind::Float)
+        ),
+        SdfFilter::Mean => {
+            format!(
+                "Arc::new({GRID}::sdf_grid_mean(&reg_{g}, {}, {i}))",
+                int(amount)
+            )
+        }
+        SdfFilter::Median => format!(
+            "Arc::new({GRID}::sdf_grid_median(&reg_{g}, {}, {i}))",
+            int(amount)
+        ),
+        SdfFilter::Laplacian => {
+            format!("Arc::new({GRID}::sdf_grid_laplacian(&reg_{g}, {i}))")
+        }
+        SdfFilter::MeanCurvature => {
+            format!("Arc::new({GRID}::sdf_grid_mean_curvature(&reg_{g}, {i}))")
+        }
+        SdfFilter::Fillet => format!("Arc::new({GRID}::sdf_grid_fillet(&reg_{g}, {i}))"),
     }
 }
 
@@ -402,7 +444,8 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::DilateErode { .. }
         | VolumeOpInstr::Voxelize { .. }
         | VolumeOpInstr::Derivative { .. }
-        | VolumeOpInstr::Filter { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::Filter { .. }
+        | VolumeOpInstr::SdfFilter { .. } => unreachable!("handled in helper"),
     }
 }
 

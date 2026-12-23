@@ -69,6 +69,23 @@ pub enum GridFilter {
     Median,
 }
 
+/// Level set filter of the SDF Grid nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SdfFilter {
+    /// `GeometryNodeSDFGridOffset`.
+    Offset,
+    /// `GeometryNodeSDFGridMean`.
+    Mean,
+    /// `GeometryNodeSDFGridMedian`.
+    Median,
+    /// `GeometryNodeSDFGridLaplacian`.
+    Laplacian,
+    /// `GeometryNodeSDFGridMeanCurvature`.
+    MeanCurvature,
+    /// `GeometryNodeSDFGridFillet`.
+    Fillet,
+}
+
 /// Volume and grid instructions producing geometry or grid values.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VolumeOpInstr {
@@ -308,6 +325,17 @@ pub enum VolumeOpInstr {
         /// `Grid`.
         grid: GeoReg,
     },
+    /// One of the SDF Grid filter nodes.
+    SdfFilter {
+        /// `Grid`, already a float grid.
+        grid: GeoReg,
+        /// The filter.
+        filter: SdfFilter,
+        /// `Distance` of Offset or `Width` of Mean and Median; unused otherwise.
+        amount: GeoReg,
+        /// `Iterations`; unused by Offset.
+        iterations: GeoReg,
+    },
     /// Grid Mean or Grid Median.
     Filter {
         /// `Grid`, already of the node's data type.
@@ -396,6 +424,7 @@ impl VolumeOpInstr {
                 | Self::Voxelize { .. }
                 | Self::Derivative { .. }
                 | Self::Filter { .. }
+                | Self::SdfFilter { .. }
         )
     }
 
@@ -415,7 +444,8 @@ impl VolumeOpInstr {
             | Self::DilateErode { grid, .. }
             | Self::Voxelize { grid }
             | Self::Derivative { grid, .. }
-            | Self::Filter { grid, .. } => vec![*grid],
+            | Self::Filter { grid, .. }
+            | Self::SdfFilter { grid, .. } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
@@ -521,6 +551,12 @@ impl VolumeOpInstr {
                 iterations,
                 ..
             } => vec![*grid, *width, *iterations],
+            Self::SdfFilter {
+                grid,
+                amount,
+                iterations,
+                ..
+            } => vec![*grid, *amount, *iterations],
             Self::SetGridBackground {
                 grid,
                 background,

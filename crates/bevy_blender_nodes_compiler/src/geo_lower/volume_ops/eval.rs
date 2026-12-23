@@ -1,6 +1,6 @@
 //! CPU interpreter evaluation.
 
-use super::{GridDerivative, GridFilter, VolumeMeshMode, VolumeOpInstr};
+use super::{GridDerivative, GridFilter, SdfFilter, VolumeMeshMode, VolumeOpInstr};
 use crate::geo_lower::GeoReg;
 use crate::interpreter::{
     EvalContext, InterpState, eval_field, eval_geo_reg, eval_scalar, prewarm_geo_deps,
@@ -331,6 +331,23 @@ fn eval_grid_edit(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<Geo
                 GridFilter::Median => grid::grid_median(&g, w, i),
             })
         }
+        VolumeOpInstr::SdfFilter {
+            grid,
+            filter,
+            amount,
+            iterations,
+        } => {
+            let g = eval_geo_reg(state, *grid);
+            let i = int(state, *iterations);
+            Some(match filter {
+                SdfFilter::Offset => grid::sdf_grid_offset(&g, float(state, *amount)),
+                SdfFilter::Mean => grid::sdf_grid_mean(&g, int(state, *amount), i),
+                SdfFilter::Median => grid::sdf_grid_median(&g, int(state, *amount), i),
+                SdfFilter::Laplacian => grid::sdf_grid_laplacian(&g, i),
+                SdfFilter::MeanCurvature => grid::sdf_grid_mean_curvature(&g, i),
+                SdfFilter::Fillet => grid::sdf_grid_fillet(&g, i),
+            })
+        }
         VolumeOpInstr::Derivative { grid, op } => {
             let g = eval_geo_reg(state, *grid);
             Some(match op {
@@ -421,6 +438,7 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::DilateErode { .. }
         | VolumeOpInstr::Voxelize { .. }
         | VolumeOpInstr::Derivative { .. }
-        | VolumeOpInstr::Filter { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::Filter { .. }
+        | VolumeOpInstr::SdfFilter { .. } => unreachable!("handled in helper"),
     }
 }

@@ -357,7 +357,7 @@ fn grid_edits_agree_and_keep_the_clipped_voxels() {
         .get(&(Domain::Point, "valid".to_string()))
     {
         Some(bevy_blender_nodes_core::AttrColumn::Bool(values)) => {
-            assert!(values.iter().all(|&v| v))
+            assert!(values.iter().all(|&v| v));
         }
         other => panic!("valid: expected a boolean column, got {other:?}"),
     }
@@ -382,6 +382,12 @@ fn sample_grid_and_sample_grid_index_agree() {
 fn grid_dilate_erode_and_voxelize_agree() {
     let geo = both("grid_morphology");
     assert!(!geo.points.positions.is_empty());
+}
+
+#[test]
+fn sdf_filters_agree() {
+    let geo = both("sdf_filters");
+    assert!(geo.points.face_count() > 0);
 }
 
 #[test]

@@ -15,6 +15,7 @@ pub(super) fn all() -> Vec<Case> {
         sample_grids(),
         grid_morphology(),
         grid_derivatives(),
+        sdf_filters(),
     ]
 }
 
@@ -495,15 +496,10 @@ fn distribute_in_volume_and_grid() -> Case {
     )
 }
 
-/// A topology grid through Set Grid Background, Prune, Clip and Set Grid Transform, with
-/// Grid Info values stored on the resulting grid points.
-fn grid_edits() -> Case {
+/// A float grid of the distance from the origin on a 6³ cube topology.
+fn length_field_grid() -> Vec<GraphNodeIr> {
     let int = SocketValue::Int;
-    let grid_node = |name: &str, kind: &str, ty: &str, mut inputs: Vec<_>, outputs| {
-        inputs.insert(0, sock("Grid", "Float"));
-        node(name, kind, &[("data_type", ty)], inputs, outputs)
-    };
-    let nodes = vec![
+    vec![
         node(
             "Topo",
             "GeometryNodeCubeGridTopology",
@@ -541,6 +537,47 @@ fn grid_edits() -> Case {
             vec![sock("Topology", "Bool"), sock("Field_0", "Float")],
             vec![sock("Grid_0", "Float")],
         ),
+    ]
+}
+
+fn grid_info(name: &str, ty: &str, socket: &str) -> GraphNodeIr {
+    node(
+        name,
+        "GeometryNodeGridInfo",
+        &[("data_type", ty)],
+        vec![sock("Grid", socket)],
+        vec![
+            sock("Transform", "Matrix"),
+            sock("Background Value", socket),
+        ],
+    )
+}
+
+fn store_point_attribute(name: &str, ty: &str, attribute: &str, socket: &str) -> GraphNodeIr {
+    node(
+        name,
+        "GeometryNodeStoreNamedAttribute",
+        &[("data_type", ty), ("domain", "POINT")],
+        vec![
+            sock("Geometry", "Geometry"),
+            value("Selection", SocketValue::Bool(true)),
+            value("Name", SocketValue::Str(attribute.into())),
+            sock("Value", socket),
+        ],
+        vec![sock("Geometry", "Geometry")],
+    )
+}
+
+/// A topology grid through Set Grid Background, Prune, Clip and Set Grid Transform, with
+/// Grid Info values stored on the resulting grid points.
+fn grid_edits() -> Case {
+    let int = SocketValue::Int;
+    let grid_node = |name: &str, kind: &str, ty: &str, mut inputs: Vec<_>, outputs| {
+        inputs.insert(0, sock("Grid", "Float"));
+        node(name, kind, &[("data_type", ty)], inputs, outputs)
+    };
+    let mut nodes = length_field_grid();
+    nodes.extend([
         grid_node(
             "SetBg",
             "GeometryNodeSetGridBackground",
@@ -575,16 +612,7 @@ fn grid_edits() -> Case {
             ],
             vec![sock("Grid", "Float")],
         ),
-        grid_node(
-            "Info",
-            "GeometryNodeGridInfo",
-            "FLOAT",
-            vec![],
-            vec![
-                sock("Transform", "Matrix"),
-                sock("Background Value", "Float"),
-            ],
-        ),
+        grid_info("Info", "FLOAT", "Float"),
         node(
             "Square",
             "FunctionNodeMatrixMultiply",
@@ -599,13 +627,7 @@ fn grid_edits() -> Case {
             vec![sock("Transform", "Matrix")],
             vec![sock("Is Valid", "Bool"), sock("Grid", "Float")],
         ),
-        grid_node(
-            "Info2",
-            "GeometryNodeGridInfo",
-            "INT",
-            vec![],
-            vec![sock("Transform", "Matrix"), sock("Background Value", "Int")],
-        ),
+        grid_info("Info2", "INT", "Int"),
         grid_node(
             "G2P",
             "GeometryNodeGridToPoints",
@@ -613,31 +635,9 @@ fn grid_edits() -> Case {
             vec![],
             vec![sock("Points", "Geometry"), sock("Value", "Float")],
         ),
-        node(
-            "StoreBg",
-            "GeometryNodeStoreNamedAttribute",
-            &[("data_type", "INT"), ("domain", "POINT")],
-            vec![
-                sock("Geometry", "Geometry"),
-                value("Selection", SocketValue::Bool(true)),
-                value("Name", SocketValue::Str("bg".into())),
-                sock("Value", "Int"),
-            ],
-            vec![sock("Geometry", "Geometry")],
-        ),
-        node(
-            "StoreValid",
-            "GeometryNodeStoreNamedAttribute",
-            &[("data_type", "BOOLEAN"), ("domain", "POINT")],
-            vec![
-                sock("Geometry", "Geometry"),
-                value("Selection", SocketValue::Bool(true)),
-                value("Name", SocketValue::Str("valid".into())),
-                sock("Value", "Bool"),
-            ],
-            vec![sock("Geometry", "Geometry")],
-        ),
-    ];
+        store_point_attribute("StoreBg", "INT", "bg", "Int"),
+        store_point_attribute("StoreValid", "BOOLEAN", "valid", "Bool"),
+    ]);
     let wires = vec![
         ("Topo.Topology", "F2G.Topology"),
         ("Position.Position", "Length.Vector"),
@@ -903,4 +903,88 @@ fn grid_derivatives() -> Case {
         ("Mesh.Mesh", "Out.Geometry"),
     ]);
     case("grid_derivatives", two_quads(vec![]), nodes, &wires)
+}
+
+/// Points -> SDF Grid -> every SDF filter -> Grid to Mesh.
+fn sdf_filters() -> Case {
+    let filter = |name: &str, kind: &str, inputs: &[(&str, i32)]| {
+        let mut sockets = vec![sock("Grid", "Float")];
+        sockets.extend(inputs.iter().map(|(n, v)| value(n, SocketValue::Int(*v))));
+        node(name, kind, &[], sockets, vec![sock("Grid", "Float")])
+    };
+    let mut nodes = vec![
+        node(
+            "Pts",
+            "GeometryNodePoints",
+            &[],
+            vec![
+                value("Count", SocketValue::Int(2)),
+                value("Position", SocketValue::Vec3([0.0, 0.0, 0.0])),
+                value("Radius", SocketValue::Float(0.6)),
+            ],
+            vec![sock("Points", "Geometry")],
+        ),
+        node(
+            "Sdf",
+            "GeometryNodePointsToSDFGrid",
+            &[],
+            vec![
+                sock("Points", "Geometry"),
+                value("Radius", SocketValue::Float(0.6)),
+                value("Voxel Size", SocketValue::Float(0.15)),
+            ],
+            vec![sock("SDF Grid", "Float")],
+        ),
+        node(
+            "Offset",
+            "GeometryNodeSDFGridOffset",
+            &[],
+            vec![
+                sock("Grid", "Float"),
+                value("Distance", SocketValue::Float(0.1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+        filter(
+            "Mean",
+            "GeometryNodeSDFGridMean",
+            &[("Width", 1), ("Iterations", 1)],
+        ),
+        filter(
+            "Median",
+            "GeometryNodeSDFGridMedian",
+            &[("Width", 1), ("Iterations", 1)],
+        ),
+        filter(
+            "Laplacian",
+            "GeometryNodeSDFGridLaplacian",
+            &[("Iterations", 1)],
+        ),
+        filter(
+            "Curvature",
+            "GeometryNodeSDFGridMeanCurvature",
+            &[("Iterations", 1)],
+        ),
+        filter("Fillet", "GeometryNodeSDFGridFillet", &[("Iterations", 1)]),
+    ];
+    let [threshold, adaptivity] = threshold_inputs();
+    nodes.push(node(
+        "Mesh",
+        "GeometryNodeGridToMesh",
+        &[],
+        vec![sock("Grid", "Float"), threshold, adaptivity],
+        vec![sock("Mesh", "Geometry")],
+    ));
+    let wires = [
+        ("Pts.Points", "Sdf.Points"),
+        ("Sdf.SDF Grid", "Offset.Grid"),
+        ("Offset.Grid", "Mean.Grid"),
+        ("Mean.Grid", "Median.Grid"),
+        ("Median.Grid", "Laplacian.Grid"),
+        ("Laplacian.Grid", "Curvature.Grid"),
+        ("Curvature.Grid", "Fillet.Grid"),
+        ("Fillet.Grid", "Mesh.Grid"),
+        ("Mesh.Mesh", "Out.Geometry"),
+    ];
+    case("sdf_filters", two_quads(vec![]), nodes, &wires)
 }

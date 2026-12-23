@@ -6,8 +6,9 @@ use bevy_blender_nodes_core::GeoData;
 use bevy_blender_nodes_core::grid::tree::{Leaf, Tile, Tree};
 use bevy_blender_nodes_core::grid::{
     GridClass, GridStorage, GridValue, GridValueType, PruneMode, VolumeGrid, clip_grid,
-    convert_grid, grid_background, grid_transform, grid_value, prune_grid, set_grid_background,
-    set_grid_transform, set_grid_transform_valid, socket_grid,
+    convert_grid, grid_background, grid_transform, grid_value, prune_grid, sdf_grid_fillet,
+    sdf_grid_laplacian, sdf_grid_mean, sdf_grid_mean_curvature, sdf_grid_median, sdf_grid_offset,
+    set_grid_background, set_grid_transform, set_grid_transform_valid, socket_grid,
 };
 use bevy_math::{DMat4, IVec3, Mat4, Vec3};
 use std::sync::Arc;
@@ -350,4 +351,80 @@ fn mean_and_median_filter_active_leaf_voxels() {
         float_tree(&grid_mean(&grid, 0, 3)).value(IVec3::new(2, 0, 0)),
         9.0
     );
+}
+
+/// A narrow band sphere of radius 6 voxels with a half-width of 3 voxels.
+fn sphere_level_set(class: GridClass) -> GeoData {
+    let mut tree = Tree::new(1.5);
+    for x in -10..=10 {
+        for y in -10..=10 {
+            for z in -10..=10 {
+                let c = IVec3::new(x, y, z);
+                let d = (c.as_vec3().length() - 6.0) * 0.5;
+                if d.abs() < 1.5 {
+                    tree.set_on(c, d);
+                } else if d < 0.0 {
+                    tree.set_off(c, -1.5);
+                }
+            }
+        }
+    }
+    grid_value(Arc::new(VolumeGrid {
+        class,
+        transform: DMat4::from_scale(bevy_math::DVec3::splat(0.5)),
+        data: GridStorage::Float(tree),
+    }))
+}
+
+#[test]
+fn sdf_filters_need_a_level_set() {
+    let fog = sphere_level_set(GridClass::Unknown);
+    assert!(socket_grid(&sdf_grid_offset(&fog, 0.5)).is_none());
+    assert!(socket_grid(&sdf_grid_mean(&fog, 1, 1)).is_none());
+    let sdf = sphere_level_set(GridClass::LevelSet);
+    let same = float_tree(&sdf_grid_fillet(&sdf, 0));
+    assert_eq!(
+        same.value(IVec3::new(12, 0, 0)),
+        float_tree(&sdf).value(IVec3::new(12, 0, 0))
+    );
+}
+
+#[test]
+fn sdf_filters_keep_a_renormalized_narrow_band() {
+    let sdf = sphere_level_set(GridClass::LevelSet);
+    let surface = |tree: &Tree<f32>| {
+        // Where the distance changes sign along +X, in world units.
+        let x = (0..20)
+            .find(|&x| tree.value(IVec3::new(x + 1, 0, 0)) >= 0.0)
+            .unwrap_or(0);
+        let a = tree.value(IVec3::new(x, 0, 0));
+        let b = tree.value(IVec3::new(x + 1, 0, 0));
+        (x as f32 + a / (a - b)) * 0.5
+    };
+    let original = surface(&float_tree(&sdf));
+    assert!((original - 3.0).abs() < 0.01);
+
+    let grown = float_tree(&sdf_grid_offset(&sdf, 0.5));
+    assert!((surface(&grown) - 3.5).abs() < 0.05, "{}", surface(&grown));
+    let shrunk = float_tree(&sdf_grid_offset(&sdf, -0.5));
+    assert!(
+        (surface(&shrunk) - 2.5).abs() < 0.05,
+        "{}",
+        surface(&shrunk)
+    );
+
+    for tree in [
+        float_tree(&sdf_grid_mean(&sdf, 1, 1)),
+        float_tree(&sdf_grid_median(&sdf, 1, 1)),
+        float_tree(&sdf_grid_laplacian(&sdf, 1)),
+        float_tree(&sdf_grid_mean_curvature(&sdf, 1)),
+        float_tree(&sdf_grid_fillet(&sdf, 1)),
+    ] {
+        let s = surface(&tree);
+        assert!(s > 2.8 && s <= 3.01, "{s}");
+        // The band stays three voxels wide on both sides of the surface.
+        assert_eq!(tree.background(), 1.5);
+        assert!(tree.value(IVec3::ZERO) < 0.0);
+        assert!(tree.probe(IVec3::new(15, 0, 0)).0 >= 1.4);
+    }
 }

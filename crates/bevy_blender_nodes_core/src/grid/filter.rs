@@ -44,7 +44,7 @@ impl Mean for Vec3 {
 }
 
 /// Replaces every active leaf voxel by `op` evaluated on a snapshot of the tree.
-fn pass<T: Copy>(tree: &mut Tree<T>, op: impl Fn(&Tree<T>, IVec3) -> T) {
+pub(super) fn pass<T: Copy>(tree: &mut Tree<T>, op: impl Fn(&Tree<T>, IVec3) -> T) {
     let snapshot = tree.clone();
     for leaf in tree.leaves_mut() {
         for offset in 0..LEAF_SIZE {
@@ -71,7 +71,7 @@ fn mean<T: Mean>(tree: &mut Tree<T>, width: i32, iterations: i32) {
     }
 }
 
-fn median_at<T: VoxelMath>(tree: &Tree<T>, c: IVec3, width: i32) -> T {
+pub(super) fn median_at<T: VoxelMath>(tree: &Tree<T>, c: IVec3, width: i32) -> T {
     let mut values = Vec::with_capacity((2 * width + 1).pow(3) as usize);
     for x in -width..=width {
         for y in -width..=width {
