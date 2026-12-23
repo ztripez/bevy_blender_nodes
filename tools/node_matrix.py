@@ -105,7 +105,6 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 
 GEO_MISSING_NOTES: dict[str, str] = {
     "GeometryNodeStringToCurves": "Needs glyph outlines from Blender's built-in font plus a port of its text layout (kerning, text box, overflow, alignment) and outline-to-Bezier conversion; a different font would silently change the curves.",
-    "GeometryNodeMeshBevel": "Needs a port of Blender 5.2's mesh-native bevel (`geometry/intern/mesh_bevel.cc`, ~270 KB: per-edge offsets, profiles, miters, vertex bevel); an approximation would silently change topology.",
     "GeometryNodeCollectionChildren": "Fits the plugin model (static data), but needs the exported collection hierarchy and list-driven Collection/Object Info inputs.",
 }
 
@@ -114,6 +113,7 @@ SHADER_MISSING_NOTES: dict[str, str] = {
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
 GEO_PARTIAL: dict[str, str] = {
+    "GeometryNodeMeshBevel": "Port of Blender 5.2.0's mesh-native bevel (`geometry/intern/mesh_bevel.cc`): vertex and edge modes, per-edge offsets, miters, spread, segments and the superellipse shape. A custom `Profile` curve is not ported and is rejected at lowering. Byte colors on new corners mix like float colors.",
     "GeometryNodeMeshBoolean": "Uses the pure-Rust `manifold-rust` crate (Apache-2.0); Blender's triangle-to-polygon reassembly is ported. `Manifold` matches Blender's solver; `Exact` and `Float` use its exact-rational robust engine: on the Blender test files the polygons and positions match, but vertex and face order differ from Blender's mesh arrangement, and topology can differ on coplanar cases. Open operands give an empty mesh (with a warning when `Hole Tolerant` is on). Instance meshes in `Mesh 2` must be inline. Per-operand material slots are not remapped.",
     "GeometryNodeInterpolateCurves": "Rotation and matrix guide attributes take the closest guide's value; guide materials are not copied.",
     "GeometryNodeSetCurveNormal": "`Mode` must be literal (unlinked).",
