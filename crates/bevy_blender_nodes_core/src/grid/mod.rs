@@ -5,6 +5,7 @@
 
 mod convert;
 mod dense;
+mod diff;
 mod edit;
 pub mod mesher;
 mod morph;
@@ -22,6 +23,7 @@ pub use convert::{
     voxel_size_valid,
 };
 pub use dense::{copy_from_dense, volume_cube, volume_cube_context, volume_cube_positions};
+pub use diff::{grid_curl, grid_divergence, grid_gradient, grid_laplacian};
 pub use edit::{
     clip_grid, convert_grid, grid_background, grid_transform, grid_transform_valid,
     set_grid_background, set_grid_transform, set_grid_transform_valid,

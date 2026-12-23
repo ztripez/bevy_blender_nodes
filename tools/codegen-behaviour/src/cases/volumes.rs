@@ -14,6 +14,7 @@ pub(super) fn all() -> Vec<Case> {
         grid_edits(),
         sample_grids(),
         grid_morphology(),
+        grid_derivatives(),
     ]
 }
 
@@ -814,4 +815,68 @@ fn grid_morphology() -> Case {
         ("G2P.Points", "Out.Geometry"),
     ];
     case("grid_morphology", two_quads(vec![]), nodes, &wires)
+}
+
+/// The sphere density through Gradient, Curl, Divergence and Laplacian, meshed.
+fn grid_derivatives() -> Case {
+    let (mut nodes, mut wires) = sphere_cube();
+    let op = |name: &str, kind: &str, input: &str, output: (&str, &str)| {
+        node(
+            name,
+            kind,
+            &[],
+            vec![sock("Grid", input)],
+            vec![sock(output.0, output.1)],
+        )
+    };
+    let [threshold, adaptivity] = threshold_inputs();
+    nodes.extend([
+        node(
+            "Get",
+            "GeometryNodeGetNamedGrid",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Volume", "Geometry"),
+                value("Name", SocketValue::Str("density".into())),
+                value("Remove", SocketValue::Bool(false)),
+            ],
+            vec![sock("Volume", "Geometry"), sock("Grid", "Float")],
+        ),
+        op(
+            "Gradient",
+            "GeometryNodeGridGradient",
+            "Float",
+            ("Gradient", "Vector"),
+        ),
+        op("Curl", "GeometryNodeGridCurl", "Vector", ("Curl", "Vector")),
+        op(
+            "Divergence",
+            "GeometryNodeGridDivergence",
+            "Vector",
+            ("Divergence", "Float"),
+        ),
+        op(
+            "Laplacian",
+            "GeometryNodeGridLaplacian",
+            "Float",
+            ("Laplacian", "Float"),
+        ),
+        node(
+            "Mesh",
+            "GeometryNodeGridToMesh",
+            &[],
+            vec![sock("Grid", "Float"), threshold, adaptivity],
+            vec![sock("Mesh", "Geometry")],
+        ),
+    ]);
+    wires.extend([
+        ("Cube.Volume", "Get.Volume"),
+        ("Get.Grid", "Gradient.Grid"),
+        ("Gradient.Gradient", "Curl.Grid"),
+        ("Curl.Curl", "Divergence.Grid"),
+        ("Gradient.Gradient", "Laplacian.Grid"),
+        ("Laplacian.Laplacian", "Mesh.Grid"),
+        ("Mesh.Mesh", "Out.Geometry"),
+    ]);
+    case("grid_derivatives", two_quads(vec![]), nodes, &wires)
 }

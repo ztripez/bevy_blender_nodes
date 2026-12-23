@@ -1,6 +1,6 @@
 //! CPU interpreter evaluation.
 
-use super::{VolumeMeshMode, VolumeOpInstr};
+use super::{GridDerivative, VolumeMeshMode, VolumeOpInstr};
 use crate::geo_lower::GeoReg;
 use crate::interpreter::{
     EvalContext, InterpState, eval_field, eval_geo_reg, eval_scalar, prewarm_geo_deps,
@@ -318,6 +318,15 @@ fn eval_grid_edit(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<Geo
             Some(grid::dilate_erode_grid(&g, *connectivity, *policy, steps))
         }
         VolumeOpInstr::Voxelize { grid } => Some(grid::voxelize_grid(&eval_geo_reg(state, *grid))),
+        VolumeOpInstr::Derivative { grid, op } => {
+            let g = eval_geo_reg(state, *grid);
+            Some(match op {
+                GridDerivative::Gradient => grid::grid_gradient(&g),
+                GridDerivative::Divergence => grid::grid_divergence(&g),
+                GridDerivative::Curl => grid::grid_curl(&g),
+                GridDerivative::Laplacian => grid::grid_laplacian(&g),
+            })
+        }
         _ => None,
     }
 }
@@ -397,6 +406,7 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::PruneGrid { .. }
         | VolumeOpInstr::ClipGrid { .. }
         | VolumeOpInstr::DilateErode { .. }
-        | VolumeOpInstr::Voxelize { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::Voxelize { .. }
+        | VolumeOpInstr::Derivative { .. } => unreachable!("handled in helper"),
     }
 }

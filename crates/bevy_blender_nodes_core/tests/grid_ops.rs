@@ -274,3 +274,59 @@ fn erosion_treats_active_tiles_as_active_neighbours() {
     assert!(voxelized.tile(IVec3::ZERO).is_none());
     assert_eq!(voxelized.active_voxel_count(), 513);
 }
+
+fn scaled<T: Copy>(tree: Tree<T>, wrap: impl Fn(Tree<T>) -> GridStorage) -> GeoData {
+    grid_value(Arc::new(VolumeGrid {
+        class: GridClass::Unknown,
+        transform: DMat4::from_scale(bevy_math::DVec3::splat(0.5)),
+        data: wrap(tree),
+    }))
+}
+
+fn fill<T: Copy>(background: T, f: impl Fn(Vec3) -> T) -> Tree<T> {
+    let mut tree = Tree::new(background);
+    for x in -4..4 {
+        for y in -4..4 {
+            for z in -4..4 {
+                let c = IVec3::new(x, y, z);
+                tree.set_on(c, f(c.as_vec3() * 0.5));
+            }
+        }
+    }
+    tree
+}
+
+#[test]
+fn grid_operators_use_central_differences_in_world_space() {
+    use bevy_blender_nodes_core::grid::{
+        grid_curl, grid_divergence, grid_gradient, grid_laplacian,
+    };
+    let scalar = scaled(fill(0.0, |w| w.x * w.x + 2.0 * w.y), GridStorage::Float);
+    let c = IVec3::new(1, 1, 1);
+    let gradient = match &socket_grid(&grid_gradient(&scalar)).map(|g| g.data.clone()) {
+        Some(GridStorage::Vec3(t)) => t.probe(c),
+        _ => panic!("gradient is not a vector grid"),
+    };
+    assert!(
+        gradient.0.abs_diff_eq(Vec3::new(1.0, 2.0, 0.0), 1e-5),
+        "{gradient:?}"
+    );
+    assert!(gradient.1);
+    let laplacian = float_tree(&grid_laplacian(&scalar)).value(c);
+    assert!((laplacian - 2.0).abs() < 1e-4, "{laplacian}");
+
+    let field = scaled(
+        fill(Vec3::ZERO, |w| Vec3::new(w.x - w.y, w.y * w.z + w.x, 0.0)),
+        GridStorage::Vec3,
+    );
+    let divergence = float_tree(&grid_divergence(&field)).value(c);
+    assert!((divergence - 1.5).abs() < 1e-5, "{divergence}");
+    let curl = match &socket_grid(&grid_curl(&field)).map(|g| g.data.clone()) {
+        Some(GridStorage::Vec3(t)) => t.value(c),
+        _ => panic!("curl is not a vector grid"),
+    };
+    assert!(
+        curl.abs_diff_eq(Vec3::new(-0.5, 0.0, 2.0), 1e-5),
+        "{curl:?}"
+    );
+}

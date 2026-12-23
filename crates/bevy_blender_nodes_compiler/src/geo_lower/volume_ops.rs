@@ -34,6 +34,32 @@ pub enum VolumeMeshMode {
     Size,
 }
 
+/// Differential operator of the Grid Gradient, Divergence, Curl and Laplacian nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GridDerivative {
+    /// `GeometryNodeGridGradient`.
+    Gradient,
+    /// `GeometryNodeGridDivergence`.
+    Divergence,
+    /// `GeometryNodeGridCurl`.
+    Curl,
+    /// `GeometryNodeGridLaplacian`.
+    Laplacian,
+}
+
+impl GridDerivative {
+    /// Name of the core function computing the operator.
+    #[must_use]
+    pub const fn function(self) -> &'static str {
+        match self {
+            Self::Gradient => "grid_gradient",
+            Self::Divergence => "grid_divergence",
+            Self::Curl => "grid_curl",
+            Self::Laplacian => "grid_laplacian",
+        }
+    }
+}
+
 /// Volume and grid instructions producing geometry or grid values.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VolumeOpInstr {
@@ -273,6 +299,13 @@ pub enum VolumeOpInstr {
         /// `Grid`.
         grid: GeoReg,
     },
+    /// Grid Gradient, Divergence, Curl or Laplacian.
+    Derivative {
+        /// `Grid`, already of the operator's input type.
+        grid: GeoReg,
+        /// The operator.
+        op: GridDerivative,
+    },
     /// `GeometryNodeDistributePointsInGrid`.
     DistributePointsInGrid {
         /// `Grid`.
@@ -341,6 +374,7 @@ impl VolumeOpInstr {
                 | Self::ClipGrid { .. }
                 | Self::DilateErode { .. }
                 | Self::Voxelize { .. }
+                | Self::Derivative { .. }
         )
     }
 
@@ -358,7 +392,8 @@ impl VolumeOpInstr {
             | Self::PruneGrid { grid, .. }
             | Self::ClipGrid { grid, .. }
             | Self::DilateErode { grid, .. }
-            | Self::Voxelize { grid } => vec![*grid],
+            | Self::Voxelize { grid }
+            | Self::Derivative { grid, .. } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
@@ -432,7 +467,8 @@ impl VolumeOpInstr {
             } => vec![*topology, *field],
             Self::GridToPoints { grid, .. }
             | Self::ConvertGrid { grid, .. }
-            | Self::Voxelize { grid } => vec![*grid],
+            | Self::Voxelize { grid }
+            | Self::Derivative { grid, .. } => vec![*grid],
             Self::DilateErode { grid, steps, .. } => vec![*grid, *steps],
             Self::DistributePointsInVolume {
                 volume,

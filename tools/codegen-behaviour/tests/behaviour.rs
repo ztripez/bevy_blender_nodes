@@ -383,3 +383,9 @@ fn grid_dilate_erode_and_voxelize_agree() {
     let geo = both("grid_morphology");
     assert!(!geo.points.positions.is_empty());
 }
+
+#[test]
+fn grid_derivatives_agree() {
+    let geo = both("grid_derivatives");
+    assert!(!geo.points.positions.is_empty());
+}
