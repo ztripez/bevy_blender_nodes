@@ -368,6 +368,12 @@ def image_slot(node, image, out_dir, image_paths, export_pack):
             "is_srgb": image.colorspace_settings.name == "sRGB", "wrap": wrap_modes[node.extension]}
 
 
+# Material index zero when the object has no first material: Blender's default
+# surface, which renders both sides. Its empty name is the name of no material.
+NO_MATERIAL = {"name": "", "double_sided": True, "alpha_mode": "Opaque", "textures": [],
+               "raw_blender_tree": None, "openpbr": None, "expressions": None}
+
+
 def material_record(mat, root, targets, out_dir, export_pack, shader_groups, image_paths):
     """Capture a material graph and its nested groups and external texture bindings."""
     tree = mat.node_tree
@@ -470,16 +476,20 @@ def extract_project(root_obj, out_json_path, export_pack=True):
 
     objects, collections, material_set, collection_excluded, object_targets = references
     # Material index zero is the default for generated primitives. Give the
-    # object's first material slot that index when one is assigned.
+    # object's first material slot that index when one is assigned. Without one,
+    # index zero is "no material", like the empty slot Blender's Set Material
+    # adds so that unselected faces keep the default material.
     materials = sorted(material_set, key=lambda m: m.name)
     first = root_obj.material_slots[0].material if root_obj.material_slots else None
     if first in materials:
         materials.remove(first)
         materials.insert(0, first)
-    material_index = {mat: idx for idx, mat in enumerate(materials)}
+    elif materials and first is None:
+        materials.insert(0, None)
+    material_index = {mat: idx for idx, mat in enumerate(materials) if mat is not None}
     shader_groups, image_paths = {}, {}
     material_records = [material_record(mat, root_obj, targets, out_dir, export_pack, shader_groups, image_paths)
-                        for mat in materials]
+                        if mat is not None else NO_MATERIAL for mat in materials]
 
     def read_mesh(obj):
         slots = [material_index.get(s.material, 0) for s in obj.material_slots]

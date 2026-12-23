@@ -236,7 +236,8 @@ def grid_fixture(directory):
     (directory / "grid-reference.json").write_text(json.dumps(snapshots))
     ir = extractor.extract_project(obj, directory / "grid.bbn.json")
     assert ir["inputs"][0]["default_value"] == 3
-    assert [m["name"] for m in ir["materials"]] == ["Enamel"]
+    # The panel has no material slot, so index zero is "no material".
+    assert [m["name"] for m in ir["materials"]] == ["", "Enamel"]
     return obj
 
 
@@ -410,7 +411,8 @@ def collection_fixture(directory):
     part = ir["collections"]["Tile Library"]["entries"][0]["parts"][0]
     assert part["shape_key_drivers"][0]["expr"] == "v * 2"
     assert (directory / "prototypes.pack").read_bytes()[:8] == b"BBNDPK02"
-    assert (directory / ir["materials"][0]["textures"][0]["relative_path"]).is_file()
+    assert [m["name"] for m in ir["materials"]] == ["", "Tile Coating"]
+    assert (directory / ir["materials"][1]["textures"][0]["relative_path"]).is_file()
 
 
 def rack_fixture(directory):
@@ -654,6 +656,27 @@ def check_object_info_modifiers(directory):
         bpy.data.objects.remove(item)
 
 
+def check_no_first_material(directory):
+    """Without a first material slot, material index zero is an unnamed "no material" entry."""
+    red = bpy.data.materials.new("Smoke Red")
+    red.use_nodes = True
+    obj, _mod, tree, output = make_graph("Unpainted")
+    grid = tree.nodes.new("GeometryNodeMeshGrid")
+    paint = tree.nodes.new("GeometryNodeSetMaterial")
+    paint.inputs["Material"].default_value = red
+    tree.links.new(grid.outputs["Mesh"], paint.inputs["Geometry"])
+    tree.links.new(paint.outputs["Geometry"], output.inputs[0])
+    project = extractor.extract_project(obj, directory / "unpainted.bbn.json", export_pack=False)
+    names = [record["name"] for record in project["materials"]]
+    assert names == ["", "Smoke Red"], names
+    assert project["materials"][0]["raw_blender_tree"] is None
+    obj.data.materials.append(red)
+    project = extractor.extract_project(obj, directory / "unpainted.bbn.json", export_pack=False)
+    assert [record["name"] for record in project["materials"]] == ["Smoke Red"]
+    bpy.data.objects.remove(obj)
+    bpy.data.materials.remove(red)
+
+
 def main():
     out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
     out.mkdir(exist_ok=True, parents=True)
@@ -667,6 +690,7 @@ def main():
     rack_fixture(out / "racks")
     points_fixture(out / "sites")
     check_object_info_modifiers(out)
+    check_no_first_material(out)
     print(f"Blender export fixtures written to {out}")
 
 

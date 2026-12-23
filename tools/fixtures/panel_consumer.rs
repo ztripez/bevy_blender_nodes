@@ -207,7 +207,9 @@ fn main() {
     }
 
     let context = PanelCreationParams::static_context();
-    let enamel = &context.materials_meta[0];
+    // Slot 0 is "no material": the panel object has no material slot.
+    assert_eq!(context.materials_meta[0].name, "");
+    let enamel = &context.materials_meta[1];
     assert_eq!(enamel.name, "Enamel");
     assert_eq!(enamel.base_color_factor, [0.6, 0.05, 0.03, 1.0]);
     assert!((enamel.roughness_factor - 0.7).abs() < 1e-6);
@@ -216,7 +218,7 @@ fn main() {
         .world()
         .resource::<LoadedAssetPack<TilesCreationParams>>();
     assert_eq!(pack.unique_packed_triangles, 2);
-    assert!(pack.base_materials[0].base_color_texture.is_some());
+    assert!(pack.base_materials[1].base_color_texture.is_some());
     check_tiles(&mut app, tiles);
     check_racks(&mut app);
     check_sites(&mut app);
