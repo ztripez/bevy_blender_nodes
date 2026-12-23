@@ -283,3 +283,69 @@ fn duplicated_faces_take_their_own_vertex_normals() {
         assert!(normal.distance(face) < 1e-6, "{normal} vs {face}");
     }
 }
+
+fn bezier_point(
+    co: [f32; 3],
+    left: [f32; 3],
+    right: [f32; 3],
+) -> bevy_blender_nodes_ir::BezierPointIr {
+    bevy_blender_nodes_ir::BezierPointIr {
+        co,
+        handle_left: left,
+        handle_right: right,
+        handle_left_type: Some("AUTO".to_owned()),
+        handle_right_type: Some("AUTO".to_owned()),
+        radius: 1.0,
+        tilt: 0.0,
+    }
+}
+
+/// Blender converts a legacy curve object with the handle positions it stores, even AUTO ones
+/// that its own recalculation would move (`curve_legacy_convert.cc`).
+#[test]
+fn imported_bezier_curves_keep_their_stored_handles() {
+    let stored = [
+        bezier_point([0.0; 3], [-0.5, 0.2, 0.0], [0.5, -0.2, 0.0]),
+        bezier_point([2.0, 0.0, 0.0], [1.5, 0.3, 0.0], [2.5, -0.3, 0.0]),
+    ];
+    let spline = bevy_blender_nodes_core::EvaluatedSpline::from_bezier_ir(
+        &bevy_blender_nodes_ir::BezierSplineIr {
+            spline_type: Some("BEZIER".to_owned()),
+            resolution_u: 4,
+            points: stored.to_vec(),
+            ..bevy_blender_nodes_ir::BezierSplineIr::default()
+        },
+    );
+    let handles = spline.bezier_handles.unwrap_or_default();
+    for (point, [left, right]) in stored.iter().zip(handles) {
+        assert_eq!(left, Vec3::from_array(point.handle_left));
+        assert_eq!(right, Vec3::from_array(point.handle_right));
+    }
+}
+
+/// Instance on Points places one instance on each control point of a curve, carrying its
+/// point attributes, as Blender's node does for the curve component.
+#[test]
+fn instances_go_on_curve_control_points() {
+    let curve = GeoData::from_curves(Arc::new(EvaluatedCurve::line(Vec3::ZERO, Vec3::X)))
+        .store_attribute_on(
+            AttrDomainIr::Point,
+            "w",
+            AttrColumn::Float(vec![0.25, 0.75]),
+        );
+    let cube = bevy_blender_nodes_core::mesh_cube(Vec3::ONE, 2, 2, 2);
+    let placed = curve.map_point_and_curve_components_ref(|g| {
+        g.instance_on_points(
+            Some(&cube),
+            |_, _| true,
+            false,
+            |_, _| 0,
+            |_, _| Vec3::ZERO,
+            |_, _| Vec3::ONE,
+        )
+    });
+    let origins: Vec<Vec3> = placed.instances.iter().map(|i| i.position_zup).collect();
+    assert_eq!(origins, [Vec3::ZERO, Vec3::X]);
+    let weights: Vec<AttrValue> = placed.instances.iter().map(|i| i.attributes["w"]).collect();
+    assert_eq!(weights, [AttrValue::Float(0.25), AttrValue::Float(0.75)]);
+}

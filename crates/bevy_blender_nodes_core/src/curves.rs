@@ -279,7 +279,7 @@ impl EvaluatedSpline {
             total_length: 0.0,
             cyclic: ir.cyclic && n >= 2,
         };
-        ops::evaluate_spline(&mut spline);
+        ops::evaluate_spline_keeping_handles(&mut spline);
         spline.with_resolution(ir.resolution_u)
     }
 

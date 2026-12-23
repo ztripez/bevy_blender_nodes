@@ -1297,7 +1297,7 @@ fn eval_geo_instance_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Optio
             let base = eval_geo_reg(state, *points);
             // Blender instances on the points of every nested instance as well.
             Some((*base).clone().map_real_geometry(|real| {
-                real.map_point_components_ref(|g| {
+                real.map_point_and_curve_components_ref(|g| {
                     let field =
                         |r, i| eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, i));
                     g.instance_on_points(

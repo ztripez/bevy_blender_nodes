@@ -182,7 +182,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeIndexSwitch": "`MATERIAL`, `IMAGE` and `FONT` values are unsupported. An out-of-range index gives the type's default except for `STRING`, `MATRIX`, `BUNDLE` and `CLOSURE` values, which clamp to the nearest item.",
     "GeometryNodeInputNamedAttribute": "`Name` must be constant; `INT8` and 2D integer types read as Float.",
     "GeometryNodeInputNormal": "`Normal` output only (`True Normal` mapped to the same smoothed `FieldNormal`).",
-    "GeometryNodeInstanceOnPoints": "`Pick Instance` must be literal (unlinked). Points nested in inline instances are instanced too, but collection entries in the `Points` input are not walked.",
+    "GeometryNodeInstanceOnPoints": "`Pick Instance` must be literal (unlinked). Mesh, point cloud and curve control points are instanced, including those nested in inline instances, but collection entries in the `Points` input are not walked.",
     "GeometryNodeMaterialSelection": "`Material` must be an unlinked value or a Material node.",
     "GeometryNodeInputMaterial": "Resolved at compile time: feeds Set Material, Replace Material, Material Selection and Compare only (not Switch, Index Switch, bundles or zones).",
     "GeometryNodeImageTexture": "The image must be constant (a value or Image node) and is embedded as floats; animated, movie and sequence images are rejected; byte images use the analytic sRGB curve, within 2.5e-5 of Blender's (only `sRGB` and data color spaces).",

@@ -13,6 +13,7 @@ pub(super) fn all() -> Vec<Case> {
         pick_instance_by_index(),
         instance_on_nested_points(),
         index_switch_out_of_range(),
+        instance_on_curve_points(),
     ]
 }
 
@@ -437,6 +438,45 @@ fn index_switch_out_of_range() -> Case {
             ("Index.Index", "Pick.Index"),
             ("Pick.Output", "picked.Value"),
             ("picked.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// Cubes on a curve line's two control points, joined after the quads: each component's points
+/// get their own instances, the mesh's first.
+fn instance_on_curve_points() -> Case {
+    case(
+        "instance_on_curve_points",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Line",
+                "GeometryNodeCurvePrimitiveLine",
+                &[("mode", "POINTS")],
+                vec![
+                    vector("Start", [0.0, 0.0, 5.0]),
+                    vector("End", [1.0, 0.0, 5.0]),
+                ],
+                vec![sock("Curve", "Geometry")],
+            ),
+            node(
+                "Join",
+                "GeometryNodeJoinGeometry",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            cube("Cube"),
+            place("Place", false),
+            realize(),
+        ],
+        &[
+            ("In.Geometry", "Join.Geometry"),
+            ("Line.Curve", "Join.Geometry"),
+            ("Join.Geometry", "Place.Points"),
+            ("Cube.Mesh", "Place.Instance"),
+            ("Place.Instances", "Realize.Geometry"),
+            ("Realize.Geometry", "Out.Geometry"),
         ],
     )
 }

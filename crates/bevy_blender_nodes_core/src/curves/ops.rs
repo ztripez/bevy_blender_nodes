@@ -1133,6 +1133,16 @@ fn eval_nurbs_spline(sp: &EvaluatedSpline) -> (Vec<Vec3>, Vec<f32>, Vec<f32>, Ve
 /// `control_tilts`, Bézier handles/types, or NURBS order/knots/weights) into `polyline`,
 /// `tangents`, `normals`, `cumulative_lengths`, and `eval_offsets`.
 pub fn evaluate_spline(sp: &mut EvaluatedSpline) {
+    evaluate_spline_handles(sp, true);
+}
+
+/// [`evaluate_spline`] without recalculating automatic and aligned Bézier handles. Blender
+/// keeps the handle positions of a legacy curve object as stored (`curve_legacy_convert.cc`).
+pub fn evaluate_spline_keeping_handles(sp: &mut EvaluatedSpline) {
+    evaluate_spline_handles(sp, false);
+}
+
+fn evaluate_spline_handles(sp: &mut EvaluatedSpline, recalculate_handles: bool) {
     let n = sp.control_positions.len();
     sp.control_point_count = n;
     if n == 0 {
@@ -1160,7 +1170,8 @@ pub fn evaluate_spline(sp: &mut EvaluatedSpline) {
         if sp.bezier_handles.as_ref().is_none_or(|h| h.len() != n) {
             sp.bezier_handles = Some(sp.control_positions.iter().map(|&p| [p, p]).collect());
         }
-        if let (Some(types), Some(handles)) = (
+        if let (true, Some(types), Some(handles)) = (
+            recalculate_handles,
             sp.bezier_handle_types.as_deref(),
             sp.bezier_handles.as_deref_mut(),
         ) {

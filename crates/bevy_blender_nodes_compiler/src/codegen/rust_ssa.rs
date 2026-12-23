@@ -1507,7 +1507,7 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
                 |sr| point_field(sr, kinds, RustValKind::Vec3),
             );
             format!(
-                "Arc::new((*reg_{0}).clone().map_real_geometry(|real| real.map_point_components_ref(|pts_g| pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc}))))",
+                "Arc::new((*reg_{0}).clone().map_real_geometry(|real| real.map_point_and_curve_components_ref(|pts_g| pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc}))))",
                 points.0
             )
         }

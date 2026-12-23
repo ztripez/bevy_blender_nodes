@@ -1184,7 +1184,13 @@ impl GeoData {
             )))
         };
         let mut instances = Vec::new();
-        for points in self.point_tables() {
+        // A curve's points are its control points.
+        let controls = if self.points.is_empty() {
+            self.curve_control_table()
+        } else {
+            None
+        };
+        for points in self.point_tables().chain(controls.as_ref()) {
             // Blender carries every non-builtin attribute over, read on the point domain.
             let adapted = points.attributes_adapted_to_points(|name| {
                 !point_adaptation::is_mesh_builtin(name)

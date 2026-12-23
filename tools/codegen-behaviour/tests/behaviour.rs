@@ -660,3 +660,13 @@ fn mesh_line_end_points_reach_the_offset_socket() {
     let z: Vec<f32> = geo.points.positions.iter().map(|p| p.z).collect();
     assert_eq!(z, [0.0, 1.0, 2.0]);
 }
+
+#[test]
+fn instance_on_points_reaches_curve_control_points() {
+    // Six quad points, then the line's two control points at z = 5, eight vertices each.
+    let geo = both("instance_on_curve_points");
+    assert_eq!(geo.points.positions.len(), (6 + 2) * 8);
+    let lifted = geo.points.positions.iter().filter(|p| p.z > 4.0).count();
+    assert_eq!(lifted, 2 * 8);
+    assert!(geo.points.positions[..6 * 8].iter().all(|p| p.z < 1.0));
+}

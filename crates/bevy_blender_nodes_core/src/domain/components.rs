@@ -117,6 +117,26 @@ impl GeoData {
         self.clone().map_point_components(|g| f(&g))
     }
 
+    /// Evaluates `f` on the mesh, the point cloud and the curve separately, each in its own
+    /// field context, and joins the results in that order (Instance on Points).
+    #[must_use]
+    pub fn map_point_and_curve_components_ref(&self, mut f: impl FnMut(&Self) -> Self) -> Self {
+        let Some(curves) = &self.curves else {
+            return self.map_point_components_ref(f);
+        };
+        if self.points.is_empty() && self.point_cloud.is_none() {
+            return f(self);
+        }
+        let mut points = self.clone();
+        points.curves = None;
+        let from_points = points.map_point_components_ref(&mut f);
+        let from_curves = f(&Self {
+            curves: Some(Arc::clone(curves)),
+            ..Self::default()
+        });
+        Self::join(&[from_points, from_curves])
+    }
+
     /// Splits point fields into per-component evaluations, keeping other domains intact.
     #[must_use]
     pub fn map_components_on(self, domain: AttrDomainIr, mut f: impl FnMut(Self) -> Self) -> Self {

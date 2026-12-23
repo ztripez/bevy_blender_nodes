@@ -108,6 +108,22 @@ impl GeoData {
         self.domain_len(domain)
     }
 
+    /// The curve's control points as a point table: their positions, and every spline
+    /// attribute read on the point domain (a curve value repeats on its points).
+    pub(crate) fn curve_control_table(&self) -> Option<PointTable> {
+        let curve = self.curves.as_ref()?;
+        let mut table = PointTable {
+            is_point_cloud: true,
+            ..PointTable::default()
+        };
+        for spline in &curve.splines {
+            let start = table.positions.len();
+            table.positions.extend_from_slice(&spline.control_positions);
+            spline.append_attributes(&mut table, start);
+        }
+        Some(table)
+    }
+
     pub(crate) fn control_at(&self, i: usize) -> Option<(&EvaluatedSpline, usize)> {
         self.indexed_control(i)
             .map(|(_, spline, point)| (spline, point))
