@@ -31,6 +31,7 @@
 - Added linked Object Info geometry in Original and Relative space, Spline Length and spline-domain Sample Index. Corrected sampled curve tangents and radius values.
 - Added independent RGB and XYZ channel drivers on shader inputs. Undriven components keep their authored values.
 - Fixed the Position output of a 2D Smooth F1 Voronoi texture, whose Z was slightly nonzero. Blender keeps it at zero.
+- Shader parity now accepts a channel within 1e-6 of its value as well as within 1e-3, so values in the thousands are compared at float32 precision. `shader/mix_color` divides by near-zero colors and differed from Cycles by 2 float32 steps at 4727.
 
 - Added linked Collection Info inputs through group calls, reroutes, modifier bindings and collection switches. Unassigned slots produce no geometry. Separate Children can follow a linked value.
 - Added per-instance Selection, Realize All and Depth. Opening a placement preserves child pivots, attributes and live drivers. Deeper realization can convert static packed objects to indexed meshes.

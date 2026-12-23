@@ -31,6 +31,9 @@ DEFAULT_BASELINE = ROOT / "tools/blender_parity/baseline.json"
 DEFAULT_REPORT = ROOT / "docs/PARITY_REPORT.md"
 
 SHADER_TOLERANCE = 1e-3
+# Relative floor for large channel values: about 8 float32 ulps. Cycles and geo-bevy both
+# compute in float32, so a value near 4727 cannot agree to better than a few ulps (0.0005).
+SHADER_REL_TOLERANCE = 1e-6
 
 
 def blender_cmd(args: argparse.Namespace, extra_mounts: list[Path]) -> list[str]:
@@ -218,6 +221,7 @@ def compare_shader_samples(got: dict, ref: dict) -> tuple[bool, str]:
     got_by_name = {m["name"]: m["samples"] for m in got.get("materials", [])}
     max_diff = 0.0
     worst = ""
+    worst_excess = 0.0
     for mat_name, ref_samples in ref_mats.items():
         got_samples = got_by_name.get(mat_name)
         if not got_samples or len(got_samples) != len(ref_samples):
@@ -235,11 +239,14 @@ def compare_shader_samples(got: dict, ref: dict) -> tuple[bool, str]:
                     if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (a, b)):
                         return False, f"missing or nonfinite channel for {mat_name}[{i}].{field}"
                     d = abs(a - b)
-                    if d > max_diff:
+                    # How far past its tolerance this channel is; > 1 fails.
+                    excess = d / max(SHADER_TOLERANCE, SHADER_REL_TOLERANCE * abs(b))
+                    if excess > worst_excess:
+                        worst_excess = excess
                         max_diff = d
                         suffix = "." + "RGB"[channel] if len(values) == 3 else ""
                         worst = f"{mat_name}[{i}].{field}{suffix} (got={a:.5f}, cycles={b:.5f})"
-    if max_diff <= SHADER_TOLERANCE:
+    if worst_excess <= 1.0:
         return True, f"Same (max_diff={max_diff:.2e})"
     return False, f"Shader channel mismatch (max_diff={max_diff:.5f} at {worst})"
 
