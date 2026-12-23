@@ -1196,6 +1196,10 @@ fn lower_material_displacement_socket(
     }
 }
 
+/// The vertex shader moves displaced vertices but keeps their normals.
+const KEPT_NORMALS: &str =
+    "displaced vertices keep their undisplaced normals, so only the outline shows the displacement";
+
 /// Applies the material's Displacement Method. `Bump Only`, Blender's default, keeps the
 /// vertices and bumps the shading normal instead: Cycles' bump from displacement feeds the
 /// height along the normal to a Bump with Distance and Strength 1, on every unlinked normal.
@@ -1217,16 +1221,16 @@ fn apply_displacement_method(
         });
     };
     match (method, height) {
-        (Some(DisplacementMethodIr::Displacement), _) => {}
-        (None, _) => warn(
-            "the export does not record the material's Displacement Method, so the vertices are displaced; re-export to use Blender's setting",
-        ),
-        (Some(DisplacementMethodIr::Both), _) => warn(
-            "Displacement and Bump only displaces the vertices: detail finer than the mesh does not bump the normal",
-        ),
-        (Some(DisplacementMethodIr::Bump), None) => warn(
-            "Bump Only is not supported for Vector Displacement, so the vertices are displaced",
-        ),
+        (Some(DisplacementMethodIr::Displacement), _) => warn(KEPT_NORMALS),
+        (None, _) => warn(&format!(
+            "the export does not record the material's Displacement Method, so the vertices are displaced (re-export to use Blender's setting); {KEPT_NORMALS}"
+        )),
+        (Some(DisplacementMethodIr::Both), _) => warn(&format!(
+            "Displacement and Bump only displaces the vertices, without the bump; {KEPT_NORMALS}"
+        )),
+        (Some(DisplacementMethodIr::Bump), None) => warn(&format!(
+            "Bump Only is not supported for Vector Displacement, so the vertices are displaced; {KEPT_NORMALS}"
+        )),
         (Some(DisplacementMethodIr::Bump), Some(height)) => {
             surface.base_height = Input::Constant(0.0);
             ctx.displacement_space = None;

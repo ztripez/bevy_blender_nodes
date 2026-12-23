@@ -264,7 +264,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeBevel": "No rounding: returns its `Normal` input like EEVEE (warned); `Radius` and `samples` ignored.",
     "ShaderNodeBump": "Supports `Strength`, `Distance`, `Height`, `Normal`, `invert`; ignores Blender 5.2 `Filter Width`.",
     "ShaderNodeCameraData": "Camera space follows Cycles (+Z forward).",
-    "ShaderNodeDisplacement": "Supports `Height`, `Midlevel`, `Scale`, and `OBJECT`/`WORLD` space; ignores custom `Normal` input socket. The material's Displacement Method is followed: `Bump Only` bumps unlinked closure normals (a linked one is warned), `Displacement and Bump` only displaces (warned).",
+    "ShaderNodeDisplacement": "Supports `Height`, `Midlevel`, `Scale`, and `OBJECT`/`WORLD` space; ignores custom `Normal` input socket. The material's Displacement Method is followed: `Bump Only` bumps unlinked closure normals (a linked one is warned), `Displacement and Bump` only displaces (warned). Displaced vertices keep their undisplaced normals (warned).",
     "ShaderNodeEeveeSpecular": "`Specular` color ignored.",
     "ShaderNodeFresnel": "Ignores custom `Normal` input socket.",
     "ShaderNodeHoldout": "Rendered as zero opacity; no film holdout.",

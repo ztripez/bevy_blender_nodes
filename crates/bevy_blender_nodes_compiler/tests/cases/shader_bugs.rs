@@ -637,7 +637,7 @@ fn displacement_method_chooses_vertices_or_bump() {
     use openpbr_core::{Input, expr::ExprNode};
     for (method, displaces, warns) in [
         (None, true, true),
-        (Some(Method::Displacement), true, false),
+        (Some(Method::Displacement), true, true),
         (Some(Method::Both), true, true),
         (Some(Method::Bump), false, false),
     ] {
@@ -653,9 +653,10 @@ fn displacement_method_chooses_vertices_or_bump() {
             Input::Expression(id)
                 if matches!(lowered.expressions.get(id), Some(ExprNode::BumpNormal { .. }))
         );
-        let warned = lowered.diagnostics.iter().any(|d| {
-            d.severity == DiagnosticSeverity::Warning && d.message.contains("Displacement")
-        });
+        let warned = lowered
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Warning && d.node == "Disp");
         assert_eq!(
             (
                 lowered.surface.base_height != Input::Constant(0.0),
