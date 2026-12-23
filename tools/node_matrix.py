@@ -50,6 +50,11 @@ GEO_NA: dict[str, str] = {
     "GeometryNodeSetGreasePencilColor": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
     "GeometryNodeSetGreasePencilDepth": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
     "GeometryNodeSetGreasePencilSoftness": "Grease Pencil is out of scope for the first version; Bevy has no Grease Pencil geometry.",
+    "GeometryNodeViewportTransform": "Reads Blender's editor viewport; a compiled plugin has no editor viewport.",
+    "GeometryNodeInputActiveCamera": "Generated plugins evaluate geometry from parameters and exported data only; the scene camera is not an evaluation input.",
+    "GeometryNodeCameraInfo": "Generated plugins evaluate geometry from parameters and exported data only; camera components are not evaluation inputs.",
+    "GeometryNodeSelfObject": "Only useful through Object Info, but Blender refuses the host's own geometry and generated plugins do not feed the entity transform into evaluation.",
+    "GeometryNodeBoneInfo": "Armatures are not exported, and generated plugins do not feed joint entity transforms into evaluation.",
 }
 
 SHADER_NA: dict[str, str] = {
@@ -80,7 +85,7 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 
 GEO_MISSING_NOTES: dict[str, str] = {
     "GeometryNodeDeformCurvesOnSurface": "Needs a curves host object attached to a surface; neither the attachment nor the surface is exported.",
-    "GeometryNodeSelfObject": "The host object's geometry and transform are not exported.",
+    "GeometryNodeCollectionChildren": "Fits the plugin model (static data), but needs the exported collection hierarchy and list-driven Collection/Object Info inputs.",
 }
 
 SHADER_MISSING_NOTES: dict[str, str] = {
