@@ -16,6 +16,7 @@ pub(super) fn all() -> Vec<Case> {
         grid_morphology(),
         grid_derivatives(),
         sdf_filters(),
+        sdf_booleans(),
     ]
 }
 
@@ -987,4 +988,77 @@ fn sdf_filters() -> Case {
         ("Mesh.Mesh", "Out.Geometry"),
     ];
     case("sdf_filters", two_quads(vec![]), nodes, &wires)
+}
+
+/// A sphere SDF grid of radius 0.6 around `position`, from one point.
+fn point_sdf(name: &str, position: [f32; 3]) -> [GraphNodeIr; 2] {
+    [
+        node(
+            &format!("{name}Pt"),
+            "GeometryNodePoints",
+            &[],
+            vec![
+                value("Count", SocketValue::Int(1)),
+                value("Position", SocketValue::Vec3(position)),
+                value("Radius", SocketValue::Float(0.6)),
+            ],
+            vec![sock("Points", "Geometry")],
+        ),
+        node(
+            name,
+            "GeometryNodePointsToSDFGrid",
+            &[],
+            vec![
+                sock("Points", "Geometry"),
+                value("Radius", SocketValue::Float(0.6)),
+                value("Voxel Size", SocketValue::Float(0.15)),
+            ],
+            vec![sock("SDF Grid", "Float")],
+        ),
+    ]
+}
+
+/// Two spheres joined by SDF Grid Boolean's union, minus a third one, then meshed.
+fn sdf_booleans() -> Case {
+    let boolean = |name: &str, operation: &str| {
+        node(
+            name,
+            "GeometryNodeSDFGridBoolean",
+            &[("operation", operation)],
+            vec![sock("Grid 1", "Float"), sock("Grid 2", "Float")],
+            vec![sock("Grid", "Float")],
+        )
+    };
+    let mut nodes: Vec<GraphNodeIr> = [
+        point_sdf("A", [0.0, 0.0, 0.0]),
+        point_sdf("B", [0.7, 0.0, 0.0]),
+        point_sdf("C", [0.35, 0.5, 0.0]),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let [threshold, adaptivity] = threshold_inputs();
+    nodes.extend([
+        boolean("Union", "UNION"),
+        boolean("Difference", "DIFFERENCE"),
+        node(
+            "Mesh",
+            "GeometryNodeGridToMesh",
+            &[],
+            vec![sock("Grid", "Float"), threshold, adaptivity],
+            vec![sock("Mesh", "Geometry")],
+        ),
+    ]);
+    let wires = [
+        ("APt.Points", "A.Points"),
+        ("BPt.Points", "B.Points"),
+        ("CPt.Points", "C.Points"),
+        ("A.SDF Grid", "Union.Grid 2"),
+        ("B.SDF Grid", "Union.Grid 2"),
+        ("Union.Grid", "Difference.Grid 1"),
+        ("C.SDF Grid", "Difference.Grid 2"),
+        ("Difference.Grid", "Mesh.Grid"),
+        ("Mesh.Mesh", "Out.Geometry"),
+    ];
+    case("sdf_booleans", two_quads(vec![]), nodes, &wires)
 }

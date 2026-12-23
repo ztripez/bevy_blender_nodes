@@ -19,7 +19,7 @@ pub(super) use validate::validate;
 
 use super::GeoReg;
 use bevy_blender_nodes_core::grid::{
-    Connectivity, DistributeVolumeMode, GridValueType, PruneMode, TilePolicy,
+    Connectivity, CsgOperation, DistributeVolumeMode, GridValueType, PruneMode, TilePolicy,
 };
 use serde::{Deserialize, Serialize};
 
@@ -325,6 +325,13 @@ pub enum VolumeOpInstr {
         /// `Grid`.
         grid: GeoReg,
     },
+    /// SDF Grid Boolean over float grids, in link order.
+    SdfBoolean {
+        /// The operands: `Grid 1` (for a difference) then the `Grid 2` links.
+        grids: Vec<GeoReg>,
+        /// The `operation`.
+        operation: CsgOperation,
+    },
     /// One of the SDF Grid filter nodes.
     SdfFilter {
         /// `Grid`, already a float grid.
@@ -425,6 +432,7 @@ impl VolumeOpInstr {
                 | Self::Derivative { .. }
                 | Self::Filter { .. }
                 | Self::SdfFilter { .. }
+                | Self::SdfBoolean { .. }
         )
     }
 
@@ -447,6 +455,7 @@ impl VolumeOpInstr {
             | Self::Filter { grid, .. }
             | Self::SdfFilter { grid, .. } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
+            Self::SdfBoolean { grids, .. } => grids.clone(),
             _ => Vec::new(),
         }
     }
@@ -564,6 +573,7 @@ impl VolumeOpInstr {
                 ..
             } => vec![*grid, *background, *update_inactive],
             Self::SetGridTransform { grid, transform } => vec![*grid, *transform],
+            Self::SdfBoolean { grids, .. } => grids.clone(),
             Self::PruneGrid {
                 grid, threshold, ..
             } => vec![*grid, *threshold],

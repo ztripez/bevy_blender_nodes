@@ -5,10 +5,11 @@
 use bevy_blender_nodes_core::GeoData;
 use bevy_blender_nodes_core::grid::tree::{Leaf, Tile, Tree};
 use bevy_blender_nodes_core::grid::{
-    GridClass, GridStorage, GridValue, GridValueType, PruneMode, VolumeGrid, clip_grid,
-    convert_grid, grid_background, grid_transform, grid_value, prune_grid, sdf_grid_fillet,
-    sdf_grid_laplacian, sdf_grid_mean, sdf_grid_mean_curvature, sdf_grid_median, sdf_grid_offset,
-    set_grid_background, set_grid_transform, set_grid_transform_valid, socket_grid,
+    CsgOperation, GridClass, GridStorage, GridValue, GridValueType, PruneMode, VolumeGrid,
+    clip_grid, convert_grid, grid_background, grid_transform, grid_value, prune_grid,
+    sdf_grid_boolean, sdf_grid_fillet, sdf_grid_laplacian, sdf_grid_mean, sdf_grid_mean_curvature,
+    sdf_grid_median, sdf_grid_offset, set_grid_background, set_grid_transform,
+    set_grid_transform_valid, socket_grid,
 };
 use bevy_math::{DMat4, IVec3, Mat4, Vec3};
 use std::sync::Arc;
@@ -427,4 +428,99 @@ fn sdf_filters_keep_a_renormalized_narrow_band() {
         assert!(tree.value(IVec3::ZERO) < 0.0);
         assert!(tree.probe(IVec3::new(15, 0, 0)).0 >= 1.4);
     }
+}
+
+/// A level set sphere of `radius` voxels around `center`, in a 0.5 voxel grid.
+fn sphere_at(center: IVec3, radius: f32) -> GeoData {
+    let mut tree = Tree::new(1.5);
+    let r = radius as i32 + 4;
+    for x in -r..=r {
+        for y in -r..=r {
+            for z in -r..=r {
+                let c = center + IVec3::new(x, y, z);
+                let d = ((c - center).as_vec3().length() - radius) * 0.5;
+                if d.abs() < 1.5 {
+                    tree.set_on(c, d);
+                } else if d < 0.0 {
+                    tree.set_off(c, -1.5);
+                }
+            }
+        }
+    }
+    grid_value(Arc::new(VolumeGrid {
+        class: GridClass::LevelSet,
+        transform: DMat4::from_scale(bevy_math::DVec3::splat(0.5)),
+        data: GridStorage::Float(tree),
+    }))
+}
+
+#[test]
+fn sdf_boolean_combines_distances_like_openvdb_csg() {
+    let a = sphere_at(IVec3::ZERO, 6.0);
+    let b = sphere_at(IVec3::new(8, 0, 0), 6.0);
+    let far = sphere_at(IVec3::splat(500), 3.0);
+    let (va, vb) = (float_tree(&a), float_tree(&b));
+    let union = float_tree(&sdf_grid_boolean(
+        &[a.clone(), b.clone()],
+        CsgOperation::Union,
+    ));
+    let inter = float_tree(&sdf_grid_boolean(
+        &[a.clone(), b.clone()],
+        CsgOperation::Intersect,
+    ));
+    let diff = float_tree(&sdf_grid_boolean(
+        &[a.clone(), b.clone()],
+        CsgOperation::Difference,
+    ));
+    for x in -8..16 {
+        let c = IVec3::new(x, 0, 0);
+        if va.is_on(c) && vb.is_on(c) {
+            assert_eq!(union.value(c), va.value(c).min(vb.value(c)));
+            assert_eq!(inter.value(c), va.value(c).max(vb.value(c)));
+            assert_eq!(diff.value(c), va.value(c).max(-vb.value(c)));
+        }
+    }
+    assert!(union.value(IVec3::new(12, 0, 0)) < 0.0);
+    assert!(inter.value(IVec3::new(4, 0, 0)) < 0.0);
+    assert!(inter.value(IVec3::new(-4, 0, 0)) > 0.0);
+    assert!(diff.value(IVec3::new(-4, 0, 0)) < 0.0);
+    assert!(diff.value(IVec3::new(6, 0, 0)) > 0.0);
+
+    // Disjoint operands: the union copies the far sphere, the intersection is empty.
+    let joined = float_tree(&sdf_grid_boolean(
+        &[a.clone(), far.clone()],
+        CsgOperation::Union,
+    ));
+    assert!(joined.value(IVec3::splat(500)) < 0.0);
+    let none = float_tree(&sdf_grid_boolean(
+        &[a.clone(), far],
+        CsgOperation::Intersect,
+    ));
+    assert_eq!(none.active_voxel_count(), 0);
+
+    // An operand in another transform is rebuilt in the first one's index space.
+    let moved = set_grid_transform(
+        &b,
+        Mat4::from_scale_rotation_translation(
+            Vec3::splat(0.25),
+            bevy_math::Quat::from_rotation_z(0.3),
+            Vec3::new(2.0, 0.0, 0.0),
+        ),
+    );
+    let rebuilt = float_tree(&sdf_grid_boolean(&[a.clone(), moved], CsgOperation::Union));
+    assert!(rebuilt.value(IVec3::new(8, 0, 0)) < 0.0);
+    assert!(rebuilt.value(IVec3::new(-4, 0, 0)) < 0.0);
+    assert!(rebuilt.value(IVec3::new(0, 9, 0)) > 0.0);
+
+    // A negative background is rejected as `OpenVDB` does; a single operand passes through.
+    let bad = set_grid_background(&b, GridValue::Float(-1.0), false);
+    assert!(socket_grid(&sdf_grid_boolean(&[a.clone(), bad], CsgOperation::Union)).is_none());
+    assert_eq!(
+        float_tree(&sdf_grid_boolean(
+            &[GeoData::default(), a],
+            CsgOperation::Union
+        ))
+        .active_voxel_count(),
+        va.active_voxel_count()
+    );
 }

@@ -4,6 +4,7 @@
 //! index-to-object transform, a background value and per-voxel active states.
 
 mod convert;
+mod csg;
 mod dense;
 mod diff;
 mod edit;
@@ -24,6 +25,7 @@ pub use convert::{
     mesh_to_density_grid, mesh_to_sdf_grid, mesh_to_volume, points_to_sdf_grid, points_to_volume,
     voxel_size_valid,
 };
+pub use csg::{CsgOperation, sdf_grid_boolean};
 pub use dense::{copy_from_dense, volume_cube, volume_cube_context, volume_cube_positions};
 pub use diff::{grid_curl, grid_divergence, grid_gradient, grid_laplacian};
 pub use edit::{

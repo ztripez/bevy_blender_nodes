@@ -360,11 +360,26 @@ fn emit_sdf_filter(
     }
 }
 
+fn emit_sdf_boolean(op: &VolumeOpInstr) -> Option<String> {
+    let VolumeOpInstr::SdfBoolean { grids, operation } = op else {
+        return None;
+    };
+    let grids: Vec<String> = grids
+        .iter()
+        .map(|r| format!("(*reg_{}).clone()", r.0))
+        .collect();
+    Some(format!(
+        "Arc::new({GRID}::sdf_grid_boolean(&[{}], {GRID}::CsgOperation::{operation:?}))",
+        grids.join(", ")
+    ))
+}
+
 /// Emits a Rust expression producing `Arc<GeoData>` for `op`.
 pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
     if let Some(expr) = emit_convert(kinds, op)
         .or_else(|| emit_points_and_topo(kinds, op))
         .or_else(|| emit_grid_edit(kinds, op))
+        .or_else(|| emit_sdf_boolean(op))
     {
         return expr;
     }
@@ -445,7 +460,8 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::Voxelize { .. }
         | VolumeOpInstr::Derivative { .. }
         | VolumeOpInstr::Filter { .. }
-        | VolumeOpInstr::SdfFilter { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::SdfFilter { .. }
+        | VolumeOpInstr::SdfBoolean { .. } => unreachable!("handled in helper"),
     }
 }
 

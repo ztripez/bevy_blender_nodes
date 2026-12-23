@@ -555,7 +555,11 @@ fn fill_interior_blocks(
     }
 }
 
-fn mesh_sdf_tree(mesh: &PointTable, voxel_size: f32, band_voxels: f32) -> Option<Tree<f32>> {
+pub(super) fn mesh_sdf_tree(
+    mesh: &PointTable,
+    voxel_size: f32,
+    band_voxels: f32,
+) -> Option<Tree<f32>> {
     let tris = gather_mesh_triangles(mesh);
     if tris.is_empty() || !voxel_size_valid(Vec3::splat(voxel_size)) {
         return None;

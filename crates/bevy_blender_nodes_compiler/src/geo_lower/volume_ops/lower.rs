@@ -3,13 +3,13 @@
 use super::{GridDerivative, GridFilter, GridQueryInstr, SdfFilter, VolumeMeshMode, VolumeOpInstr};
 use crate::geo_lower::{
     AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope,
-    eval_geo_socket, eval_geo_socket_in, has_incoming_link, node_prop_str, strings,
-    unsupported_operation,
+    eval_geo_node_out, eval_geo_socket, eval_geo_socket_in, has_incoming_link, node_prop_str,
+    strings, unsupported_operation,
 };
 use crate::sockets;
 use bevy_blender_nodes_core::grid::{
-    Connectivity, DistributeVolumeMode, GridInterpolation, GridValueType, PruneMode, TilePolicy,
-    VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR,
+    Connectivity, CsgOperation, DistributeVolumeMode, GridInterpolation, GridValueType, PruneMode,
+    TilePolicy, VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR,
     VOXEL_X_ATTR, VOXEL_Y_ATTR, VOXEL_Z_ATTR,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
@@ -539,6 +539,53 @@ fn sdf_filter(n: &mut Node<'_, '_, '_, '_, '_>, filter: SdfFilter) -> GeoReg {
     })
 }
 
+/// Float grids linked into `socket`, in `multi_input_sort_id` order.
+fn grid_links(n: &mut Node<'_, '_, '_, '_, '_>, socket: &str) -> Vec<GeoReg> {
+    let Some(identifier) = sockets::input(n.source, socket).map(|s| s.identifier.clone()) else {
+        return Vec::new();
+    };
+    let mut links: Vec<_> = n
+        .scope
+        .tree
+        .links
+        .iter()
+        .filter(|l| l.to_node == n.source.name && l.to_socket == identifier)
+        .cloned()
+        .collect();
+    links.sort_by_key(|l| l.multi_input_sort_id);
+    links
+        .iter()
+        .map(|link| {
+            let grid = eval_geo_node_out(
+                &link.from_node,
+                &link.from_socket,
+                n.scope,
+                n.ctx,
+                n.depth + 1,
+            );
+            n.push(VolumeOpInstr::ConvertGrid {
+                grid,
+                value_type: GridValueType::Float,
+            })
+        })
+        .collect()
+}
+
+fn sdf_boolean(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let operation = match node_prop_str(n.source, "operation", "DIFFERENCE") {
+        "INTERSECT" => CsgOperation::Intersect,
+        "UNION" => CsgOperation::Union,
+        "DIFFERENCE" => CsgOperation::Difference,
+        other => return n.unsupported(other),
+    };
+    let mut grids = Vec::new();
+    if operation == CsgOperation::Difference && n.linked("Grid 1") {
+        grids.extend(grid_links(n, "Grid 1"));
+    }
+    grids.extend(grid_links(n, "Grid 2"));
+    Some(n.push(VolumeOpInstr::SdfBoolean { grids, operation }))
+}
+
 fn prune_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     let mode = match n.menu("Mode", "mode", "THRESHOLD")?.as_str() {
         "INACTIVE" => PruneMode::Inactive,
@@ -643,6 +690,7 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeGridClip" => clip_grid(n),
         "GeometryNodeGridDilateAndErode" => dilate_erode(n),
         "GeometryNodeGridMean" => grid_filter(n, GridFilter::Mean),
+        "GeometryNodeSDFGridBoolean" => sdf_boolean(n),
         "GeometryNodeSDFGridOffset" => Some(sdf_filter(n, SdfFilter::Offset)),
         "GeometryNodeSDFGridMean" => Some(sdf_filter(n, SdfFilter::Mean)),
         "GeometryNodeSDFGridMedian" => Some(sdf_filter(n, SdfFilter::Median)),

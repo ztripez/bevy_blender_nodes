@@ -361,11 +361,23 @@ fn eval_grid_edit(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<Geo
     }
 }
 
+fn eval_sdf_boolean(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoData> {
+    let VolumeOpInstr::SdfBoolean { grids, operation } = op else {
+        return None;
+    };
+    let grids: Vec<GeoData> = grids
+        .iter()
+        .map(|r| GeoData::clone(&eval_geo_reg(state, *r)))
+        .collect();
+    Some(grid::sdf_grid_boolean(&grids, *operation))
+}
+
 /// Evaluates a [`VolumeOpInstr`].
 pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
     if let Some(out) = eval_convert(state, op)
         .or_else(|| eval_points_and_topo(state, op))
         .or_else(|| eval_grid_edit(state, op))
+        .or_else(|| eval_sdf_boolean(state, op))
     {
         return out;
     }
@@ -439,6 +451,7 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::Voxelize { .. }
         | VolumeOpInstr::Derivative { .. }
         | VolumeOpInstr::Filter { .. }
-        | VolumeOpInstr::SdfFilter { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::SdfFilter { .. }
+        | VolumeOpInstr::SdfBoolean { .. } => unreachable!("handled in helper"),
     }
 }
