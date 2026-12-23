@@ -270,3 +270,16 @@ fn storing_position_moves_the_points_only_as_a_point_vector() {
     assert_eq!(edges.points.positions, line.points.positions);
     assert!(edges.points.attributes.is_empty());
 }
+
+/// Duplicated faces are separate faces, so a cube face copy's vertex normals are the face's
+/// normal, not the cube corner's averaged one.
+#[test]
+fn duplicated_faces_take_their_own_vertex_normals() {
+    let cube = bevy_blender_nodes_core::mesh_cube(Vec3::ONE, 2, 2, 2);
+    let copies = cube.duplicate_elements(AttrDomainIr::Face, None, |_, f| (f == 0).then_some(1));
+    let face = copies.domain_normal(AttrDomainIr::Face, 0);
+    assert_eq!(copies.points.positions.len(), 4);
+    for normal in &copies.points.normals {
+        assert!(normal.distance(face) < 1e-6, "{normal} vs {face}");
+    }
+}

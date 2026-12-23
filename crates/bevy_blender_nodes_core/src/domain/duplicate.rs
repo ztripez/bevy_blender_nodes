@@ -121,6 +121,10 @@ impl GeoData {
                 }
             }
             copies.apply(source.points, &mut output.points, domain, index_name);
+            if domain == AttrDomainIr::Face {
+                // Each copy is a separate face, so its vertex normals are its own.
+                crate::primitives::recompute_vertex_normals(&mut output.points);
+            }
             output
         };
         if domain == AttrDomainIr::Point {
