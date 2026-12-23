@@ -18,7 +18,9 @@ pub(crate) use query::{emit_query, eval_query};
 pub(super) use validate::validate;
 
 use super::GeoReg;
-use bevy_blender_nodes_core::grid::{DistributeVolumeMode, GridValueType, PruneMode};
+use bevy_blender_nodes_core::grid::{
+    Connectivity, DistributeVolumeMode, GridValueType, PruneMode, TilePolicy,
+};
 use serde::{Deserialize, Serialize};
 
 /// Resolution mode of Volume to Mesh.
@@ -255,6 +257,22 @@ pub enum VolumeOpInstr {
         /// `Max X`, `Y` and `Z`.
         max: [GeoReg; 3],
     },
+    /// `GeometryNodeGridDilateAndErode`.
+    DilateErode {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Connectivity`.
+        connectivity: Connectivity,
+        /// `Tiles`.
+        policy: TilePolicy,
+        /// `Steps`.
+        steps: GeoReg,
+    },
+    /// `GeometryNodeGridVoxelize`.
+    Voxelize {
+        /// `Grid`.
+        grid: GeoReg,
+    },
     /// `GeometryNodeDistributePointsInGrid`.
     DistributePointsInGrid {
         /// `Grid`.
@@ -321,6 +339,8 @@ impl VolumeOpInstr {
                 | Self::SetGridTransform { .. }
                 | Self::PruneGrid { .. }
                 | Self::ClipGrid { .. }
+                | Self::DilateErode { .. }
+                | Self::Voxelize { .. }
         )
     }
 
@@ -336,7 +356,9 @@ impl VolumeOpInstr {
             | Self::SetGridBackground { grid, .. }
             | Self::SetGridTransform { grid, .. }
             | Self::PruneGrid { grid, .. }
-            | Self::ClipGrid { grid, .. } => vec![*grid],
+            | Self::ClipGrid { grid, .. }
+            | Self::DilateErode { grid, .. }
+            | Self::Voxelize { grid } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
@@ -408,7 +430,10 @@ impl VolumeOpInstr {
             Self::FieldToGrid {
                 topology, field, ..
             } => vec![*topology, *field],
-            Self::GridToPoints { grid, .. } | Self::ConvertGrid { grid, .. } => vec![*grid],
+            Self::GridToPoints { grid, .. }
+            | Self::ConvertGrid { grid, .. }
+            | Self::Voxelize { grid } => vec![*grid],
+            Self::DilateErode { grid, steps, .. } => vec![*grid, *steps],
             Self::DistributePointsInVolume {
                 volume,
                 density,

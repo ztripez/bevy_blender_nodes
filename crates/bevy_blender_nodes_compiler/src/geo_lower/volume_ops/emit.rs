@@ -281,6 +281,19 @@ fn emit_grid_edit(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
                 grid.0
             ))
         }
+        VolumeOpInstr::DilateErode {
+            grid,
+            connectivity,
+            policy,
+            steps,
+        } => Some(format!(
+            "Arc::new({GRID}::dilate_erode_grid(&reg_{}, {GRID}::Connectivity::{connectivity:?}, {GRID}::TilePolicy::{policy:?}, {}))",
+            grid.0,
+            int(*steps)
+        )),
+        VolumeOpInstr::Voxelize { grid } => {
+            Some(format!("Arc::new({GRID}::voxelize_grid(&reg_{}))", grid.0))
+        }
         _ => None,
     }
 }
@@ -365,7 +378,9 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::SetGridBackground { .. }
         | VolumeOpInstr::SetGridTransform { .. }
         | VolumeOpInstr::PruneGrid { .. }
-        | VolumeOpInstr::ClipGrid { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::ClipGrid { .. }
+        | VolumeOpInstr::DilateErode { .. }
+        | VolumeOpInstr::Voxelize { .. } => unreachable!("handled in helper"),
     }
 }
 

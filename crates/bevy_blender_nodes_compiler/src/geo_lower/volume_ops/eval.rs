@@ -307,6 +307,17 @@ fn eval_grid_edit(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<Geo
             let [min, max] = [min, max].map(|r| IVec3::from_array(r.map(|c| int(state, c))));
             Some(grid::clip_grid(&g, min, max))
         }
+        VolumeOpInstr::DilateErode {
+            grid,
+            connectivity,
+            policy,
+            steps,
+        } => {
+            let g = eval_geo_reg(state, *grid);
+            let steps = int(state, *steps);
+            Some(grid::dilate_erode_grid(&g, *connectivity, *policy, steps))
+        }
+        VolumeOpInstr::Voxelize { grid } => Some(grid::voxelize_grid(&eval_geo_reg(state, *grid))),
         _ => None,
     }
 }
@@ -384,6 +395,8 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::SetGridBackground { .. }
         | VolumeOpInstr::SetGridTransform { .. }
         | VolumeOpInstr::PruneGrid { .. }
-        | VolumeOpInstr::ClipGrid { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::ClipGrid { .. }
+        | VolumeOpInstr::DilateErode { .. }
+        | VolumeOpInstr::Voxelize { .. } => unreachable!("handled in helper"),
     }
 }

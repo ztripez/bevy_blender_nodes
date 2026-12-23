@@ -8,9 +8,9 @@ use crate::geo_lower::{
 };
 use crate::sockets;
 use bevy_blender_nodes_core::grid::{
-    DistributeVolumeMode, GridInterpolation, GridValueType, PruneMode, VOXEL_EXTENT_X_ATTR,
-    VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,
-    VOXEL_Z_ATTR,
+    Connectivity, DistributeVolumeMode, GridInterpolation, GridValueType, PruneMode, TilePolicy,
+    VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR,
+    VOXEL_X_ATTR, VOXEL_Y_ATTR, VOXEL_Z_ATTR,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 
@@ -471,6 +471,29 @@ fn sample_grid_index(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     }))
 }
 
+fn dilate_erode(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let connectivity = match n.menu("Connectivity", "connectivity", "FACE")?.as_str() {
+        "FACE" => Connectivity::Face,
+        "FACE_EDGE" => Connectivity::FaceEdge,
+        "FACE_EDGE_VERTEX" => Connectivity::FaceEdgeVertex,
+        other => return n.unsupported(other),
+    };
+    let policy = match n.menu("Tiles", "tiles", "PRESERVE")?.as_str() {
+        "IGNORE" => TilePolicy::Ignore,
+        "EXPAND" => TilePolicy::Expand,
+        "PRESERVE" => TilePolicy::Preserve,
+        other => return n.unsupported(other),
+    };
+    let (grid, _) = n.typed_grid("Grid")?;
+    let op = VolumeOpInstr::DilateErode {
+        grid,
+        connectivity,
+        policy,
+        steps: n.input("Steps"),
+    };
+    Some(n.push(op))
+}
+
 fn prune_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     let mode = match n.menu("Mode", "mode", "THRESHOLD")?.as_str() {
         "INACTIVE" => PruneMode::Inactive,
@@ -573,6 +596,11 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeGridInfo" => grid_info(n, out_name),
         "GeometryNodeGridPrune" => prune_grid(n),
         "GeometryNodeGridClip" => clip_grid(n),
+        "GeometryNodeGridDilateAndErode" => dilate_erode(n),
+        "GeometryNodeGridVoxelize" => {
+            let (grid, _) = n.typed_grid("Grid")?;
+            Some(n.push(VolumeOpInstr::Voxelize { grid }))
+        }
         "GeometryNodeSampleGrid" => sample_grid(n),
         "GeometryNodeSampleGridIndex" => sample_grid_index(n),
         _ => None,

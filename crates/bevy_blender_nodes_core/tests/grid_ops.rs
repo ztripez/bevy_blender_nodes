@@ -216,3 +216,61 @@ fn sample_grid_interpolates_like_openvdb_samplers() {
         GridValue::Float(0.0)
     );
 }
+
+#[test]
+fn dilate_and_erode_follow_the_connectivity() {
+    use bevy_blender_nodes_core::grid::{Connectivity, TilePolicy, dilate_erode_grid};
+    let mut tree = Tree::new(0.0);
+    tree.set_on(IVec3::ZERO, 1.0);
+    let grid = float_grid(tree);
+    let count = |c, steps| {
+        float_tree(&dilate_erode_grid(&grid, c, TilePolicy::Preserve, steps)).active_voxel_count()
+    };
+    assert_eq!(count(Connectivity::Face, 1), 7);
+    assert_eq!(count(Connectivity::FaceEdge, 1), 19);
+    assert_eq!(count(Connectivity::FaceEdgeVertex, 1), 27);
+    assert_eq!(count(Connectivity::Face, 2), 25);
+    let dilated = dilate_erode_grid(&grid, Connectivity::FaceEdgeVertex, TilePolicy::Ignore, 2);
+    // New voxels keep the background value.
+    assert_eq!(float_tree(&dilated).probe(IVec3::splat(2)), (0.0, true));
+    let eroded = dilate_erode_grid(
+        &dilated,
+        Connectivity::FaceEdgeVertex,
+        TilePolicy::Ignore,
+        -1,
+    );
+    assert_eq!(float_tree(&eroded).active_voxel_count(), 27);
+}
+
+#[test]
+fn erosion_treats_active_tiles_as_active_neighbours() {
+    use bevy_blender_nodes_core::grid::{
+        Connectivity, TilePolicy, dilate_erode_grid, voxelize_grid,
+    };
+    let mut tree = Tree::new(0.0);
+    tree.insert_tile(Tile {
+        origin: IVec3::ZERO,
+        value: 1.0,
+        active: true,
+    });
+    tree.set_on(IVec3::new(8, 0, 0), 1.0);
+    let grid = float_grid(tree);
+    let ignore = float_tree(&dilate_erode_grid(
+        &grid,
+        Connectivity::Face,
+        TilePolicy::Ignore,
+        -1,
+    ));
+    assert!(ignore.tile(IVec3::ZERO).is_some_and(|t| t.active));
+    assert!(!ignore.is_on(IVec3::new(8, 0, 0)));
+    let preserve = float_tree(&dilate_erode_grid(
+        &grid,
+        Connectivity::Face,
+        TilePolicy::Preserve,
+        -1,
+    ));
+    assert_eq!(preserve.active_voxel_count(), 6 * 6 * 6);
+    let voxelized = float_tree(&voxelize_grid(&grid));
+    assert!(voxelized.tile(IVec3::ZERO).is_none());
+    assert_eq!(voxelized.active_voxel_count(), 513);
+}

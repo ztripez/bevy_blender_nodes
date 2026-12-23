@@ -193,7 +193,8 @@ fn constant_leaf<T: VoxelMath>(
 }
 
 /// `prune(tree, tolerance)` on leaves and lower internal nodes.
-fn prune_tolerance<T: VoxelMath>(tree: &mut Tree<T>, tolerance: T, exact_first: bool) {
+pub(super) fn prune_tolerance<T: VoxelMath>(tree: &mut Tree<T>, tolerance: T) {
+    let exact_first = T::KEEPS_FIRST;
     for origin in tree.block_origins() {
         let constant = tree
             .leaf(origin)
@@ -250,10 +251,10 @@ pub fn prune_grid(value: &GeoData, mode: PruneMode, threshold: GridValue) -> Geo
             GridStorage::Vec3(_) => {}
         },
         PruneMode::Threshold => match &mut grid.data {
-            GridStorage::Float(t) => prune_tolerance(t, threshold.as_f32(), false),
-            GridStorage::Int(t) => prune_tolerance(t, threshold.as_i32(), false),
-            GridStorage::Bool(t) => prune_tolerance(t, false, true),
-            GridStorage::Vec3(t) => prune_tolerance(t, threshold.as_vec3(), false),
+            GridStorage::Float(t) => prune_tolerance(t, threshold.as_f32()),
+            GridStorage::Int(t) => prune_tolerance(t, threshold.as_i32()),
+            GridStorage::Bool(t) => prune_tolerance(t, false),
+            GridStorage::Vec3(t) => prune_tolerance(t, threshold.as_vec3()),
         },
     })
 }

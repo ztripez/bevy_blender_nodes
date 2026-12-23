@@ -377,3 +377,9 @@ fn sample_grid_and_sample_grid_index_agree() {
             .contains_key(&(Domain::Point, "si".to_string()))
     );
 }
+
+#[test]
+fn grid_dilate_erode_and_voxelize_agree() {
+    let geo = both("grid_morphology");
+    assert!(!geo.points.positions.is_empty());
+}

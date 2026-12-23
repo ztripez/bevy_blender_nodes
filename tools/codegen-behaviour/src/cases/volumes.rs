@@ -13,6 +13,7 @@ pub(super) fn all() -> Vec<Case> {
         distribute_in_volume_and_grid(),
         grid_edits(),
         sample_grids(),
+        grid_morphology(),
     ]
 }
 
@@ -752,4 +753,65 @@ fn sample_grids() -> Case {
         ("si.Geometry", "Out.Geometry"),
     ];
     case("sample_grids", two_quads(vec![]), nodes, &wires)
+}
+
+/// A topology grid dilated, eroded and voxelized, then turned into points.
+fn grid_morphology() -> Case {
+    let int = SocketValue::Int;
+    let morph = |name: &str, steps: i32| {
+        node(
+            name,
+            "GeometryNodeGridDilateAndErode",
+            &[("data_type", "BOOLEAN")],
+            vec![
+                sock("Grid", "Bool"),
+                value("Connectivity", SocketValue::Str("FACE_EDGE".into())),
+                value("Tiles", SocketValue::Str("EXPAND".into())),
+                value("Steps", int(steps)),
+            ],
+            vec![sock("Grid", "Bool")],
+        )
+    };
+    let nodes = vec![
+        node(
+            "Topo",
+            "GeometryNodeCubeGridTopology",
+            &[],
+            vec![
+                value("Bounds Min", SocketValue::Vec3([-1.0, -1.0, -1.0])),
+                value("Bounds Max", SocketValue::Vec3([1.0, 1.0, 1.0])),
+                value("Resolution X", int(9)),
+                value("Resolution Y", int(3)),
+                value("Resolution Z", int(3)),
+                value("Min X", int(0)),
+                value("Min Y", int(0)),
+                value("Min Z", int(0)),
+            ],
+            vec![sock("Topology", "Bool")],
+        ),
+        morph("Dilate", 2),
+        morph("Erode", -1),
+        node(
+            "Voxelize",
+            "GeometryNodeGridVoxelize",
+            &[("data_type", "BOOLEAN")],
+            vec![sock("Grid", "Bool")],
+            vec![sock("Grid", "Bool")],
+        ),
+        node(
+            "G2P",
+            "GeometryNodeGridToPoints",
+            &[("data_type", "BOOLEAN")],
+            vec![sock("Grid", "Bool")],
+            vec![sock("Points", "Geometry")],
+        ),
+    ];
+    let wires = vec![
+        ("Topo.Topology", "Dilate.Grid"),
+        ("Dilate.Grid", "Erode.Grid"),
+        ("Erode.Grid", "Voxelize.Grid"),
+        ("Voxelize.Grid", "G2P.Grid"),
+        ("G2P.Points", "Out.Geometry"),
+    ];
+    case("grid_morphology", two_quads(vec![]), nodes, &wires)
 }

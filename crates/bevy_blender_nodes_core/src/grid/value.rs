@@ -56,6 +56,8 @@ impl GridValue {
 
 /// Voxel arithmetic with `OpenVDB`'s semantics for each value type.
 pub(super) trait VoxelMath: Voxel + PartialEq + Default {
+    /// Whether `prune` keeps a constant node's first value instead of its median.
+    const KEEPS_FIRST: bool = false;
     /// `math::negative`: arithmetic negation, logical not for booleans.
     fn negative(self) -> Self;
     /// `math::isApproxEqual` with the default tolerance.
@@ -105,6 +107,7 @@ impl VoxelMath for i32 {
 }
 
 impl VoxelMath for bool {
+    const KEEPS_FIRST: bool = true;
     fn negative(self) -> Self {
         !self
     }
