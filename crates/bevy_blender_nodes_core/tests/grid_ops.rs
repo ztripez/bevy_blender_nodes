@@ -1,5 +1,7 @@
 //! Grid editing nodes, checked against the `OpenVDB` behaviour Blender 5.2 relies on.
 
+#![allow(clippy::float_cmp)]
+
 use bevy_blender_nodes_core::GeoData;
 use bevy_blender_nodes_core::grid::tree::{Leaf, Tile, Tree};
 use bevy_blender_nodes_core::grid::{
@@ -19,7 +21,10 @@ fn float_grid(tree: Tree<f32>) -> GeoData {
 }
 
 fn float_tree(value: &GeoData) -> Tree<f32> {
-    match &socket_grid(value).expect("grid").data {
+    let Some(grid) = socket_grid(value) else {
+        panic!("null grid")
+    };
+    match &grid.data {
         GridStorage::Float(tree) => tree.clone(),
         _ => panic!("not a float grid"),
     }
@@ -86,7 +91,9 @@ fn grids_convert_on_the_link() {
     let mut tree = Tree::new(0.0);
     tree.set_on(IVec3::ZERO, 2.7);
     let int = convert_grid(&float_grid(tree), GridValueType::Int);
-    let grid = socket_grid(&int).expect("grid");
+    let Some(grid) = socket_grid(&int) else {
+        panic!("null grid")
+    };
     assert_eq!(grid.value_type(), GridValueType::Int);
     match &grid.data {
         GridStorage::Int(t) => assert_eq!(t.probe(IVec3::ZERO), (2, true)),
@@ -147,7 +154,9 @@ fn prune_threshold_merges_near_constant_leaves_to_their_median() {
         PruneMode::Threshold,
         GridValue::Float(0.01),
     ));
-    let tile = out.tile(IVec3::ZERO).expect("merged into a tile");
+    let Some(tile) = out.tile(IVec3::ZERO) else {
+        panic!("not merged into a tile")
+    };
     assert_eq!((tile.value, tile.active), (1.0, true));
     assert!(out.leaf(IVec3::splat(8)).is_some());
 }
@@ -163,9 +172,47 @@ fn prune_sdf_turns_inactive_leaves_into_inside_or_outside_tiles() {
         PruneMode::Sdf,
         GridValue::Float(0.0),
     ));
-    let inside = out.tile(IVec3::ZERO).expect("inside tile");
+    let Some(inside) = out.tile(IVec3::ZERO) else {
+        panic!("no inside tile")
+    };
     assert_eq!((inside.value, inside.active), (-0.3, false));
     assert!(out.leaf(IVec3::new(8, 0, 0)).is_none());
     assert!(out.tile(IVec3::new(8, 0, 0)).is_none());
     assert_eq!(out.probe(IVec3::new(16, 0, 0)), (0.0, true));
+}
+
+#[test]
+fn sample_grid_interpolates_like_openvdb_samplers() {
+    use bevy_blender_nodes_core::grid::{GridInterpolation, sample_grid, sample_grid_index};
+    let mut tree = Tree::new(0.0);
+    for x in -2..4 {
+        for y in -2..4 {
+            for z in -2..4 {
+                tree.set_on(IVec3::new(x, y, z), x as f32 + 2.0 * y as f32);
+            }
+        }
+    }
+    let grid = grid_value(Arc::new(VolumeGrid::float(
+        tree,
+        DMat4::from_scale(bevy_math::DVec3::splat(0.5)),
+        GridClass::Unknown,
+    )));
+    let p = Vec3::new(0.25, 0.1, 0.3);
+    // Index position (0.5, 0.2, 0.6): linear data is reproduced by both interpolating samplers.
+    let lin = sample_grid(&grid, p, GridInterpolation::TriLinear).as_f32();
+    let quad = sample_grid(&grid, p, GridInterpolation::TriQuadratic).as_f32();
+    assert!((lin - 0.9).abs() < 1e-5, "{lin}");
+    assert!((quad - 0.9).abs() < 1e-5, "{quad}");
+    assert_eq!(
+        sample_grid(&grid, p, GridInterpolation::Nearest),
+        GridValue::Float(1.0)
+    );
+    assert_eq!(
+        sample_grid_index(&grid, IVec3::new(1, 1, 0)),
+        GridValue::Float(3.0)
+    );
+    assert_eq!(
+        sample_grid_index(&grid, IVec3::splat(50)),
+        GridValue::Float(0.0)
+    );
 }

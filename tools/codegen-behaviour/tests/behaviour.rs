@@ -362,3 +362,18 @@ fn grid_edits_agree_and_keep_the_clipped_voxels() {
         other => panic!("valid: expected a boolean column, got {other:?}"),
     }
 }
+
+#[test]
+fn sample_grid_and_sample_grid_index_agree() {
+    let geo = both("sample_grids");
+    assert!(
+        geo.points
+            .attributes
+            .contains_key(&(Domain::Point, "s".to_string()))
+    );
+    assert!(
+        geo.points
+            .attributes
+            .contains_key(&(Domain::Point, "si".to_string()))
+    );
+}

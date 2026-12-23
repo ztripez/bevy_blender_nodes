@@ -12,6 +12,7 @@ pub(super) fn all() -> Vec<Case> {
         cube_field_grid_to_points(),
         distribute_in_volume_and_grid(),
         grid_edits(),
+        sample_grids(),
     ]
 }
 
@@ -656,4 +657,99 @@ fn grid_edits() -> Case {
         ("StoreValid.Geometry", "Out.Geometry"),
     ];
     case("grid_edits", two_quads(vec![]), nodes, &wires)
+}
+
+/// Sample Grid and Sample Grid Index read a field grid on the input mesh's points.
+fn sample_grids() -> Case {
+    let int = SocketValue::Int;
+    let store = |name: &str| {
+        node(
+            name,
+            "GeometryNodeStoreNamedAttribute",
+            &[("data_type", "FLOAT"), ("domain", "POINT")],
+            vec![
+                sock("Geometry", "Geometry"),
+                value("Selection", SocketValue::Bool(true)),
+                value("Name", SocketValue::Str(name.into())),
+                sock("Value", "Float"),
+            ],
+            vec![sock("Geometry", "Geometry")],
+        )
+    };
+    let nodes = vec![
+        node(
+            "Topo",
+            "GeometryNodeCubeGridTopology",
+            &[],
+            vec![
+                value("Bounds Min", SocketValue::Vec3([-1.0, -1.0, -1.0])),
+                value("Bounds Max", SocketValue::Vec3([1.0, 1.0, 1.0])),
+                value("Resolution X", int(5)),
+                value("Resolution Y", int(5)),
+                value("Resolution Z", int(5)),
+                value("Min X", int(0)),
+                value("Min Y", int(0)),
+                value("Min Z", int(0)),
+            ],
+            vec![sock("Topology", "Bool")],
+        ),
+        node(
+            "Position",
+            "GeometryNodeInputPosition",
+            &[],
+            vec![],
+            vec![sock("Position", "Vector")],
+        ),
+        node(
+            "F2G",
+            "GeometryNodeFieldToGrid",
+            &[("data_type", "FLOAT_VECTOR")],
+            vec![sock("Topology", "Bool"), sock("Field_0", "Vector")],
+            vec![sock("Grid_0", "Vector")],
+        ),
+        node(
+            "Sample",
+            "GeometryNodeSampleGrid",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Grid", "Float"),
+                value("Interpolation", SocketValue::Str("TRIQUADRATIC".into())),
+            ],
+            vec![sock("Value", "Float")],
+        ),
+        node(
+            "Index",
+            "GeometryNodeInputIndex",
+            &[],
+            vec![],
+            vec![sock("Index", "Int")],
+        ),
+        node(
+            "SampleIndex",
+            "GeometryNodeSampleGridIndex",
+            &[("data_type", "INT")],
+            vec![
+                sock("Grid", "Float"),
+                sock("X", "Int"),
+                value("Y", int(2)),
+                value("Z", int(1)),
+            ],
+            vec![sock("Value", "Int")],
+        ),
+        store("s"),
+        store("si"),
+    ];
+    let wires = vec![
+        ("Topo.Topology", "F2G.Topology"),
+        ("Position.Position", "F2G.Field_0"),
+        ("F2G.Grid_0", "Sample.Grid"),
+        ("F2G.Grid_0", "SampleIndex.Grid"),
+        ("Index.Index", "SampleIndex.X"),
+        ("In.Geometry", "s.Geometry"),
+        ("Sample.Value", "s.Value"),
+        ("s.Geometry", "si.Geometry"),
+        ("SampleIndex.Value", "si.Value"),
+        ("si.Geometry", "Out.Geometry"),
+    ];
+    case("sample_grids", two_quads(vec![]), nodes, &wires)
 }

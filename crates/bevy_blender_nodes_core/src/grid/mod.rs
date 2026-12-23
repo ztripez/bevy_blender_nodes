@@ -10,6 +10,7 @@ pub mod mesher;
 mod points;
 mod prune;
 mod resample;
+mod sample;
 mod sockets;
 mod surface;
 pub mod tree;
@@ -32,6 +33,7 @@ pub use points::{
     field_to_grid_vec3, grid_to_points,
 };
 pub use prune::{PruneMode, prune_grid};
+pub use sample::{GridInterpolation, sample_grid, sample_grid_index};
 pub use sockets::{
     grid_value, named_grid, remove_named_grid, socket_grid, socket_grid_to_mesh, store_named_grid,
 };

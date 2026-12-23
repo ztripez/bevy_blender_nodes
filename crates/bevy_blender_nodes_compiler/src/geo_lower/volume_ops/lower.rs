@@ -8,8 +8,9 @@ use crate::geo_lower::{
 };
 use crate::sockets;
 use bevy_blender_nodes_core::grid::{
-    DistributeVolumeMode, GridValueType, PruneMode, VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR,
-    VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR, VOXEL_Z_ATTR,
+    DistributeVolumeMode, GridInterpolation, GridValueType, PruneMode, VOXEL_EXTENT_X_ATTR,
+    VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,
+    VOXEL_Z_ATTR,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 
@@ -440,6 +441,36 @@ fn grid_info(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<GeoReg>
     })
 }
 
+fn sample_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let interpolation = match n
+        .menu("Interpolation", "interpolation_mode", "TRILINEAR")?
+        .as_str()
+    {
+        "NEAREST" => GridInterpolation::Nearest,
+        "TRILINEAR" => GridInterpolation::TriLinear,
+        "TRIQUADRATIC" => GridInterpolation::TriQuadratic,
+        other => return n.unsupported(other),
+    };
+    let (grid, value_type) = n.typed_grid("Grid")?;
+    let position = n.linked("Position").then(|| n.input("Position"));
+    Some(n.query(GridQueryInstr::Sample {
+        grid,
+        value_type,
+        position,
+        interpolation,
+    }))
+}
+
+fn sample_grid_index(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let (grid, value_type) = n.typed_grid("Grid")?;
+    let index = [n.input("X"), n.input("Y"), n.input("Z")];
+    Some(n.query(GridQueryInstr::SampleIndex {
+        grid,
+        value_type,
+        index,
+    }))
+}
+
 fn prune_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     let mode = match n.menu("Mode", "mode", "THRESHOLD")?.as_str() {
         "INACTIVE" => PruneMode::Inactive,
@@ -542,6 +573,8 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeGridInfo" => grid_info(n, out_name),
         "GeometryNodeGridPrune" => prune_grid(n),
         "GeometryNodeGridClip" => clip_grid(n),
+        "GeometryNodeSampleGrid" => sample_grid(n),
+        "GeometryNodeSampleGridIndex" => sample_grid_index(n),
         _ => None,
     }
 }
