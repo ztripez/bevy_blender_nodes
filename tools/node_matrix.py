@@ -67,6 +67,17 @@ SHADER_NA: dict[str, str] = {
     "ShaderNodeUVAlongStroke": "Freestyle line-style input; outside surface-material profile.",
     "ShaderNodeWireframe": "Needs triangle edge distances, which Bevy meshes do not carry; rejected with an error.",
     "ShaderNodeOutputAOV": "Compositor AOV pass output; outside surface-material profile.",
+    "ShaderNodeVolumeAbsorption": "Volume shader; Bevy surface materials have no volume rendering.",
+    "ShaderNodeVolumeScatter": "Volume shader; Bevy surface materials have no volume rendering.",
+    "ShaderNodeVolumePrincipled": "Volume shader; Bevy surface materials have no volume rendering.",
+    "ShaderNodeVolumeCoefficients": "Volume shader; Bevy surface materials have no volume rendering.",
+    "ShaderNodeBsdfHair": "Hair BSDF for curve rendering; Bevy has no hair or curve shading.",
+    "ShaderNodeBsdfHairPrincipled": "Hair BSDF for curve rendering; Bevy has no hair or curve shading.",
+    "ShaderNodeBsdfRayPortal": "Cycles path-tracing portal; no rasterizer equivalent.",
+    "ShaderNodeScript": "OSL script; requires an OSL runtime that Bevy does not have.",
+    "ShaderNodeTexIES": "IES light profile; used by light shaders, outside surface-material profile.",
+    "ShaderNodeTexSky": "World sky texture; outside surface-material profile.",
+    "ShaderNodeTexEnvironment": "World environment texture; image textures can only be sampled by UV in the material model.",
 }
 
 # Known mismatches or legacy aliases handled in compiler code that do not match
@@ -90,7 +101,6 @@ GEO_MISSING_NOTES: dict[str, str] = {
 }
 
 SHADER_MISSING_NOTES: dict[str, str] = {
-    "ShaderNodeTexEnvironment": "Image bindings sample the mesh UV only, so a lookup by direction cannot be expressed in the material model.",
 }
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
