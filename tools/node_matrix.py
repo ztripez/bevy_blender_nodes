@@ -191,7 +191,7 @@ GEO_PARTIAL: dict[str, str] = {
     "NodeEnableOutput": "`Enable` must come from constants or modifier inputs (other single values such as scene time are rejected); `MENU`, `BUNDLE`, `CLOSURE`, `MATERIAL`, `IMAGE` and `FONT` types are rejected.",
     "GeometryNodeMenuSwitch": "A runtime menu selection does not support `STRING`, `MATERIAL`, `IMAGE`, `FONT`, `BUNDLE` or `CLOSURE` values.",
     "GeometryNodeMeshLine": "`OFFSET` and `END_POINTS` modes; `END_POINTS` with `count_mode=RESOLUTION` rejected.",
-    "GeometryNodeMeshToPoints": "All four source domains. Some cross-domain attribute transfers are omitted.",
+    "GeometryNodeMeshToPoints": "All four source domains. Attributes come from the same domain, from Point to any domain, and from Edge, Face or Corner to Point. Other cross-domain attributes, such as Face to Edge, are omitted. As in Blender, builtins, `radius` and the edge and face selection are dropped, and `.select_vert` becomes `.selection`.",
     "GeometryNodeObjectInfo": "`Geometry` output only (no `Transform`/`Location`/`Rotation`/`Scale`), `As Instance=false` only, exported mesh/curve objects only; a target's modifiers must be a single Geometry Nodes modifier without drivers.",
     "GeometryNodeRealizeInstances": "Supports `Selection`, `Realize All`, `Depth`; rejects `Preserve Normals=true`, driven meshes, or missing exported source meshes.",
     "GeometryNodeRemoveAttribute": "Constant name and literal pattern mode. Supports exact matching and a single wildcard.",

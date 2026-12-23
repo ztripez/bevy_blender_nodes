@@ -349,3 +349,53 @@ fn instances_go_on_curve_control_points() {
     let weights: Vec<AttrValue> = placed.instances.iter().map(|i| i.attributes["w"]).collect();
     assert_eq!(weights, [AttrValue::Float(0.25), AttrValue::Float(0.75)]);
 }
+
+/// Blender's Mesh to Points averages corner attributes onto each vertex, drops the mesh's
+/// builtins and its edge and face selection, and renames `.select_vert` to `.selection`, which
+/// Points to Vertices renames back.
+#[test]
+fn mesh_to_points_carries_corner_attributes_and_the_vertex_selection() {
+    let mut grid = mesh_grid(2., 1., 3, 2);
+    let pt = &mut grid.points;
+    let corners = pt.face_corners.clone();
+    let attr = |domain, name: &str| (domain, name.to_owned());
+    pt.attributes.insert(
+        attr(AttrDomainIr::Corner, "w"),
+        AttrColumn::Float((0..corners.len()).map(|c| c as f32).collect()),
+    );
+    let select = AttrColumn::Bool(vec![true; pt.len()]);
+    pt.attributes
+        .insert(attr(AttrDomainIr::Point, ".select_vert"), select);
+    let edges = AttrColumn::Bool(vec![true; pt.edges.len()]);
+    pt.attributes
+        .insert(attr(AttrDomainIr::Edge, ".select_edge"), edges);
+    let faces = AttrColumn::Bool(vec![true; pt.face_count()]);
+    pt.attributes
+        .insert(attr(AttrDomainIr::Face, "sharp_face"), faces);
+    let cloud = mesh_to_points(&grid, AttrDomainIr::Point, 0.5);
+    let names: Vec<_> = cloud
+        .points
+        .attributes
+        .keys()
+        .map(|(_, n)| n.as_str())
+        .collect();
+    assert_eq!(names, [".selection", "w"]);
+    let mean = |v: u32| {
+        let own: Vec<f32> = (0..corners.len())
+            .filter(|&c| corners[c] == v)
+            .map(|c| c as f32)
+            .collect();
+        own.iter().sum::<f32>() / own.len() as f32
+    };
+    let expected: Vec<f32> = (0..6).map(mean).collect();
+    assert_eq!(
+        cloud.points.attributes[&attr(AttrDomainIr::Point, "w")],
+        AttrColumn::Float(expected)
+    );
+    let back = cloud.points_to_vertices(|_, _| true);
+    assert!(
+        back.points
+            .attributes
+            .contains_key(&attr(AttrDomainIr::Point, ".select_vert"))
+    );
+}

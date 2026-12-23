@@ -332,8 +332,15 @@ impl GeoData {
         let mut face_neighbors = None;
         let mut edge_neighbors = None;
         let mut endpoints = None;
+        let mut vertex_corners = None;
         for ((source, name), col) in &pt.attributes {
-            if name == "radius" {
+            // Blender skips the mesh's builtin attributes, its radius and its edge and face
+            // selection (`node_geo_mesh_to_points.cc`).
+            if name == "radius"
+                || name == ".select_edge"
+                || name == ".select_poly"
+                || crate::domain::point_adaptation::is_mesh_builtin(name)
+            {
                 continue;
             }
             let values = if *source == domain {
@@ -363,6 +370,15 @@ impl GeoData {
                     edges
                 });
                 col.adapted_column(domain, adjacent, &indices)
+            } else if *source == AttrDomainIr::Corner && domain == AttrDomainIr::Point {
+                let corners = vertex_corners.get_or_insert_with(|| {
+                    let mut corners = vec![Vec::new(); pt.len()];
+                    for (corner, &vertex) in pt.face_corners.iter().enumerate() {
+                        corners[vertex as usize].push(corner);
+                    }
+                    corners
+                });
+                col.adapted_column(domain, corners, &indices)
             } else if matches!(
                 (*source, domain),
                 (AttrDomainIr::Point, AttrDomainIr::Face)
@@ -374,9 +390,15 @@ impl GeoData {
             } else {
                 continue;
             };
+            // A point cloud's selection is `.selection`.
+            let name = if name == ".select_vert" {
+                ".selection"
+            } else {
+                name
+            };
             points
                 .attributes
-                .insert((AttrDomainIr::Point, name.clone()), values);
+                .insert((AttrDomainIr::Point, name.to_owned()), values);
         }
         Self {
             points,

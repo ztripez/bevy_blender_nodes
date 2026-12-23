@@ -202,6 +202,15 @@ impl GeoData {
                 cloud
                     .attributes
                     .retain(|(domain, name), _| *domain == AttrDomainIr::Point && name != "radius");
+                // A mesh's vertex selection is `.select_vert` (`node_geo_points_to_vertices.cc`).
+                if let Some(selection) = cloud
+                    .attributes
+                    .remove(&(AttrDomainIr::Point, ".selection".to_owned()))
+                {
+                    cloud
+                        .attributes
+                        .insert((AttrDomainIr::Point, ".select_vert".to_owned()), selection);
+                }
                 Self {
                     points: cloud,
                     ..Self::default()
