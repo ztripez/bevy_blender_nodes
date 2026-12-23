@@ -184,11 +184,17 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         if any(m != 0 for m in face_materials) or "material_index" in expected_mesh.attributes:
             mesh.polygons.foreach_set("material_index", face_materials)
 
+    # `from_pydata` shades every face flat, creating `sharp_face`. In Blender a missing
+    # `sharp_face` means every face is smooth, and geo-bevy's `face_smooth` has no separate
+    # "attribute absent" state. So an all-smooth result is stored as Blender's expected mesh
+    # stores it (no attribute, or an all-false one), while any flat face always writes
+    # `sharp_face`, so a flat-vs-smooth difference cannot be hidden by dropping it.
     face_smooth = mesh_data.get("face_smooth", [])
-    if len(face_smooth) == len(mesh.polygons) and len(mesh.polygons) > 0 and (
-        any(face_smooth) or "sharp_face" in expected_mesh.attributes
-    ):
-        mesh.polygons.foreach_set("use_smooth", face_smooth)
+    if len(face_smooth) == len(mesh.polygons) and len(mesh.polygons) > 0:
+        if not all(face_smooth) or "sharp_face" in expected_mesh.attributes:
+            mesh.polygons.foreach_set("use_smooth", face_smooth)
+        elif "sharp_face" in mesh.attributes:
+            mesh.attributes.remove(mesh.attributes["sharp_face"])
     elif "sharp_face" in mesh.attributes and "sharp_face" not in expected_mesh.attributes:
         mesh.attributes.remove(mesh.attributes["sharp_face"])
 
