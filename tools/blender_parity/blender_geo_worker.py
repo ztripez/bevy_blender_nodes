@@ -119,6 +119,27 @@ def run_export(jobs: list[dict], out_path: Path) -> None:
     out_path.write_text(json.dumps(results, indent=2))
 
 
+def geo_edge_order(mesh, geo_edges: list) -> list[int] | None:
+    """Map each edge of the rebuilt mesh to its index in geo-bevy's edge list.
+
+    `from_pydata` derives face edges itself, in its own order, so geo-bevy's EDGE attribute
+    values must be permuted onto the rebuilt edges. None if the edge sets do not match.
+    """
+    index = {}
+    for i, (a, b) in enumerate(geo_edges):
+        index.setdefault((min(int(a), int(b)), max(int(a), int(b))), i)
+    if len(index) != len(geo_edges) or len(geo_edges) != len(mesh.edges):
+        return None
+    order = []
+    for edge in mesh.edges:
+        a, b = edge.vertices
+        i = index.get((min(a, b), max(a, b)))
+        if i is None:
+            return None
+        order.append(i)
+    return order
+
+
 def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     """Reconstruct a Blender Mesh datablock from geo-bevy's evaluated GeoData JSON."""
     mesh = bpy.data.meshes.new("_GeoBevyActual")
@@ -231,6 +252,8 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         "CORNER": len(mesh.loops),
     }
 
+    edge_order = geo_edge_order(mesh, mesh_data.get("edges", []))
+
     for attr in mesh_data.get("attributes", []):
         name = attr["name"]
         domain = attr["domain"]
@@ -240,6 +263,8 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
             continue
         if len(values) != domain_counts[domain]:
             continue
+        if domain == "EDGE" and edge_order is not None:
+            values = [values[i] for i in edge_order]
         # Match expected attribute storage type when compatible (e.g. FLOAT2 / BYTE_COLOR).
         exp_attr = expected_mesh.attributes.get(name)
         target_type = dtype
