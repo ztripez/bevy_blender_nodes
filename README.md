@@ -2,6 +2,8 @@
 
 Compile Blender Geometry Nodes and Shader Nodes into native Bevy plugins. An artist exposes inputs on a Blender object. The compiler generates a Rust crate with a Bevy plugin and components for those inputs. A game can change the components to regenerate geometry or update materials without launching Blender.
 
+**[Documentation](https://ztripez.github.io/bevy_blender_nodes/)** · **[Releases](https://github.com/ztripez/bevy_blender_nodes/releases)**: the static Linux CLI archive and the Blender extension ZIP.
+
 The 0.2.0 workspace targets Bevy 0.20.x and is tested with 0.20.1. Every Blender 5.2 Geometry and Shader node is either supported, partly supported or out of scope, and the [node matrix](docs/NODE_MATRIX.md) lists each node's limits. On Blender's own test files, 305 of the 355 geometry tests that compile and all 109 shader tests that compile match Blender's output. Rendered in Bevy, 78 of those 109 shader fixtures stay within a CIEDE2000 tolerance of Blender's EEVEE render; [`tools/render-parity/README.md`](tools/render-parity/README.md) explains the rest, which are mostly renderer differences. The [parity report](docs/PARITY_REPORT.md) lists each result. A graph that uses something outside the supported profile is rejected with an error that names the node, rather than compiled to different output. Start with a small graph and check its evaluated output before bringing it into a game.
 
 The exporter and compiler use version 3 of the project format and the `BBNDPK02` prototype pack.
@@ -31,7 +33,7 @@ Give it a fresh empty work directory. Use `--blender /path/to/blender` for a sta
 
 ## Linux x86-64 and Blender Flatpak
 
-The Linux archive contains a static CLI. Extract it to a location Blender can read. Install the matching exporter ZIP with **Edit → Preferences → Get Extensions → Install from Disk**. The following example starts Blender with the CLI on its search path for this session. Replace `$RELEASE` with the directory containing the release files.
+The Linux archive contains a static CLI. Extract it to a location Blender can read. Install the matching exporter ZIP with **Edit → Preferences → Get Extensions → Install from Disk**. The following example starts Blender with the CLI on its search path for this session. Download both from the [releases page](https://github.com/ztripez/bevy_blender_nodes/releases), and replace `$RELEASE` with the directory containing them.
 
 ```sh
 tar -xzf "$RELEASE/bevy-blender-nodes-0.2.0-linux-x86_64.tar.gz" -C "$WORK"
