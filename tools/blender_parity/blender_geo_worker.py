@@ -198,17 +198,27 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     if len(mesh.vertices) == 0 and "position" in expected_mesh.attributes and "position" not in mesh.attributes:
         mesh.attributes.new("position", "FLOAT_VECTOR", "POINT")
 
-    # Align material slot list so material_index values map cleanly.
+    # geo-bevy's face materials index the project-wide `materials` name table, while Blender's
+    # `material_index` is local to each mesh's slot list. Rebuild the slots from the expected
+    # mesh and point every face at the slot holding its material, appending materials Blender
+    # does not have; a face with a different material still gets a different index.
     exp_mats = list(expected_mesh.materials)
-    if exp_mats:
-        for mat in exp_mats:
-            mesh.materials.append(mat)
-    else:
-        for mat_name in geo.get("materials", []):
+    for mat in exp_mats:
+        mesh.materials.append(mat)
+    slot_of = {}
+    for slot, mat in enumerate(exp_mats):
+        if mat is not None:
+            slot_of.setdefault(mat.name, slot)
+    geo_mats = geo.get("materials", [])
+    local_index = {}
+    for global_index, mat_name in enumerate(geo_mats):
+        if mat_name not in slot_of:
             mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(mat_name)
             mesh.materials.append(mat)
+            slot_of[mat_name] = len(mesh.materials) - 1
+        local_index[global_index] = slot_of[mat_name]
 
-    face_materials = mesh_data.get("face_materials", [])
+    face_materials = [local_index.get(m, m) for m in mesh_data.get("face_materials", [])]
     if len(face_materials) == len(mesh.polygons) and len(mesh.polygons) > 0:
         if any(m != 0 for m in face_materials) or "material_index" in expected_mesh.attributes:
             mesh.polygons.foreach_set("material_index", face_materials)
