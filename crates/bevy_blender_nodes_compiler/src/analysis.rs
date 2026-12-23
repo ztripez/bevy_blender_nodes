@@ -16,7 +16,7 @@ use bevy_blender_nodes_ir::{
 };
 use openpbr_core::{
     Input, OpenPbrSurface, TextureBinding, TextureEncoding, TextureSwizzle, WrapMode,
-    expr::{ExprDependencies, ExprGraph, ExprId, ExprNode, GeometryInput},
+    expr::{ExprDependencies, ExprGraph, ExprId, ExprNode, GENERATED_ATTRIBUTE, GeometryInput},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -980,6 +980,14 @@ fn lower_all_project_materials(
         if entry.uses_baked_ao {
             needs_baked_ao = true;
             shader_attributes.insert("_bbn_baked_ao".to_string());
+        }
+        if entry
+            .expressions
+            .nodes
+            .iter()
+            .any(|n| matches!(n, ExprNode::GeneratedPosition))
+        {
+            shader_attributes.insert(GENERATED_ATTRIBUTE.to_string());
         }
         all_vtx_disp_params.extend(entry.vertex_displacement_params.iter().cloned());
         all_frag_params.extend(entry.fragment_params.iter().cloned());

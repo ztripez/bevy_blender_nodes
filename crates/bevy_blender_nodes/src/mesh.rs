@@ -12,6 +12,7 @@ use bevy::{
 use bevy_blender_nodes_core::{TriangulatedMeshPart, blender_dir_to_bevy, blender_pos_to_bevy};
 use bevy_blender_nodes_ir::{AttributeFormatIr, PackedMesh};
 use bevy_math::Vec3;
+use openpbr_core::expr::GENERATED_ATTRIBUTE;
 
 /// Backing data source for a custom vertex attribute attached to a Bevy [`Mesh`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +179,8 @@ fn insert_extra_attr_from_packed(
         VertexAttrSource::CustomAttribute(attr_name) => {
             if let Some(found) = pm.custom_attributes.iter().find(|a| a.name == attr_name) {
                 insert_raw_packed_floats(mesh, spec, &found.data, found.format, vertex_count);
+            } else if attr_name == GENERATED_ATTRIBUTE {
+                insert_vec3_as_format(mesh, spec, &blender_generated(&pm.positions));
             } else {
                 insert_zero_attribute(mesh, spec, vertex_count);
             }
@@ -217,6 +220,10 @@ pub fn triangulated_part_to_bevy_mesh(
                         vals.clone()
                     };
                     insert_vec3_as_format(&mut mesh, spec, &converted);
+                } else if attr_name == GENERATED_ATTRIBUTE {
+                    let zup: Vec<[f32; 3]> =
+                        part.positions.iter().map(|&[x, y, z]| [x, -z, y]).collect();
+                    insert_vec3_as_format(&mut mesh, spec, &blender_generated(&zup));
                 } else {
                     insert_zero_attribute(&mut mesh, spec, vertex_count);
                 }
@@ -229,6 +236,28 @@ pub fn triangulated_part_to_bevy_mesh(
 
     mesh.insert_indices(Indices::U32(part.indices.clone()));
     mesh
+}
+
+/// Blender's Generated coordinates for Z-up `positions`: the automatic texture space spans
+/// the bounds, and Cycles maps it to `(P - location) / (2 * size) + 0.5`. An axis with no
+/// extent gets size 1, as in `BKE_mesh_texspace_calc`, so it reads 0.5.
+pub fn blender_generated(positions: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    let (min, max) = positions.iter().fold(
+        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        |(lo, hi), &p| (lo.min(Vec3::from(p)), hi.max(Vec3::from(p))),
+    );
+    if positions.is_empty() {
+        return Vec::new();
+    }
+    let location = (min + max) * 0.5;
+    let size = ((max - min) * 0.5)
+        .to_array()
+        .map(|s| if s == 0.0 { 1.0 } else { s.max(0.000_01) });
+    let size = Vec3::from(size);
+    positions
+        .iter()
+        .map(|&p| ((Vec3::from(p) - location) / (2.0 * size) + 0.5).to_array())
+        .collect()
 }
 
 fn insert_zero_attribute(mesh: &mut Mesh, spec: &ExtraVertexAttrSpec, vertex_count: usize) {
@@ -328,5 +357,18 @@ fn insert_raw_packed_floats(
             let out: Vec<[f32; 4]> = (0..vertex_count).map(get_vec4).collect();
             mesh.insert_attribute(spec.attribute, out);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blender_generated;
+
+    #[test]
+    fn generated_spans_the_bounds_and_flat_axes_read_half() {
+        // A 4 x 2 plane at z = -1: X and Y map to [0, 1], the flat Z to 0.5 as in Blender.
+        let got = blender_generated(&[[-2.0, 0.0, -1.0], [2.0, 2.0, -1.0], [0.0, 1.0, -1.0]]);
+        assert_eq!(got, vec![[0.0, 0.0, 0.5], [1.0, 1.0, 0.5], [0.5, 0.5, 0.5]]);
+        assert!(blender_generated(&[]).is_empty());
     }
 }

@@ -520,6 +520,10 @@ pub enum GradientKind {
     Radial,
 }
 
+/// Vertex attribute holding Blender's Generated coordinates: the object-space position mapped
+/// through the mesh's texture space, `(P - location) / (2 * size) + 0.5`.
+pub const GENERATED_ATTRIBUTE: &str = "_bbn_generated";
+
 /// Procedural surface expression node in topological SSA DAG order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ExprNode {
@@ -712,6 +716,7 @@ pub enum ExprNode {
         blend: ExprId,
     },
     /// Normalized local bounding-box surface coordinates (`ShaderNodeTexCoord.Generated`).
+    /// Generated shaders read them from the [`GENERATED_ATTRIBUTE`] vertex attribute.
     GeneratedPosition,
     /// Incoming view reflection vector around the world shading normal (`ShaderNodeTexCoord.Reflection`).
     TexCoordReflection,

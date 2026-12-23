@@ -64,6 +64,12 @@ pub trait WeslBindingResolver {
         false
     }
 
+    /// Resolves Blender's Generated coordinates to a WGSL `vec3<f32>` expression; the default
+    /// is the object position.
+    fn resolve_generated(&self) -> String {
+        self.resolve_geometry(GeometryInput::ObjectPosition)
+    }
+
     /// Resolves clamped `dot(N, V)` for view-dependent Fresnel/fuzz/thin-film expressions.
     fn resolve_ndotv(&self) -> String {
         "clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0)".to_string()
@@ -171,7 +177,7 @@ pub fn emit_expr_ssa_bindings(
                 let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
             }
             ExprNode::GeneratedPosition => {
-                let expr = resolver.resolve_geometry(GeometryInput::ObjectPosition);
+                let expr = resolver.resolve_generated();
                 let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
             }
             ExprNode::TexCoordReflection => {

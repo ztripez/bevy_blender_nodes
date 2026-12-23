@@ -4,7 +4,8 @@
 use crate::analysis::{CompiledAssetBundle, CompiledMaterialEntry, GpuShaderLayout};
 use openpbr_core::{
     AttributeBinding, TextureBinding, TextureEncoding, TextureSwizzle, WrapMode,
-    expr::GeometryInput, wesl::WeslBindingResolver,
+    expr::{GENERATED_ATTRIBUTE, GeometryInput},
+    wesl::WeslBindingResolver,
 };
 use std::fmt::Write;
 
@@ -240,6 +241,22 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
                 GeometryInput::WorldTangent => "bbn_world_tangent".to_string(),
                 GeometryInput::ObjectRandom => object_random_wgsl("bbn_model"),
             }
+        }
+    }
+
+    fn resolve_generated(&self) -> String {
+        let Some(slot) = self
+            .layout
+            .custom_attributes
+            .iter()
+            .position(|a| a == GENERATED_ATTRIBUTE)
+        else {
+            return self.resolve_geometry(GeometryInput::ObjectPosition);
+        };
+        if self.is_vertex_stage {
+            format!("v.custom_attr_{slot}")
+        } else {
+            format!("bbn_attr_{slot}.xyz")
         }
     }
 

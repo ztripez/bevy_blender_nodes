@@ -532,3 +532,41 @@ fn directx_normal_maps_invert_green() {
     let opengl = normal_map([0.5, 0.25, 1.0], 1.0, "OPENGL");
     close(opengl, Vec3::new(0.0, -0.5, 1.0).normalize());
 }
+
+#[test]
+fn generated_coordinates_read_their_vertex_attribute() {
+    let emit = node(
+        "Emit",
+        "ShaderNodeEmission",
+        &[],
+        vec![color("Color", [0.0; 3]), float("Strength", 1.0)],
+        vec![shader_out()],
+    );
+    let surface = tree(
+        vec![
+            node(
+                "TexCo",
+                "ShaderNodeTexCoord",
+                &[],
+                vec![],
+                vec![out("Generated", "NodeSocketVector")],
+            ),
+            emit,
+        ],
+        vec![
+            super::link("TexCo", "Generated", "Emit", "Color", 0),
+            super::link("Emit", "BSDF", "Output", "Surface", 0),
+        ],
+    );
+    let bundle = bundle(surface.clone());
+    assert!(
+        bundle
+            .gpu_layout
+            .custom_attributes
+            .iter()
+            .any(|a| a == openpbr_core::expr::GENERATED_ATTRIBUTE)
+    );
+    // Not the raw object position: Blender maps it through the texture space.
+    let (_, fragment) = shaders(surface);
+    assert!(fragment.contains("bbn_attr_0.xyz"), "{fragment}");
+}
