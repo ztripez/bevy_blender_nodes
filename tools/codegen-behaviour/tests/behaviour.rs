@@ -670,3 +670,11 @@ fn instance_on_points_reaches_curve_control_points() {
     assert_eq!(lifted, 2 * 8);
     assert!(geo.points.positions[..6 * 8].iter().all(|p| p.z < 1.0));
 }
+
+#[test]
+fn material_index_reaches_instanced_meshes() {
+    // Six cubes, each with its own face indices 0..6 as material indices.
+    let geo = both("material_index_on_instances");
+    let expected: Vec<u16> = (0..6).flat_map(|_| 0..6).collect();
+    assert_eq!(geo.points.face_materials, expected);
+}

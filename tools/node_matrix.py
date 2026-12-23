@@ -207,7 +207,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeScaleInstances": "Requires literal `Center=(0,0,0)` and `Local Space=true`.",
     "GeometryNodeSeparateComponents": "`Mesh`, `Point Cloud`, `Curve`, `Instances` only; `Grease Pencil` and `Volume` rejected.",
     "GeometryNodeSeparateGeometry": "No Grease Pencil `LAYER` domain.",
-    "GeometryNodeSetMaterial": "`Material` must be an unlinked value or a Material node naming an exported material (or empty).",
+    "GeometryNodeSetMaterial": "`Material` must be an unlinked value or a Material node naming an exported material (or empty). Reaches the meshes inside instances, as Blender's `foreach_real_geometry` does.",
     "GeometryNodeSetShadeSmooth": "`domain=FACE` only (`EDGE` rejected).",
     "GeometryNodeSimulationInput": "No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps.",
     "GeometryNodeSimulationOutput": "No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps.",

@@ -1336,7 +1336,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
             let sel = face_selection(*selection, kinds);
             let mi = face_field(*material_index, kinds, RustValKind::Int);
             Some(format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new(set_material_index((*reg_{0}).clone(), |f| {sel}, |f| ({mi}).max(0) as u16)) }}",
+                "Arc::new((*reg_{0}).clone().map_real_geometry(|snap| set_material_index(snap.clone(), |f| {sel}, |f| ({mi}).max(0) as u16)))",
                 mesh.0
             ))
         }

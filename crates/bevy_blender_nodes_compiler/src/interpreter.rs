@@ -1086,31 +1086,23 @@ fn eval_geo_face_shading_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> O
             }
             prewarm_geo_deps(state, *material_index);
             let base = (*eval_geo_reg(state, *mesh)).clone();
-            let fc = base.points.face_count();
-            let mask: Vec<bool> = (0..fc)
-                .map(|f| {
-                    selection.is_none_or(|sr| {
-                        eval_field(state, sr, EvalContext::on(&base, AttrDomainIr::Face, f))
-                            .as_bool()
-                    })
-                })
-                .collect();
-            let mats: Vec<u16> = (0..fc)
-                .map(|f| {
-                    eval_field(
-                        state,
-                        *material_index,
-                        EvalContext::on(&base, AttrDomainIr::Face, f),
-                    )
-                    .as_i32()
-                    .max(0) as u16
-                })
-                .collect();
-            Some(set_material_index(
-                base,
-                |f| mask.get(f).copied().unwrap_or(false),
-                |f| mats.get(f).copied().unwrap_or(0),
-            ))
+            // Blender's `foreach_real_geometry`: each mesh, nested instances included, takes the
+            // material from fields evaluated on its own faces.
+            Some(base.map_real_geometry(|real| {
+                let fc = real.points.face_count();
+                let on = |f| EvalContext::on(real, AttrDomainIr::Face, f);
+                let mask: Vec<bool> = (0..fc)
+                    .map(|f| selection.is_none_or(|sr| eval_field(state, sr, on(f)).as_bool()))
+                    .collect();
+                let mats: Vec<u16> = (0..fc)
+                    .map(|f| eval_field(state, *material_index, on(f)).as_i32().max(0) as u16)
+                    .collect();
+                set_material_index(
+                    real.clone(),
+                    |f| mask.get(f).copied().unwrap_or(false),
+                    |f| mats.get(f).copied().unwrap_or(0),
+                )
+            }))
         }
         _ => None,
     }
