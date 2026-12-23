@@ -178,7 +178,7 @@ fn mesh_to_volume_sizes_voxels_from_the_bounds_diagonal() {
     for (size, amount, blender) in [
         (Vec3::new(2.0, 1.0, 0.5), 8.0, 0.286_411),
         (Vec3::new(2.0, 1.0, 0.5), 64.0, 0.035_801_4),
-        (Vec3::new(2.0, 1.0, 0.5), 0.5, 2.291_287_9),
+        (Vec3::new(2.0, 1.0, 0.5), 0.5, 2.291_288),
         (Vec3::new(3.0, 0.2, 0.2), 1.5, 2.008_869_2),
     ] {
         let volume = mesh_to_volume(
