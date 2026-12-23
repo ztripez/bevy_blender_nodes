@@ -10,21 +10,26 @@ use super::sockets::socket_grid;
 use super::tree::{LEAF_SIZE, Tree};
 use super::{GridClass, GridStorage, VolumeGrid};
 use crate::GeoData;
-use bevy_math::{DMat3, IVec3};
+use bevy_math::{DMat3, DMat4, IVec3};
 
-/// The voxel size of a level set grid with uniform voxels, as `LevelSetTracker` requires.
-fn level_set_voxel_size(grid: &VolumeGrid) -> Option<f32> {
-    if grid.class != GridClass::LevelSet || !matches!(grid.data, GridStorage::Float(_)) {
-        return None;
-    }
-    let m = DMat3::from_mat4(grid.transform);
+/// The voxel size of a transform with uniform voxels (`hasUniformVoxels`), if it has them.
+pub(super) fn uniform_voxel_size(transform: DMat4) -> Option<f64> {
+    let m = DMat3::from_mat4(transform);
     let det = m.determinant();
     if det.abs() <= 1e-15 {
         return None;
     }
     let n = m * (1.0 / det.abs().cbrt());
     let unitary = (n * n.transpose()).abs_diff_eq(DMat3::IDENTITY, 1e-8);
-    unitary.then(|| m.x_axis.length() as f32)
+    unitary.then(|| m.x_axis.length())
+}
+
+/// The voxel size of a level set grid with uniform voxels, as `LevelSetTracker` requires.
+fn level_set_voxel_size(grid: &VolumeGrid) -> Option<f32> {
+    if grid.class != GridClass::LevelSet || !matches!(grid.data, GridStorage::Float(_)) {
+        return None;
+    }
+    uniform_voxel_size(grid.transform).map(|dx| dx as f32)
 }
 
 /// `math::WENO5` with `scale2 = 0.01`, keeping `OpenVDB`'s mix of float and double steps.

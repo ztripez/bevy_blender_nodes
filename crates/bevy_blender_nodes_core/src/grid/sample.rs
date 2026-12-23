@@ -21,7 +21,7 @@ pub enum GridInterpolation {
 }
 
 /// Voxel arithmetic of the samplers, which compute in double precision and cast back.
-trait Sampled: Copy {
+pub(super) trait Sampled: Copy {
     /// `a + ValueT((b - a) * w)`.
     fn lerp(a: Self, b: Self, w: f64) -> Self;
     /// One parabola fit through `v[0..3]` evaluated at `w`.
@@ -65,7 +65,7 @@ fn floor(p: DVec3) -> IVec3 {
     p.floor().as_ivec3()
 }
 
-fn box_sample<T: Sampled>(tree: &Tree<T>, p: DVec3) -> T {
+pub(super) fn box_sample<T: Sampled>(tree: &Tree<T>, p: DVec3) -> T {
     let i = floor(p);
     let uvw = p - i.as_dvec3();
     let v = |dx, dy, dz| tree.value(i + IVec3::new(dx, dy, dz));

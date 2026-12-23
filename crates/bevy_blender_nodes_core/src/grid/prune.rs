@@ -103,7 +103,7 @@ fn lower_slot(slot: i32) -> IVec3 {
 }
 
 /// `pruneInactive`.
-fn prune_inactive<T: VoxelMath>(tree: &mut Tree<T>) {
+pub(super) fn prune_inactive<T: VoxelMath>(tree: &mut Tree<T>) {
     for origin in tree.block_origins() {
         if inactive_leaf(tree, origin) {
             tree.remove_block(origin);

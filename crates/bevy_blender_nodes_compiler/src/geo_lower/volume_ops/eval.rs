@@ -361,7 +361,19 @@ fn eval_grid_edit(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<Geo
     }
 }
 
-fn eval_sdf_boolean(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoData> {
+fn eval_boolean_or_advect(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoData> {
+    if let VolumeOpInstr::Advect {
+        grid,
+        velocity,
+        time_step,
+        scheme,
+        limiter,
+    } = op
+    {
+        let (g, v) = (eval_geo_reg(state, *grid), eval_geo_reg(state, *velocity));
+        let dt = float(state, *time_step);
+        return Some(grid::advect_grid(&g, &v, dt, *scheme, *limiter));
+    }
     let VolumeOpInstr::SdfBoolean { grids, operation } = op else {
         return None;
     };
@@ -377,7 +389,7 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
     if let Some(out) = eval_convert(state, op)
         .or_else(|| eval_points_and_topo(state, op))
         .or_else(|| eval_grid_edit(state, op))
-        .or_else(|| eval_sdf_boolean(state, op))
+        .or_else(|| eval_boolean_or_advect(state, op))
     {
         return out;
     }
@@ -452,6 +464,7 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::Derivative { .. }
         | VolumeOpInstr::Filter { .. }
         | VolumeOpInstr::SdfFilter { .. }
-        | VolumeOpInstr::SdfBoolean { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::SdfBoolean { .. }
+        | VolumeOpInstr::Advect { .. } => unreachable!("handled in helper"),
     }
 }

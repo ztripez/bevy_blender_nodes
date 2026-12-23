@@ -5,11 +5,11 @@
 use bevy_blender_nodes_core::GeoData;
 use bevy_blender_nodes_core::grid::tree::{Leaf, Tile, Tree};
 use bevy_blender_nodes_core::grid::{
-    CsgOperation, GridClass, GridStorage, GridValue, GridValueType, PruneMode, VolumeGrid,
-    clip_grid, convert_grid, grid_background, grid_transform, grid_value, prune_grid,
-    sdf_grid_boolean, sdf_grid_fillet, sdf_grid_laplacian, sdf_grid_mean, sdf_grid_mean_curvature,
-    sdf_grid_median, sdf_grid_offset, set_grid_background, set_grid_transform,
-    set_grid_transform_valid, socket_grid,
+    AdvectLimiter, AdvectScheme, CsgOperation, GridClass, GridStorage, GridValue, GridValueType,
+    PruneMode, VolumeGrid, advect_grid, clip_grid, convert_grid, grid_background, grid_transform,
+    grid_value, prune_grid, sdf_grid_boolean, sdf_grid_fillet, sdf_grid_laplacian, sdf_grid_mean,
+    sdf_grid_mean_curvature, sdf_grid_median, sdf_grid_offset, set_grid_background,
+    set_grid_transform, set_grid_transform_valid, socket_grid,
 };
 use bevy_math::{DMat4, IVec3, Mat4, Vec3};
 use std::sync::Arc;
@@ -523,4 +523,53 @@ fn sdf_boolean_combines_distances_like_openvdb_csg() {
         .active_voxel_count(),
         va.active_voxel_count()
     );
+}
+
+#[test]
+fn advection_traces_voxels_back_along_the_velocity() {
+    let mut tree = Tree::new(0.0);
+    for x in 0..4 {
+        for y in 0..2 {
+            tree.set_on(IVec3::new(x, y, 0), 1.0 + x as f32);
+        }
+    }
+    let grid = scaled(tree.clone(), GridStorage::Float);
+    // A constant velocity of one unit along X everywhere: two voxels of 0.5 per second.
+    let velocity = grid_value(Arc::new(VolumeGrid {
+        class: GridClass::Unknown,
+        transform: DMat4::IDENTITY,
+        data: GridStorage::Vec3(Tree::new(Vec3::X)),
+    }));
+    for scheme in [
+        AdvectScheme::SemiLagrangian,
+        AdvectScheme::RungeKutta3,
+        AdvectScheme::MacCormack,
+        AdvectScheme::Bfecc,
+    ] {
+        let out = float_tree(&advect_grid(
+            &grid,
+            &velocity,
+            1.0,
+            scheme,
+            AdvectLimiter::Clamp,
+        ));
+        for x in -2..8 {
+            let c = IVec3::new(x, 1, 0);
+            assert_eq!(
+                out.value(c),
+                tree.value(c - IVec3::new(2, 0, 0)),
+                "{scheme:?} {x}"
+            );
+        }
+        assert!(!out.is_on(IVec3::new(0, 0, 0)));
+        assert!(out.is_on(IVec3::new(5, 0, 0)));
+    }
+    let same = float_tree(&advect_grid(
+        &grid,
+        &GeoData::default(),
+        1.0,
+        AdvectScheme::RungeKutta3,
+        AdvectLimiter::Clamp,
+    ));
+    assert_eq!(same.active_voxel_count(), tree.active_voxel_count());
 }

@@ -385,6 +385,12 @@ fn grid_dilate_erode_and_voxelize_agree() {
 }
 
 #[test]
+fn advect_sdf_agrees() {
+    let geo = both("advect_sdf");
+    assert!(geo.points.face_count() > 0);
+}
+
+#[test]
 fn sdf_booleans_agree() {
     let geo = both("sdf_booleans");
     assert!(geo.points.face_count() > 0);

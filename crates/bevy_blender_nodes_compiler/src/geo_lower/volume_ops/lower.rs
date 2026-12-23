@@ -8,9 +8,10 @@ use crate::geo_lower::{
 };
 use crate::sockets;
 use bevy_blender_nodes_core::grid::{
-    Connectivity, CsgOperation, DistributeVolumeMode, GridInterpolation, GridValueType, PruneMode,
-    TilePolicy, VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR,
-    VOXEL_X_ATTR, VOXEL_Y_ATTR, VOXEL_Z_ATTR,
+    AdvectLimiter, AdvectScheme, Connectivity, CsgOperation, DistributeVolumeMode,
+    GridInterpolation, GridValueType, PruneMode, TilePolicy, VOXEL_EXTENT_X_ATTR,
+    VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,
+    VOXEL_Z_ATTR,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 
@@ -571,6 +572,44 @@ fn grid_links(n: &mut Node<'_, '_, '_, '_, '_>, socket: &str) -> Vec<GeoReg> {
         .collect()
 }
 
+fn advect(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let scheme = match n
+        .menu("Integration Scheme", "integration_scheme", "RK3")?
+        .as_str()
+    {
+        "SEMI" => AdvectScheme::SemiLagrangian,
+        "MID" => AdvectScheme::Midpoint,
+        "RK3" => AdvectScheme::RungeKutta3,
+        "RK4" => AdvectScheme::RungeKutta4,
+        "MAC" => AdvectScheme::MacCormack,
+        "BFECC" => AdvectScheme::Bfecc,
+        other => return n.unsupported(other),
+    };
+    let limiter = match n.menu("Limiter", "limiter", "CLAMP")?.as_str() {
+        "NONE" => AdvectLimiter::None,
+        "CLAMP" => AdvectLimiter::Clamp,
+        "REVERT" => AdvectLimiter::Revert,
+        other => return n.unsupported(other),
+    };
+    let (grid, value_type) = n.typed_grid("Grid")?;
+    if value_type == GridValueType::Bool {
+        return n.unsupported("boolean grid advection");
+    }
+    let velocity = n.grid("Velocity");
+    let velocity = n.push(VolumeOpInstr::ConvertGrid {
+        grid: velocity,
+        value_type: GridValueType::Vec3,
+    });
+    let time_step = n.input("Time Step");
+    Some(n.push(VolumeOpInstr::Advect {
+        grid,
+        velocity,
+        time_step,
+        scheme,
+        limiter,
+    }))
+}
+
 fn sdf_boolean(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     let operation = match node_prop_str(n.source, "operation", "DIFFERENCE") {
         "INTERSECT" => CsgOperation::Intersect,
@@ -691,6 +730,7 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeGridDilateAndErode" => dilate_erode(n),
         "GeometryNodeGridMean" => grid_filter(n, GridFilter::Mean),
         "GeometryNodeSDFGridBoolean" => sdf_boolean(n),
+        "GeometryNodeGridAdvect" => advect(n),
         "GeometryNodeSDFGridOffset" => Some(sdf_filter(n, SdfFilter::Offset)),
         "GeometryNodeSDFGridMean" => Some(sdf_filter(n, SdfFilter::Mean)),
         "GeometryNodeSDFGridMedian" => Some(sdf_filter(n, SdfFilter::Median)),

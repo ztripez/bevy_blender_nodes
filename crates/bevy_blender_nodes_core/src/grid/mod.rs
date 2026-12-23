@@ -3,6 +3,7 @@
 //! Grids follow the `OpenVDB` conventions Blender relies on: integer coordinates, an
 //! index-to-object transform, a background value and per-voxel active states.
 
+mod advect;
 mod convert;
 mod csg;
 mod dense;
@@ -21,6 +22,7 @@ mod surface;
 pub mod tree;
 mod value;
 
+pub use advect::{AdvectLimiter, AdvectScheme, advect_grid};
 pub use convert::{
     mesh_to_density_grid, mesh_to_sdf_grid, mesh_to_volume, points_to_sdf_grid, points_to_volume,
     voxel_size_valid,

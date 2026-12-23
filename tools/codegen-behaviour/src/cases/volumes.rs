@@ -17,6 +17,7 @@ pub(super) fn all() -> Vec<Case> {
         grid_derivatives(),
         sdf_filters(),
         sdf_booleans(),
+        advect_sdf(),
     ]
 }
 
@@ -1061,4 +1062,48 @@ fn sdf_booleans() -> Case {
         ("Mesh.Mesh", "Out.Geometry"),
     ];
     case("sdf_booleans", two_quads(vec![]), nodes, &wires)
+}
+
+/// A sphere SDF advected along its own gradient with `MAC` and `CLAMP`, then meshed.
+fn advect_sdf() -> Case {
+    let mut nodes: Vec<GraphNodeIr> = point_sdf("A", [0.0, 0.0, 0.0]).into();
+    let [threshold, adaptivity] = threshold_inputs();
+    nodes.extend([
+        node(
+            "Gradient",
+            "GeometryNodeGridGradient",
+            &[],
+            vec![sock("Grid", "Float")],
+            vec![sock("Gradient", "Vector")],
+        ),
+        node(
+            "Advect",
+            "GeometryNodeGridAdvect",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Grid", "Float"),
+                sock("Velocity", "Vector"),
+                value("Time Step", SocketValue::Float(0.2)),
+                value("Integration Scheme", SocketValue::Str("MAC".into())),
+                value("Limiter", SocketValue::Str("CLAMP".into())),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+        node(
+            "Mesh",
+            "GeometryNodeGridToMesh",
+            &[],
+            vec![sock("Grid", "Float"), threshold, adaptivity],
+            vec![sock("Mesh", "Geometry")],
+        ),
+    ]);
+    let wires = [
+        ("APt.Points", "A.Points"),
+        ("A.SDF Grid", "Gradient.Grid"),
+        ("A.SDF Grid", "Advect.Grid"),
+        ("Gradient.Gradient", "Advect.Velocity"),
+        ("Advect.Grid", "Mesh.Grid"),
+        ("Mesh.Mesh", "Out.Geometry"),
+    ];
+    case("advect_sdf", two_quads(vec![]), nodes, &wires)
 }

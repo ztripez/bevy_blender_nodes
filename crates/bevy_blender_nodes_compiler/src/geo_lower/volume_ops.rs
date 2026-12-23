@@ -19,7 +19,8 @@ pub(super) use validate::validate;
 
 use super::GeoReg;
 use bevy_blender_nodes_core::grid::{
-    Connectivity, CsgOperation, DistributeVolumeMode, GridValueType, PruneMode, TilePolicy,
+    AdvectLimiter, AdvectScheme, Connectivity, CsgOperation, DistributeVolumeMode, GridValueType,
+    PruneMode, TilePolicy,
 };
 use serde::{Deserialize, Serialize};
 
@@ -325,6 +326,19 @@ pub enum VolumeOpInstr {
         /// `Grid`.
         grid: GeoReg,
     },
+    /// Advect Grid.
+    Advect {
+        /// `Grid`, already of the node's type.
+        grid: GeoReg,
+        /// `Velocity`, already a vector grid.
+        velocity: GeoReg,
+        /// `Time Step`.
+        time_step: GeoReg,
+        /// `Integration Scheme`.
+        scheme: AdvectScheme,
+        /// `Limiter`.
+        limiter: AdvectLimiter,
+    },
     /// SDF Grid Boolean over float grids, in link order.
     SdfBoolean {
         /// The operands: `Grid 1` (for a difference) then the `Grid 2` links.
@@ -433,6 +447,7 @@ impl VolumeOpInstr {
                 | Self::Filter { .. }
                 | Self::SdfFilter { .. }
                 | Self::SdfBoolean { .. }
+                | Self::Advect { .. }
         )
     }
 
@@ -456,6 +471,7 @@ impl VolumeOpInstr {
             | Self::SdfFilter { grid, .. } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
             Self::SdfBoolean { grids, .. } => grids.clone(),
+            Self::Advect { grid, velocity, .. } => vec![*grid, *velocity],
             _ => Vec::new(),
         }
     }
@@ -574,6 +590,12 @@ impl VolumeOpInstr {
             } => vec![*grid, *background, *update_inactive],
             Self::SetGridTransform { grid, transform } => vec![*grid, *transform],
             Self::SdfBoolean { grids, .. } => grids.clone(),
+            Self::Advect {
+                grid,
+                velocity,
+                time_step,
+                ..
+            } => vec![*grid, *velocity, *time_step],
             Self::PruneGrid {
                 grid, threshold, ..
             } => vec![*grid, *threshold],

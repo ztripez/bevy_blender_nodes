@@ -360,7 +360,23 @@ fn emit_sdf_filter(
     }
 }
 
-fn emit_sdf_boolean(op: &VolumeOpInstr) -> Option<String> {
+fn emit_boolean_or_advect(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
+    if let VolumeOpInstr::Advect {
+        grid,
+        velocity,
+        time_step,
+        scheme,
+        limiter,
+    } = op
+    {
+        return Some(format!(
+            "Arc::new({GRID}::advect_grid(&reg_{}, &reg_{}, {}, {GRID}::AdvectScheme::{scheme:?}, \
+             {GRID}::AdvectLimiter::{limiter:?}))",
+            grid.0,
+            velocity.0,
+            call_scalar_as(*time_step, kinds, RustValKind::Float)
+        ));
+    }
     let VolumeOpInstr::SdfBoolean { grids, operation } = op else {
         return None;
     };
@@ -379,7 +395,7 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
     if let Some(expr) = emit_convert(kinds, op)
         .or_else(|| emit_points_and_topo(kinds, op))
         .or_else(|| emit_grid_edit(kinds, op))
-        .or_else(|| emit_sdf_boolean(op))
+        .or_else(|| emit_boolean_or_advect(kinds, op))
     {
         return expr;
     }
@@ -461,7 +477,8 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::Derivative { .. }
         | VolumeOpInstr::Filter { .. }
         | VolumeOpInstr::SdfFilter { .. }
-        | VolumeOpInstr::SdfBoolean { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::SdfBoolean { .. }
+        | VolumeOpInstr::Advect { .. } => unreachable!("handled in helper"),
     }
 }
 

@@ -128,6 +128,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeGridToPoints": "Tiles are at most 8³, so large constant regions give more tile points than Blender.",
     "GeometryNodeSampleGrid": "`Interpolation` must not be linked.",
     "GeometryNodeGridDilateAndErode": "`Connectivity` and `Tiles` must not be linked; with `Preserve`, merged blocks are 8³ tiles, never `OpenVDB`'s larger tiles.",
+    "GeometryNodeGridAdvect": "`Integration Scheme` and `Limiter` must not be linked; a grid without uniform voxels passes through without Blender's error.",
     "GeometryNodeSDFGridBoolean": "Follows `OpenVDB`'s CSG merge, with lower and upper nodes inferred from the 8³ blocks present. An operand in another transform is rebuilt through Grid to Mesh and Mesh to SDF Grid (level sets) or box-sampled (other grids), so its band values can differ.",
     "GeometryNodeSDFGridOffset": "Follows `LevelSetFilter` and `LevelSetTracker` (`HJWENO5`, `TVD_RK1`); pruned regions are stored as 8³ tiles, and a grid that is not a level set gives a null grid without Blender's warning.",
     "GeometryNodeSDFGridMean": "Follows `LevelSetFilter` and `LevelSetTracker` (`HJWENO5`, `TVD_RK1`); pruned regions are stored as 8³ tiles, and a grid that is not a level set gives a null grid without Blender's warning.",
