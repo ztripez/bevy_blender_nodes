@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_linux import FOLDER, NAME, ROOT, build_archive, check_executable, version  # noqa: E402
+from build_dist import build_extension  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 EXTENSION = "bevy_blender_nodes_exporter"
@@ -42,12 +43,10 @@ def blender_command(args, work: Path, user: Path) -> list[str]:
     ]
 
 
-def build_packages(blender: list[str], packages: Path, target: Path, work: Path) -> None:
-    """The two release artifacts: the CLI archive and the extension ZIP."""
+def build_packages(args, packages: Path, target: Path) -> None:
+    """The two release artifacts, built as tools/build_dist.py builds them."""
     build_archive(packages, target)
-    subprocess.run([*blender, "--factory-startup", "--command", "extension", "build",
-                    "--source-dir", ROOT / "blender" / EXTENSION, "--output-dir", packages],
-                   cwd=work, check=True)
+    build_extension(args, packages)
 
 
 def unpack_cli(packages: Path, work: Path) -> Path:
@@ -113,7 +112,7 @@ def main() -> None:
     blender = blender_command(args, work, user)
     packages = args.packages.resolve() if args.packages else work / "dist"
     if not args.packages:
-        build_packages(blender, packages, target, work)
+        build_packages(args, packages, target)
     archive = packages / f"{EXTENSION}-{version()}.zip"
     cli = unpack_cli(packages, work)
     subprocess.run([*blender, "--command", "extension", "install-file", "--repo", "user_default",

@@ -32,6 +32,14 @@ python3 tools/package_linux.py --output-dir "$WORK/archives"
 
 The packaging script compiles for `x86_64-unknown-linux-gnu` with `crt-static`, checks for an ELF interpreter and shared library dependencies, and runs the stripped binary’s version command. The TransferDeck acceptance test runs the archived binary through Blender’s plugin export operator.
 
+To build both release artifacts, the CLI archive and the Blender extension ZIP, run `tools/build_dist.py`. It also writes a `SHA256SUMS` file. Use `--flatpak` for the Blender Flatpak, or `--blender /path/to/blender`.
+
+```sh
+python3 tools/build_dist.py --output-dir "$WORK/dist" --flatpak
+```
+
+Both artifacts are reproducible: building the same commit again with the same Rust toolchain and Blender gives byte-identical files, also from another checkout path or Cargo target directory. The CLI build remaps source paths, and the archive has fixed owners, modes and timestamps. The extension is built by Blender’s `extension build` from a copy whose files all carry the same timestamp, and its entries are then sorted by name. The [end-to-end test](../../tools/e2e/README.md) installs both artifacts and uses them as an artist would.
+
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

@@ -43,10 +43,19 @@ def build_archive(output: Path, target: Path) -> Path:
         raise ValueError("use output and Cargo target directories outside the source checkout")
     output.mkdir(parents=True, exist_ok=True)
     # An explicit target keeps crt-static off host-side build scripts and proc macros.
+    # Source paths in panic messages are remapped, so the binary does not depend on where the
+    # checkout, the Cargo home or the target directory are.
+    cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
+    flags = [
+        "-Ctarget-feature=+crt-static",
+        f"--remap-path-prefix={ROOT}=/build/bevy_blender_nodes",
+        f"--remap-path-prefix={cargo_home}=/build/cargo",
+        f"--remap-path-prefix={target.resolve()}=/build/target",
+    ]
     env = {
         **os.environ,
         "CARGO_TARGET_DIR": str(target.resolve()),
-        "CARGO_ENCODED_RUSTFLAGS": "-Ctarget-feature=+crt-static",
+        "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags),
     }
     subprocess.run(
         [
