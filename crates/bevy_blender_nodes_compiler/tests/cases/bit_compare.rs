@@ -24,6 +24,16 @@ fn probe_graph(
     method: &str,
     edit: impl FnOnce(&mut bevy_blender_nodes_ir::GeoTreeIr),
 ) -> AttrValue {
+    probe_project(function, ty, method, edit, |_| {})
+}
+
+fn probe_project(
+    function: GraphNodeIr,
+    ty: &str,
+    method: &str,
+    edit: impl FnOnce(&mut bevy_blender_nodes_ir::GeoTreeIr),
+    edit_project: impl FnOnce(&mut bevy_blender_nodes_ir::ProjectIr),
+) -> AttrValue {
     let result = &function.outputs[0];
     let geometry = || sock("Geometry", "NodeSocketGeometry", None);
     let mut project = single_node_project(
@@ -59,6 +69,7 @@ fn probe_graph(
         .push(link("Fn", &result.identifier, "Op", "Value", 0));
     tree.nodes.push(function);
     edit(tree);
+    edit_project(&mut project);
     let geo = eval_and_check_two_stage(&project);
     let files = generate_bevy_plugin_crate(
         &analyze_project(&project),
@@ -487,4 +498,78 @@ fn enable_output_passes_or_defaults_on_a_single_enable() {
         );
         assert_eq!(probe(gate, "FLOAT", "probe"), AttrValue::Float(expected));
     }
+}
+
+fn image_probe(port: &str, interpolation: &str, alpha_mode: &str) -> AttrValue {
+    let texture = node(
+        "Fn",
+        "GeometryNodeImageTexture",
+        &[
+            ("interpolation", SocketValue::Str(interpolation.into())),
+            ("extension", SocketValue::Str("EXTEND".into())),
+        ],
+        vec![
+            sock(
+                "Image",
+                "NodeSocketImage",
+                Some(SocketValue::Str("Pic".into())),
+            ),
+            sock("Vector", "NodeSocketVector", None),
+        ],
+        vec![if port == "Alpha" {
+            float("Alpha", 0.0)
+        } else {
+            sock("Color", "NodeSocketColor", None)
+        }],
+    );
+    let ty = if port == "Alpha" {
+        "FLOAT"
+    } else {
+        "FLOAT_VECTOR"
+    };
+    probe_project(
+        texture,
+        ty,
+        "volume::sample_geo_image",
+        |tree| {
+            tree.nodes.push(node(
+                "UV",
+                "FunctionNodeInputVector",
+                &[("vector", SocketValue::Vec3([0.5, 0.25, 0.0]))],
+                vec![],
+                vec![sock("Vector", "NodeSocketVector", None)],
+            ));
+            tree.links.push(link("UV", "Vector", "Fn", "Vector", 0));
+        },
+        |project| {
+            project.geo_images.insert(
+                "Pic".into(),
+                bevy_blender_nodes_ir::GeoImageIr {
+                    width: 2,
+                    height: 1,
+                    pixels: vec![1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.5],
+                    alpha_mode: alpha_mode.into(),
+                    has_alpha: true,
+                    frame_count: 1,
+                    fps: 0.0,
+                },
+            );
+        },
+    )
+}
+
+#[test]
+fn geometry_image_texture_samples_exported_pixels() {
+    assert_eq!(
+        image_probe("Alpha", "Linear", "PREMUL"),
+        AttrValue::Float(0.75)
+    );
+    assert_eq!(
+        image_probe("Alpha", "Closest", "NONE"),
+        AttrValue::Float(1.0)
+    );
+    assert_eq!(
+        image_probe("Color", "Closest", "STRAIGHT"),
+        AttrValue::Vec3(bevy_math::Vec3::new(0.0, 0.5, 0.0))
+    );
 }

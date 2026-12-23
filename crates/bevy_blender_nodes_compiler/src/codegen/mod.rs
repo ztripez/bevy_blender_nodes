@@ -330,6 +330,7 @@ struct SerializedStaticPayload {
     collections: BTreeMap<String, bevy_blender_nodes_ir::PrototypeCollectionIr>,
     materials_meta: Vec<SerializedMatMeta>,
     root_drivers: Vec<bevy_blender_nodes_ir::ObjectTransformDriverIr>,
+    geo_images: BTreeMap<String, bevy_blender_nodes_ir::GeoImageIr>,
 }
 
 fn serialize_resolved_slot(slot: &ResolvedTexSlot) -> SerializedTexSlot {
@@ -441,6 +442,7 @@ fn build_static_payload_and_pngs(
         collections: bundle.project.collections.clone(),
         materials_meta,
         root_drivers: bundle.project.root_drivers.clone(),
+        geo_images: bundle.project.geo_images.clone(),
     };
     Ok((payload, baked_pngs))
 }

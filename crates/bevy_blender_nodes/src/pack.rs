@@ -19,7 +19,7 @@ use bevy_blender_nodes_core::{
     TriangulatedMeshPart, blender_mat4_to_bevy_trs, zup_trs_to_mat4,
 };
 use bevy_blender_nodes_ir::{
-    AlphaModeIr, CurveObjectIr, MeshIr, ObjectTransformDriverIr, PrototypeCollectionIr,
+    AlphaModeIr, CurveObjectIr, GeoImageIr, MeshIr, ObjectTransformDriverIr, PrototypeCollectionIr,
     PrototypePartIr, PrototypePivotIr, TransformChannelIr, pack::decode_mesh_pack,
 };
 use bevy_math::{Mat4, Vec3};
@@ -158,6 +158,9 @@ pub struct EmbeddedStaticPayload {
     /// F-Curve transform drivers authored on the root Blender object.
     #[serde(default)]
     pub root_drivers: Vec<ObjectTransformDriverIr>,
+    /// Images sampled by geometry `Image Texture` nodes.
+    #[serde(default)]
+    pub geo_images: BTreeMap<String, GeoImageIr>,
 }
 
 /// Pre-parsed static geometry, prototype collection tables, material metadata, and root drivers
@@ -176,6 +179,8 @@ pub struct StaticAssetContext {
     pub materials_meta: Vec<EmbeddedMaterialMeta>,
     /// Root object F-Curve transform drivers.
     pub root_drivers: Vec<ObjectTransformDriverIr>,
+    /// Images sampled by geometry `Image Texture` nodes, keyed by image name.
+    pub geo_images: BTreeMap<String, GeoImageIr>,
 }
 
 impl StaticAssetContext {
@@ -198,6 +203,7 @@ impl StaticAssetContext {
             collections: payload.collections,
             materials_meta: payload.materials_meta,
             root_drivers: payload.root_drivers,
+            geo_images: payload.geo_images,
         })
     }
 

@@ -19,7 +19,10 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 mod foreach_emit;
+mod image_ops;
 mod string_ops;
+
+pub use image_ops::ImageSampler;
 
 pub use string_ops::StringOpKind;
 
@@ -141,6 +144,13 @@ pub enum ZonesVolInstr {
         text: GeoReg,
         /// Separator (split) or base (integer parse); unused for float parsing.
         arg: GeoReg,
+    },
+    /// Geometry `Image Texture` (`Color` or `Alpha` output).
+    ImageTexture {
+        /// Image and sampling settings.
+        sampler: Box<ImageSampler>,
+        /// Texture coordinate field.
+        vector: GeoReg,
     },
     /// `FunctionNodeFormatString`.
     FormatString {
@@ -270,6 +280,7 @@ impl ZonesVolInstr {
             }
             Self::ValueToString { value, a, b, .. } => vec![*value, *a, *b],
             Self::StringOp { text, arg, .. } => vec![*text, *arg],
+            Self::ImageTexture { vector, .. } => vec![*vector],
             Self::StringJoin { delimiter, strings } => {
                 let mut regs = vec![*delimiter];
                 regs.extend_from_slice(strings);
@@ -620,6 +631,7 @@ fn intercept_query_or_dyn_name(
         }
         _ => intercept_string_or_switch(node, scope, ctx, depth)
             .or_else(|| string_ops::lower(node, out_ident, scope, ctx, depth))
+            .or_else(|| image_ops::lower(node, out_ident, scope, ctx, depth))
             .or_else(|| {
                 super::closures_bundles::intercept_node(node, out_ident, scope, ctx, depth)
             }),
@@ -1878,6 +1890,9 @@ pub(crate) fn eval_field_val(
         ZonesVolInstr::StringOp { op, text, arg } => {
             Some(string_ops::eval_field(state, *op, *text, *arg, ectx))
         }
+        ZonesVolInstr::ImageTexture { sampler, vector } => {
+            Some(image_ops::eval_field(state, sampler, *vector, ectx))
+        }
         ZonesVolInstr::SwitchDyn {
             cond,
             if_false,
@@ -2617,6 +2632,7 @@ pub(crate) fn infer_rust_kind(zv: &ZonesVolInstr, kinds: &[RustValKind]) -> Rust
         | ZonesVolInstr::IndexOfNearestIndex { .. } => RustValKind::Int,
         ZonesVolInstr::IndexOfNearestHasNeighbor { .. } => RustValKind::Bool,
         ZonesVolInstr::StringOp { op, .. } => op.rust_kind(),
+        ZonesVolInstr::ImageTexture { sampler, .. } => image_ops::rust_kind(sampler),
         ZonesVolInstr::SimDeltaTime { .. } | ZonesVolInstr::SimSceneFrame { .. } => {
             RustValKind::Float
         }
@@ -3167,6 +3183,9 @@ pub(crate) fn rust_field_expr(
         | ZonesVolInstr::FormatString { .. } => rust_string_expr(kinds, out_kind, zv),
         ZonesVolInstr::StringOp { op, text, arg } => {
             string_ops::rust_expr(kinds, out_kind, *op, *text, *arg)
+        }
+        ZonesVolInstr::ImageTexture { sampler, vector } => {
+            image_ops::rust_expr(kinds, out_kind, sampler, *vector)
         }
         ZonesVolInstr::Cb(cb) => super::closures_bundles::rust_field_expr(kinds, out_kind, cb),
         ZonesVolInstr::ZoneIteration { slot } | ZonesVolInstr::ForeachInputIndex { slot } => {

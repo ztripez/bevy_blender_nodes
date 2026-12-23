@@ -202,6 +202,56 @@ def collect_references(geo_trees, root, modifier):
     return (*references.values(), collection_excluded, object_targets)
 
 
+def collect_geo_images(geo_trees, modifier):
+    """Find images read by geometry nodes: socket and node values, and Image modifier inputs."""
+    images = set()
+
+    def add(value):
+        if isinstance(value, bpy.types.Image):
+            images.add(value)
+    for tree in geo_trees:
+        for node in tree.nodes:
+            if node.bl_idname == "GeometryNodeInputImage":
+                add(node.image)
+            for socket in node.inputs:
+                if socket.enabled and not socket.is_linked:
+                    add(getattr(socket, "default_value", None))
+        for item in tree.interface.items_tree:
+            if item.item_type == "SOCKET" and item.in_out == "INPUT" and item.socket_type == "NodeSocketImage":
+                add(graphs.interface_value(item, modifier if tree == modifier.node_group else None))
+    return images
+
+
+def srgb_to_linear(c):
+    """Analytic sRGB transfer function (Blender's OCIO sRGB colorspace)."""
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def geo_image_record(image):
+    """Blender's float buffer for an image, as `IMB_float_from_byte` builds it for byte images."""
+    if image.source not in {"FILE", "GENERATED"}:
+        raise ValueError(f"{image.name}: unsupported geometry image source {image.source}")
+    width, height = image.size[:]
+    pixels = list(image.pixels[:])
+    if width * height * 4 != len(pixels):
+        raise ValueError(f"{image.name}: image pixels could not be read")
+    colorspace = image.colorspace_settings
+    is_data = colorspace.is_data
+    alpha_mode = "CHANNEL_PACKED" if is_data else image.alpha_mode
+    if not image.is_float:
+        if not is_data:
+            if colorspace.name != "sRGB":
+                raise ValueError(f"{image.name}: unsupported byte image color space {colorspace.name}")
+            for i in range(0, len(pixels), 4):
+                pixels[i:i + 3] = [srgb_to_linear(c) for c in pixels[i:i + 3]]
+        if alpha_mode != "CHANNEL_PACKED":
+            for i in range(0, len(pixels), 4):
+                a = pixels[i + 3]
+                pixels[i:i + 3] = [c * a for c in pixels[i:i + 3]]
+    return {"width": width, "height": height, "pixels": pixels, "alpha_mode": alpha_mode,
+            "has_alpha": image.depth in {32, 128}, "frame_count": 1, "fps": 0.0}
+
+
 def object_relative_transforms(root, objects, trees):
     """Capture full source-to-host matrices without changing shared original-space geometry."""
     if not any(n.bl_idname == "GeometryNodeObjectInfo" and n.transform_space == "RELATIVE"
@@ -395,6 +445,8 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "referenced_curves": curves, "referenced_meshes": meshes,
         "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
+        "geo_images": {im.name: geo_image_record(im)
+                       for im in sorted(collect_geo_images(trees, modifier), key=lambda im: im.name)},
     }
     out_json_path.write_text(json.dumps(project, indent=2, allow_nan=False), encoding="utf-8")
     return project

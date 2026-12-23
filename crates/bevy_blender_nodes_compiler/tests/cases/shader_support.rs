@@ -168,6 +168,7 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
         shader_groups: BTreeMap::new(),
         materials: vec![material(tree)],
         collections: BTreeMap::new(),
+        geo_images: BTreeMap::new(),
         referenced_meshes: BTreeMap::new(),
         referenced_curves: BTreeMap::new(),
         object_relative_transforms: BTreeMap::new(),

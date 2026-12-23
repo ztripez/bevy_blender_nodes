@@ -214,6 +214,26 @@ pub struct PrototypeCollectionIr {
     pub binary_pack_file: Option<String>,
 }
 
+/// Image sampled by geometry nodes (`Image Texture`, `Image Info`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeoImageIr {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Blender's float buffer: RGBA in scene-linear space, rows from bottom to top.
+    pub pixels: Vec<f32>,
+    /// Blender `alpha_mode` (`STRAIGHT`, `PREMUL`, `CHANNEL_PACKED`, `NONE`); images in a data
+    /// color space are exported as `CHANNEL_PACKED`, as Blender treats them.
+    pub alpha_mode: String,
+    /// Whether the image has an alpha channel (`Image Info` `Has Alpha`).
+    pub has_alpha: bool,
+    /// Frame count reported by `Image Info` (1 for still images).
+    pub frame_count: i32,
+    /// Frame rate reported by `Image Info` (0 for still images).
+    pub fps: f32,
+}
+
 /// Transparency mode extracted from a Blender material.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum AlphaModeIr {
@@ -316,6 +336,9 @@ pub struct ProjectIr {
     /// Collections referenced by `GeometryNodeCollectionInfo` keyed by collection name.
     #[serde(default)]
     pub collections: BTreeMap<String, PrototypeCollectionIr>,
+    /// Images read by geometry nodes, keyed by image name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub geo_images: BTreeMap<String, GeoImageIr>,
     /// F-Curve drivers on the root object's own transform channels.
     #[serde(default)]
     pub root_drivers: Vec<ObjectTransformDriverIr>,
@@ -344,6 +367,7 @@ impl ProjectIr {
             referenced_meshes: BTreeMap::new(),
             object_relative_transforms: BTreeMap::new(),
             collections: BTreeMap::new(),
+            geo_images: BTreeMap::new(),
             root_drivers: Vec::new(),
             modifier_drivers: Vec::new(),
             variants: BTreeMap::new(),
