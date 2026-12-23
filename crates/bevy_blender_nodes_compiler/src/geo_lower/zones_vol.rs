@@ -19,6 +19,9 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 mod foreach_emit;
+mod string_ops;
+
+pub use string_ops::StringOpKind;
 
 /// Descriptor of one paired state item crossing a zone boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,6 +132,15 @@ pub enum ZonesVolInstr {
     StringJoin {
         delimiter: GeoReg,
         strings: Vec<GeoReg>,
+    },
+    /// `FunctionNodeSplitString` or `FunctionNodeStringToValue`.
+    StringOp {
+        /// Operation and selected output.
+        op: StringOpKind,
+        /// Input string.
+        text: GeoReg,
+        /// Separator (split) or base (integer parse); unused for float parsing.
+        arg: GeoReg,
     },
     /// `FunctionNodeFormatString`.
     FormatString {
@@ -257,6 +269,7 @@ impl ZonesVolInstr {
                 vec![*zone_run]
             }
             Self::ValueToString { value, a, b, .. } => vec![*value, *a, *b],
+            Self::StringOp { text, arg, .. } => vec![*text, *arg],
             Self::StringJoin { delimiter, strings } => {
                 let mut regs = vec![*delimiter];
                 regs.extend_from_slice(strings);
@@ -499,6 +512,10 @@ fn is_dyn_instr(prog: &GeoSsaProgram, r: GeoReg) -> bool {
                 | ZonesVolInstr::ValueToString { .. }
                 | ZonesVolInstr::StringJoin { .. }
                 | ZonesVolInstr::FormatString { .. }
+                | ZonesVolInstr::StringOp {
+                    op: StringOpKind::Split,
+                    ..
+                }
                 | ZonesVolInstr::SwitchDyn { .. }
                 | ZonesVolInstr::IndexSwitchDyn { .. }
         ) || matches!(zv.as_ref(), ZonesVolInstr::Cb(cb) if cb.is_cached_dyn())
@@ -601,9 +618,11 @@ fn intercept_query_or_dyn_name(
                 },
             ))))
         }
-        _ => intercept_string_or_switch(node, scope, ctx, depth).or_else(|| {
-            super::closures_bundles::intercept_node(node, out_ident, scope, ctx, depth)
-        }),
+        _ => intercept_string_or_switch(node, scope, ctx, depth)
+            .or_else(|| string_ops::lower(node, out_ident, scope, ctx, depth))
+            .or_else(|| {
+                super::closures_bundles::intercept_node(node, out_ident, scope, ctx, depth)
+            }),
     }
 }
 
@@ -1856,6 +1875,9 @@ pub(crate) fn eval_field_val(
             let s = eval_dyn_readonly(state, instr, ectx).as_string();
             Some(FieldVal::Bool(!s.is_empty()))
         }
+        ZonesVolInstr::StringOp { op, text, arg } => {
+            Some(string_ops::eval_field(state, *op, *text, *arg, ectx))
+        }
         ZonesVolInstr::SwitchDyn {
             cond,
             if_false,
@@ -1982,6 +2004,9 @@ fn eval_dyn_readonly(
                 .collect();
             DynamicVal::String(volume::eval_format_string(&tpl, &pairs))
         }
+        ZonesVolInstr::StringOp { op, text, arg } => {
+            string_ops::eval_readonly(state, *op, *text, *arg, ectx)
+        }
         _ => DynamicVal::Empty,
     }
 }
@@ -1999,7 +2024,8 @@ pub(super) fn eval_dyn_reg_readonly(
             ZonesVolInstr::ConstString(s) => return DynamicVal::String(s.clone()),
             ZonesVolInstr::ValueToString { .. }
             | ZonesVolInstr::StringJoin { .. }
-            | ZonesVolInstr::FormatString { .. } => return eval_dyn_readonly(state, zv, ectx),
+            | ZonesVolInstr::FormatString { .. }
+            | ZonesVolInstr::StringOp { .. } => return eval_dyn_readonly(state, zv, ectx),
             ZonesVolInstr::Cb(cb) => {
                 if let Some(v) = super::closures_bundles::eval_dyn_readonly(state, reg, cb, ectx) {
                     return v;
@@ -2180,6 +2206,9 @@ pub(super) fn eval_dyn_mut(
                     .map(|(n, v)| (n.as_str(), v))
                     .collect();
                 return DynamicVal::String(volume::eval_format_string(&tpl, &pairs));
+            }
+            ZonesVolInstr::StringOp { op, text, arg } => {
+                return string_ops::eval_mut(state, *op, *text, *arg, ectx);
             }
             ZonesVolInstr::SwitchDyn {
                 cond,
@@ -2587,6 +2616,7 @@ pub(crate) fn infer_rust_kind(zv: &ZonesVolInstr, kinds: &[RustValKind]) -> Rust
         | ZonesVolInstr::ForeachInputIndex { .. }
         | ZonesVolInstr::IndexOfNearestIndex { .. } => RustValKind::Int,
         ZonesVolInstr::IndexOfNearestHasNeighbor { .. } => RustValKind::Bool,
+        ZonesVolInstr::StringOp { op, .. } => op.rust_kind(),
         ZonesVolInstr::SimDeltaTime { .. } | ZonesVolInstr::SimSceneFrame { .. } => {
             RustValKind::Float
         }
@@ -3135,6 +3165,9 @@ pub(crate) fn rust_field_expr(
         | ZonesVolInstr::ValueToString { .. }
         | ZonesVolInstr::StringJoin { .. }
         | ZonesVolInstr::FormatString { .. } => rust_string_expr(kinds, out_kind, zv),
+        ZonesVolInstr::StringOp { op, text, arg } => {
+            string_ops::rust_expr(kinds, out_kind, *op, *text, *arg)
+        }
         ZonesVolInstr::Cb(cb) => super::closures_bundles::rust_field_expr(kinds, out_kind, cb),
         ZonesVolInstr::ZoneIteration { slot } | ZonesVolInstr::ForeachInputIndex { slot } => {
             rust_ssa::coerce_expr(&format!("zone_{slot}_iter"), RustValKind::Int, out_kind)

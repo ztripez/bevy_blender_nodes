@@ -52,6 +52,7 @@ pub enum DynType {
 }
 
 pub use crate::grid::{GridClass, GridStorage, GridValueType, VolumeGrid};
+pub use crate::strings::{split_string, string_to_float, string_to_int};
 
 /// Homogeneous dynamic list value matching Blender's `List` socket data block.
 #[derive(Debug, Clone)]

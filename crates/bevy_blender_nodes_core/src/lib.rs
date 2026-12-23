@@ -10,6 +10,7 @@ pub mod math_ops;
 pub mod matrix_ops;
 pub mod primitives;
 pub mod rotations;
+pub mod strings;
 pub mod triangulate;
 pub mod volume;
 pub use triangulate::QuadSplit;

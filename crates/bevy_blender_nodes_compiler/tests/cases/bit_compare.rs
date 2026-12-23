@@ -392,3 +392,82 @@ fn string_queries_use_character_positions_and_non_overlapping_matches() {
         );
     }
 }
+
+fn split_then_parse(data_type: &str, port: &str, csv: &str) -> AttrValue {
+    let parse = node(
+        "Fn",
+        "FunctionNodeStringToValue",
+        &[("data_type", SocketValue::Str(data_type.into()))],
+        vec![text("String", ""), int("Base", 16)],
+        vec![
+            if data_type == "INT" {
+                int("Value", 0)
+            } else {
+                float("Value", 0.0)
+            },
+            int("Length", 0),
+        ],
+    );
+    let ty = if data_type == "INT" || port == "Length" {
+        "INT"
+    } else {
+        "FLOAT"
+    };
+    let mut parse = parse;
+    parse.outputs.retain(|s| s.identifier == port);
+    probe_graph(parse, ty, "volume::split_string", |tree| {
+        tree.nodes.extend([
+            node(
+                "Split",
+                "FunctionNodeSplitString",
+                &[],
+                vec![text("String", csv), text("Separator", ";")],
+                vec![text("List", "")],
+            ),
+            node(
+                "Get",
+                "GeometryNodeListGetItem",
+                &[("socket_type", SocketValue::Str("STRING".into()))],
+                vec![text("List", ""), int("Index", 1)],
+                vec![text("Value", "")],
+            ),
+        ]);
+        tree.links.extend([
+            link("Split", "List", "Get", "List", 0),
+            link("Get", "Value", "Fn", "String", 0),
+        ]);
+    })
+}
+
+#[test]
+fn split_string_items_parse_like_blender() {
+    assert_eq!(
+        split_then_parse("FLOAT", "Value", "1;2.5e1x;3"),
+        AttrValue::Float(25.0)
+    );
+    assert_eq!(
+        split_then_parse("FLOAT", "Length", "1;2.5e1x;3"),
+        AttrValue::Int(5)
+    );
+    assert_eq!(
+        split_then_parse("INT", "Value", "1;fF;3"),
+        AttrValue::Int(255)
+    );
+    assert_eq!(split_then_parse("INT", "Length", ";-7g"), AttrValue::Int(2));
+    assert_eq!(
+        split_then_parse("FLOAT", "Value", "only"),
+        AttrValue::Float(0.0)
+    );
+}
+
+#[test]
+fn constant_string_to_value_folds() {
+    let parse = node(
+        "Fn",
+        "FunctionNodeStringToValue",
+        &[],
+        vec![text("String", "-0.25e1!")],
+        vec![float("Value", 0.0)],
+    );
+    assert_eq!(probe(parse, "FLOAT", "probe"), AttrValue::Float(-2.5));
+}
