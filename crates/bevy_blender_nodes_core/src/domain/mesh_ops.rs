@@ -697,7 +697,42 @@ pub fn mesh_cone_with_attrs(
         }
     }
 
+    pt.edges = cone_edges(
+        pt.positions.len() as u32,
+        sides,
+        top_center.is_some() || !has_top,
+        bot_center.is_some() || !has_bot,
+    );
     finish_primitive(pt, attrs.uv_map.as_deref())
+}
+
+/// Lists cone edges in the order of Blender's `calculate_cone_edges`: the top fan, then each
+/// vertex ring followed by the edges joining it to the next ring, then the bottom fan.
+fn cone_edges(
+    total_verts: u32,
+    sides: u32,
+    top_center: bool,
+    bottom_center: bool,
+) -> Vec<[u32; 2]> {
+    let first_ring = u32::from(top_center);
+    let rings = (total_verts - first_ring - u32::from(bottom_center)) / sides;
+    let mut edges = Vec::new();
+    if top_center {
+        edges.extend((0..sides).map(|i| [0, first_ring + i]));
+    }
+    for ring in 0..rings {
+        let start = first_ring + ring * sides;
+        edges.extend((0..sides).map(|j| [start + j, start + (j + 1) % sides]));
+        if ring + 1 < rings {
+            edges.extend((0..sides).map(|j| [start + j, start + sides + j]));
+        }
+    }
+    if bottom_center {
+        let last = total_verts - 1;
+        let last_ring = last - sides;
+        edges.extend((0..sides).map(|i| [last_ring + i, last]));
+    }
+    edges
 }
 
 /// Builds a Blender 5.2.0-exact UV sphere (`GeometryNodeMeshUVSphere`) with pole fans and `UV Map`.

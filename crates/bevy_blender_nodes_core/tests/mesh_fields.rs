@@ -1,7 +1,9 @@
 //! Mesh inputs must be evaluated on their source domain before interpolation.
 // The expected values are exactly representable, so bit equality is intended.
 #![allow(clippy::float_cmp)]
-use bevy_blender_nodes_core::{domain::MeshField as M, mesh_cube, mesh_grid};
+use bevy_blender_nodes_core::{
+    domain::MeshField as M, mesh_cone, mesh_cube, mesh_cylinder, mesh_grid,
+};
 use bevy_blender_nodes_ir::AttrDomainIr::{Corner, Edge, Face, Point};
 use bevy_math::Vec3;
 
@@ -48,4 +50,30 @@ fn convex_box_edges_are_positive() {
             "edge {e}: {angle}"
         );
     }
+}
+
+/// Blender's `calculate_cone_edges` lists each ring, then the edges joining it to the next ring,
+/// with fan edges to a tip or center vertex before the top ring and after the bottom ring.
+#[test]
+fn cone_edges_follow_blender_ring_order() {
+    let cylinder = mesh_cylinder(4, 1, 1., 2.).points;
+    assert_eq!(
+        cylinder.edges,
+        [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 0],
+            [0, 4],
+            [1, 5],
+            [2, 6],
+            [3, 7],
+            [4, 5],
+            [5, 6],
+            [6, 7],
+            [7, 4],
+        ]
+    );
+    let cone = mesh_cone(3, 1, 0., 1., 2.).points;
+    assert_eq!(cone.edges, [[0, 1], [0, 2], [0, 3], [1, 2], [2, 3], [3, 1]]);
 }
