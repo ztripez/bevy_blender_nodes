@@ -125,6 +125,37 @@ fn subsurface_albedo_follows_the_authored_color() {
     }
 }
 
+/// Bevy's diffuse transmission lights the back face. Blender's subsurface on a solid object
+/// exits near where it entered, so only translucency and thin walls may transmit.
+#[test]
+fn only_thin_surfaces_transmit_diffuse_light() {
+    let ctx = SurfaceSampleCtx::standard_test();
+    for (bl_idname, inputs, transmits) in [
+        ("ShaderNodeSubsurfaceScattering", vec![], false),
+        ("ShaderNodeBsdfTranslucent", vec![], true),
+        (
+            "ShaderNodeBsdfPrincipled",
+            vec![float("Subsurface Weight", 1.0)],
+            false,
+        ),
+    ] {
+        let lowered = surface_node(bl_idname, inputs.clone());
+        assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+        let evaluated = evaluate_openpbr(&lowered.surface, &lowered.expressions, &ctx);
+        let transmission = map_openpbr_to_bevy_pbr(&evaluated, ctx.ndotv).diffuse_transmission;
+        assert!(
+            (transmission - if transmits { 1.0 } else { 0.0 }).abs() < 1e-6,
+            "{bl_idname}: {transmission}"
+        );
+        let (_, fragment) = shaders(tree(
+            vec![node("BSDF", bl_idname, &[], inputs, vec![shader_out()])],
+            vec![super::link("BSDF", "BSDF", "Output", "Surface", 0)],
+        ));
+        let expected = format!("select(0.0, opbr_sss_w, {transmits})");
+        assert!(fragment.contains(&expected), "{bl_idname}: no {expected}");
+    }
+}
+
 fn bevy_base_color(
     lowered: &bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial,
 ) -> Vec3 {

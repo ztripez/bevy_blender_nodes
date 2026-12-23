@@ -555,7 +555,13 @@ pub fn map_openpbr_to_bevy_pbr(s: &EvaluatedOpenPbr, ndotv: f32) -> BevyPbrMappe
         ior: s.specular_ior,
         clearcoat: s.coat_weight,
         clearcoat_perceptual_roughness: s.coat_roughness.clamp(0.045, 1.0),
-        diffuse_transmission: s.subsurface_weight,
+        // Bevy's diffuse transmission leaves through the back. Blender's subsurface does on
+        // thin walls only; on a solid object it exits near where it entered, like diffuse.
+        diffuse_transmission: if s.geometry_thin_walled {
+            s.subsurface_weight
+        } else {
+            0.0
+        },
         specular_transmission: s.transmission_weight,
         attenuation_color: s.transmission_color.to_array(),
         attenuation_distance: if s.transmission_depth > 0.0 {

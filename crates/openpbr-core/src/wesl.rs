@@ -1312,7 +1312,17 @@ fn emit_pbr_lobe_assignments(
     );
     let _ = writeln!(
         out,
-        "    pbr_input.material.clearcoat = opbr_coat_w;\n    pbr_input.material.clearcoat_perceptual_roughness = opbr_coat_r;\n    pbr_input.material.diffuse_transmission = opbr_sss_w;"
+        "    pbr_input.material.clearcoat = opbr_coat_w;\n    pbr_input.material.clearcoat_perceptual_roughness = opbr_coat_r;"
+    );
+    // Bevy's diffuse transmission leaves through the back: only thin-walled subsurface does.
+    let thin = match &surface.geometry_thin_walled {
+        Input::Constant(thin) => thin.to_string(),
+        Input::Expression(ExprId(i)) => format!("e{i}.x > 0.5"),
+        Input::Texture(_) | Input::Attribute(_) => "false".to_owned(),
+    };
+    let _ = writeln!(
+        out,
+        "    pbr_input.material.diffuse_transmission = select(0.0, opbr_sss_w, {thin});"
     );
     let _ = writeln!(
         out,

@@ -82,6 +82,11 @@ fn configure_lobe_defaults(kind: &str, surface: &mut OpenPbrSurface) -> &'static
         "ShaderNodeBsdfTranslucent" | "ShaderNodeSubsurfaceScattering" => {
             surface.specular_ior = Input::Constant(1.0);
             surface.subsurface_weight = Input::Constant(1.0);
+            // Translucency sends diffuse light through the surface, as a thin-walled
+            // subsurface does; subsurface scattering leaves mostly where it entered.
+            if kind == "ShaderNodeBsdfTranslucent" {
+                surface.geometry_thin_walled = Input::Constant(true);
+            }
             "base_color"
         }
         "ShaderNodeBsdfGlossy" | "ShaderNodeBsdfAnisotropic" => {
