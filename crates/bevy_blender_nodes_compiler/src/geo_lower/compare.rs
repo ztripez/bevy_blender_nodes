@@ -50,7 +50,14 @@ pub(super) fn compare(
     if ty == "STRING" {
         let read = |id| super::strings::input(scope.tree, node, id);
         let (Ok(a), Ok(b)) = (read("A"), read("B")) else {
-            return unsupported_operation("Compare requires constant strings", node, scope, ctx);
+            let not_equal = match op {
+                CompareOp::Equal => false,
+                CompareOp::NotEqual => true,
+                _ => return unsupported_operation(operation, node, scope, ctx),
+            };
+            return Some(super::zones_vol::string_ops::lower_compare(
+                node, not_equal, scope, ctx, depth,
+            ));
         };
         return Some(ctx.prog.push(GeoInstr::ConstBool(match op {
             CompareOp::Equal => a == b,

@@ -573,3 +573,42 @@ fn geometry_image_texture_samples_exported_pixels() {
         AttrValue::Vec3(bevy_math::Vec3::new(0.0, 0.5, 0.0))
     );
 }
+
+#[test]
+fn runtime_string_compare_checks_split_items() {
+    for (operation, expected) in [("EQUAL", true), ("NOT_EQUAL", false)] {
+        let compare = node(
+            "Fn",
+            "FunctionNodeCompare",
+            &[
+                ("data_type", SocketValue::Str("STRING".into())),
+                ("operation", SocketValue::Str(operation.into())),
+            ],
+            vec![text("A", ""), text("B", "é b")],
+            vec![sock("Result", "NodeSocketBool", None)],
+        );
+        let value = probe_graph(compare, "BOOLEAN", "as_string() ==", |tree| {
+            tree.nodes.extend([
+                node(
+                    "Split",
+                    "FunctionNodeSplitString",
+                    &[],
+                    vec![text("String", "a;é b"), text("Separator", ";")],
+                    vec![text("List", "")],
+                ),
+                node(
+                    "Get",
+                    "GeometryNodeListGetItem",
+                    &[("socket_type", SocketValue::Str("STRING".into()))],
+                    vec![text("List", ""), int("Index", 1)],
+                    vec![text("Value", "")],
+                ),
+            ]);
+            tree.links.extend([
+                link("Split", "List", "Get", "List", 0),
+                link("Get", "Value", "Fn", "A", 0),
+            ]);
+        });
+        assert_eq!(value, AttrValue::Bool(expected), "{operation}");
+    }
+}

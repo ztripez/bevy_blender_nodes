@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 mod foreach_emit;
 mod image_ops;
-mod string_ops;
+pub(super) mod string_ops;
 
 pub use image_ops::ImageSampler;
 

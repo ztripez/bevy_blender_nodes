@@ -25,6 +25,11 @@ pub enum StringOpKind {
         /// `true` for the `Length` output.
         length: bool,
     },
+    /// `Compare` of two strings (`Equal` or `Not Equal`); `arg` is `B`.
+    Compare {
+        /// `true` for `Not Equal`.
+        not_equal: bool,
+    },
 }
 
 impl StringOpKind {
@@ -34,6 +39,7 @@ impl StringOpKind {
             Self::Split => RustValKind::Dyn,
             Self::Float { length: false } => RustValKind::Float,
             Self::Float { length: true } | Self::Int { .. } => RustValKind::Int,
+            Self::Compare { .. } => RustValKind::Bool,
         }
     }
 }
@@ -108,6 +114,24 @@ pub(super) fn lower(
     )
 }
 
+/// Lowers a string `Compare` whose operands are not both constant.
+pub(in crate::geo_lower) fn lower_compare(
+    node: &GraphNodeIr,
+    not_equal: bool,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let (text, _) = string_input(node, "A", 0, scope, ctx, depth);
+    let (arg, _) = string_input(node, "B", 1, scope, ctx, depth);
+    ctx.prog
+        .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::StringOp {
+            op: StringOpKind::Compare { not_equal },
+            text,
+            arg,
+        })))
+}
+
 /// Applies `op` to evaluated operands.
 fn apply(op: StringOpKind, text: &DynamicVal, arg: &DynamicVal) -> DynamicVal {
     let s = text.as_string();
@@ -124,6 +148,9 @@ fn apply(op: StringOpKind, text: &DynamicVal, arg: &DynamicVal) -> DynamicVal {
         StringOpKind::Int { length } => {
             let (v, l) = volume::string_to_int(&s, arg.as_i32());
             DynamicVal::Int(if length { l } else { v })
+        }
+        StringOpKind::Compare { not_equal } => {
+            DynamicVal::Bool((s == arg.as_string()) != not_equal)
         }
     }
 }
@@ -165,6 +192,7 @@ pub(super) fn eval_field(
     match eval_readonly(state, op, text, arg, ectx) {
         DynamicVal::Float(v) => FieldVal::Float(v),
         DynamicVal::Int(v) => FieldVal::Int(v),
+        DynamicVal::Bool(v) => FieldVal::Bool(v),
         other => FieldVal::Bool(!other.as_list().items.is_empty()),
     }
 }
@@ -191,6 +219,10 @@ pub(super) fn rust_expr(
             let base = rust_ssa::call_field_as(arg, kinds, RustValKind::Int, "g", "dom", "i");
             let field = u8::from(length);
             format!("volume::string_to_int(&({t}).as_string(), {base}).{field}")
+        }
+        StringOpKind::Compare { not_equal } => {
+            let b = rust_ssa::call_field_as(arg, kinds, RustValKind::Dyn, "g", "dom", "i");
+            format!("((({t}).as_string() == ({b}).as_string()) != {not_equal})")
         }
     };
     rust_ssa::coerce_expr(&raw, op.rust_kind(), out_kind)
