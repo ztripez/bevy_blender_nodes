@@ -44,6 +44,8 @@ ATTR_READERS = {
     "QUATERNION": ("value", 4),
     "FLOAT4X4": ("value", 16),
 }
+# Editor selection layers `from_pydata` allocates on its own.
+PYDATA_SELECTION = (".select_vert", ".select_edge", ".select_poly")
 SNAPSHOT_DOMAINS = ("POINT", "EDGE", "FACE", "CORNER", "CURVE", "INSTANCE")
 
 
@@ -158,7 +160,7 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     mesh.update()
 
     # `from_pydata` allocates editor selection attributes that `modifier_apply` omits.
-    for sel_attr in (".select_vert", ".select_edge", ".select_poly"):
+    for sel_attr in PYDATA_SELECTION:
         if sel_attr in mesh.attributes and sel_attr not in expected_mesh.attributes:
             mesh.attributes.remove(mesh.attributes[sel_attr])
 
@@ -238,6 +240,9 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         if exp_attr is not None and exp_attr.domain == domain:
             if exp_attr.data_type in {"FLOAT2", "FLOAT_VECTOR", "FLOAT_COLOR", "BYTE_COLOR", "FLOAT", "INT", "BOOLEAN", "QUATERNION", "FLOAT4X4"}:
                 target_type = exp_attr.data_type
+        if name in PYDATA_SELECTION and name in mesh.attributes:
+            # `from_pydata` filled this with its own default selection; geo-bevy's values win.
+            mesh.attributes.remove(mesh.attributes[name])
         if name in mesh.attributes:
             continue
         battr = mesh.attributes.new(name=name, type=target_type, domain=domain)

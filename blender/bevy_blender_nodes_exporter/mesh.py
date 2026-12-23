@@ -25,10 +25,31 @@ def column(collection, field, width, dtype=np.float32):
     return array if width != 1 else array[:, 0]
 
 
-def attributes(mesh):
-    """Yield named user attributes on supported polygon-mesh domains."""
+# Internal layers Blender's own geometry comparator ignores (`ignored_attribute` in
+# `blenkernel/intern/geometry_compare.cc`): UV selection and pin state, editor-only.
+COMPARE_IGNORED_INTERNAL = (".uv_select_vert", ".uv_select_edge", ".uv_select_face")
+
+
+# Position and topology layers, exported through dedicated fields instead.
+TOPOLOGY_ATTRIBUTES = ("position", ".edge_verts", ".corner_vert", ".corner_edge")
+
+
+def carried_internal(name):
+    """Whether an internal (dot-prefixed) attribute is carried into node evaluation."""
+    return not (name.startswith(".pn.") or name.startswith(".a_") or name in COMPARE_IGNORED_INTERNAL)
+
+
+def attributes(mesh, include_internal=False):
+    """Yield named attributes on supported polygon-mesh domains.
+
+    User attributes always; internal ones such as `.sculpt_mask`, `.sculpt_face_set` and
+    `.select_vert` only with `include_internal`, for a mesh that feeds node evaluation:
+    Blender's nodes carry those through like any other attribute.
+    """
     for attr in mesh.attributes:
-        if attr.is_internal or attr.name == "position" or getattr(attr, "is_required", False):
+        if attr.name in TOPOLOGY_ATTRIBUTES or getattr(attr, "is_required", False):
+            continue
+        if attr.is_internal and not (include_internal and carried_internal(attr.name)):
             continue
         if attr.data_type not in ATTRIBUTE_TYPES:
             raise ValueError(f"{mesh.name}.{attr.name}: unsupported {attr.data_type} mesh attribute")
@@ -53,7 +74,7 @@ def geometry_mesh(mesh, material_slots):
         "face_materials": [material_slots[face.material_index] if material_slots else 0
                            for face in mesh.polygons],
         "attributes": [{"name": a.name, "domain": a.domain.title(), "values": {k: v.tolist()}}
-                       for a, k, v in attributes(mesh)],
+                       for a, k, v in attributes(mesh, include_internal=True)],
     }
 
 
