@@ -44,6 +44,48 @@ impl StringOpKind {
     }
 }
 
+/// `true` when `reg` yields a list (a list operand would need per-item broadcasting).
+fn is_list(ctx: &GeoLowerCtx<'_>, reg: GeoReg) -> bool {
+    use crate::geo_lower::closures_bundles::CbInstr;
+    let Some(GeoInstr::ZonesVol(zv)) = ctx.prog.instructions.get(reg.0 as usize) else {
+        return false;
+    };
+    match zv.as_ref() {
+        ZonesVolInstr::StringOp {
+            op: StringOpKind::Split,
+            ..
+        } => true,
+        ZonesVolInstr::Cb(cb) => matches!(
+            cb.as_ref(),
+            CbInstr::ClosureListRun { .. }
+                | CbInstr::ListSlot { .. }
+                | CbInstr::FieldToList { .. }
+                | CbInstr::FilterList { .. }
+                | CbInstr::SortList { .. }
+        ),
+        _ => false,
+    }
+}
+
+/// Reports a list operand of `node`; Blender would broadcast over its items.
+fn reject_lists(
+    node: &GraphNodeIr,
+    regs: &[GeoReg],
+    scope: &TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+) -> bool {
+    if regs.iter().any(|r| is_list(ctx, *r)) {
+        crate::geo_lower::node_error(
+            "list operands of string nodes are unsupported".into(),
+            node,
+            scope,
+            ctx,
+        );
+        return true;
+    }
+    false
+}
+
 /// A constant-folded string input, or the runtime string value of that socket.
 fn string_input(
     node: &GraphNodeIr,
@@ -104,6 +146,9 @@ pub(super) fn lower(
         }
         (StringOpKind::Float { length }, text)
     };
+    if reject_lists(node, &[text, arg], scope, ctx) {
+        return None;
+    }
     Some(
         ctx.prog
             .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::StringOp {
@@ -121,15 +166,20 @@ pub(in crate::geo_lower) fn lower_compare(
     scope: &mut TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
-) -> GeoReg {
+) -> Option<GeoReg> {
     let (text, _) = string_input(node, "A", 0, scope, ctx, depth);
     let (arg, _) = string_input(node, "B", 1, scope, ctx, depth);
-    ctx.prog
-        .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::StringOp {
-            op: StringOpKind::Compare { not_equal },
-            text,
-            arg,
-        })))
+    if reject_lists(node, &[text, arg], scope, ctx) {
+        return None;
+    }
+    Some(
+        ctx.prog
+            .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::StringOp {
+                op: StringOpKind::Compare { not_equal },
+                text,
+                arg,
+            }))),
+    )
 }
 
 /// Applies `op` to evaluated operands.

@@ -55,9 +55,7 @@ pub(super) fn compare(
                 CompareOp::NotEqual => true,
                 _ => return unsupported_operation(operation, node, scope, ctx),
             };
-            return Some(super::zones_vol::string_ops::lower_compare(
-                node, not_equal, scope, ctx, depth,
-            ));
+            return super::zones_vol::string_ops::lower_compare(node, not_equal, scope, ctx, depth);
         };
         return Some(ctx.prog.push(GeoInstr::ConstBool(match op {
             CompareOp::Equal => a == b,
