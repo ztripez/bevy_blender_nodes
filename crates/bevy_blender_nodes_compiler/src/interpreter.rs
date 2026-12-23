@@ -1295,16 +1295,20 @@ fn eval_geo_instance_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Optio
             }
             let inst_geo = instance.map(|ir| eval_geo_reg(state, ir));
             let base = eval_geo_reg(state, *points);
-            Some(base.map_point_components_ref(|g| {
-                let field = |r, i| eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, i));
-                g.instance_on_points(
-                    inst_geo.as_deref(),
-                    |_, i| selection.is_none_or(|r| field(r, i).as_bool()),
-                    *pick_instance,
-                    |_, i| instance_index.map_or(0, |r| field(r, i).as_i32()),
-                    |_, i| rotation.map_or(Vec3::ZERO, |r| field(r, i).as_vec3()),
-                    |_, i| scale.map_or(Vec3::ONE, |r| field(r, i).as_vec3()),
-                )
+            // Blender instances on the points of every nested instance as well.
+            Some((*base).clone().map_real_geometry(|real| {
+                real.map_point_components_ref(|g| {
+                    let field =
+                        |r, i| eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, i));
+                    g.instance_on_points(
+                        inst_geo.as_deref(),
+                        |_, i| selection.is_none_or(|r| field(r, i).as_bool()),
+                        *pick_instance,
+                        |_, i| instance_index.map_or(0, |r| field(r, i).as_i32()),
+                        |_, i| rotation.map_or(Vec3::ZERO, |r| field(r, i).as_vec3()),
+                        |_, i| scale.map_or(Vec3::ONE, |r| field(r, i).as_vec3()),
+                    )
+                })
             }))
         }
         _ => eval_geo_instance_transform_ops(state, instr),
@@ -3071,6 +3075,33 @@ fn eval_field_texture(
 }
 
 /// A vector switch converts a color branch to a vector, which drops its alpha.
+/// Blender's default value for an Index Switch of type `ty` (`CPPType::default_value`): zero,
+/// false, black with zero alpha, or the identity rotation and matrix. A color stays RGB, like the
+/// generated code, unless a branch carries alpha.
+fn index_switch_default(
+    state: &InterpState<'_>,
+    branches: &[GeoReg],
+    ty: crate::geo_lower::SwitchValueType,
+    ectx: EvalContext<'_>,
+) -> FieldVal {
+    use crate::geo_lower::SwitchValueType as T;
+    match ty {
+        T::Int => FieldVal::Int(0),
+        T::Bool => FieldVal::Bool(false),
+        T::Color
+            if branches
+                .iter()
+                .any(|&b| matches!(eval_field(state, b, ectx), FieldVal::Color(_))) =>
+        {
+            FieldVal::Color(Vec4::ZERO)
+        }
+        T::Vec3 | T::Color => FieldVal::Vec3(Vec3::ZERO),
+        T::Quat => FieldVal::Quat(Quat::IDENTITY),
+        T::Mat4 => FieldVal::Mat4(Mat4::IDENTITY),
+        T::Float | T::Collection | T::Object => FieldVal::Float(0.0),
+    }
+}
+
 fn without_vector_alpha(value: FieldVal, ty: crate::geo_lower::SwitchValueType) -> FieldVal {
     match value {
         FieldVal::Color(c) if ty == crate::geo_lower::SwitchValueType::Vec3 => {
@@ -3140,13 +3171,10 @@ fn eval_field_wave_or_switch(
             ty,
         } => {
             let idx = eval_field(state, *index, ectx).as_i32();
-            if let Some(&b) = branches
-                .get(idx.max(0) as usize)
-                .or_else(|| branches.last())
-            {
-                without_vector_alpha(eval_field(state, b, ectx), *ty)
-            } else {
-                FieldVal::Float(0.0)
+            match usize::try_from(idx).ok().and_then(|i| branches.get(i)) {
+                Some(&b) => without_vector_alpha(eval_field(state, b, ectx), *ty),
+                // Blender fills an out-of-range index with the type's default value.
+                None => index_switch_default(state, branches, *ty, ectx),
             }
         }
         _ => eval_field_matrices_and_utils(state, instr, ectx),

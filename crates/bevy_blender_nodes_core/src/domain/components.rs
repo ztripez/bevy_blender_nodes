@@ -200,6 +200,42 @@ impl GeoData {
         self.map_references(&mut f, &mut BTreeMap::new(), None)
     }
 
+    /// Blender's `foreach_real_geometry`: applies `f` to the real (non-instance) geometry at
+    /// every level of inline instance nesting, and joins each result after the instances of its
+    /// level, which keeps the existing instances first. Packed collection entries stay opaque.
+    #[must_use]
+    pub fn map_real_geometry(self, mut f: impl FnMut(&Self) -> Self) -> Self {
+        self.map_real_levels(&mut f, &mut BTreeMap::new())
+    }
+
+    fn map_real_levels(
+        mut self,
+        f: &mut impl FnMut(&Self) -> Self,
+        converted: &mut BTreeMap<*const Self, Arc<Self>>,
+    ) -> Self {
+        let mut instances = std::mem::take(&mut self.instances);
+        for instance in &mut instances {
+            if let InstanceSource::InlineGeometry(child) = &mut instance.source {
+                let key = Arc::as_ptr(child);
+                if let Some(cached) = converted.get(&key) {
+                    Arc::clone_from(child, cached);
+                } else {
+                    *child = Arc::new((**child).clone().map_real_levels(f, converted));
+                    converted.insert(key, Arc::clone(child));
+                }
+            }
+        }
+        let real = f(&self);
+        if instances.is_empty() {
+            return real;
+        }
+        let existing = Self {
+            instances,
+            ..Self::default()
+        };
+        Self::join(&[existing, real])
+    }
+
     fn map_references(
         mut self,
         f: &mut impl FnMut(Self) -> Self,
@@ -351,4 +387,53 @@ fn join_tables(tables: &[&PointTable]) -> PointTable {
         }
     }
     joined
+}
+
+#[cfg(test)]
+mod real_geometry_tests {
+    use super::super::PlacedInstance;
+    use super::*;
+
+    fn points(xs: &[f32]) -> GeoData {
+        let mut geo = GeoData::default();
+        geo.points.positions = xs.iter().map(|&x| Vec3::new(x, 0., 0.)).collect();
+        geo
+    }
+
+    fn inline(child: GeoData) -> PlacedInstance {
+        PlacedInstance {
+            position_zup: Vec3::ZERO,
+            rotation_euler_zup: Vec3::ZERO,
+            scale_zup: Vec3::ONE,
+            source: InstanceSource::InlineGeometry(Arc::new(child)),
+            attributes: BTreeMap::new(),
+        }
+    }
+
+    /// Blender's `foreach_real_geometry` runs on every level and joins each result after the
+    /// instances already on that level.
+    #[test]
+    fn real_geometry_is_mapped_at_every_level_after_the_instances() {
+        let mut nested = points(&[2.]);
+        nested.instances.push(inline(points(&[3., 4.])));
+        let mut top = points(&[1.]);
+        top.instances.push(inline(nested));
+        let mut calls = Vec::new();
+        let mapped = top.map_real_geometry(|real| {
+            calls.push(real.points.positions.len());
+            assert!(real.instances.is_empty());
+            let mut out = GeoData::default();
+            out.instances.push(inline(real.clone()));
+            out
+        });
+        // Innermost first, then outwards; every call sees only its own real points.
+        assert_eq!(calls, [2, 1, 1]);
+        assert!(mapped.points.positions.is_empty());
+        assert_eq!(mapped.instances.len(), 2);
+        let InstanceSource::InlineGeometry(first) = &mapped.instances[0].source else {
+            panic!("the old instance stays first");
+        };
+        // The nested level keeps its old instance, then its new one.
+        assert_eq!(first.instances.len(), 2);
+    }
 }

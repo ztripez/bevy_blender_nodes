@@ -630,3 +630,26 @@ fn object_info_runs_the_objects_modifier() {
         assert!((p.z - 2.0).abs() < 1e-6, "position {p}");
     }
 }
+
+#[test]
+fn pick_instance_defaults_to_the_point_index() {
+    // Points 0, 2 and 4 take the cube (8 vertices), 1, 3 and 5 the quads (6 vertices).
+    let geo = both("pick_instance_by_index");
+    assert_eq!(geo.points.positions.len(), 3 * 8 + 3 * 6);
+}
+
+#[test]
+fn instance_on_points_reaches_nested_instances() {
+    // Each of the six nested cubes gets a cube on its eight corners; the quads add six more.
+    let geo = both("instance_on_nested_points");
+    assert_eq!(geo.points.positions.len(), 6 * 8 * 8 + 6 * 8);
+    // The existing (nested) instances come first, as in Blender's `foreach_real_geometry`.
+    let first = geo.points.positions[0];
+    assert!((first.x + 0.25).abs() < 1e-6, "first position {first}");
+}
+
+#[test]
+fn index_switch_past_its_items_gives_the_default() {
+    let geo = both("index_switch_out_of_range");
+    assert_eq!(ints(&geo, Domain::Point, "picked"), [7, 9, 0, 0, 0, 0]);
+}

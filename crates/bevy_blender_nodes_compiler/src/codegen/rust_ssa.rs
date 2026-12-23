@@ -1507,7 +1507,7 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
                 |sr| point_field(sr, kinds, RustValKind::Vec3),
             );
             format!(
-                "Arc::new(reg_{0}.map_point_components_ref(|pts_g| pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc})))",
+                "Arc::new((*reg_{0}).clone().map_real_geometry(|real| real.map_point_components_ref(|pts_g| pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc}))))",
                 points.0
             )
         }
@@ -3169,9 +3169,11 @@ fn emit_field_wave_or_switch_body(
                     .iter()
                     .map(|b| call_field_as(*b, kinds, out_kind, "g", "dom", "i"))
                     .collect();
+                // Blender fills an out-of-range index with the type's default value.
                 format!(
-                    "{{ let opts = [{}]; let k = ({idx}).max(0) as usize; opts.get(k).copied().unwrap_or_else(|| opts[opts.len() - 1]) }}",
-                    opts.join(", ")
+                    "{{ let opts = [{}]; usize::try_from({idx}).ok().and_then(|k| opts.get(k).copied()).unwrap_or({}) }}",
+                    opts.join(", "),
+                    out_kind.default_expr_str()
                 )
             }
         }

@@ -3211,25 +3211,6 @@ fn eval_geo_socket_f32_if_not(
     ((value - identity).abs() > 1e-7).then(|| ctx.prog.push(GeoInstr::ConstFloat(value)))
 }
 
-fn eval_geo_socket_int_if_nonzero(
-    node: &GraphNodeIr,
-    sock_name: &str,
-    scope: &mut TreeScope<'_>,
-    ctx: &mut GeoLowerCtx<'_>,
-    depth: usize,
-) -> Option<GeoReg> {
-    let sock = sockets::input(node, sock_name)?;
-    if has_incoming_link(scope.tree, &node.name, &sock.identifier) {
-        Some(eval_geo_socket(node, sock, scope, ctx, depth))
-    } else if let Some(def) = &sock.default_value
-        && def.as_i32() != 0
-    {
-        Some(ctx.prog.push(GeoInstr::ConstInt(def.as_i32())))
-    } else {
-        None
-    }
-}
-
 pub(super) fn eval_geo_socket(
     node: &GraphNodeIr,
     sock: &NodeSocketIr,
@@ -4784,8 +4765,15 @@ fn lower_instance_transform_node(
             let pick_instance = sockets::input(node, "Pick Instance")
                 .and_then(|s| s.default_value.as_ref())
                 .is_some_and(SocketValue::as_bool);
-            let instance_index =
-                eval_geo_socket_int_if_nonzero(node, "Instance Index", scope, ctx, depth + 1);
+            // Blender's `Instance Index` defaults to the implicit Index field when unlinked
+            // (`NODE_DEFAULT_INPUT_ID_INDEX_FIELD`), not to the socket's hidden value.
+            let instance_index = match sockets::input(node, "Instance Index") {
+                Some(sock) if has_incoming_link(scope.tree, &node.name, &sock.identifier) => {
+                    Some(eval_geo_socket(node, sock, scope, ctx, depth + 1))
+                }
+                Some(_) if pick_instance => Some(ctx.prog.push(GeoInstr::FieldIndex)),
+                _ => None,
+            };
             let rotation = eval_geo_socket_vec3_if_nonidentity(
                 node,
                 "Rotation",
