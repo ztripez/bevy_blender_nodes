@@ -290,7 +290,9 @@ fn fixed_compound_kind(instr: &GeoInstr) -> Option<RustValKind> {
             output: MatrixSvdOut::U | MatrixSvdOut::V,
             ..
         } => Some(RustValKind::Mat4),
-        GeoInstr::CombineXyz { alpha: Some(_), .. } => Some(RustValKind::Color),
+        GeoInstr::CombineXyz { alpha: Some(_), .. } | GeoInstr::ColorParam { .. } => {
+            Some(RustValKind::Color)
+        }
         _ => None,
     }
 }
@@ -2189,6 +2191,26 @@ fn emit_field_leaf_body(
                 Some(format!("Vec3::new({x:?}_f32, {y:?}_f32, {z:?}_f32)"))
             }
         }
+        GeoInstr::ColorParam {
+            name,
+            rust_ident,
+            default_value: [r, g, b, a],
+        } => {
+            if bundle
+                .report
+                .inputs
+                .iter()
+                .any(|c| c.input.name == *name && c.primary_stage == ExecStage::CpuCreation)
+            {
+                Some(format!("self.{rust_ident}"))
+            } else if has_dynamic {
+                Some(format!("dynamic.{rust_ident}"))
+            } else {
+                Some(format!(
+                    "Vec4::new({r:?}_f32, {g:?}_f32, {b:?}_f32, {a:?}_f32)"
+                ))
+            }
+        }
         GeoInstr::DrivenParam { variables, expr } => {
             Some(emit_driver_expr_rust(expr, variables, bundle, has_dynamic))
         }
@@ -3426,6 +3448,9 @@ pub fn emit_driver_expr_rust(
                         format!("(if {accessor} {{ 1.0_f32 }} else {{ 0.0_f32 }})")
                     }
                     bevy_blender_nodes_ir::ValueType::Int => format!("({accessor} as f32)"),
+                    bevy_blender_nodes_ir::ValueType::Vec3
+                    | bevy_blender_nodes_ir::ValueType::Color
+                    | bevy_blender_nodes_ir::ValueType::Rotation => format!("{accessor}.x"),
                     _ => accessor,
                 }
             } else {

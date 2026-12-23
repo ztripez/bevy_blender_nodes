@@ -1058,10 +1058,10 @@ fn invalid_exposed_parameter_types_and_field_collisions_are_reported() {
     let mut project = build_archetype_2_project();
     project.inputs.extend([
         mod_input(
-            "Tint",
-            "tint",
-            ValueType::Color,
-            SocketValue::Vec4([1.0; 4]),
+            "Placement",
+            "placement",
+            ValueType::Matrix,
+            SocketValue::Mat4([0.0; 16]),
         ),
         mod_input("Count A", "count", ValueType::Int, SocketValue::Int(3)),
         mod_input("Count B", "count", ValueType::Int, SocketValue::Int(4)),
@@ -1071,7 +1071,7 @@ fn invalid_exposed_parameter_types_and_field_collisions_are_reported() {
         report
             .diagnostics
             .iter()
-            .any(|d| d.node == "Tint" && d.message.contains("Color"))
+            .any(|d| d.node == "Placement" && d.message.contains("Matrix"))
     );
     assert!(
         report

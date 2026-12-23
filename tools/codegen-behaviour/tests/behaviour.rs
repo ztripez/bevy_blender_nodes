@@ -590,3 +590,26 @@ fn star_outer_points_selection_stays_anonymous() {
         .collect();
     assert_eq!(outer, [true, false, true, false, true, false]);
 }
+
+#[test]
+fn color_and_rotation_parameters_reach_the_graph() {
+    let geo = both("color_and_rotation_params");
+    match geo.points.attributes.get(&(Domain::Point, "tint".into())) {
+        Some(AttrColumn::Color(values)) => {
+            assert!(
+                values
+                    .iter()
+                    .all(|c| Vec4::from_array(*c).abs_diff_eq(Vec4::new(0.2, 0.4, 0.6, 0.25), 1e-7)),
+                "{values:?}"
+            );
+        }
+        other => panic!("tint: expected a color column, got {other:?}"),
+    }
+    match geo.points.attributes.get(&(Domain::Point, "turned".into())) {
+        Some(AttrColumn::Vec3(values)) => assert!(
+            values.iter().all(|v| v.abs_diff_eq(Vec3::Y, 1e-6)),
+            "{values:?}"
+        ),
+        other => panic!("turned: expected a vector column, got {other:?}"),
+    }
+}

@@ -248,6 +248,8 @@ fn validate_asset_inputs(project: &ProjectIr, diagnostics: &mut Vec<CompilerDiag
                 | ValueType::Int
                 | ValueType::Bool
                 | ValueType::Vec3
+                | ValueType::Color
+                | ValueType::Rotation
                 | ValueType::Collection
                 | ValueType::Object
         ) {

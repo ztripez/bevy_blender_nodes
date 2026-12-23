@@ -155,6 +155,7 @@ pub(crate) struct InterpState<'a> {
     pub(crate) prog: &'a GeoSsaProgram,
     params: &'a BTreeMap<String, f32>,
     vectors: BTreeMap<String, [f32; 3]>,
+    colors: BTreeMap<String, [f32; 4]>,
     input_geo: GeoData,
     pub(crate) empty_geo: GeoData,
     curves: BTreeMap<String, Arc<EvaluatedCurve>>,
@@ -184,6 +185,7 @@ impl<'a> InterpState<'a> {
             prog,
             params,
             vectors: BTreeMap::new(),
+            colors: BTreeMap::new(),
             input_geo,
             empty_geo: GeoData::default(),
             curves,
@@ -248,6 +250,13 @@ pub fn eval_geometry_with_inputs(
         .iter()
         .filter_map(|(k, v)| match v {
             bevy_blender_nodes_ir::SocketValue::Vec3(vector) => Some((k.clone(), *vector)),
+            _ => None,
+        })
+        .collect();
+    state.colors = inputs
+        .iter()
+        .filter_map(|(k, v)| match v {
+            bevy_blender_nodes_ir::SocketValue::Vec4(rgba) => Some((k.clone(), *rgba)),
             _ => None,
         })
         .collect();
@@ -1916,11 +1925,8 @@ pub(crate) fn eval_field(state: &InterpState<'_>, reg: GeoReg, ectx: EvalContext
     eval_field_texture_or_switch(state, instr, ectx)
 }
 
-fn eval_field_leaf_or_query(
-    state: &InterpState<'_>,
-    instr: &GeoInstr,
-    ectx: EvalContext<'_>,
-) -> Option<FieldVal> {
+/// Value of a modifier parameter instruction, falling back to its authored default.
+fn eval_param(state: &InterpState<'_>, instr: &GeoInstr) -> Option<FieldVal> {
     match instr {
         GeoInstr::InputParam {
             name,
@@ -1945,6 +1951,26 @@ fn eval_field_leaf_or_query(
         } => Some(FieldVal::Vec3(Vec3::from_array(
             *state.vectors.get(name).unwrap_or(default_value),
         ))),
+        GeoInstr::ColorParam {
+            name,
+            default_value,
+            ..
+        } => Some(FieldVal::Color(Vec4::from_array(
+            *state.colors.get(name).unwrap_or(default_value),
+        ))),
+        _ => None,
+    }
+}
+
+fn eval_field_leaf_or_query(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> Option<FieldVal> {
+    if let Some(value) = eval_param(state, instr) {
+        return Some(value);
+    }
+    match instr {
         GeoInstr::DrivenParam { variables, expr } => {
             Some(FieldVal::Float(expr.eval(variables, state.params)))
         }

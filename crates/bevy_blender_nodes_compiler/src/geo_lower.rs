@@ -312,6 +312,15 @@ pub enum GeoInstr {
         /// Authored XYZ value in Blender space.
         default_value: [f32; 3],
     },
+    /// Linear RGBA modifier input used in geometry fields.
+    ColorParam {
+        /// Canonical Blender input name.
+        name: String,
+        /// Generated Rust component field name.
+        rust_ident: String,
+        /// Authored linear RGBA value.
+        default_value: [f32; 4],
+    },
     /// Modifier input socket driven by a Blender F-Curve [`DriverExprIr`].
     DrivenParam {
         /// Driver variable name -> canonical asset input name.
@@ -1922,7 +1931,11 @@ impl GeoSsaProgram {
         let mut out = BTreeSet::new();
         for r in reachable {
             match self.instructions.get(r.0 as usize) {
-                Some(GeoInstr::InputParam { name, .. } | GeoInstr::VectorParam { name, .. }) => {
+                Some(
+                    GeoInstr::InputParam { name, .. }
+                    | GeoInstr::VectorParam { name, .. }
+                    | GeoInstr::ColorParam { name, .. },
+                ) => {
                     out.insert(name.clone());
                 }
                 Some(GeoInstr::DrivenParam { variables, expr }) => {
@@ -2120,6 +2133,7 @@ impl GeoInstr {
             Self::InputGeometry
             | Self::InputParam { .. }
             | Self::VectorParam { .. }
+            | Self::ColorParam { .. }
             | Self::DrivenParam { .. }
             | Self::ConstFloat(_)
             | Self::ConstInt(_)
@@ -2898,27 +2912,8 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
                 variables: drv.variables.clone(),
                 expr: drv.expr.clone(),
             })
-        } else if inp.value_type == ValueType::Vec3 {
-            prog.push(GeoInstr::VectorParam {
-                name: inp.name.clone(),
-                rust_ident: inp.rust_ident.clone(),
-                default_value: inp.default_value.as_vec3(),
-            })
         } else {
-            let default_value = if inp.value_type == ValueType::Menu
-                && let Some(label) = inp.default_value.as_str()
-            {
-                bevy_blender_nodes_core::menu_tag(label) as f32
-            } else {
-                inp.default_value.as_f32()
-            };
-            prog.push(GeoInstr::InputParam {
-                name: inp.name.clone(),
-                rust_ident: inp.rust_ident.clone(),
-                default_value,
-                is_int: matches!(inp.value_type, ValueType::Int | ValueType::Menu),
-                is_bool: inp.value_type == ValueType::Bool,
-            })
+            push_param(inp, &mut prog)
         };
         root_bindings.insert(identifier.clone(), reg);
     }
@@ -2942,6 +2937,46 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
     collections::validate_sources(&mut lctx);
     volume_ops::validate(&prog, &root_tree.name, &mut diagnostics);
     (prog, diagnostics)
+}
+
+/// Pushes the parameter instruction reading modifier input `inp`.
+fn push_param(inp: &bevy_blender_nodes_ir::AssetInputIr, prog: &mut GeoSsaProgram) -> GeoReg {
+    if matches!(inp.value_type, ValueType::Vec3 | ValueType::Rotation) {
+        // Rotation sockets are authored and exposed as XYZ Euler angles in radians.
+        prog.push(GeoInstr::VectorParam {
+            name: inp.name.clone(),
+            rust_ident: inp.rust_ident.clone(),
+            default_value: inp.default_value.as_vec3(),
+        })
+    } else if inp.value_type == ValueType::Color {
+        let default_value = match inp.default_value {
+            SocketValue::Vec4(rgba) => rgba,
+            ref other => {
+                let [r, g, b] = other.as_vec3();
+                [r, g, b, 1.0]
+            }
+        };
+        prog.push(GeoInstr::ColorParam {
+            name: inp.name.clone(),
+            rust_ident: inp.rust_ident.clone(),
+            default_value,
+        })
+    } else {
+        let default_value = if inp.value_type == ValueType::Menu
+            && let Some(label) = inp.default_value.as_str()
+        {
+            bevy_blender_nodes_core::menu_tag(label) as f32
+        } else {
+            inp.default_value.as_f32()
+        };
+        prog.push(GeoInstr::InputParam {
+            name: inp.name.clone(),
+            rust_ident: inp.rust_ident.clone(),
+            default_value,
+            is_int: matches!(inp.value_type, ValueType::Int | ValueType::Menu),
+            is_bool: inp.value_type == ValueType::Bool,
+        })
+    }
 }
 
 pub(super) struct GeoLowerCtx<'a> {

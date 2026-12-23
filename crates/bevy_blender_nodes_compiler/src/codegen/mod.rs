@@ -20,7 +20,7 @@ use crate::{
         wesl_vertex::emit_vertex_wesl,
     },
 };
-use bevy_blender_nodes_ir::{AlphaModeIr, ExecStage, ValueType};
+use bevy_blender_nodes_ir::{AlphaModeIr, ExecStage, SocketValue, ValueType};
 use image::{ImageBuffer, Rgba};
 use openpbr_core::{Input, WrapMode};
 use serde::{Deserialize, Serialize};
@@ -460,11 +460,26 @@ fn format_param_structs(bundle: &CompiledAssetBundle) -> FormattedParamStructs {
         let (ty_str, def_lit, as_f32_expr) = match cls.input.value_type {
             // Collection datablocks have already been bound in the generated graph.
             ValueType::Collection | ValueType::Object => continue,
-            ValueType::Vec3 => {
+            // Rotations are XYZ Euler angles in radians, as Blender shows them.
+            ValueType::Vec3 | ValueType::Rotation => {
                 let [x, y, z] = cls.input.default_value.as_vec3();
                 (
                     "Vec3",
                     format!("Vec3::new({x:?}, {y:?}, {z:?})"),
+                    String::new(),
+                )
+            }
+            ValueType::Color => {
+                let [r, g, b, a] = match cls.input.default_value {
+                    SocketValue::Vec4(rgba) => rgba,
+                    ref other => {
+                        let [r, g, b] = other.as_vec3();
+                        [r, g, b, 1.0]
+                    }
+                };
+                (
+                    "Vec4",
+                    format!("Vec4::new({r:?}, {g:?}, {b:?}, {a:?})"),
                     String::new(),
                 )
             }
@@ -499,7 +514,9 @@ fn format_param_structs(bundle: &CompiledAssetBundle) -> FormattedParamStructs {
             let read = match cls.input.value_type {
                 ValueType::Bool => format!("if self.{ident} {{ 1.0_f32 }} else {{ 0.0_f32 }}"),
                 ValueType::Int => format!("self.{ident} {as_f32_expr}"),
-                ValueType::Vec3 => format!("self.{ident}.x"),
+                ValueType::Vec3 | ValueType::Color | ValueType::Rotation => {
+                    format!("self.{ident}.x")
+                }
                 _ => format!("self.{ident}"),
             };
             let _ = writeln!(lookup_arms, "            {name:?} => {read},");
@@ -512,7 +529,9 @@ fn format_param_structs(bundle: &CompiledAssetBundle) -> FormattedParamStructs {
             let read = match cls.input.value_type {
                 ValueType::Bool => format!("if dynamic.{ident} {{ 1.0_f32 }} else {{ 0.0_f32 }}"),
                 ValueType::Int => format!("dynamic.{ident} {as_f32_expr}"),
-                ValueType::Vec3 => format!("dynamic.{ident}.x"),
+                ValueType::Vec3 | ValueType::Color | ValueType::Rotation => {
+                    format!("dynamic.{ident}.x")
+                }
                 _ => format!("dynamic.{ident}"),
             };
             let _ = writeln!(lookup_arms, "            {name:?} => {read},");
