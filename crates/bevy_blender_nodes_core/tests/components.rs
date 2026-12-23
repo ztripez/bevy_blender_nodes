@@ -412,3 +412,33 @@ fn vectors_and_colors_convert_to_numbers_like_blender() {
     assert!(red.as_bool());
     assert!(!AttrValue::Color([0., 0., 0., 1.]).as_bool());
 }
+
+/// Blender's `interpolate_to_evaluated` gives a cyclic Catmull-Rom spline's point attributes the
+/// spline's own basis: just after control point 0 the value dips below its 0, pulled by the
+/// previous control point's 3, where a linear mix would rise towards 1.
+#[test]
+fn catmull_rom_point_attributes_follow_the_spline_basis() {
+    let mut circle = bevy_blender_nodes_core::EvaluatedCurve::circle(4, 1.);
+    circle.splines[0].attributes.insert(
+        (AttrDomainIr::Point, "f".into()),
+        AttrColumn::Float(vec![0., 1., 2., 3.]),
+    );
+    let geo = bevy_blender_nodes_core::curves::ops::set_spline_type_with_selection(
+        GeoData::from_curves(Arc::new(circle)),
+        bevy_blender_nodes_core::CurveType::CatmullRom,
+        &|_, _| true,
+    );
+    let Some(curves) = &geo.curves else {
+        panic!("curves")
+    };
+    let wire = bevy_blender_nodes_core::curve_to_mesh(curves, None, 1., false);
+    let Some(AttrColumn::Float(f)) = wire
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Point, "f".into()))
+    else {
+        panic!("the interpolated attribute")
+    };
+    assert_eq!(f[0], 0.);
+    assert!(f[1] < 0., "{f:?}");
+}
