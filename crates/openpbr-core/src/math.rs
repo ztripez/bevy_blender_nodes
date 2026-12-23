@@ -694,6 +694,39 @@ fn sample_tex(tex: &TextureBinding, ctx: &SurfaceSampleCtx) -> (Vec3, f32) {
     (decoded, alpha)
 }
 
+/// Cycles' `svm_image_texture` color decoding of one interpolated sample: byte sRGB images
+/// interpolate the stored values and convert to linear afterwards.
+fn decode_image_sample(tex: &TextureBinding, raw: bevy_math::Vec4) -> bevy_math::Vec4 {
+    let rgb = raw.truncate();
+    let decoded = match tex.encoding {
+        TextureEncoding::Linear => rgb,
+        TextureEncoding::Srgb => srgb_to_linear(rgb),
+        TextureEncoding::TangentNormal => unit_or_z(rgb * 2.0 - Vec3::ONE),
+    };
+    decoded.extend(raw.w)
+}
+
+/// Reads an image node's channel from its decoded RGBA `sample`, or from the constant
+/// [`SurfaceSampleCtx::textures_rgb`] value when the context holds no image for the slot.
+fn sample_image_node(
+    tex: &TextureBinding,
+    ctx: &SurfaceSampleCtx,
+    sample: impl FnOnce(&crate::images::SampledImage) -> bevy_math::Vec4,
+) -> Vec3 {
+    let (rgb, alpha) = match ctx.images.get(&tex.slot_name) {
+        Some(img) => {
+            let rgba = sample(img);
+            (rgba.truncate(), rgba.w)
+        }
+        None => sample_tex(tex, ctx),
+    };
+    if tex.swizzle == TextureSwizzle::Rgb {
+        rgb
+    } else {
+        Vec3::splat(swizzle_scalar(rgb, alpha, tex.swizzle))
+    }
+}
+
 fn swizzle_scalar(rgb: Vec3, alpha: f32, sw: TextureSwizzle) -> f32 {
     match sw {
         TextureSwizzle::Rgb | TextureSwizzle::R => rgb.x,
@@ -1498,6 +1531,33 @@ fn eval_blender_voronoi_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
         }
         ExprNode::TexProjection { coord, kind } => {
             crate::procedural::eval_tex_projection(eval_expr_vec3(*coord, graph, ctx), *kind)
+        }
+        ExprNode::ImageTexture { tex, uv, closest } => {
+            let uv = eval_expr_vec3(*uv, graph, ctx).truncate();
+            sample_image_node(tex, ctx, |img| {
+                decode_image_sample(tex, img.sample(uv, tex.wrap, *closest))
+            })
+        }
+        ExprNode::ImageBox {
+            tex,
+            position,
+            normal,
+            blend,
+            closest,
+        } => {
+            let co = eval_expr_vec3(*position, graph, ctx);
+            let n = eval_expr_vec3(*normal, graph, ctx);
+            let weights = crate::images::box_projection_weights(n, *blend);
+            let uvs = crate::images::box_projection_uvs(co, n);
+            sample_image_node(tex, ctx, |img| {
+                (0..3)
+                    .filter(|&i| weights[i] > 0.0)
+                    .map(|i| {
+                        weights[i]
+                            * decode_image_sample(tex, img.sample(uvs[i], tex.wrap, *closest))
+                    })
+                    .sum()
+            })
         }
         other => eval_pattern_vec3(other, graph, ctx),
     }

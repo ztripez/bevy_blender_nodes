@@ -24,6 +24,9 @@ impl WeslBindingResolver for Constants {
     fn resolve_texture_scalar(&self, _tex: &TextureBinding) -> String {
         "0.0".into()
     }
+    fn resolve_texture_at(&self, _tex: &TextureBinding, _uv: &str, _closest: bool) -> String {
+        "vec4<f32>(0.0)".into()
+    }
     fn resolve_geometry(&self, _input: GeometryInput) -> String {
         "point".into()
     }
@@ -86,6 +89,18 @@ fn texture_nodes(graph: &mut ExprGraph) -> Vec<ExprId> {
         }),
     ];
     ids.extend(pattern_nodes(graph, v, s));
+    ids.push(graph.push(ExprNode::ImageTexture {
+        tex: TextureBinding::srgb_color("Image"),
+        uv: v,
+        closest: true,
+    }));
+    ids.push(graph.push(ExprNode::ImageBox {
+        tex: TextureBinding::srgb_color("Image"),
+        position: v,
+        normal: v,
+        blend: 0.25,
+        closest: false,
+    }));
     ids
 }
 

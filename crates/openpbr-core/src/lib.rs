@@ -4,6 +4,7 @@ pub mod blackbody;
 pub mod curve;
 pub mod cycles;
 pub mod expr;
+pub mod images;
 pub mod layers;
 pub mod materialx;
 pub mod math;
@@ -526,6 +527,9 @@ pub struct SurfaceSampleCtx {
     pub textures_rgb: BTreeMap<String, Vec3>,
     /// Sampled raw alpha channel values keyed by texture `slot_name`.
     pub textures_alpha: BTreeMap<String, f32>,
+    /// Image texels keyed by texture `slot_name`, for textures sampled at a computed coordinate.
+    /// A slot without an image reads [`Self::textures_rgb`] instead.
+    pub images: BTreeMap<String, std::sync::Arc<images::SampledImage>>,
 }
 
 impl Default for SurfaceSampleCtx {
@@ -556,6 +560,7 @@ impl SurfaceSampleCtx {
             attribute_alpha: BTreeMap::new(),
             textures_rgb: BTreeMap::new(),
             textures_alpha: BTreeMap::new(),
+            images: BTreeMap::new(),
         }
     }
 }

@@ -25,6 +25,7 @@ bevy_blender_nodes_core.workspace = true
 bevy_blender_nodes_ir.workspace = true
 bevy_math.workspace = true
 clap.workspace = true
+image.workspace = true
 openpbr-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

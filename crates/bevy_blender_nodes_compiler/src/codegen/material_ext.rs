@@ -3,8 +3,8 @@
 
 use crate::analysis::{CompiledAssetBundle, CompiledMaterialEntry, GpuShaderLayout};
 use openpbr_core::{
-    AttributeBinding, TextureBinding, TextureEncoding, TextureSwizzle, expr::GeometryInput,
-    wesl::WeslBindingResolver,
+    AttributeBinding, TextureBinding, TextureEncoding, TextureSwizzle, WrapMode,
+    expr::GeometryInput, wesl::WeslBindingResolver,
 };
 use std::fmt::Write;
 
@@ -176,6 +176,34 @@ impl WeslBindingResolver for GenericWeslResolver<'_> {
         };
         let sample_rgba = self.sample_extra_rgba(tex_idx, tex);
         format!("({sample_rgba}).{ch}")
+    }
+
+    fn resolve_texture_at(&self, tex: &TextureBinding, uv: &str, closest: bool) -> String {
+        let Some(tex_idx) = self.layout.find_extra_texture_index(&tex.slot_name) else {
+            return "vec4<f32>(1.0)".to_string();
+        };
+        // Bevy images are top-down, Blender UVs bottom-up.
+        let top_down = format!("vec2<f32>(({uv}).x, 1.0 - ({uv}).y)");
+        let sample = if closest {
+            let mode = match tex.wrap {
+                WrapMode::Periodic => 0,
+                WrapMode::Clamp => 1,
+                WrapMode::Mirror => 2,
+            };
+            format!("openpbr_texel_closest(extra_tex_{tex_idx}, {top_down}, {mode}u)")
+        } else if self.is_vertex_stage {
+            format!(
+                "textureSampleLevel(extra_tex_{tex_idx}, extra_sampler_{tex_idx}, {top_down}, 0.0)"
+            )
+        } else {
+            format!("textureSample(extra_tex_{tex_idx}, extra_sampler_{tex_idx}, {top_down})")
+        };
+        // The GPU decodes sRGB texels itself.
+        if tex.encoding == TextureEncoding::TangentNormal {
+            format!("openpbr_tangent_rgba({sample})")
+        } else {
+            sample
+        }
     }
 
     fn resolve_geometry(&self, input: GeometryInput) -> String {

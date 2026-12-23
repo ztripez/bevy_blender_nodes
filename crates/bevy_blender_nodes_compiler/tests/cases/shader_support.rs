@@ -135,6 +135,11 @@ pub fn close(actual: Vec3, expected: Vec3) {
 
 /// Analyze one material inside an otherwise empty project.
 pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
+    bundle_material(material(tree))
+}
+
+/// Analyze `mat` inside an otherwise empty project.
+pub fn bundle_material(mat: MaterialIr) -> CompiledAssetBundle {
     let mut geo_link = link("Group Input", "Geometry", "Group Output", "Geometry", 0);
     geo_link.from_socket_name = "Geometry".into();
     let geo = GeoTreeIr {
@@ -166,7 +171,7 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
         inputs: vec![],
         geo_trees: BTreeMap::from([("Root".into(), geo)]),
         shader_groups: BTreeMap::new(),
-        materials: vec![material(tree)],
+        materials: vec![mat],
         collections: BTreeMap::new(),
         geo_images: BTreeMap::new(),
         fonts: BTreeMap::new(),
@@ -187,7 +192,12 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
 
 /// Generated `(vertex, fragment)` shaders for a material, after checking WESL syntax.
 pub fn shaders(tree: RawShaderTreeIr) -> (String, String) {
-    let bundle = bundle(tree);
+    material_shaders(material(tree))
+}
+
+/// Generated `(vertex, fragment)` shaders for `mat`, after checking WESL syntax.
+pub fn material_shaders(mat: MaterialIr) -> (String, String) {
+    let bundle = bundle_material(mat);
     assert!(
         !bundle.report.has_errors(),
         "{:?}",

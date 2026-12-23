@@ -44,6 +44,9 @@ pub trait WeslBindingResolver {
     fn resolve_texture_vec3(&self, tex: &TextureBinding) -> String;
     /// Resolves a single-channel texture read to a WGSL `f32` expression.
     fn resolve_texture_scalar(&self, tex: &TextureBinding) -> String;
+    /// Resolves an image sample at the Blender-convention (`v` up) WGSL `vec2<f32>` coordinate
+    /// `uv` to a decoded `vec4<f32>` RGBA expression, with `Closest` or `Linear` interpolation.
+    fn resolve_texture_at(&self, tex: &TextureBinding, uv: &str, closest: bool) -> String;
     /// Resolves a built-in [`GeometryInput`] to a WGSL `vec3<f32>` expression.
     fn resolve_geometry(&self, input: GeometryInput) -> String;
     /// Object-to-world `mat4x4<f32>` in Bevy axes.
@@ -891,6 +894,9 @@ fn emit_blender_tex_wgsl(
                 *kind as u32
             );
         }
+        ExprNode::ImageTexture { .. } | ExprNode::ImageBox { .. } => {
+            emit_image_wgsl(out, var, node, var_prefix, resolver);
+        }
         ExprNode::BlenderNoise {
             vector,
             w,
@@ -1649,4 +1655,61 @@ pub fn emit_blend_rgb_wesl(
     } else {
         raw
     }
+}
+
+/// Image Texture sampled at a computed coordinate, or with Box projection.
+fn emit_image_wgsl(
+    out: &mut String,
+    var: &str,
+    node: &ExprNode,
+    var_prefix: &str,
+    resolver: &dyn WeslBindingResolver,
+) {
+    let vref = |id: ExprId| format!("{var_prefix}{}", id.0);
+    let tex = match node {
+        ExprNode::ImageTexture { tex, uv, closest } => {
+            let sample = resolver.resolve_texture_at(tex, &format!("{}.xy", vref(*uv)), *closest);
+            let _ = writeln!(out, "    let {var}_s: vec4<f32> = {sample};");
+            tex
+        }
+        ExprNode::ImageBox {
+            tex,
+            position,
+            normal,
+            blend,
+            closest,
+        } => {
+            let (p, n) = (vref(*position), vref(*normal));
+            let _ = writeln!(
+                out,
+                "    let {var}_w = openpbr_box_weights({n}, {blend:?});"
+            );
+            let uvs = [
+                format!("vec2<f32>(select({p}.y, 1.0 - {p}.y, {n}.x < 0.0), {p}.z)"),
+                format!("vec2<f32>(select({p}.x, 1.0 - {p}.x, {n}.y > 0.0), {p}.z)"),
+                format!("vec2<f32>(select({p}.y, 1.0 - {p}.y, {n}.z > 0.0), {p}.x)"),
+            ];
+            let samples: Vec<String> = uvs
+                .iter()
+                .zip(["x", "y", "z"])
+                .map(|(uv, axis)| {
+                    format!(
+                        "{var}_w.{axis} * {}",
+                        resolver.resolve_texture_at(tex, uv, *closest)
+                    )
+                })
+                .collect();
+            let _ = writeln!(out, "    let {var}_s: vec4<f32> = {};", samples.join(" + "));
+            tex
+        }
+        _ => return,
+    };
+    let channel = match tex.swizzle {
+        TextureSwizzle::Rgb => format!("{var}_s.xyz"),
+        TextureSwizzle::R => format!("vec3<f32>({var}_s.x)"),
+        TextureSwizzle::G => format!("vec3<f32>({var}_s.y)"),
+        TextureSwizzle::B => format!("vec3<f32>({var}_s.z)"),
+        TextureSwizzle::A => format!("vec3<f32>({var}_s.w)"),
+    };
+    let _ = writeln!(out, "    let {var}: vec3<f32> = {channel};");
 }

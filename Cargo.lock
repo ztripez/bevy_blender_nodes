@@ -436,6 +436,7 @@ dependencies = [
  "bevy_blender_nodes_ir",
  "bevy_math",
  "clap",
+ "image",
  "openpbr-core",
  "serde",
  "serde_json",

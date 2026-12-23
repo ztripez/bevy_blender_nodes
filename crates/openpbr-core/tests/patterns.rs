@@ -339,7 +339,11 @@ fn voronoi_2d_smooth_f1_position_keeps_z_zero() {
         });
         let got = eval_expr_vec3(node, &graph, &SurfaceSampleCtx::standard_test());
         assert!(got.x.is_finite() && got.y.is_finite());
-        assert_eq!(got.z, 0.0, "2D smooth F1 position {got} at {p:?}");
+        assert_eq!(
+            got.z.abs().to_bits(),
+            0,
+            "2D smooth F1 position {got} at {p:?}"
+        );
     }
 }
 
@@ -351,13 +355,13 @@ fn high_detail_distorted_noise_matches_cycles_bit_for_bit() {
     // this needs Cycles' rounding, and one ulp of input changes the result.
     let cases = [
         (
-            [0.812_624_99, 0.812_749_98, 0.5],
+            [0.812_625, 0.812_75, 0.5],
             1.0,
             2.0,
             [0.548_229_16, 0.420_487_3, 0.468_057_8],
         ),
         (
-            [0.312_624_99, 0.312_749_98, 0.5],
+            [0.312_625, 0.312_749_98, 0.5],
             0.5,
             5.0,
             [0.440_639_08, 0.508_870_84, 0.450_817_94],

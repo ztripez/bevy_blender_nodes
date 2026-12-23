@@ -4,9 +4,11 @@
 
 use super::shader_support::*;
 use super::{link, node};
-use bevy_blender_nodes_ir::{GraphNodeIr, NodeSocketIr, SocketValue};
+use bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial;
+use bevy_blender_nodes_ir::{GraphNodeIr, MaterialTextureSlotIr, NodeSocketIr, SocketValue};
 use bevy_math::Vec3;
-use openpbr_core::{SurfaceSampleCtx, expr::ExprNode};
+use openpbr_core::{SurfaceSampleCtx, WrapMode, expr::ExprNode, images::SampledImage};
+use std::sync::Arc;
 
 fn coordinate(point: [f32; 3]) -> GraphNodeIr {
     node(
@@ -180,25 +182,157 @@ fn mapping_vector_type_ignores_location() {
     close(got, Vec3::new(2.0, 4.0, 6.0));
 }
 
-#[test]
-fn image_texture_rejects_a_mapping_it_cannot_apply() {
-    let image = node(
+fn image(properties: &[(&str, SocketValue)]) -> GraphNodeIr {
+    let mut properties = properties.to_vec();
+    properties.push(("colorspace", text("Non-Color")));
+    node(
         "Image",
         "ShaderNodeTexImage",
-        &[],
+        &properties,
         vec![vector("Vector", [0.0; 3])],
         vec![out("Color", "NodeSocketColor")],
-    );
+    )
+}
+
+const RED: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
+const BLUE: [f32; 4] = [0.0, 0.0, 0.6, 1.0];
+
+/// A context whose `Image` slot is a 2x1 image, red then blue.
+fn image_ctx() -> SurfaceSampleCtx {
+    let mut ctx = SurfaceSampleCtx::standard_test();
+    let texels = vec![RED, BLUE];
+    let image = SampledImage {
+        width: 2,
+        height: 1,
+        texels,
+    };
+    ctx.images.insert("Image".into(), Arc::new(image));
+    ctx
+}
+
+/// The Image Texture `Color` at a linked constant coordinate.
+fn image_at(point: [f32; 3], properties: &[(&str, SocketValue)]) -> LoweredBlenderMaterial {
+    emission(
+        vec![coordinate(point), image(properties)],
+        vec![link("Coord", "Vector", "Image", "Vector", 0)],
+        ("Image", "Color"),
+    )
+}
+
+fn has_image_sample(lowered: &LoweredBlenderMaterial) -> bool {
+    lowered
+        .expressions
+        .nodes
+        .iter()
+        .any(|node| matches!(node, ExprNode::ImageTexture { .. }))
+}
+
+#[test]
+fn image_texture_samples_at_a_computed_coordinate() {
+    // Cycles' linear interpolation reads texel centres at `u * width - 0.5`.
+    let lowered = image_at([0.6, 0.5, 0.0], &[]);
+    assert!(has_image_sample(&lowered));
+    let red = Vec3::from_slice(&RED);
+    let blue = Vec3::from_slice(&BLUE);
+    close(sample(&lowered, &image_ctx()), red.lerp(blue, 0.7));
+
+    let closest = image_at([0.6, 0.5, 0.0], &[("interpolation", text("Closest"))]);
+    close(sample(&closest, &image_ctx()), blue);
+}
+
+#[test]
+fn image_texture_applies_a_rotated_mapping() {
+    let inputs = vec![
+        vector("Vector", [0.25, 0.5, 0.0]),
+        vector("Location", [0.0; 3]),
+        vector("Rotation", [0.0, 0.0, std::f32::consts::PI]),
+        vector("Scale", [1.0; 3]),
+    ];
+    // A half turn about Z takes u = 0.25 to -0.25, the right texel's centre once repeated.
     let lowered = emission(
-        vec![mapping("POINT", transform_inputs([0.0, 0.0, 1.0])), image],
+        vec![mapping("POINT", inputs), image(&[])],
         vec![link("Node", "Vector", "Image", "Vector", 0)],
         ("Image", "Color"),
     );
-    assert!(
-        errors(&lowered)
-            .iter()
-            .any(|message| message.contains("without rotation")),
-        "{:?}",
-        lowered.diagnostics
+    close(sample(&lowered, &image_ctx()), Vec3::from_slice(&BLUE));
+}
+
+#[test]
+fn image_texture_projects_onto_a_sphere_and_a_box() {
+    // `texco_remap_square` takes the point to `(-1, 0, 0)`, which both map to u = 0.75:
+    // the right texel's centre.
+    let tube = image_at([0.0, 0.5, 0.5], &[("projection", text("TUBE"))]);
+    let sphere = image_at([0.0, 0.5, 0.5], &[("projection", text("SPHERE"))]);
+    for lowered in [&tube, &sphere] {
+        assert!(
+            lowered
+                .expressions
+                .nodes
+                .iter()
+                .any(|node| matches!(node, ExprNode::TexProjection { .. }))
+        );
+        assert!(has_image_sample(lowered));
+    }
+    close(sample(&tube, &image_ctx()), Vec3::from_slice(&BLUE));
+    close(sample(&sphere, &image_ctx()), Vec3::from_slice(&BLUE));
+
+    let boxed = image_at(
+        [0.25, 0.5, 0.5],
+        &[
+            ("projection", text("BOX")),
+            ("projection_blend", SocketValue::Float(0.2)),
+        ],
     );
+    assert!(
+        boxed
+            .expressions
+            .nodes
+            .iter()
+            .any(|node| matches!(node, ExprNode::ImageBox { .. }))
+    );
+    assert!(sample(&boxed, &image_ctx()).is_finite());
+}
+
+#[test]
+fn image_texture_warns_that_cubic_is_sampled_as_linear() {
+    let lowered = image_at([0.6, 0.5, 0.0], &[("interpolation", text("Cubic"))]);
+    assert!(warnings(&lowered).contains("sampled as Linear"));
+}
+
+#[test]
+fn computed_image_coordinates_reach_the_shader() {
+    for projection in ["FLAT", "BOX"] {
+        let mut nodes = vec![
+            coordinate([0.6, 0.5, 0.0]),
+            image(&[
+                ("projection", text(projection)),
+                ("interpolation", text("Closest")),
+            ]),
+        ];
+        nodes.push(node(
+            "Emit",
+            "ShaderNodeEmission",
+            &[],
+            vec![color("Color", [0.0; 3]), float("Strength", 1.0)],
+            vec![out("Emission", "NodeSocketShader")],
+        ));
+        let links = vec![
+            link("Coord", "Vector", "Image", "Vector", 0),
+            link("Image", "Color", "Emit", "Color", 0),
+            link("Emit", "Emission", "Output", "Surface", 0),
+        ];
+        let mut mat = material(tree(nodes, links));
+        mat.textures = vec![MaterialTextureSlotIr {
+            node_name: "Image".into(),
+            image_name: "Checker".into(),
+            relative_path: "textures/0_Checker.png".into(),
+            is_srgb: false,
+            wrap: WrapMode::Periodic,
+        }];
+        let (_, fragment) = material_shaders(mat);
+        assert!(
+            fragment.contains("openpbr_texel_closest(extra_tex_0"),
+            "{projection}: {fragment}"
+        );
+    }
 }

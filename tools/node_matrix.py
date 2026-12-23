@@ -282,7 +282,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeTexChecker": "An unlinked `Vector` uses object position, not Generated coordinates.",
     "ShaderNodeTexCoord": "`Object` reference reads the world matrix exported with the node; `Camera` follows Cycles; `Window` reads zero (warned); `Normal` is world space.",
     "ShaderNodeTexGradient": "An unlinked `Vector` uses object position, not Generated coordinates.",
-    "ShaderNodeTexImage": "Samples the mesh UV. A linked `Mapping` must be a constant `POINT` mapping without rotation (else an error); other vector expressions, `projection` and `interpolation` are ignored.",
+    "ShaderNodeTexImage": "Samples the mesh UV or any computed vector, with `FLAT`, `BOX` (with blend), `SPHERE` and `TUBE` projection and `Linear` or `Closest` interpolation, as Cycles does. `Cubic` and `Smart` are sampled as `Linear` with a warning; the GPU filters sRGB texels after decoding them, where Cycles decodes after interpolating.",
     "ShaderNodeTexNoise": "CPU evaluation rounds like Cycles' AVX2 CPU kernel, so high `Detail` matches Cycles; the GPU shader may differ there by about 0.02.",
     "ShaderNodeUVMap": "Always reads `Uv0` (ignores `uv_map` name).",
     "ShaderNodeValToRGB": "`Color` output only (`Alpha` ignored); `B_SPLINE`/`CARDINAL` approximated as `Ease`; RGB interpolation only.",

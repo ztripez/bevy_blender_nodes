@@ -34,9 +34,10 @@ use openpbr_core::{
     TextureSwizzle, WrapMode,
     cycles::{cycles_principled_socket_to_openpbr, cycles_thin_film_nm_to_openpbr_um},
     expr::{
-        ColorBlendMode, ColorRampStop, ColorSpaceMode, ExprGraph, ExprId, ExprNode, GeometryInput,
-        GradientKind, RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp, VecBinaryOp,
-        VecTernaryOp, VecToScalarOp, VecUnaryOp,
+        ColorBlendMode, ColorRampStop, ColorSpaceMode, CoordinateSpace, ExprGraph, ExprId,
+        ExprNode, GeometryInput, GradientKind, RampInterp, ScalarBinaryOp, ScalarTernaryOp,
+        ScalarUnaryOp, TexProjectionKind, TransformKind, VecBinaryOp, VecTernaryOp, VecToScalarOp,
+        VecUnaryOp,
     },
     math::{bake_uv_expression_rgba8, bake_uv_height_to_normal_rgba8},
 };
@@ -1544,36 +1545,6 @@ fn lower_tex_image_node(
         )
     };
 
-    let mut uv_scale = [1.0_f32, 1.0];
-    let mut uv_offset = [0.0_f32, 0.0];
-    if let Some(v_sock) = sockets::input(node, "Vector")
-        && env
-            .tree
-            .links
-            .iter()
-            .any(|l| l.to_node == node.name && l.to_socket == v_sock.identifier)
-    {
-        let vec_id = eval_socket(node, v_sock, env, ctx, depth + 1);
-        match ctx.graph.get(vec_id) {
-            Some(&ExprNode::UvMapping {
-                location,
-                rotation,
-                scale,
-                ..
-            }) if rotation.iter().all(|angle| angle.abs() <= f32::EPSILON) => {
-                uv_scale = [scale[0], scale[1]];
-                uv_offset = [location[0], location[1]];
-            }
-            Some(ExprNode::UvMapping { .. } | ExprNode::VectorMapping { .. }) => shader_error(
-                ctx,
-                env.tree,
-                node,
-                "Image Texture supports only a constant Point mapping without rotation",
-            ),
-            _ => {}
-        }
-    }
-
     let swizzle = if out_sock_name == "Alpha" {
         TextureSwizzle::A
     } else {
@@ -1584,16 +1555,136 @@ fn lower_tex_image_node(
     } else {
         TextureEncoding::Linear
     };
-
-    ctx.graph.push(ExprNode::Texture(TextureBinding {
+    let tex = TextureBinding {
         slot_name,
         relative_path,
         encoding,
         wrap,
         swizzle,
-        uv_scale,
-        uv_offset,
-    }))
+        uv_scale: [1.0, 1.0],
+        uv_offset: [0.0, 0.0],
+    };
+    let image = ImageSampling::read(node, env, ctx);
+    let vector = sockets::input(node, "Vector")
+        .filter(|v_sock| {
+            env.tree
+                .links
+                .iter()
+                .any(|l| l.to_node == node.name && l.to_socket == v_sock.identifier)
+        })
+        .map(|v_sock| eval_socket(node, v_sock, env, ctx, depth + 1));
+    // The mesh UV, or a constant Point mapping of it without rotation, samples like Bevy's
+    // own texture lookup; anything else samples at the computed coordinate.
+    let uv_transform = match vector.and_then(|id| ctx.graph.get(id)) {
+        None => Some(([1.0, 1.0], [0.0, 0.0])),
+        Some(&ExprNode::UvMapping {
+            location,
+            rotation,
+            scale,
+            ..
+        }) if rotation.iter().all(|angle| angle.abs() <= f32::EPSILON) => {
+            Some(([scale[0], scale[1]], [location[0], location[1]]))
+        }
+        Some(_) => None,
+    };
+    if let (Some((uv_scale, uv_offset)), ImageProjection::Flat, false) =
+        (uv_transform, image.projection, image.closest)
+    {
+        return ctx.graph.push(ExprNode::Texture(TextureBinding {
+            uv_scale,
+            uv_offset,
+            ..tex
+        }));
+    }
+    let co = vector.unwrap_or_else(|| ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0)));
+    project_image(tex, &image, co, ctx)
+}
+
+/// Samples `tex` at the coordinate `co` through the node's projection.
+fn project_image(
+    tex: TextureBinding,
+    image: &ImageSampling,
+    co: ExprId,
+    ctx: &mut LowerCtx<'_>,
+) -> ExprId {
+    let closest = image.closest;
+    let uv = match image.projection {
+        ImageProjection::Flat => co,
+        ImageProjection::Sphere => ctx.graph.push(ExprNode::TexProjection {
+            coord: co,
+            kind: TexProjectionKind::Sphere,
+        }),
+        ImageProjection::Tube => ctx.graph.push(ExprNode::TexProjection {
+            coord: co,
+            kind: TexProjectionKind::Tube,
+        }),
+        ImageProjection::Box { blend } => {
+            // Cycles weights the projections by the shading normal in object space.
+            let world = ctx
+                .graph
+                .push(ExprNode::Geometry(GeometryInput::WorldNormal));
+            let normal = ctx.graph.push(ExprNode::SpaceTransform {
+                vector: world,
+                from: CoordinateSpace::World,
+                to: CoordinateSpace::Object,
+                kind: TransformKind::Normal,
+            });
+            return ctx.graph.push(ExprNode::ImageBox {
+                tex,
+                position: co,
+                normal,
+                blend,
+                closest,
+            });
+        }
+    };
+    ctx.graph.push(ExprNode::ImageTexture { tex, uv, closest })
+}
+
+/// `ShaderNodeTexImage` projection.
+#[derive(Clone, Copy)]
+enum ImageProjection {
+    Flat,
+    Box { blend: f32 },
+    Sphere,
+    Tube,
+}
+
+/// The projection and interpolation of an Image Texture node.
+struct ImageSampling {
+    projection: ImageProjection,
+    closest: bool,
+}
+
+impl ImageSampling {
+    fn read(node: &GraphNodeIr, env: &ScopeEnv<'_>, ctx: &mut LowerCtx<'_>) -> Self {
+        let prop = |name: &str| node.properties.get(name).and_then(SocketValue::as_str);
+        let projection = match prop("projection").unwrap_or("FLAT") {
+            "BOX" => ImageProjection::Box {
+                blend: node
+                    .properties
+                    .get("projection_blend")
+                    .map_or(0.0, SocketValue::as_f32)
+                    .clamp(0.0, 1.0),
+            },
+            "SPHERE" => ImageProjection::Sphere,
+            "TUBE" => ImageProjection::Tube,
+            _ => ImageProjection::Flat,
+        };
+        let interpolation = prop("interpolation").unwrap_or("Linear");
+        if matches!(interpolation, "Cubic" | "Smart") {
+            shader_warning(
+                ctx,
+                env.tree,
+                node,
+                format!("Image Texture `{interpolation}` interpolation is sampled as Linear"),
+            );
+        }
+        Self {
+            projection,
+            closest: interpolation == "Closest",
+        }
+    }
 }
 
 fn lower_shader_math_or_color_node(

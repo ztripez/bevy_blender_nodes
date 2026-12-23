@@ -765,6 +765,13 @@ fn is_identity_uv(tb: &TextureBinding) -> bool {
 }
 
 fn has_non_identity_uv(surface: &OpenPbrSurface, graph: &ExprGraph, key: &str) -> bool {
+    // An image sampled at a computed coordinate needs its own binding.
+    let computed = graph.nodes.iter().any(|node| {
+        matches!(node, ExprNode::ImageTexture { tex, .. } | ExprNode::ImageBox { tex, .. } if tex.slot_name == key)
+    });
+    if computed {
+        return true;
+    }
     let mut non_id = false;
     visit_surface_textures(surface, graph, &mut |tb| {
         if tb.slot_name == key && !is_identity_uv(tb) {
@@ -891,8 +898,11 @@ fn visit_expr_textures(
     let Some(node) = graph.get(id) else {
         return;
     };
-    if let ExprNode::Texture(tb) = node {
-        f(tb);
+    if let ExprNode::Texture(tex)
+    | ExprNode::ImageTexture { tex, .. }
+    | ExprNode::ImageBox { tex, .. } = node
+    {
+        f(tex);
     }
     for child in node.child_ids() {
         visit_expr_textures(graph, child, seen, f);
