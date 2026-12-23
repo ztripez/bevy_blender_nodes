@@ -27,6 +27,7 @@ pub use mesh_fields::MeshField;
 pub mod mesh_normals;
 pub mod mesh_ops;
 pub mod mesh_topology;
+mod point_adaptation;
 mod point_fields;
 mod realize;
 mod sort;
@@ -1173,6 +1174,13 @@ impl GeoData {
         };
         let mut instances = Vec::new();
         for points in self.point_tables() {
+            // Blender carries every non-builtin attribute over, read on the point domain.
+            let adapted = points.attributes_adapted_to_points(|name| {
+                !point_adaptation::is_mesh_builtin(name)
+                    && !points
+                        .attributes
+                        .contains_key(&(AttrDomainIr::Point, name.to_owned()))
+            });
             for i in 0..points.len() {
                 if !selection(points, i) {
                     continue;
@@ -1192,9 +1200,12 @@ impl GeoData {
                     scale(points, i),
                 );
                 for ((dom, name), col) in &points.attributes {
-                    if *dom == AttrDomainIr::Point {
+                    if *dom == AttrDomainIr::Point && !point_adaptation::is_mesh_builtin(name) {
                         placed.attributes.insert(name.clone(), col.get(i));
                     }
+                }
+                for (name, col) in &adapted {
+                    placed.attributes.insert(name.clone(), col.get(i));
                 }
                 instances.push(placed);
             }

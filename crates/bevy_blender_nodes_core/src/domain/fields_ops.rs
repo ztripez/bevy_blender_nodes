@@ -225,7 +225,7 @@ fn edge_face_indices(pt: &PointTable, edge_idx: usize) -> Vec<usize> {
     out
 }
 
-fn adapt_bool_mesh(
+pub(super) fn adapt_bool_mesh(
     col: &AttrColumn,
     src_domain: AttrDomainIr,
     target_domain: AttrDomainIr,
