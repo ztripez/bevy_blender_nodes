@@ -7,7 +7,6 @@ use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 /// Runtime storage/socket classification for dynamic values flowing through lists, bundles, and zones.
@@ -601,7 +600,10 @@ pub fn store_zone_field_attr(
 #[must_use]
 pub fn eval_value_to_string(is_int: bool, value: &DynamicVal, a: i32, b: i32) -> String {
     if is_int {
-        let base = a.clamp(2, 36) as u32;
+        // Blender gives an empty string for a base outside 2 to 36.
+        let Some(base) = u32::try_from(a).ok().filter(|b| (2..=36).contains(b)) else {
+            return String::new();
+        };
         let pad = usize::try_from(b.max(0)).unwrap_or(0);
         let iv = value.as_i32();
         let neg = iv < 0;
@@ -678,7 +680,7 @@ pub fn eval_format_string(template: &str, args: &[(&str, &DynamicVal)]) -> Strin
                     args.iter().find(|(n, _)| *n == key).map(|(_, v)| *v)
                 };
                 if let Some(val) = val_opt {
-                    format_arg_with_spec(&mut out, val, spec_part);
+                    crate::strings::format_with_spec(&mut out, val, spec_part);
                 }
                 i += rel_end + 2;
                 continue;
@@ -692,64 +694,6 @@ pub fn eval_format_string(template: &str, args: &[(&str, &DynamicVal)]) -> Strin
         i += 1;
     }
     out
-}
-
-fn format_arg_with_spec(out: &mut String, val: &DynamicVal, spec: &str) {
-    if spec.is_empty() {
-        out.push_str(&val.as_string());
-        return;
-    }
-    let zero_pad = spec.starts_with('0');
-    let last = spec.chars().last().unwrap_or('\0');
-    let width: usize = spec
-        .trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.')
-        .split('.')
-        .next()
-        .and_then(|w| {
-            w.trim_start_matches(['<', '>', '^', '+', '-', ' ', '0'])
-                .parse()
-                .ok()
-        })
-        .unwrap_or(0);
-    let prec: Option<usize> = spec
-        .split_once('.')
-        .and_then(|(_, p)| p.trim_end_matches(char::is_alphabetic).parse().ok());
-
-    let raw = match last {
-        'd' | 'b' | 'x' | 'X' | 'o' => {
-            let v = val.as_i32();
-            match last {
-                'b' => format!("{v:b}"),
-                'x' => format!("{v:x}"),
-                'X' => format!("{v:X}"),
-                'o' => format!("{v:o}"),
-                _ => format!("{v}"),
-            }
-        }
-        'f' | 'F' | 'e' | 'E' | 'g' | 'G' => {
-            let p = prec.unwrap_or(6);
-            let f = val.as_f32();
-            match last {
-                'e' => format!("{f:.p$e}"),
-                'E' => format!("{f:.p$E}"),
-                _ => format!("{f:.p$}"),
-            }
-        }
-        _ => {
-            if let Some(p) = prec {
-                format!("{:.p$}", val.as_f32())
-            } else {
-                val.as_string()
-            }
-        }
-    };
-    if raw.len() < width {
-        let pad_char = if zero_pad { '0' } else { ' ' };
-        for _ in raw.len()..width {
-            out.push(pad_char);
-        }
-    }
-    let _ = write!(out, "{raw}");
 }
 
 /// Combines translation, rotation, and scale into a TRS [`Mat4`] (`FunctionNodeCombineTransform`).

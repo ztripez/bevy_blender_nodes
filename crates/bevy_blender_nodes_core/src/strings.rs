@@ -146,8 +146,10 @@ fn char_len(text: &str, end: usize) -> i32 {
 }
 
 mod case;
+mod format_spec;
 
 pub use case::{char_to_lower, char_to_upper};
+pub(crate) use format_spec::format_with_spec;
 
 /// Blender `FunctionNodeSliceString`: characters `[position, position + length)`, with both
 /// bounds clamped to `0..=len`.
@@ -344,5 +346,18 @@ mod tests {
         assert_eq!(string_to_int("0x10", 16), (0, 1));
         assert_eq!(string_to_int("12", 1), (0, 0));
         assert_eq!(string_to_int("-", 10), (0, 0));
+    }
+
+    #[test]
+    fn value_to_string_is_empty_for_a_base_out_of_range() {
+        use crate::volume::eval_value_to_string;
+        let max = DynamicVal::Int(i32::MAX);
+        assert_eq!(eval_value_to_string(true, &max, 36, 0), "zik0zj");
+        assert_eq!(eval_value_to_string(true, &max, 37, 0), "");
+        assert_eq!(eval_value_to_string(true, &max, 1, 0), "");
+        assert_eq!(
+            eval_value_to_string(true, &DynamicVal::Int(-5), 2, 6),
+            "-00101"
+        );
     }
 }
