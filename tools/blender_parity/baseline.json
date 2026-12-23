@@ -330,7 +330,7 @@
       "detail": "Same"
     },
     "geo:closure/passed_in_anonymous_attribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeCurvePrimitiveLine",
@@ -345,7 +345,7 @@
         "NodeEvaluateClosure",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Shader Nodetree::Material Output (ShaderNodeOutputMaterial): missing connected surface at Surface"
+      "detail": "The number of points is different"
     },
     "geo:closure/recursive_closure": {
       "status": "XFAIL_COMPARE",
@@ -1061,16 +1061,16 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Empty: unsupported Object Info target type EMPTY"
+      "detail": "Empty: Object Info on an empty with modifiers or instancing is unsupported"
     },
     "geo:essentials/array": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCollectionInfo",
         "GeometryNodeRealizeInstances",
         "NodeGroupOutput"
       ],
-      "detail": "tests.Circle: mesh prototypes with modifiers are unsupported"
+      "detail": "The number of points is different"
     },
     "geo:essentials/scatter_on_surface": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1557,14 +1557,14 @@
       "detail": "Same"
     },
     "geo:geometry/merge_by_distance": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCollectionInfo",
         "GeometryNodeMergeByDistance",
         "GeometryNodeRealizeInstances",
         "NodeGroupOutput"
       ],
-      "detail": "Individual.1 poly - 1 to 0: mesh prototypes with modifiers are unsupported"
+      "detail": "The number of points is different"
     },
     "geo:geometry/merge_by_distance_distribute_points": {
       "status": "XFAIL_COMPARE",
@@ -1902,7 +1902,7 @@
       "detail": "[Error] Geometry Nodes::Scale Instances.001 (GeometryNodeScaleInstances): `Center` value Vec3([1.6999999, 0.0, 0.0]) is unsupported (expected Vec3([0.0, 0.0, 0.0]))"
     },
     "geo:instance/realize_instances_depth": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCombineTransform",
         "FunctionNodeRandomValue",
@@ -1914,7 +1914,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Extra Pieces.Plane.004: mesh prototypes with modifiers are unsupported"
+      "detail": "The number of points is different"
     },
     "geo:instance/realize_instances_selection": {
       "status": "PASS",
@@ -2995,7 +2995,7 @@
       "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/boolean/manifold_boolean_diff": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeMeshBoolean",
         "GeometryNodeObjectInfo",
@@ -3003,7 +3003,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Object Info (GeometryNodeObjectInfo): unsupported output `Location`"
+      "detail": "Some values of the face attributes are different"
     },
     "geo:mesh/dual_mesh_2poly_verts": {
       "status": "PASS",
@@ -3025,13 +3025,13 @@
       "detail": "Same"
     },
     "geo:mesh/dual_mesh_non_manifold_edge": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeDualMesh",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Shader Nodetree::Material Output (ShaderNodeOutputMaterial): missing connected surface at Surface"
+      "detail": "Same"
     },
     "geo:mesh/dual_mesh_non_manifold_vert": {
       "status": "PASS",
@@ -3043,7 +3043,7 @@
       "detail": "Same"
     },
     "geo:mesh/dual_mesh_propagate_attributes": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3051,7 +3051,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Shader Nodetree::Material Output (ShaderNodeOutputMaterial): missing connected surface at Surface"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/dual_mesh_suzanne": {
       "status": "PASS",
@@ -3506,14 +3506,14 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/region_third_edge_type": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCollectionInfo",
         "GeometryNodeRealizeInstances",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Tests.1: mesh prototypes with modifiers are unsupported"
+      "detail": "Same"
     },
     "geo:mesh/extrude/simple_random_grid": {
       "status": "XFAIL_COMPARE",
@@ -4616,7 +4616,7 @@
       "detail": "Same"
     },
     "geo:utilities/index_switch": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeIndexSwitch",
         "GeometryNodeJoinGeometry",
@@ -4627,7 +4627,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:utilities/invalid_trees": {
       "status": "XFAIL_COMPARE",
@@ -5203,7 +5203,7 @@
         "ShaderNodeEmission",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Material Output (ShaderNodeOutputMaterial): missing connected surface at Surface"
+      "detail": "[Error] Shader Nodetree::Emission (ShaderNodeEmission): volumetric shading is outside the surface-material profile"
     },
     "shader:attributes/attributes_long_property_path": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
