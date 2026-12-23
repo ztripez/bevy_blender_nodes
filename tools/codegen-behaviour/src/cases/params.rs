@@ -1,10 +1,10 @@
 //! Exposed modifier parameters of compound types.
 
 use super::{Case, case, node, sock, store, two_quads, value};
-use bevy_blender_nodes_ir::{AssetInputIr, InputSourceIr, SocketValue, ValueType};
+use bevy_blender_nodes_ir::{AssetInputIr, DynamicItemIr, InputSourceIr, SocketValue, ValueType};
 
 pub(super) fn all() -> Vec<Case> {
-    vec![color_and_rotation_params()]
+    vec![color_and_rotation_params(), menu_matrix_string_params()]
 }
 
 /// Modifier input `name` on socket `identifier` with its authored `default_value`.
@@ -76,6 +76,105 @@ fn color_and_rotation_params() -> Case {
             "Socket_2",
             ValueType::Rotation,
             SocketValue::Vec3([0.0, 0.0, std::f32::consts::FRAC_PI_2]),
+        ),
+    ];
+    base
+}
+
+/// A Menu parameter selecting the `Up` item of a Menu Switch, a Matrix parameter translating
+/// each point by +5 Z, and a String parameter naming a stored attribute.
+fn menu_matrix_string_params() -> Case {
+    let mut switch = node(
+        "Pick",
+        "GeometryNodeMenuSwitch",
+        &[("data_type", "FLOAT")],
+        vec![
+            sock("Menu", "Menu"),
+            value("Item_0", SocketValue::Float(1.0)),
+            value("Item_1", SocketValue::Float(2.0)),
+        ],
+        vec![sock("Output", "Float")],
+    );
+    switch.dynamic_items = ["Down", "Up"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| DynamicItemIr {
+            identifier: format!("Item_{i}"),
+            name: (*name).to_string(),
+            data_type: "FLOAT".to_string(),
+        })
+        .collect();
+    let mut base = case(
+        "menu_matrix_string_params",
+        two_quads(vec![]),
+        vec![
+            switch,
+            store("picked", "POINT", "FLOAT", "Float"),
+            node(
+                "Pos",
+                "GeometryNodeInputPosition",
+                &[],
+                vec![],
+                vec![sock("Position", "Vector")],
+            ),
+            node(
+                "Move",
+                "FunctionNodeTransformPoint",
+                &[],
+                vec![sock("Vector", "Vector"), sock("Transform", "Matrix")],
+                vec![sock("Vector", "Vector")],
+            ),
+            store("moved", "POINT", "FLOAT_VECTOR", "Vector"),
+            store("label", "POINT", "FLOAT", "Float"),
+        ],
+        &[
+            ("In.Geometry", "picked.Geometry"),
+            ("In.Socket_1", "Pick.Menu"),
+            ("Pick.Output", "picked.Value"),
+            ("picked.Geometry", "moved.Geometry"),
+            ("Pos.Position", "Move.Vector"),
+            ("In.Socket_2", "Move.Transform"),
+            ("Move.Vector", "moved.Value"),
+            ("moved.Geometry", "label.Geometry"),
+            ("In.Socket_3", "label.Name"),
+            ("label.Geometry", "Out.Geometry"),
+        ],
+    );
+    let tree = base.project.geo_trees.get_mut("Tree");
+    if let Some(tree) = tree {
+        if let Some(group_in) = tree.nodes.iter_mut().find(|n| n.name == "In") {
+            group_in.outputs.push(sock("Socket_1", "Menu"));
+            group_in.outputs.push(sock("Socket_2", "Matrix"));
+            group_in.outputs.push(sock("Socket_3", "String"));
+        }
+        if let Some(label) = tree.nodes.iter_mut().find(|n| n.name == "label")
+            && let Some(value) = label.inputs.iter_mut().find(|s| s.identifier == "Value")
+        {
+            value.default_value = Some(SocketValue::Float(7.0));
+        }
+    }
+    // Column-major: the fourth column holds the translation.
+    let translate = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 5.0, 1.0,
+    ];
+    base.project.inputs = vec![
+        input(
+            "Mode",
+            "Socket_1",
+            ValueType::Menu,
+            SocketValue::Str("Up".into()),
+        ),
+        input(
+            "Xf",
+            "Socket_2",
+            ValueType::Matrix,
+            SocketValue::Mat4(translate),
+        ),
+        input(
+            "Label",
+            "Socket_3",
+            ValueType::String,
+            SocketValue::Str("named".into()),
         ),
     ];
     base

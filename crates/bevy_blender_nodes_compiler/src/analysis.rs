@@ -250,6 +250,9 @@ fn validate_asset_inputs(project: &ProjectIr, diagnostics: &mut Vec<CompilerDiag
                 | ValueType::Vec3
                 | ValueType::Color
                 | ValueType::Rotation
+                | ValueType::Matrix
+                | ValueType::String
+                | ValueType::Menu
                 | ValueType::Collection
                 | ValueType::Object
         ) {
@@ -263,7 +266,22 @@ fn validate_asset_inputs(project: &ProjectIr, diagnostics: &mut Vec<CompilerDiag
                 "invalid or duplicate Rust field identifier {:?}",
                 input.rust_ident
             )
+        } else if input.value_type == ValueType::Menu && input.default_value.as_str().is_none() {
+            "expected a menu item name as the Menu input value".into()
         } else {
+            if input.value_type == ValueType::String {
+                diagnostics.push(CompilerDiagnostic {
+                    severity: bevy_blender_nodes_ir::DiagnosticSeverity::Warning,
+                    tree: project.root_geo_tree.clone(),
+                    node: input.name.clone(),
+                    bl_idname: "NodeTreeInterface".into(),
+                    message: format!(
+                        "String input is fixed at its exported value {:?}: the plugin has no \
+                         field for it",
+                        input.default_value.as_str().unwrap_or_default()
+                    ),
+                });
+            }
             continue;
         };
         diagnostics.push(CompilerDiagnostic {

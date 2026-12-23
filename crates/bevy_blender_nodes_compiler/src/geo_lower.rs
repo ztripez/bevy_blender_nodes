@@ -20,6 +20,7 @@ mod mesh_fields;
 pub mod mesh_ops;
 mod options;
 mod output_attributes;
+mod params;
 pub(crate) mod scene_time;
 pub(crate) mod spatial_queries;
 mod strings;
@@ -320,6 +321,24 @@ pub enum GeoInstr {
         rust_ident: String,
         /// Authored linear RGBA value.
         default_value: [f32; 4],
+    },
+    /// Menu modifier input as the [`bevy_blender_nodes_core::menu_tag`] of its item name.
+    MenuParam {
+        /// Canonical Blender input name.
+        name: String,
+        /// Generated Rust component field name.
+        rust_ident: String,
+        /// Tag of the authored item.
+        default_tag: i32,
+    },
+    /// Column-major 4x4 matrix modifier input in Blender's Z-up axes.
+    MatrixParam {
+        /// Canonical Blender input name.
+        name: String,
+        /// Generated Rust component field name.
+        rust_ident: String,
+        /// Authored matrix, column-major.
+        default_value: [f32; 16],
     },
     /// Modifier input socket driven by a Blender F-Curve [`DriverExprIr`].
     DrivenParam {
@@ -1934,7 +1953,9 @@ impl GeoSsaProgram {
                 Some(
                     GeoInstr::InputParam { name, .. }
                     | GeoInstr::VectorParam { name, .. }
-                    | GeoInstr::ColorParam { name, .. },
+                    | GeoInstr::ColorParam { name, .. }
+                    | GeoInstr::MenuParam { name, .. }
+                    | GeoInstr::MatrixParam { name, .. },
                 ) => {
                     out.insert(name.clone());
                 }
@@ -2134,6 +2155,8 @@ impl GeoInstr {
             | Self::InputParam { .. }
             | Self::VectorParam { .. }
             | Self::ColorParam { .. }
+            | Self::MenuParam { .. }
+            | Self::MatrixParam { .. }
             | Self::DrivenParam { .. }
             | Self::ConstFloat(_)
             | Self::ConstInt(_)
@@ -2850,6 +2873,9 @@ impl GeoInstr {
 /// Lowers the root `GeometryNodeTree` (and all nested `GeometryNodeGroup` subtrees) of `project`
 /// into a [`GeoSsaProgram`] plus any [`CompilerDiagnostic`]s.
 pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<CompilerDiagnostic>) {
+    if let Some(baked) = params::bake_root_strings(project) {
+        return lower_geometry_project(&baked);
+    }
     let mut diagnostics = Vec::new();
     let mut prog = GeoSsaProgram {
         instructions: Vec::new(),
@@ -2941,7 +2967,9 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
 
 /// Pushes the parameter instruction reading modifier input `inp`.
 fn push_param(inp: &bevy_blender_nodes_ir::AssetInputIr, prog: &mut GeoSsaProgram) -> GeoReg {
-    if matches!(inp.value_type, ValueType::Vec3 | ValueType::Rotation) {
+    if let Some(reg) = params::push_typed_param(inp, prog) {
+        reg
+    } else if matches!(inp.value_type, ValueType::Vec3 | ValueType::Rotation) {
         // Rotation sockets are authored and exposed as XYZ Euler angles in radians.
         prog.push(GeoInstr::VectorParam {
             name: inp.name.clone(),
@@ -2962,18 +2990,11 @@ fn push_param(inp: &bevy_blender_nodes_ir::AssetInputIr, prog: &mut GeoSsaProgra
             default_value,
         })
     } else {
-        let default_value = if inp.value_type == ValueType::Menu
-            && let Some(label) = inp.default_value.as_str()
-        {
-            bevy_blender_nodes_core::menu_tag(label) as f32
-        } else {
-            inp.default_value.as_f32()
-        };
         prog.push(GeoInstr::InputParam {
             name: inp.name.clone(),
             rust_ident: inp.rust_ident.clone(),
-            default_value,
-            is_int: matches!(inp.value_type, ValueType::Int | ValueType::Menu),
+            default_value: inp.default_value.as_f32(),
+            is_int: inp.value_type == ValueType::Int,
             is_bool: inp.value_type == ValueType::Bool,
         })
     }

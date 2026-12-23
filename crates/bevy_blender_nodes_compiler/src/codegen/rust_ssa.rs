@@ -171,6 +171,7 @@ fn fixed_scalar_kind(instr: &GeoInstr) -> Option<RustValKind> {
             }
         }
         GeoInstr::ConstInt(_)
+        | GeoInstr::MenuParam { .. }
         | GeoInstr::CurveOfPoint { .. }
         | GeoInstr::OffsetPointInCurve {
             validity: false, ..
@@ -278,6 +279,7 @@ fn fixed_compound_kind(instr: &GeoInstr) -> Option<RustValKind> {
         }
         | GeoInstr::QuaternionToRotation { .. } => Some(RustValKind::Quat),
         GeoInstr::ConstMat4(_)
+        | GeoInstr::MatrixParam { .. }
         | GeoInstr::CombineMatrix(_)
         | GeoInstr::CombineTransform { .. }
         | GeoInstr::MatrixMultiply { .. }
@@ -2140,6 +2142,27 @@ fn emit_field_instr_rust(
     );
 }
 
+/// The generated field holding parameter `name`, or `None` when it is fixed at its default.
+fn param_access(
+    bundle: &CompiledAssetBundle,
+    name: &str,
+    rust_ident: &str,
+    has_dynamic: bool,
+) -> Option<String> {
+    if bundle
+        .report
+        .inputs
+        .iter()
+        .any(|c| c.input.name == name && c.primary_stage == ExecStage::CpuCreation)
+    {
+        Some(format!("self.{rust_ident}"))
+    } else if has_dynamic {
+        Some(format!("dynamic.{rust_ident}"))
+    } else {
+        None
+    }
+}
+
 fn emit_field_leaf_body(
     bundle: &CompiledAssetBundle,
     kinds: &[RustValKind],
@@ -2211,6 +2234,22 @@ fn emit_field_leaf_body(
                 ))
             }
         }
+        GeoInstr::MenuParam {
+            name,
+            rust_ident,
+            default_tag,
+        } => Some(
+            param_access(bundle, name, rust_ident, has_dynamic)
+                .unwrap_or_else(|| format!("{default_tag}_i32")),
+        ),
+        GeoInstr::MatrixParam {
+            name,
+            rust_ident,
+            default_value,
+        } => Some(
+            param_access(bundle, name, rust_ident, has_dynamic)
+                .unwrap_or_else(|| format!("Mat4::from_cols_array(&{default_value:?})")),
+        ),
         GeoInstr::DrivenParam { variables, expr } => {
             Some(emit_driver_expr_rust(expr, variables, bundle, has_dynamic))
         }

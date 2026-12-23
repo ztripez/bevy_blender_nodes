@@ -59,6 +59,8 @@ mod mesh_boolean;
 mod mesh_ops;
 #[path = "cases/occlusion.rs"]
 mod occlusion;
+#[path = "cases/params.rs"]
+mod params;
 #[path = "cases/resample.rs"]
 mod resample;
 #[path = "cases/shader_bugs.rs"]
@@ -1060,8 +1062,8 @@ fn invalid_exposed_parameter_types_and_field_collisions_are_reported() {
         mod_input(
             "Placement",
             "placement",
-            ValueType::Matrix,
-            SocketValue::Mat4([0.0; 16]),
+            ValueType::Image,
+            SocketValue::Str("Albedo".into()),
         ),
         mod_input("Count A", "count", ValueType::Int, SocketValue::Int(3)),
         mod_input("Count B", "count", ValueType::Int, SocketValue::Int(4)),
@@ -1071,7 +1073,7 @@ fn invalid_exposed_parameter_types_and_field_collisions_are_reported() {
         report
             .diagnostics
             .iter()
-            .any(|d| d.node == "Placement" && d.message.contains("Matrix"))
+            .any(|d| d.node == "Placement" && d.message.contains("Image"))
     );
     assert!(
         report

@@ -156,6 +156,8 @@ pub(crate) struct InterpState<'a> {
     params: &'a BTreeMap<String, f32>,
     vectors: BTreeMap<String, [f32; 3]>,
     colors: BTreeMap<String, [f32; 4]>,
+    menus: BTreeMap<String, i32>,
+    matrices: BTreeMap<String, [f32; 16]>,
     input_geo: GeoData,
     pub(crate) empty_geo: GeoData,
     curves: BTreeMap<String, Arc<EvaluatedCurve>>,
@@ -186,6 +188,8 @@ impl<'a> InterpState<'a> {
             params,
             vectors: BTreeMap::new(),
             colors: BTreeMap::new(),
+            menus: BTreeMap::new(),
+            matrices: BTreeMap::new(),
             input_geo,
             empty_geo: GeoData::default(),
             curves,
@@ -257,6 +261,24 @@ pub fn eval_geometry_with_inputs(
         .iter()
         .filter_map(|(k, v)| match v {
             bevy_blender_nodes_ir::SocketValue::Vec4(rgba) => Some((k.clone(), *rgba)),
+            _ => None,
+        })
+        .collect();
+    state.menus = inputs
+        .iter()
+        .filter_map(|(k, v)| match v {
+            // Menus are set by item name, or by a tag a generated plugin reports.
+            bevy_blender_nodes_ir::SocketValue::Str(label) => {
+                Some((k.clone(), bevy_blender_nodes_core::menu_tag(label)))
+            }
+            bevy_blender_nodes_ir::SocketValue::Int(tag) => Some((k.clone(), *tag)),
+            _ => None,
+        })
+        .collect();
+    state.matrices = inputs
+        .iter()
+        .filter_map(|(k, v)| match v {
+            bevy_blender_nodes_ir::SocketValue::Mat4(m) => Some((k.clone(), *m)),
             _ => None,
         })
         .collect();
@@ -1957,6 +1979,18 @@ fn eval_param(state: &InterpState<'_>, instr: &GeoInstr) -> Option<FieldVal> {
             ..
         } => Some(FieldVal::Color(Vec4::from_array(
             *state.colors.get(name).unwrap_or(default_value),
+        ))),
+        GeoInstr::MenuParam {
+            name, default_tag, ..
+        } => Some(FieldVal::Int(
+            state.menus.get(name).copied().unwrap_or(*default_tag),
+        )),
+        GeoInstr::MatrixParam {
+            name,
+            default_value,
+            ..
+        } => Some(FieldVal::Mat4(Mat4::from_cols_array(
+            state.matrices.get(name).unwrap_or(default_value),
         ))),
         _ => None,
     }

@@ -24,7 +24,9 @@ def interface(root, modifier):
     inputs = graphs.tree_inputs(modifier.node_group, modifier)
     names = {i["name"] for i in inputs}
     if len(names) != len(inputs):
-        raise ValueError(f"{modifier.node_group.name}: exposed input names must be distinct")
+        repeated = sorted({i["name"] for i in inputs if sum(j["name"] == i["name"] for j in inputs) > 1})
+        raise ValueError(f"{modifier.node_group.name}: exposed input names must be distinct; "
+                         f"rename the repeated inputs {', '.join(map(repr, repeated))}")
     for name in sorted(root.keys()):
         value = root[name]
         if name.startswith("_") or not isinstance(value, (bool, float, int)):

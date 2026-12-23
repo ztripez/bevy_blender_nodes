@@ -615,6 +615,32 @@ fn color_and_rotation_parameters_reach_the_graph() {
 }
 
 #[test]
+fn menu_matrix_and_string_parameters_reach_the_graph() {
+    let geo = both("menu_matrix_string_params");
+    match geo.points.attributes.get(&(Domain::Point, "picked".into())) {
+        Some(AttrColumn::Float(values)) => {
+            assert!(values.iter().all(|v| (*v - 2.0).abs() < 1e-6), "{values:?}");
+        }
+        other => panic!("picked: expected a float column, got {other:?}"),
+    }
+    match geo.points.attributes.get(&(Domain::Point, "moved".into())) {
+        Some(AttrColumn::Vec3(values)) => {
+            for (moved, position) in values.iter().zip(&geo.points.positions) {
+                assert!(
+                    moved.abs_diff_eq(*position + Vec3::new(0.0, 0.0, 5.0), 1e-6),
+                    "{moved:?} from {position:?}"
+                );
+            }
+        }
+        other => panic!("moved: expected a vector column, got {other:?}"),
+    }
+    match geo.points.attributes.get(&(Domain::Point, "named".into())) {
+        Some(AttrColumn::Float(values)) => assert!(values.iter().all(|v| (*v - 7.0).abs() < 1e-6)),
+        other => panic!("named: expected the String input to name the attribute, got {other:?}"),
+    }
+}
+
+#[test]
 fn object_info_outputs_the_target_transform_and_an_empty_adds_no_geometry() {
     let geo = both("object_info_transform");
     assert_eq!(geo.points.positions.len(), 6);

@@ -30,6 +30,8 @@ fn is_single_value(prog: &GeoSsaProgram, reg: GeoReg) -> bool {
                     | GeoInstr::InputParam { .. }
                     | GeoInstr::VectorParam { .. }
                     | GeoInstr::ColorParam { .. }
+                    | GeoInstr::MenuParam { .. }
+                    | GeoInstr::MatrixParam { .. }
                     | GeoInstr::DrivenParam { .. }
             );
             if !single {

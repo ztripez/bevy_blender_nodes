@@ -5,6 +5,7 @@
 //! - [`rust_ssa`]: Two-stage pure-Rust SSA (`evaluate_creation` + `evaluate_dynamic`)
 
 pub mod material_ext;
+mod menu_items;
 pub mod rust_ssa;
 pub mod wesl_fragment;
 pub mod wesl_vertex;
@@ -349,12 +350,17 @@ fn serialize_resolved_slot(slot: &ResolvedTexSlot) -> SerializedTexSlot {
 
 type BakedPngList = Vec<(String, Vec<u8>)>;
 
+#[derive(Default)]
 struct FormattedParamStructs {
     creation_fields: String,
     creation_defaults: String,
     dynamic_fields: String,
     dynamic_defaults: String,
     lookup_arms: String,
+    /// Associated constants of Menu fields on the creation struct.
+    creation_consts: String,
+    /// Associated constants of Menu fields on the dynamic struct.
+    dynamic_consts: String,
 }
 
 fn lobe_factor(weight: &Input<f32>) -> f32 {
@@ -447,104 +453,109 @@ fn build_static_payload_and_pngs(
     Ok((payload, baked_pngs))
 }
 
+/// Generated field type and default literal of an exposed input, or `None` for no field.
+fn param_field(input: &bevy_blender_nodes_ir::AssetInputIr) -> Option<(&'static str, String)> {
+    Some(match input.value_type {
+        // Collection datablocks have already been bound in the generated graph, and String
+        // nodes fold to constants, so a String input keeps its exported value.
+        ValueType::Collection | ValueType::Object | ValueType::String => return None,
+        // Rotations are XYZ Euler angles in radians, as Blender shows them.
+        ValueType::Vec3 | ValueType::Rotation => {
+            let [x, y, z] = input.default_value.as_vec3();
+            ("Vec3", format!("Vec3::new({x:?}, {y:?}, {z:?})"))
+        }
+        ValueType::Color => {
+            let [r, g, b, a] = match input.default_value {
+                SocketValue::Vec4(rgba) => rgba,
+                ref other => {
+                    let [r, g, b] = other.as_vec3();
+                    [r, g, b, 1.0]
+                }
+            };
+            ("Vec4", format!("Vec4::new({r:?}, {g:?}, {b:?}, {a:?})"))
+        }
+        ValueType::Matrix => {
+            let cols = match input.default_value {
+                SocketValue::Mat4(m) => m,
+                _ => bevy_math::Mat4::IDENTITY.to_cols_array(),
+            };
+            ("Mat4", format!("Mat4::from_cols_array(&{cols:?})"))
+        }
+        ValueType::Menu => {
+            let tag =
+                bevy_blender_nodes_core::menu_tag(input.default_value.as_str().unwrap_or_default());
+            ("i32", format!("{tag}_i32"))
+        }
+        ValueType::Int => ("i32", format!("{}_i32", input.default_value.as_i32())),
+        ValueType::Bool => ("bool", format!("{}", input.default_value.as_bool())),
+        _ => ("f32", format!("{:?}_f32", input.default_value.as_f32())),
+    })
+}
+
+/// Scalar read of field `owner.ident` for `lookup_param`, or `None` when it has no scalar.
+fn param_lookup(value_type: ValueType, owner: &str, ident: &str) -> Option<String> {
+    Some(match value_type {
+        ValueType::Bool => format!("if {owner}.{ident} {{ 1.0_f32 }} else {{ 0.0_f32 }}"),
+        ValueType::Int | ValueType::Menu => format!("{owner}.{ident} as f32"),
+        ValueType::Vec3 | ValueType::Color | ValueType::Rotation => format!("{owner}.{ident}.x"),
+        ValueType::Matrix => return None,
+        _ => format!("{owner}.{ident}"),
+    })
+}
+
 fn format_param_structs(bundle: &CompiledAssetBundle) -> FormattedParamStructs {
-    let mut creation_fields = String::new();
-    let mut creation_defaults = String::new();
-    let mut dynamic_fields = String::new();
-    let mut dynamic_defaults = String::new();
-    let mut lookup_arms = String::new();
-
+    let mut out = FormattedParamStructs::default();
+    let mut used_consts = BTreeSet::new();
     for cls in &bundle.report.inputs {
-        let ident = &cls.input.rust_ident;
-        let name = &cls.input.name;
-        let (ty_str, def_lit, as_f32_expr) = match cls.input.value_type {
-            // Collection datablocks have already been bound in the generated graph.
-            ValueType::Collection | ValueType::Object => continue,
-            // Rotations are XYZ Euler angles in radians, as Blender shows them.
-            ValueType::Vec3 | ValueType::Rotation => {
-                let [x, y, z] = cls.input.default_value.as_vec3();
-                (
-                    "Vec3",
-                    format!("Vec3::new({x:?}, {y:?}, {z:?})"),
-                    String::new(),
-                )
-            }
-            ValueType::Color => {
-                let [r, g, b, a] = match cls.input.default_value {
-                    SocketValue::Vec4(rgba) => rgba,
-                    ref other => {
-                        let [r, g, b] = other.as_vec3();
-                        [r, g, b, 1.0]
-                    }
-                };
-                (
-                    "Vec4",
-                    format!("Vec4::new({r:?}, {g:?}, {b:?}, {a:?})"),
-                    String::new(),
-                )
-            }
-            ValueType::Int => (
-                "i32",
-                format!("{}_i32", cls.input.default_value.as_i32()),
-                "as f32".to_string(),
-            ),
-            ValueType::Bool => (
-                "bool",
-                format!("{}", cls.input.default_value.as_bool()),
-                String::new(),
-            ),
-            _ => (
-                "f32",
-                format!("{:?}_f32", cls.input.default_value.as_f32()),
-                String::new(),
-            ),
+        let input = &cls.input;
+        let ident = &input.rust_ident;
+        let name = &input.name;
+        let Some((ty_str, def_lit)) = param_field(input) else {
+            continue;
         };
-
-        let doc = if cls.input.description.is_empty() {
+        let mut doc = if input.description.is_empty() {
             format!("Blender input `{name}`.")
         } else {
-            cls.input.description.clone()
+            input.description.clone()
         };
-        if cls.primary_stage == ExecStage::CpuCreation {
-            let _ = writeln!(
-                creation_fields,
-                "    #[doc = {doc:?}]\n    pub {ident}: {ty_str},"
+        let creation = cls.primary_stage == ExecStage::CpuCreation;
+        if input.value_type == ValueType::Menu
+            && let bevy_blender_nodes_ir::InputSourceIr::ModifierSocket { identifier } =
+                &input.source
+        {
+            let consts = menu_items::menu_constants(
+                &bundle.project,
+                identifier,
+                ident,
+                name,
+                &mut used_consts,
             );
-            let _ = writeln!(creation_defaults, "            {ident}: {def_lit},");
-            let read = match cls.input.value_type {
-                ValueType::Bool => format!("if self.{ident} {{ 1.0_f32 }} else {{ 0.0_f32 }}"),
-                ValueType::Int => format!("self.{ident} {as_f32_expr}"),
-                ValueType::Vec3 | ValueType::Color | ValueType::Rotation => {
-                    format!("self.{ident}.x")
-                }
-                _ => format!("self.{ident}"),
-            };
-            let _ = writeln!(lookup_arms, "            {name:?} => {read},");
+            doc.push_str(
+                " A menu item tag: one of the associated constants, or \
+                 `bevy_blender_nodes::core::menu_tag(item_name)`.",
+            );
+            if creation {
+                out.creation_consts.push_str(&consts);
+            } else {
+                out.dynamic_consts.push_str(&consts);
+            }
+        }
+        let (fields, defaults, owner) = if creation {
+            (&mut out.creation_fields, &mut out.creation_defaults, "self")
         } else {
-            let _ = writeln!(
-                dynamic_fields,
-                "    #[doc = {doc:?}]\n    pub {ident}: {ty_str},"
-            );
-            let _ = writeln!(dynamic_defaults, "            {ident}: {def_lit},");
-            let read = match cls.input.value_type {
-                ValueType::Bool => format!("if dynamic.{ident} {{ 1.0_f32 }} else {{ 0.0_f32 }}"),
-                ValueType::Int => format!("dynamic.{ident} {as_f32_expr}"),
-                ValueType::Vec3 | ValueType::Color | ValueType::Rotation => {
-                    format!("dynamic.{ident}.x")
-                }
-                _ => format!("dynamic.{ident}"),
-            };
-            let _ = writeln!(lookup_arms, "            {name:?} => {read},");
+            (
+                &mut out.dynamic_fields,
+                &mut out.dynamic_defaults,
+                "dynamic",
+            )
+        };
+        let _ = writeln!(fields, "    #[doc = {doc:?}]\n    pub {ident}: {ty_str},");
+        let _ = writeln!(defaults, "            {ident}: {def_lit},");
+        if let Some(read) = param_lookup(input.value_type, owner, ident) {
+            let _ = writeln!(out.lookup_arms, "            {name:?} => {read},");
         }
     }
-
-    FormattedParamStructs {
-        creation_fields,
-        creation_defaults,
-        dynamic_fields,
-        dynamic_defaults,
-        lookup_arms,
-    }
+    out
 }
 
 const LIB_RS_PREAMBLE: &str = r#"#![allow(
@@ -672,6 +683,8 @@ fn emit_plugin_lib_rs(
         dynamic_fields,
         dynamic_defaults,
         lookup_arms,
+        creation_consts,
+        dynamic_consts,
     } = format_param_structs(bundle);
 
     let mat_ext_defs = emit_rust_material_ext_defs(bundle, pascal, &vtx_uuid, &frag_uuid);
@@ -718,7 +731,11 @@ impl Default for {dynamic_struct} {{
     }}
 }}
 
+impl {dynamic_struct} {{
+{dynamic_consts}}}
+
 impl {creation_struct} {{
+{creation_consts}
     /// Reads a parameter by its Blender name for scalar driver and shader inputs.
     pub fn lookup_param(&self, dynamic: &{dynamic_struct}, name: &str) -> f32 {{
         match name {{
