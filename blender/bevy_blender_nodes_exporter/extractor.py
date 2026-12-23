@@ -420,6 +420,8 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         if drivers.all_drivers(tree):
             raise ValueError(f"{tree.name}: geometry-node socket drivers are unsupported; expose a modifier input")
         record = graphs.tree_record(tree)
+        if tree == root_tree:
+            graphs.bind_attribute_inputs(record, tree, modifier)
         record["interface_inputs"] = graphs.tree_inputs(tree)
         geo_trees[tree.name] = record
 

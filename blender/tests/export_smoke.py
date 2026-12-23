@@ -59,6 +59,37 @@ def check_dynamic_sockets():
     bpy.data.node_groups.remove(tree)
 
 
+def check_attribute_inputs():
+    """A modifier input set to an attribute becomes a Named Attribute read and leaves the parameter table."""
+    tree = bpy.data.node_groups.new("Attribute offset", "GeometryNodeTree")
+    tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    offset = tree.interface.new_socket("Offset", in_out="INPUT", socket_type="NodeSocketVector")
+    tree.interface.new_socket("Scale", in_out="INPUT", socket_type="NodeSocketFloat")
+    tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    group_in = tree.nodes.new("NodeGroupInput")
+    position = tree.nodes.new("GeometryNodeSetPosition")
+    group_out = tree.nodes.new("NodeGroupOutput")
+    tree.links.new(group_in.outputs[0], position.inputs["Geometry"])
+    tree.links.new(group_in.outputs[offset.identifier], position.inputs["Offset"])
+    tree.links.new(position.outputs[0], group_out.inputs[0])
+    obj = bpy.data.objects.new("Attribute offset", bpy.data.meshes.new("Attribute offset"))
+    modifier = obj.modifiers.new("Nodes", "NODES")
+    modifier.node_group = tree
+    prop = getattr(modifier.properties.inputs, offset.identifier)
+    prop.type = "ATTRIBUTE"
+    prop.attribute_name = "drift"
+    record = graphs.tree_record(tree)
+    graphs.bind_attribute_inputs(record, tree, modifier)
+    reads = [n for n in record["nodes"] if n["bl_idname"] == "GeometryNodeInputNamedAttribute"]
+    assert len(reads) == 1 and reads[0]["properties"]["data_type"] == "FLOAT_VECTOR", reads
+    assert [s["default_value"] for s in reads[0]["inputs"] if s["name"] == "Name"] == ["drift"]
+    offset_links = [l for l in record["links"] if l["to_socket"] == "Offset"]
+    assert [(l["from_node"], l["from_socket"]) for l in offset_links] == [(reads[0]["name"], "Attribute")]
+    assert [i["name"] for i in graphs.tree_inputs(tree, modifier)] == ["Scale"]
+    bpy.data.objects.remove(obj)
+    bpy.data.node_groups.remove(tree)
+
+
 def check_muted_bypass():
     """Muted nodes are rewired through their internal links, or rejected when Blender's value cannot be linked."""
     tree = bpy.data.node_groups.new("Muted chain", "GeometryNodeTree")
@@ -654,6 +685,7 @@ def main():
     check_byte_images()
     check_evaluation_mesh_attributes()
     check_muted_bypass()
+    check_attribute_inputs()
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")

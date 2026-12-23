@@ -64,6 +64,60 @@ def modifier_property(modifier, item):
     return getattr(inputs, item.identifier, None)
 
 
+def attribute_input(modifier, item):
+    """Return the attribute name a modifier input reads instead of a value, or None."""
+    prop = modifier_property(modifier, item) if modifier is not None else None
+    if prop is not None and getattr(prop, "type", "VALUE") == "ATTRIBUTE":
+        return prop.attribute_name
+    return None
+
+
+# Named Attribute data types for the socket types a modifier can bind to an attribute.
+ATTRIBUTE_DATA_TYPES = {"Float": "FLOAT", "Int": "INT", "Vec3": "FLOAT_VECTOR", "Color": "FLOAT_COLOR",
+                        "Bool": "BOOLEAN", "Rotation": "QUATERNION", "Matrix": "FLOAT4X4"}
+
+
+def named_attribute_record(name, data_type, attribute):
+    """Record a Named Attribute node built in a scratch tree, so its sockets match Blender's."""
+    scratch = bpy.data.node_groups.new(".bbn attribute input", "GeometryNodeTree")
+    try:
+        node = scratch.nodes.new("GeometryNodeInputNamedAttribute")
+        node.data_type = data_type
+        node.inputs["Name"].default_value = attribute
+        record = node_record(node)
+    finally:
+        bpy.data.node_groups.remove(scratch)
+    record["name"] = name
+    return record
+
+
+def bind_attribute_inputs(record, tree, modifier):
+    """Replace modifier inputs set to an attribute with Named Attribute reads.
+
+    Blender evaluates such an input as a field that reads the attribute, so each
+    link from the Group Input socket is rewired to a Named Attribute node.
+    """
+    group_inputs = {n.name for n in tree.nodes if n.type == "GROUP_INPUT"}
+    taken = {n["name"] for n in record["nodes"]}
+    for item in tree.interface.items_tree:
+        if item.item_type != "SOCKET" or item.in_out != "INPUT":
+            continue
+        attribute = attribute_input(modifier, item)
+        if attribute is None:
+            continue
+        data_type = ATTRIBUTE_DATA_TYPES.get(socket_type(item))
+        if data_type is None:
+            raise ValueError(f"{tree.name}.{item.name}: {item.socket_type} cannot read an attribute")
+        name = f"Modifier attribute {item.name}"
+        while name in taken:
+            name += "'"
+        taken.add(name)
+        record["nodes"].append(named_attribute_record(name, data_type, attribute))
+        for link in record["links"]:
+            if link["from_node"] in group_inputs and link["from_socket"] == item.identifier:
+                link.update(from_node=name, from_socket="Attribute", from_socket_name="Attribute")
+
+
 def interface_value(item, modifier=None):
     """Resolve the same datablock or value for socket serialization and resource discovery."""
     prop = modifier_property(modifier, item)
@@ -82,6 +136,8 @@ def tree_inputs(tree, modifier=None):
     for item in tree.interface.items_tree:
         if item.item_type != "SOCKET" or item.in_out != "INPUT" or item.socket_type == "NodeSocketGeometry":
             continue
+        if attribute_input(modifier, item) is not None:
+            continue  # Read as a Named Attribute field; see bind_attribute_inputs.
         kind = socket_type(item)
         value = default_value(interface_value(item, modifier))
         if value is None and kind in {"Object", "Material", "Collection", "Image", "String"}:
