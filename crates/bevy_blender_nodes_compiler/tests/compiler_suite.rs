@@ -97,6 +97,20 @@ fn assert_valid_shader_syntax(bundle: &bevy_blender_nodes_compiler::analysis::Co
         source
             .parse::<wgsl_parse::syntax::TranslationUnit>()
             .unwrap_or_else(|err| panic!("{} {stage} shader: {err}", bundle.project.asset_name));
+        // Library functions are pasted in, not imported: each one called must be declared.
+        for (at, _) in source.match_indices("openpbr_") {
+            let name: String = source[at..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if source[at + name.len()..].starts_with('(') {
+                assert!(
+                    source.contains(&format!("fn {name}(")),
+                    "{} {stage} shader calls undeclared `{name}`",
+                    bundle.project.asset_name
+                );
+            }
+        }
     }
 }
 

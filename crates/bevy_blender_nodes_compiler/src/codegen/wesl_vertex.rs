@@ -81,8 +81,10 @@ pub const fn supports_vertex_instruction(instr: &GeoInstr) -> bool {
     )
 }
 
-/// Z-up world tangent; meshes without tangents get Blender's radial default.
-const VERTEX_TANGENT_WGSL: &str = r"    var bbn_world_tangent = openpbr_unit_or_z(vec3<f32>(-rest_zup.y, rest_zup.x, 0.0));
+/// Z-up world tangent; meshes without tangents get Blender's radial default. It is written
+/// inline because the OpenPBR library is only included when vertex code needs it.
+const VERTEX_TANGENT_WGSL: &str = r"    let bbn_radial = vec3<f32>(-rest_zup.y, rest_zup.x, 0.0);
+    var bbn_world_tangent = select(vec3<f32>(0.0, 0.0, 1.0), normalize(bbn_radial), dot(bbn_radial, bbn_radial) >= 1e-8);
     @if(VERTEX_TANGENTS) {
         let bbn_tangent = mesh_tangent_local_to_world(model, v.tangent, v.instance_index);
         bbn_world_tangent = vec3<f32>(bbn_tangent.x, -bbn_tangent.z, bbn_tangent.y);
