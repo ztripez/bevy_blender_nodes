@@ -60,6 +60,34 @@ def interface(root, modifier):
     return inputs, targets
 
 
+def output_attributes(modifier):
+    """List the modifier's output attributes: root group output fields stored by name.
+
+    Blender 5.x keeps each name in `modifier.properties.outputs.<identifier>.attribute_name`;
+    older files use the `<identifier>_attribute_name` ID property.
+    """
+    outputs = getattr(getattr(modifier, "properties", None), "outputs", None)
+    records = []
+    for item in modifier.node_group.interface.items_tree:
+        if item.item_type != "SOCKET" or item.in_out != "OUTPUT" or item.socket_type == "NodeSocketGeometry":
+            continue
+        prop = getattr(outputs, item.identifier, None)
+        if prop is not None:
+            name = getattr(prop, "attribute_name", "")
+        else:
+            try:
+                name = modifier.get(f"{item.identifier}_attribute_name", "")
+            except TypeError:
+                name = ""
+        if name and item.attribute_domain not in {"POINT", "EDGE", "FACE", "CORNER", "CURVE", "INSTANCE"}:
+            raise ValueError(f"{modifier.name}: output attribute `{name}` on the "
+                             f"{item.attribute_domain} domain is unsupported")
+        if name:
+            records.append({"identifier": item.identifier, "attribute_name": name,
+                            "domain": item.attribute_domain.title(), "socket_type": item.socket_type})
+    return records
+
+
 def realization_needs_sources(node):
     """Check whether realization may open a packed child's polygon data.
 
@@ -448,6 +476,7 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "referenced_curves": curves, "referenced_meshes": meshes,
         "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
+        "output_attributes": output_attributes(modifier),
         "geo_images": {im.name: geo_image_record(im)
                        for im in sorted(collect_geo_images(trees, modifier), key=lambda im: im.name)},
     }

@@ -10,6 +10,7 @@ mod colors;
 mod curves;
 mod instances;
 mod mesh_boolean;
+mod output_attributes;
 mod spatial;
 mod statistics;
 mod strings;
@@ -36,6 +37,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(mesh_boolean::all());
     cases.extend(colors::all());
     cases.extend(caches::all());
+    cases.extend(output_attributes::all());
     cases
 }
 

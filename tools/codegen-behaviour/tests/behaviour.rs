@@ -495,3 +495,26 @@ fn uv_unwrap_in_a_repeat_zone_sees_each_iterations_positions() {
         "{a:?}\n{b:?}"
     );
 }
+
+fn floats(geo: &GeoData, domain: Domain, name: &str) -> Vec<f32> {
+    match geo.points.attributes.get(&(domain, name.to_string())) {
+        Some(AttrColumn::Float(values)) => values.clone(),
+        other => panic!("{name}: expected a float column, got {other:?}"),
+    }
+}
+
+#[test]
+fn output_attribute_is_stored_on_its_domain() {
+    let geo = both("output_attribute_corner");
+    assert_eq!(
+        floats(&geo, Domain::Corner, "corner_x"),
+        [0., 1., 1., 0., 1., 3., 3., 1.]
+    );
+}
+
+#[test]
+fn output_attributes_are_evaluated_before_any_is_stored() {
+    let geo = both("output_attributes_staged");
+    assert_eq!(ints(&geo, Domain::Point, "a"), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(ints(&geo, Domain::Point, "b"), [10, 11, 12, 13, 14, 15]);
+}

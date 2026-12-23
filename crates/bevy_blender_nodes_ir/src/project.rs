@@ -348,6 +348,23 @@ pub struct ProjectIr {
     /// Named preset parameter overrides.
     #[serde(default)]
     pub variants: BTreeMap<String, BTreeMap<String, SocketValue>>,
+    /// Modifier output attributes: root group output fields the modifier stores on its result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub output_attributes: Vec<OutputAttributeIr>,
+}
+
+/// One modifier output attribute: the field on a root group output socket, stored under
+/// `attribute_name` on `domain` of the modifier's result (Blender's "Output Attributes" panel).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutputAttributeIr {
+    /// Persistent identifier of the root `NodeGroupOutput` input socket, e.g. `Output_2`.
+    pub identifier: String,
+    /// Attribute name the modifier writes.
+    pub attribute_name: String,
+    /// Domain from the interface socket's `attribute_domain`.
+    pub domain: AttrDomainIr,
+    /// Interface socket type, e.g. `NodeSocketBool`.
+    pub socket_type: String,
 }
 
 impl ProjectIr {
@@ -371,6 +388,7 @@ impl ProjectIr {
             root_drivers: Vec::new(),
             modifier_drivers: Vec::new(),
             variants: BTreeMap::new(),
+            output_attributes: Vec::new(),
         }
     }
 

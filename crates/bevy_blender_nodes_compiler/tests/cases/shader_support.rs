@@ -176,6 +176,7 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
         root_drivers: vec![],
         modifier_drivers: vec![],
         variants: BTreeMap::new(),
+        output_attributes: vec![],
     };
     analyze_project(&project)
 }

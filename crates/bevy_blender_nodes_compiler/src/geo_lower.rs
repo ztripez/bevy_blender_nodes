@@ -18,6 +18,7 @@ pub mod mesh_boolean;
 mod mesh_fields;
 pub mod mesh_ops;
 mod options;
+mod output_attributes;
 pub(crate) mod scene_time;
 pub(crate) mod spatial_queries;
 mod strings;
@@ -2931,7 +2932,11 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
         zones_vol: zones_vol::LowerExt::default(),
     };
 
-    let final_reg = lower_tree_output(root_tree, &root_bindings, None, &mut lctx, 0);
+    let final_reg = if project.output_attributes.is_empty() {
+        lower_tree_output(root_tree, &root_bindings, None, &mut lctx, 0)
+    } else {
+        output_attributes::lower_root_with_output_attributes(root_tree, &root_bindings, &mut lctx)
+    };
     lctx.prog.final_output = final_reg;
     collections::validate_sources(&mut lctx);
     volume_ops::validate(&prog, &root_tree.name, &mut diagnostics);
@@ -2963,6 +2968,35 @@ fn lower_tree_output(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
+    lower_tree_sockets(tree, inputs, &[requested_out_id], ctx, depth)
+        .pop()
+        .unwrap_or_else(|| ctx.prog.push(GeoInstr::InputGeometry))
+}
+
+/// Error diagnostic on the root tree's output node.
+fn unsupported_root_output(tree: &GeoTreeIr, message: &str, ctx: &mut GeoLowerCtx<'_>) {
+    ctx.diagnostics.push(CompilerDiagnostic {
+        severity: DiagnosticSeverity::Error,
+        tree: tree.name.clone(),
+        node: "<output>".into(),
+        bl_idname: "NodeGroupOutput".into(),
+        message: message.into(),
+    });
+}
+
+/// Lowers several group output sockets of `tree` in one scope, so they share node results:
+/// `None` requests the geometry output, `Some(identifier)` a named output socket.
+fn lower_tree_sockets(
+    tree: &GeoTreeIr,
+    inputs: &BTreeMap<String, GeoReg>,
+    requested: &[Option<&str>],
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Vec<GeoReg> {
+    let fallback = |ctx: &mut GeoLowerCtx<'_>| {
+        let reg = ctx.prog.push(GeoInstr::InputGeometry);
+        vec![reg; requested.len()]
+    };
     if ctx.active_groups.contains(&tree.name) {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
@@ -2971,7 +3005,7 @@ fn lower_tree_output(
             bl_idname: "GeometryNodeGroup".to_string(),
             message: "recursive geometry group reference".to_string(),
         });
-        return ctx.prog.push(GeoInstr::InputGeometry);
+        return fallback(ctx);
     }
     sockets::validate(&tree.name, &tree.nodes, &tree.links, ctx.diagnostics);
     let mut outputs = tree
@@ -2994,7 +3028,7 @@ fn lower_tree_output(
             bl_idname: "NodeGroupOutput".into(),
             message: "node group has no output node".into(),
         });
-        return ctx.prog.push(GeoInstr::InputGeometry);
+        return fallback(ctx);
     };
     let mut scope = TreeScope {
         tree,
@@ -3003,28 +3037,33 @@ fn lower_tree_output(
         node_primary_geo: BTreeMap::new(),
         resolving: BTreeSet::new(),
     };
-    let target = match requested_out_id {
-        Some(id) => sink.inputs.iter().find(|s| s.identifier == id),
-        None => sink
-            .inputs
-            .iter()
-            .find(|s| s.bl_idname == "NodeSocketGeometry"),
-    };
     ctx.active_groups.insert(tree.name.clone());
-    let reg = if let Some(target) = target {
-        eval_geo_socket(sink, target, &mut scope, ctx, depth)
-    } else {
-        ctx.diagnostics.push(CompilerDiagnostic {
-            severity: DiagnosticSeverity::Error,
-            tree: tree.name.clone(),
-            node: sink.name.clone(),
-            bl_idname: sink.bl_idname.clone(),
-            message: format!("missing requested group output socket {requested_out_id:?}"),
-        });
-        ctx.prog.push(GeoInstr::InputGeometry)
-    };
+    let regs = requested
+        .iter()
+        .map(|&requested_out_id| {
+            let target = match requested_out_id {
+                Some(id) => sink.inputs.iter().find(|s| s.identifier == id),
+                None => sink
+                    .inputs
+                    .iter()
+                    .find(|s| s.bl_idname == "NodeSocketGeometry"),
+            };
+            if let Some(target) = target {
+                eval_geo_socket(sink, target, &mut scope, ctx, depth)
+            } else {
+                ctx.diagnostics.push(CompilerDiagnostic {
+                    severity: DiagnosticSeverity::Error,
+                    tree: tree.name.clone(),
+                    node: sink.name.clone(),
+                    bl_idname: sink.bl_idname.clone(),
+                    message: format!("missing requested group output socket {requested_out_id:?}"),
+                });
+                ctx.prog.push(GeoInstr::InputGeometry)
+            }
+        })
+        .collect();
     ctx.active_groups.remove(&tree.name);
-    reg
+    regs
 }
 
 pub(super) fn find_geo_node<'a>(tree: &'a GeoTreeIr, name: &str) -> Option<&'a GraphNodeIr> {
