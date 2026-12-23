@@ -1319,12 +1319,10 @@ fn unsupported_geometry_modes_and_linked_options_prevent_codegen() {
     );
     cases.push((relative, None, "RELATIVE"));
     let mut rotate = op("GeometryNodeRotateInstances", "Instances");
-    rotate.inputs.push(sock(
-        "Pivot Point",
-        "NodeSocketVector",
-        Some(SocketValue::Vec3([1.0; 3])),
-    ));
-    cases.push((rotate, None, "Pivot Point"));
+    rotate
+        .inputs
+        .push(sock("Local Space", "NodeSocketBool", None));
+    cases.push((rotate, Some("Local Space"), "linked `Local Space`"));
     let mut scale = op("GeometryNodeScaleInstances", "Instances");
     scale
         .inputs

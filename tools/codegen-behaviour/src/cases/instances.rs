@@ -10,6 +10,7 @@ pub(super) fn all() -> Vec<Case> {
         split_curve_points(),
         components(),
         set_instance_position(),
+        instance_pivots(),
     ]
 }
 
@@ -309,6 +310,88 @@ fn set_instance_position() -> Case {
             ("First.Result", "Reset.Selection"),
             ("Target.Vector", "Reset.Position"),
             ("Reset.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// Rotate and Scale Instances about pivots, in local and in global space.
+fn instance_pivots() -> Case {
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let edit =
+        |name: &str, kind: &str, amount: (&str, [f32; 3]), origin: (&str, [f32; 3]), local| {
+            node(
+                name,
+                kind,
+                &[],
+                vec![
+                    sock("Instances", "Geometry"),
+                    vector(amount.0, amount.1),
+                    vector(origin.0, origin.1),
+                    value("Local Space", SocketValue::Bool(local)),
+                ],
+                vec![sock("Instances", "Geometry")],
+            )
+        };
+    case(
+        "instance_pivots",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Cube",
+                "GeometryNodeMeshCube",
+                &[],
+                vec![vector("Size", [1.; 3])],
+                vec![sock("Mesh", "Geometry")],
+            ),
+            node(
+                "Place",
+                "GeometryNodeInstanceOnPoints",
+                &[],
+                vec![
+                    sock("Points", "Geometry"),
+                    sock("Instance", "Geometry"),
+                    vector("Rotation", [0.3, 0.2, 0.1]),
+                    vector("Scale", [1.0, 1.5, 0.5]),
+                ],
+                vec![sock("Instances", "Geometry")],
+            ),
+            edit(
+                "LocalScale",
+                "GeometryNodeScaleInstances",
+                ("Scale", [2.0, 1.0, 0.5]),
+                ("Center", [1.0, 0.0, 0.0]),
+                true,
+            ),
+            edit(
+                "LocalTurn",
+                "GeometryNodeRotateInstances",
+                ("Rotation", [0.4, 0.0, quarter]),
+                ("Pivot Point", [0.0, 1.0, 0.0]),
+                true,
+            ),
+            edit(
+                "GlobalTurn",
+                "GeometryNodeRotateInstances",
+                ("Rotation", [0.0, 0.0, quarter]),
+                ("Pivot Point", [1.0, 0.0, 0.0]),
+                false,
+            ),
+            edit(
+                "GlobalScale",
+                "GeometryNodeScaleInstances",
+                ("Scale", [2.0, 2.0, 2.0]),
+                ("Center", [0.0, 0.0, 1.0]),
+                false,
+            ),
+        ],
+        &[
+            ("In.Geometry", "Place.Points"),
+            ("Cube.Mesh", "Place.Instance"),
+            ("Place.Instances", "LocalScale.Instances"),
+            ("LocalScale.Instances", "LocalTurn.Instances"),
+            ("LocalTurn.Instances", "GlobalTurn.Instances"),
+            ("GlobalTurn.Instances", "GlobalScale.Instances"),
+            ("GlobalScale.Instances", "Out.Geometry"),
         ],
     )
 }

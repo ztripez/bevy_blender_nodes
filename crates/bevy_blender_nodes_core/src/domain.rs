@@ -506,6 +506,16 @@ enum LocalEdit {
     Translate(Vec3),
     Rotate(Quat),
     Scale(Vec3),
+    /// Rotation about a pivot in the parent frame.
+    GlobalRotate {
+        pivot: Vec3,
+        by: Quat,
+    },
+    /// Uniform scale about a center in the parent frame.
+    GlobalScale {
+        center: Vec3,
+        factor: f32,
+    },
 }
 
 impl CollectionEdits {
@@ -522,6 +532,14 @@ impl CollectionEdits {
                 LocalEdit::Translate(delta) => position += rotation * (delta * scale),
                 LocalEdit::Rotate(by) => rotation = rotate_rotation(rotation, by, true),
                 LocalEdit::Scale(factor) => scale *= factor,
+                LocalEdit::GlobalRotate { pivot, by } => {
+                    position = pivot + by * (position - pivot);
+                    rotation = rotate_rotation(rotation, by, false);
+                }
+                LocalEdit::GlobalScale { center, factor } => {
+                    position = center + (position - center) * factor;
+                    scale *= factor;
+                }
             }
         }
         (position, rotation, scale)
@@ -1238,7 +1256,7 @@ impl GeoData {
     /// Rotates selected instances in local or global space (`GeometryNodeRotateInstances`).
     #[must_use]
     pub fn rotate_instances<FSel, FRot>(
-        mut self,
+        self,
         selection: FSel,
         rotation_euler: FRot,
         local_space: bool,
@@ -1247,17 +1265,56 @@ impl GeoData {
         FSel: Fn(usize) -> bool,
         FRot: Fn(usize) -> Vec3,
     {
+        self.rotate_instances_about(selection, rotation_euler, |_| Vec3::ZERO, local_space)
+    }
+
+    /// Rotates selected instances about `pivot` (`GeometryNodeRotateInstances`).
+    ///
+    /// In local space the pivot is in the instance's own frame and the rotation turns about
+    /// the instance's axes; in global space both are in the parent frame.
+    #[must_use]
+    pub fn rotate_instances_about<FSel, FRot, FPivot>(
+        mut self,
+        selection: FSel,
+        rotation_euler: FRot,
+        pivot: FPivot,
+        local_space: bool,
+    ) -> Self
+    where
+        FSel: Fn(usize) -> bool,
+        FRot: Fn(usize) -> Vec3,
+        FPivot: Fn(usize) -> Vec3,
+    {
         for (i, inst) in self.instances.iter_mut().enumerate() {
             if !selection(i) {
                 continue;
             }
             let by = euler_xyz_to_quat(rotation_euler(i));
-            if local_space && let Some(edits) = inst.collection_edits_mut() {
-                edits.push(LocalEdit::Rotate(by));
+            let pivot = pivot(i);
+            if let Some(edits) = inst.collection_edits_mut() {
+                if !local_space {
+                    edits.push(LocalEdit::GlobalRotate { pivot, by });
+                } else if pivot == Vec3::ZERO {
+                    edits.push(LocalEdit::Rotate(by));
+                } else {
+                    // Turning about a local pivot: move to it, rotate, and move back.
+                    edits.extend([
+                        LocalEdit::Translate(pivot),
+                        LocalEdit::Rotate(by),
+                        LocalEdit::Translate(-pivot),
+                    ]);
+                }
                 continue;
             }
             let cur = euler_xyz_to_quat(inst.rotation_euler_zup);
             let next = rotate_rotation(cur, by, local_space);
+            if local_space {
+                // Blender moves the pivot into the instance frame first.
+                let local_pivot = pivot * inst.scale_zup;
+                inst.position_zup += cur * local_pivot - next * local_pivot;
+            } else {
+                inst.position_zup = pivot + by * (inst.position_zup - pivot);
+            }
             inst.rotation_euler_zup = quat_to_euler_xyz(next);
         }
         self
@@ -1265,19 +1322,60 @@ impl GeoData {
 
     /// Scales selected instances (`GeometryNodeScaleInstances`).
     #[must_use]
-    pub fn scale_instances<FSel, FScale>(mut self, selection: FSel, scale: FScale) -> Self
+    pub fn scale_instances<FSel, FScale>(self, selection: FSel, scale: FScale) -> Self
     where
         FSel: Fn(usize) -> bool,
         FScale: Fn(usize) -> Vec3,
+    {
+        self.scale_instances_about(selection, scale, |_| Vec3::ZERO, true)
+    }
+
+    /// Scales selected instances about `center` (`GeometryNodeScaleInstances`).
+    ///
+    /// In local space the center is in the instance's own frame. In global space it is in
+    /// the parent frame and only the X component of the scale is used: a non-uniform scale of
+    /// a rotated instance would shear it, which a TRS transform cannot hold.
+    #[must_use]
+    pub fn scale_instances_about<FSel, FScale, FCenter>(
+        mut self,
+        selection: FSel,
+        scale: FScale,
+        center: FCenter,
+        local_space: bool,
+    ) -> Self
+    where
+        FSel: Fn(usize) -> bool,
+        FScale: Fn(usize) -> Vec3,
+        FCenter: Fn(usize) -> Vec3,
     {
         for (i, inst) in self.instances.iter_mut().enumerate() {
             if !selection(i) {
                 continue;
             }
+            let factor = scale(i);
+            let center = center(i);
             if let Some(edits) = inst.collection_edits_mut() {
-                edits.push(LocalEdit::Scale(scale(i)));
+                if !local_space {
+                    edits.push(LocalEdit::GlobalScale {
+                        center,
+                        factor: factor.x,
+                    });
+                } else if center == Vec3::ZERO {
+                    edits.push(LocalEdit::Scale(factor));
+                } else {
+                    edits.extend([
+                        LocalEdit::Translate(center),
+                        LocalEdit::Scale(factor),
+                        LocalEdit::Translate(-center),
+                    ]);
+                }
+            } else if local_space {
+                let rotation = euler_xyz_to_quat(inst.rotation_euler_zup);
+                inst.position_zup += rotation * (inst.scale_zup * (center - factor * center));
+                inst.scale_zup *= factor;
             } else {
-                inst.scale_zup *= scale(i);
+                inst.position_zup = center + (inst.position_zup - center) * factor.x;
+                inst.scale_zup *= factor.x;
             }
         }
         self

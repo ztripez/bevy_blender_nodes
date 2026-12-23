@@ -171,3 +171,66 @@ fn missing_sources_remain_packed_for_direct_callers() {
     assert_eq!(untouched.instances.len(), 2);
     assert_eq!(untouched.instances[0].position_zup, Vec3::ZERO);
 }
+
+/// The same TRS instance as a packed collection entry and as inline geometry.
+fn twin_instances() -> GeoData {
+    let placed = |source| PlacedInstance {
+        position_zup: Vec3::new(1.0, 2.0, 0.5),
+        rotation_euler_zup: Vec3::new(0.3, 0.2, 0.1),
+        scale_zup: Vec3::new(1.0, 1.5, 0.5),
+        source,
+        attributes: BTreeMap::new(),
+    };
+    GeoData {
+        instances: vec![
+            placed(InstanceSource::CollectionEntry {
+                collection: None,
+                entry_index: 0,
+                local_edits: None,
+            }),
+            placed(InstanceSource::InlineGeometry(Arc::new(GeoData::default()))),
+        ],
+        ..GeoData::default()
+    }
+}
+
+/// Pivot edits on a collection entry are deferred, but must end where the inline instance does.
+#[test]
+fn collection_entry_pivot_edits_match_inline_instances() {
+    let base = (Vec3::new(1.0, 2.0, 0.5), Vec3::new(0.3, 0.2, 0.1));
+    let scale = Vec3::new(1.0, 1.5, 0.5);
+    let edited = twin_instances()
+        .scale_instances_about(|_| true, |_| Vec3::new(2.0, 1.0, 0.5), |_| Vec3::X, true)
+        .rotate_instances_about(
+            |_| true,
+            |_| Vec3::new(0.4, 0.0, FRAC_PI_2),
+            |_| Vec3::Y,
+            true,
+        )
+        .rotate_instances_about(
+            |_| true,
+            |_| Vec3::new(0.0, 0.0, FRAC_PI_2),
+            |_| Vec3::X,
+            false,
+        )
+        .scale_instances_about(|_| true, |_| Vec3::splat(2.0), |_| Vec3::Z, false);
+    let InstanceSource::CollectionEntry {
+        local_edits: Some(edits),
+        ..
+    } = &edited.instances[0].source
+    else {
+        panic!("expected deferred collection edits");
+    };
+    let packed = edits.apply(base.0, base.1, scale);
+    let inline = &edited.instances[1];
+    let euler = inline.rotation_euler_zup;
+    let expected = bevy_math::Mat4::from_scale_rotation_translation(
+        inline.scale_zup,
+        bevy_math::Quat::from_euler(bevy_math::EulerRot::ZYX, euler.z, euler.y, euler.x),
+        inline.position_zup,
+    );
+    assert!(
+        packed.abs_diff_eq(expected, 1e-4),
+        "{packed:?} != {expected:?}"
+    );
+}

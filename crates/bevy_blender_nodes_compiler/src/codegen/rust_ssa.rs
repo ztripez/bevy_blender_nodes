@@ -1473,6 +1473,30 @@ fn emit_geo_point_source_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String
     }
 }
 
+/// Rotate or Scale Instances call `method` on instances `regs[0]` with vector field `regs[1]`.
+fn emit_instance_pivot_op(
+    kinds: &[RustValKind],
+    method: &str,
+    [instances, vector]: [GeoReg; 2],
+    selection: Option<GeoReg>,
+    origin: Option<GeoReg>,
+    local_space: bool,
+) -> String {
+    let sel = selection.map_or_else(
+        || "true".to_string(),
+        |sr| instance_field(sr, kinds, RustValKind::Bool),
+    );
+    let vector = instance_field(vector, kinds, RustValKind::Vec3);
+    let origin = origin.map_or_else(
+        || "Vec3::ZERO".to_string(),
+        |r| instance_field(r, kinds, RustValKind::Vec3),
+    );
+    format!(
+        "{{ let snap = Arc::clone(&reg_{0}); Arc::new((*reg_{0}).clone().{method}(|k| {sel}, |k| {vector}, |k| {origin}, {local_space})) }}",
+        instances.0
+    )
+}
+
 fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String {
     match instr {
         GeoInstr::InstanceOnPoints {
@@ -1529,34 +1553,30 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
             instances,
             selection,
             rotation,
+            pivot,
             local_space,
-        } => {
-            let sel = selection.map_or_else(
-                || "true".to_string(),
-                |sr| instance_field(sr, kinds, RustValKind::Bool),
-            );
-            let rot = instance_field(*rotation, kinds, RustValKind::Vec3);
-            format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new((*reg_{0}).clone().rotate_instances(|k| {sel}, |k| {rot}, {local_space})) }}",
-                instances.0
-            )
-        }
+        } => emit_instance_pivot_op(
+            kinds,
+            "rotate_instances_about",
+            [*instances, *rotation],
+            *selection,
+            *pivot,
+            *local_space,
+        ),
         GeoInstr::ScaleInstances {
             instances,
             selection,
             scale,
-            ..
-        } => {
-            let sel = selection.map_or_else(
-                || "true".to_string(),
-                |sr| instance_field(sr, kinds, RustValKind::Bool),
-            );
-            let sc = instance_field(*scale, kinds, RustValKind::Vec3);
-            format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new((*reg_{0}).clone().scale_instances(|k| {sel}, |k| {sc})) }}",
-                instances.0
-            )
-        }
+            center,
+            local_space,
+        } => emit_instance_pivot_op(
+            kinds,
+            "scale_instances_about",
+            [*instances, *scale],
+            *selection,
+            *center,
+            *local_space,
+        ),
         GeoInstr::RealizeInstances {
             geo,
             selection,

@@ -33,8 +33,6 @@ impl Options<'_> {
     }
 
     fn instances(&self) -> Result<(), String> {
-        let origin = SocketValue::Vec3([0.0; 3]);
-        let local = SocketValue::Bool(true);
         match self.node.bl_idname.as_str() {
             "GeometryNodeCollectionInfo" => {
                 self.property("transform_space", "ORIGINAL", &["ORIGINAL"])?;
@@ -46,16 +44,13 @@ impl Options<'_> {
             "GeometryNodeRealizeInstances" => {
                 self.fixed("Preserve Normals", &SocketValue::Bool(false))?;
             }
-            "GeometryNodeTranslateInstances" => {
+            "GeometryNodeTranslateInstances" | "GeometryNodeRotateInstances" => {
                 self.literal("Local Space")?;
             }
-            "GeometryNodeRotateInstances" => {
-                self.fixed("Pivot Point", &origin)?;
-                self.fixed("Local Space", &local)?;
-            }
-            "GeometryNodeScaleInstances" => {
-                self.fixed("Center", &origin)?;
-                self.fixed("Local Space", &local)?;
+            "GeometryNodeScaleInstances"
+                if self.literal("Local Space")? == Some(&SocketValue::Bool(false)) =>
+            {
+                self.uniform_scale()?;
             }
             _ => {}
         }
@@ -327,6 +322,19 @@ impl Options<'_> {
             return Err(format!("linked `{name}` input is unsupported"));
         }
         Ok(socket.default_value.as_ref())
+    }
+
+    /// A global Scale Instances keeps instances as TRS only with one scale factor.
+    fn uniform_scale(&self) -> Result<(), String> {
+        let message = "Scale Instances in global space needs a constant uniform Scale: a \
+                       non-uniform scale shears rotated instances";
+        let value = self.literal("Scale").map_err(|_| message.to_owned())?;
+        let [x, y, z] = value.map_or([1.0; 3], SocketValue::as_vec3);
+        if (x - y).abs() <= f32::EPSILON && (y - z).abs() <= f32::EPSILON {
+            Ok(())
+        } else {
+            Err(message.into())
+        }
     }
 
     fn fixed(&self, name: &str, expected: &SocketValue) -> Result<(), String> {

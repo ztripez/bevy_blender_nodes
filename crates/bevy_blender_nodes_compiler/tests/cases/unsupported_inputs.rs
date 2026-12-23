@@ -264,3 +264,40 @@ fn enable_output_rejects_a_field_enable() {
     );
     assert!(message.is_empty(), "{message}");
 }
+
+fn scale_instances(scale: [f32; 3], local: bool) -> String {
+    let scale_node = node(
+        "Scale",
+        "GeometryNodeScaleInstances",
+        &[],
+        vec![
+            geo("Instances"),
+            sock("Scale", "NodeSocketVector", Some(SocketValue::Vec3(scale))),
+            sock(
+                "Center",
+                "NodeSocketVector",
+                Some(SocketValue::Vec3([1.0, 0.0, 0.0])),
+            ),
+            sock(
+                "Local Space",
+                "NodeSocketBool",
+                Some(SocketValue::Bool(local)),
+            ),
+        ],
+        vec![geo("Instances")],
+    );
+    errors(
+        vec![cube(), scale_node],
+        vec![link("Cube", "Mesh", "Scale", "Instances", 0)],
+        ("Scale", "Instances"),
+    )
+}
+
+/// Instances are stored as TRS, which cannot hold a sheared global scale.
+#[test]
+fn global_non_uniform_instance_scale_is_diagnosed() {
+    assert!(scale_instances([2.0, 1.0, 1.0], true).is_empty());
+    assert!(scale_instances([2.0, 2.0, 2.0], false).is_empty());
+    let message = scale_instances([2.0, 1.0, 1.0], false);
+    assert!(message.contains("constant uniform Scale"), "{message}");
+}

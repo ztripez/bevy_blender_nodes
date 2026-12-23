@@ -1236,6 +1236,9 @@ pub enum GeoInstr {
         selection: Option<GeoReg>,
         /// Euler rotation delta field.
         rotation: GeoReg,
+        /// Pivot point field; `None` is the origin.
+        #[serde(default)]
+        pivot: Option<GeoReg>,
         /// Local vs global rotation.
         local_space: bool,
     },
@@ -1247,6 +1250,9 @@ pub enum GeoInstr {
         selection: Option<GeoReg>,
         /// Scale multiplier field.
         scale: GeoReg,
+        /// Scale center field; `None` is the origin.
+        #[serde(default)]
+        center: Option<GeoReg>,
         /// Local vs global scale.
         local_space: bool,
     },
@@ -2548,23 +2554,28 @@ impl GeoInstr {
                 selection,
                 translation: vec_reg,
                 ..
+            } => {
+                let mut v = vec![*instances, *vec_reg];
+                v.extend(*selection);
+                v
             }
-            | Self::RotateInstances {
+            Self::RotateInstances {
                 instances,
                 selection,
                 rotation: vec_reg,
+                pivot: origin,
                 ..
             }
             | Self::ScaleInstances {
                 instances,
                 selection,
                 scale: vec_reg,
+                center: origin,
                 ..
             } => {
                 let mut v = vec![*instances, *vec_reg];
-                if let Some(s) = selection {
-                    v.push(*s);
-                }
+                v.extend(*selection);
+                v.extend(*origin);
                 v
             }
             _ => self.curve_operand_regs(),
@@ -4871,6 +4882,7 @@ fn lower_instance_transform_node(
             let instances = eval_geo_socket_in(node, "Instances", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let rotation = eval_geo_socket_in(node, "Rotation", 2, scope, ctx, depth + 1);
+            let pivot = eval_instance_origin(node, "Pivot Point", scope, ctx, depth);
             let local_space = sockets::input(node, "Local Space")
                 .and_then(|s| s.default_value.as_ref())
                 .is_none_or(SocketValue::as_bool);
@@ -4878,6 +4890,7 @@ fn lower_instance_transform_node(
                 instances,
                 selection,
                 rotation,
+                pivot,
                 local_space,
             }))
         }
@@ -4885,6 +4898,7 @@ fn lower_instance_transform_node(
             let instances = eval_geo_socket_in(node, "Instances", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let scale = eval_geo_socket_in(node, "Scale", 2, scope, ctx, depth + 1);
+            let center = eval_instance_origin(node, "Center", scope, ctx, depth);
             let local_space = sockets::input(node, "Local Space")
                 .and_then(|s| s.default_value.as_ref())
                 .is_none_or(SocketValue::as_bool);
@@ -4892,6 +4906,7 @@ fn lower_instance_transform_node(
                 instances,
                 selection,
                 scale,
+                center,
                 local_space,
             }))
         }
@@ -5041,6 +5056,23 @@ fn lower_math_or_rotation_node(
         _ => lower_mix_or_ramp_node(node, out_name, scope, ctx, depth)
             .or_else(|| lower_vector_and_rotation_node(node, out_name, scope, ctx, depth)),
     }
+}
+
+/// Pivot or center field of Rotate and Scale Instances; `None` when it is the origin.
+fn eval_instance_origin(
+    node: &GraphNodeIr,
+    name: &str,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    let socket = sockets::input(node, name)?;
+    let at_origin = !has_incoming_link(scope.tree, &node.name, &socket.identifier)
+        && socket
+            .default_value
+            .as_ref()
+            .is_none_or(|v| bevy_math::Vec3::from_array(v.as_vec3()) == bevy_math::Vec3::ZERO);
+    (!at_origin).then(|| eval_geo_socket(node, socket, scope, ctx, depth + 1))
 }
 
 fn lower_menu_switch(

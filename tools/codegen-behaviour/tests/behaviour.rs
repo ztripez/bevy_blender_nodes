@@ -5,7 +5,7 @@ use bevy_blender_nodes_compiler::{
 };
 use bevy_blender_nodes_core::{AttrColumn, GeoData};
 use bevy_blender_nodes_ir::AttrDomainIr as Domain;
-use bevy_math::{Vec3, Vec4};
+use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use codegen_behaviour::{cases, generated};
 
 /// Interpreted geometry of fixture `name`, after checking that the generated plugin agrees.
@@ -134,6 +134,61 @@ fn instance_transforms_bounds_and_references_agree() {
     );
     assert!(read("top").as_vec3().abs_diff_eq(Vec3::splat(0.5), 1e-5));
     assert_eq!(read("reference").as_i32(), 0);
+}
+
+/// Blender's matrix updates (`node_geo_rotate_instances.cc`, `node_geo_scale_instances.cc`).
+fn blender_pivot_edits(position: Vec3) -> Mat4 {
+    use std::f32::consts::FRAC_PI_2;
+    let at = Mat4::from_translation;
+    let euler = |e: Vec3| Quat::from_euler(bevy_math::EulerRot::ZYX, e.z, e.y, e.x);
+    let mut m = Mat4::from_scale_rotation_translation(
+        Vec3::new(1.0, 1.5, 0.5),
+        euler(Vec3::new(0.3, 0.2, 0.1)),
+        position,
+    );
+    // Local scale: M * T(c) * S(s) * T(-c).
+    let c = Vec3::X;
+    m = m * at(c) * Mat4::from_scale(Vec3::new(2.0, 1.0, 0.5)) * at(-c);
+    // Local rotation about the instance's own axes and the transformed pivot.
+    let e = Vec3::new(0.4, 0.0, FRAC_PI_2);
+    let axis = |v: bevy_math::Vec4| v.truncate().normalize();
+    let turn = Quat::from_axis_angle(axis(m.z_axis), e.z)
+        * Quat::from_axis_angle(axis(m.y_axis), e.y)
+        * Quat::from_axis_angle(axis(m.x_axis), e.x);
+    let pivot = m.transform_point3(Vec3::Y);
+    m = at(pivot) * Mat4::from_quat(turn) * at(-pivot) * m;
+    // Global rotation and uniform scale about fixed points.
+    let pivot = Vec3::X;
+    m = at(pivot) * Mat4::from_quat(euler(Vec3::new(0.0, 0.0, FRAC_PI_2))) * at(-pivot) * m;
+    let center = Vec3::Z;
+    at(center) * Mat4::from_scale(Vec3::splat(2.0)) * at(-center) * m
+}
+
+#[test]
+fn rotate_and_scale_instances_follow_pivots() {
+    let geo = both("instance_pivots");
+    let points = [
+        [0., 0., 0.],
+        [1., 0., 0.],
+        [3., 0., 0.],
+        [0., 1., 0.],
+        [1., 1., 0.],
+        [3., 1., 0.],
+    ];
+    assert_eq!(geo.instances.len(), points.len());
+    for (inst, p) in geo.instances.iter().zip(points) {
+        let r = inst.rotation_euler_zup;
+        let got = Mat4::from_scale_rotation_translation(
+            inst.scale_zup,
+            Quat::from_euler(bevy_math::EulerRot::ZYX, r.z, r.y, r.x),
+            inst.position_zup,
+        );
+        let want = blender_pivot_edits(Vec3::from_array(p));
+        assert!(
+            got.abs_diff_eq(want, 1e-4),
+            "{p:?}: got {got:?}, want {want:?}"
+        );
+    }
 }
 
 #[test]

@@ -1347,21 +1347,35 @@ fn eval_geo_instance_transform_ops(
             instances,
             selection,
             rotation,
+            pivot,
             local_space,
         } => {
             let (base, sel_v, rot_v) =
                 instance_transform_fields(state, *instances, *selection, *rotation);
-            Some(base.rotate_instances(|i| sel_v[i], |i| rot_v[i], *local_space))
+            let pivots = instance_origins(state, &base, *pivot);
+            Some(base.rotate_instances_about(
+                |i| sel_v[i],
+                |i| rot_v[i],
+                |i| pivots.get(i).copied().unwrap_or(Vec3::ZERO),
+                *local_space,
+            ))
         }
         GeoInstr::ScaleInstances {
             instances,
             selection,
             scale,
-            ..
+            center,
+            local_space,
         } => {
             let (base, sel_v, sc_v) =
                 instance_transform_fields(state, *instances, *selection, *scale);
-            Some(base.scale_instances(|i| sel_v[i], |i| sc_v[i]))
+            let centers = instance_origins(state, &base, *center);
+            Some(base.scale_instances_about(
+                |i| sel_v[i],
+                |i| sc_v[i],
+                |i| centers.get(i).copied().unwrap_or(Vec3::ZERO),
+                *local_space,
+            ))
         }
         GeoInstr::RealizeInstances {
             geo,
@@ -1413,6 +1427,28 @@ fn instance_transform_fields(
         })
         .unzip();
     (base, selected, values)
+}
+
+/// Per-instance values of a pivot or center field; empty when it is the origin.
+fn instance_origins(
+    state: &mut InterpState<'_>,
+    base: &GeoData,
+    field: Option<GeoReg>,
+) -> Vec<Vec3> {
+    let Some(field) = field else {
+        return Vec::new();
+    };
+    prewarm_geo_deps(state, field);
+    (0..base.instances.len())
+        .map(|i| {
+            eval_field(
+                state,
+                field,
+                EvalContext::on(base, AttrDomainIr::Instance, i),
+            )
+            .as_vec3()
+        })
+        .collect()
 }
 
 fn eval_geo_curve_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option<GeoData> {
