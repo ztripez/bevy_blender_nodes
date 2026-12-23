@@ -573,3 +573,53 @@ fn advection_traces_voxels_back_along_the_velocity() {
     ));
     assert_eq!(same.active_voxel_count(), tree.active_voxel_count());
 }
+
+fn column(plan: &bevy_blender_nodes_core::grid::FieldGridPlan, name: &str) -> Vec<f32> {
+    match plan
+        .context
+        .points
+        .attributes
+        .get(&(bevy_blender_nodes_ir::AttrDomainIr::Point, name.to_string()))
+    {
+        Some(bevy_blender_nodes_core::AttrColumn::Float(values)) => values.clone(),
+        other => panic!("{name}: expected a float column, got {other:?}"),
+    }
+}
+
+#[test]
+fn grid_functions_run_on_the_union_of_the_input_topologies() {
+    use bevy_blender_nodes_core::grid::{field_to_grid_float, grid_function_context};
+    // `a` has active voxels at the origin and (1, 0, 0) and an inactive one at (0, 1, 0);
+    // `b` has an active voxel at (1, 0, 0) and an active tile in the next block along X.
+    let mut a = Tree::new(-1.0);
+    a.set_on(IVec3::ZERO, 2.0);
+    a.set_on(IVec3::X, 3.0);
+    a.set_off(IVec3::Y, 7.0);
+    let mut b = Tree::new(10.0);
+    b.set_on(IVec3::X, 20.0);
+    b.insert_tile(Tile {
+        origin: IVec3::new(8, 0, 0),
+        value: 30.0,
+        active: true,
+    });
+    let (a, b) = (float_grid(a), float_grid(b));
+    let plan = grid_function_context(&[("a", &a), ("b", &b)]);
+    // Two voxels, one tile and the background, in that order.
+    assert_eq!(plan.sample_count(), 4);
+    // An inactive voxel reads the background, a block without a leaf its tile value.
+    assert_eq!(column(&plan, "a"), [2.0, 3.0, -1.0, -1.0]);
+    assert_eq!(column(&plan, "b"), [10.0, 20.0, 30.0, 10.0]);
+
+    let sums: Vec<f32> = (0..4)
+        .map(|i| column(&plan, "a")[i] + column(&plan, "b")[i])
+        .collect();
+    let out = float_tree(&field_to_grid_float(&plan, &sums));
+    assert_eq!(out.probe(IVec3::ZERO), (12.0, true));
+    assert_eq!(out.probe(IVec3::X), (23.0, true));
+    assert_eq!(out.probe(IVec3::new(9, 3, 1)), (29.0, true));
+    assert_eq!(out.probe(IVec3::Y), (9.0, false));
+    assert_eq!(out.background(), 9.0);
+
+    let moved = set_grid_transform(&b, Mat4::from_scale(Vec3::splat(2.0)));
+    assert!(grid_function_context(&[("a", &a), ("b", &moved)]).is_null());
+}

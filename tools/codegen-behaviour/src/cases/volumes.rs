@@ -1,7 +1,7 @@
 //! Volume and grid nodes.
 
 use super::{Case, case, node, sock, two_quads, value};
-use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
+use bevy_blender_nodes_ir::{DynamicItemIr, GraphNodeIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
     vec![
@@ -18,6 +18,7 @@ pub(super) fn all() -> Vec<Case> {
         sdf_filters(),
         sdf_booleans(),
         advect_sdf(),
+        grid_math_switch_repeat(),
     ]
 }
 
@@ -1106,4 +1107,121 @@ fn advect_sdf() -> Case {
         ("Mesh.Mesh", "Out.Geometry"),
     ];
     case("advect_sdf", two_quads(vec![]), nodes, &wires)
+}
+
+/// A Repeat zone `Start`/`End` of two iterations carrying one float item, `Item_0`.
+fn float_repeat_zone() -> [GraphNodeIr; 2] {
+    let mut start = node(
+        "Start",
+        "GeometryNodeRepeatInput",
+        &[],
+        vec![
+            value("Iterations", SocketValue::Int(2)),
+            sock("Item_0", "Float"),
+        ],
+        vec![sock("Iteration", "Int"), sock("Item_0", "Float")],
+    );
+    start.paired_output_node = Some("End".to_string());
+    let mut end = node(
+        "End",
+        "GeometryNodeRepeatOutput",
+        &[],
+        vec![sock("Item_0", "Float")],
+        vec![sock("Item_0", "Float")],
+    );
+    end.dynamic_items = vec![DynamicItemIr {
+        name: "Density".to_string(),
+        identifier: "Item_0".to_string(),
+        data_type: "FLOAT".to_string(),
+    }];
+    [start, end]
+}
+
+/// A grid of each voxel's X index, multiplied by 10 with Math, picked by an Index Switch and
+/// raised by 1 in each of two Repeat zone iterations, then read back as points.
+fn grid_math_switch_repeat() -> Case {
+    let int = SocketValue::Int;
+    let math = |name: &str, op: &str, b: f32| {
+        node(
+            name,
+            "ShaderNodeMath",
+            &[("operation", op)],
+            vec![
+                sock("Value", "Float"),
+                value("Value_001", SocketValue::Float(b)),
+            ],
+            vec![sock("Value", "Float")],
+        )
+    };
+    let [start, end] = float_repeat_zone();
+    let nodes = vec![
+        node(
+            "Topo",
+            "GeometryNodeCubeGridTopology",
+            &[],
+            vec![
+                value("Bounds Min", SocketValue::Vec3([0.0; 3])),
+                value("Bounds Max", SocketValue::Vec3([2.0, 1.0, 1.0])),
+                value("Resolution X", int(2)),
+                value("Resolution Y", int(1)),
+                value("Resolution Z", int(1)),
+                value("Min X", int(0)),
+                value("Min Y", int(0)),
+                value("Min Z", int(0)),
+            ],
+            vec![sock("Topology", "Bool")],
+        ),
+        node(
+            "VIdx",
+            "GeometryNodeInputVoxelIndex",
+            &[],
+            vec![],
+            vec![sock("X", "Int")],
+        ),
+        node(
+            "F2G",
+            "GeometryNodeFieldToGrid",
+            &[("data_type", "FLOAT")],
+            vec![sock("Topology", "Bool"), sock("Field_0", "Float")],
+            vec![sock("Grid_0", "Float")],
+        ),
+        math("Times", "MULTIPLY", 10.0),
+        node(
+            "Pick",
+            "GeometryNodeIndexSwitch",
+            &[("data_type", "FLOAT")],
+            vec![
+                value("Index", int(1)),
+                sock("Item_0", "Float"),
+                sock("Item_1", "Float"),
+            ],
+            vec![sock("Output", "Float")],
+        ),
+        start,
+        math("Raise", "ADD", 1.0),
+        end,
+        node(
+            "G2P",
+            "GeometryNodeGridToPoints",
+            &[("data_type", "FLOAT")],
+            vec![sock("Grid", "Float")],
+            vec![sock("Points", "Geometry"), sock("Value", "Float")],
+        ),
+        super::store("grid_val", "POINT", "FLOAT", "Float"),
+    ];
+    let wires = vec![
+        ("Topo.Topology", "F2G.Topology"),
+        ("VIdx.X", "F2G.Field_0"),
+        ("F2G.Grid_0", "Times.Value"),
+        ("F2G.Grid_0", "Pick.Item_0"),
+        ("Times.Value", "Pick.Item_1"),
+        ("Pick.Output", "Start.Item_0"),
+        ("Start.Item_0", "Raise.Value"),
+        ("Raise.Value", "End.Item_0"),
+        ("End.Item_0", "G2P.Grid"),
+        ("G2P.Points", "grid_val.Geometry"),
+        ("G2P.Value", "grid_val.Value"),
+        ("grid_val.Geometry", "Out.Geometry"),
+    ];
+    case("grid_math_switch_repeat", two_quads(vec![]), nodes, &wires)
 }

@@ -145,6 +145,32 @@ fn eval_field_to_grid(
 ) -> GeoData {
     let topo = eval_geo_reg(state, topology);
     let plan = grid::field_to_grid_context(&topo);
+    fill_grid(state, &plan, field, value_type)
+}
+
+/// A function node on grids: `field` evaluated on the union of the input grids' topologies.
+fn eval_grid_function(
+    state: &mut InterpState<'_>,
+    inputs: &[GeoReg],
+    field: GeoReg,
+    value_type: grid::GridValueType,
+) -> GeoData {
+    let values: Vec<(String, std::sync::Arc<GeoData>)> = inputs
+        .iter()
+        .map(|&r| (super::grid_function_column(r), eval_geo_reg(state, r)))
+        .collect();
+    let named: Vec<(&str, &GeoData)> = values.iter().map(|(n, g)| (n.as_str(), &**g)).collect();
+    let plan = grid::grid_function_context(&named);
+    fill_grid(state, &plan, field, value_type)
+}
+
+/// The grid of `field` evaluated at every sample of `plan`.
+fn fill_grid(
+    state: &mut InterpState<'_>,
+    plan: &grid::FieldGridPlan,
+    field: GeoReg,
+    value_type: grid::GridValueType,
+) -> GeoData {
     if plan.is_null() {
         return GeoData::default();
     }
@@ -160,19 +186,19 @@ fn eval_field_to_grid(
     match value_type {
         grid::GridValueType::Float => {
             let vals: Vec<f32> = (0..n).map(|i| eval_at(i).as_f32()).collect();
-            grid::field_to_grid_float(&plan, &vals)
+            grid::field_to_grid_float(plan, &vals)
         }
         grid::GridValueType::Int => {
             let vals: Vec<i32> = (0..n).map(|i| eval_at(i).as_i32()).collect();
-            grid::field_to_grid_int(&plan, &vals)
+            grid::field_to_grid_int(plan, &vals)
         }
         grid::GridValueType::Bool => {
             let vals: Vec<bool> = (0..n).map(|i| eval_at(i).as_bool()).collect();
-            grid::field_to_grid_bool(&plan, &vals)
+            grid::field_to_grid_bool(plan, &vals)
         }
         grid::GridValueType::Vec3 => {
             let vals: Vec<Vec3> = (0..n).map(|i| eval_at(i).as_vec3()).collect();
-            grid::field_to_grid_vec3(&plan, &vals)
+            grid::field_to_grid_vec3(plan, &vals)
         }
     }
 }
@@ -195,6 +221,11 @@ fn eval_points_and_topo(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Opti
             field,
             value_type,
         } => Some(eval_field_to_grid(state, *topology, *field, *value_type)),
+        VolumeOpInstr::GridFunction {
+            inputs,
+            field,
+            value_type,
+        } => Some(eval_grid_function(state, inputs, *field, *value_type)),
         VolumeOpInstr::GridToPoints {
             grid: g,
             value_type,
@@ -451,6 +482,7 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::MeshToVolume { .. }
         | VolumeOpInstr::CubeGridTopology { .. }
         | VolumeOpInstr::FieldToGrid { .. }
+        | VolumeOpInstr::GridFunction { .. }
         | VolumeOpInstr::GridToPoints { .. }
         | VolumeOpInstr::DistributePointsInVolume { .. }
         | VolumeOpInstr::DistributePointsInGrid { .. }

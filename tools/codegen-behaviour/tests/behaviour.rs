@@ -794,3 +794,17 @@ fn mesh_line_end_points_reach_the_end_location() {
         .collect();
     assert_positions(&geo, &expected);
 }
+
+#[test]
+fn math_switches_and_repeat_zones_run_on_grids() {
+    let geo = both("grid_math_switch_repeat");
+    // Voxel X indices 0 and 1, times 10, plus 1 in each of two iterations.
+    match geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "grid_val".into()))
+    {
+        Some(AttrColumn::Float(values)) => assert_eq!(values, &[2.0, 12.0]),
+        other => panic!("grid_val: expected a float column, got {other:?}"),
+    }
+}

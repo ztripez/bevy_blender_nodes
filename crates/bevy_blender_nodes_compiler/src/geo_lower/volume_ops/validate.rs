@@ -1,7 +1,9 @@
 //! Grid values may only connect to grid inputs.
 
 use super::VolumeOpInstr;
+use crate::geo_lower::zones_vol::ZonesVolInstr;
 use crate::geo_lower::{CompilerDiagnostic, DiagnosticSeverity, GeoInstr, GeoReg, GeoSsaProgram};
+use bevy_blender_nodes_core::volume::DynType;
 
 fn report(tree: &str, message: &str, diagnostics: &mut Vec<CompilerDiagnostic>) {
     let diagnostic = CompilerDiagnostic {
@@ -16,21 +18,49 @@ fn report(tree: &str, message: &str, diagnostics: &mut Vec<CompilerDiagnostic>) 
     }
 }
 
-/// Which registers hold a grid value: grid outputs and switches between them.
+/// Which registers hold a grid value: grid outputs, switches between them and the grid
+/// items of zones.
 fn grid_registers(prog: &GeoSsaProgram) -> Vec<bool> {
     let mut grids: Vec<bool> = Vec::with_capacity(prog.instructions.len());
-    for instr in &prog.instructions {
+    for (index, instr) in prog.instructions.iter().enumerate() {
         let is_grid = |r: &GeoReg| grids.get(r.0 as usize) == Some(&true);
         let yields = match instr {
             GeoInstr::VolumeOp(op) => op.yields_grid(),
             GeoInstr::SwitchGeometry {
                 if_false, if_true, ..
             } => is_grid(if_false) && is_grid(if_true),
-            _ => false,
+            GeoInstr::IndexSwitchGeometry { branches, .. } => {
+                !branches.is_empty() && branches.iter().all(is_grid)
+            }
+            _ => prog.grid_regs.contains(&GeoReg(index as u32)),
         };
         grids.push(yields);
     }
     grids
+}
+
+/// Operands of a Repeat zone that carry its geometry items, grids among them.
+fn zone_geometry_operands(instr: &GeoInstr) -> Vec<GeoReg> {
+    let GeoInstr::ZonesVol(zone) = instr else {
+        return Vec::new();
+    };
+    let ZonesVolInstr::RepeatZoneRun {
+        items,
+        init_regs,
+        body_out_regs,
+        ..
+    } = &**zone
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.dyn_type == DynType::Geometry)
+        .flat_map(|(i, _)| [init_regs.get(i), body_out_regs.get(i)])
+        .flatten()
+        .copied()
+        .collect()
 }
 
 /// Whether volume data can reach `output` without being meshed.
@@ -76,7 +106,8 @@ pub(in crate::geo_lower) fn validate(
             GeoInstr::SwitchGeometry {
                 if_false, if_true, ..
             } if grids[index] => vec![*if_false, *if_true],
-            _ => Vec::new(),
+            GeoInstr::IndexSwitchGeometry { branches, .. } if grids[index] => branches.clone(),
+            _ => zone_geometry_operands(instr),
         };
         let required = match instr {
             GeoInstr::VolumeOp(op) => op.grid_operands(),

@@ -1943,6 +1943,10 @@ pub struct GeoSsaProgram {
     pub instructions: Vec<GeoInstr>,
     /// Final output geometry register feeding `NodeGroupOutput.Geometry`.
     pub final_output: GeoReg,
+    /// Registers of generic instructions that carry a grid socket value, such as the grid
+    /// items of a Repeat zone.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub grid_regs: BTreeSet<GeoReg>,
 }
 
 impl GeoSsaProgram {
@@ -2910,6 +2914,7 @@ pub fn lower_geometry_project(project: &ProjectIr) -> (GeoSsaProgram, Vec<Compil
     let mut prog = GeoSsaProgram {
         instructions: Vec::new(),
         final_output: GeoReg(0),
+        grid_regs: BTreeSet::new(),
     };
 
     let Some(root_tree) = project.geo_trees.get(&project.root_geo_tree) else {
@@ -3515,6 +3520,7 @@ pub(super) fn eval_geo_node_out(
         _ => output.name.as_str(),
     };
     let reg = lower_resolved_node(node, out_ident, out_name, scope, ctx, depth);
+    let reg = volume_ops::grid_function(ctx.prog, reg);
 
     scope.resolving.remove(&memo_key);
     scope.memo.insert(memo_key, reg);

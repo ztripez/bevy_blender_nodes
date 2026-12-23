@@ -123,6 +123,32 @@ fn emit_field_to_grid(
     field: GeoReg,
     value_type: GridValueType,
 ) -> String {
+    let plan = format!("{GRID}::field_to_grid_context(&reg_{})", topology.0);
+    fill_grid(kinds, &plan, field, value_type)
+}
+
+/// `VolumeOpInstr::GridFunction`, as `eval_grid_function` evaluates it.
+fn emit_grid_function(
+    kinds: &[RustValKind],
+    inputs: &[GeoReg],
+    field: GeoReg,
+    value_type: GridValueType,
+) -> String {
+    let named: Vec<String> = inputs
+        .iter()
+        .map(|r| format!("({:?}, &*reg_{})", super::grid_function_column(*r), r.0))
+        .collect();
+    let plan = format!("{GRID}::grid_function_context(&[{}])", named.join(", "));
+    fill_grid(kinds, &plan, field, value_type)
+}
+
+/// The grid of `field` evaluated at every sample of the plan `plan` builds.
+fn fill_grid(
+    kinds: &[RustValKind],
+    plan: &str,
+    field: GeoReg,
+    value_type: GridValueType,
+) -> String {
     let (target, builder) = match value_type {
         GridValueType::Float => (RustValKind::Float, "field_to_grid_float"),
         GridValueType::Int => (RustValKind::Int, "field_to_grid_int"),
@@ -138,8 +164,7 @@ fn emit_field_to_grid(
         "k",
     );
     format!(
-        "{{ let plan = {GRID}::field_to_grid_context(&reg_{}); if plan.is_null() {{ Arc::new(GeoData::default()) }} else {{ let vals: Vec<_> = (0..plan.sample_count()).map(|k| {expr}).collect(); Arc::new({GRID}::{builder}(&plan, &vals)) }} }}",
-        topology.0
+        "{{ let plan = {plan}; if plan.is_null() {{ Arc::new(GeoData::default()) }} else {{ let vals: Vec<_> = (0..plan.sample_count()).map(|k| {expr}).collect(); Arc::new({GRID}::{builder}(&plan, &vals)) }} }}"
     )
 }
 
@@ -167,6 +192,11 @@ fn emit_points_and_topo(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<Str
             field,
             value_type,
         } => Some(emit_field_to_grid(kinds, *topology, *field, *value_type)),
+        VolumeOpInstr::GridFunction {
+            inputs,
+            field,
+            value_type,
+        } => Some(emit_grid_function(kinds, inputs, *field, *value_type)),
         VolumeOpInstr::GridToPoints {
             grid,
             value_type,
@@ -464,6 +494,7 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::MeshToVolume { .. }
         | VolumeOpInstr::CubeGridTopology { .. }
         | VolumeOpInstr::FieldToGrid { .. }
+        | VolumeOpInstr::GridFunction { .. }
         | VolumeOpInstr::GridToPoints { .. }
         | VolumeOpInstr::DistributePointsInVolume { .. }
         | VolumeOpInstr::DistributePointsInGrid { .. }

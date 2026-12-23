@@ -1006,6 +1006,14 @@ fn lower_repeat_zone(
         .iter()
         .map(|s| eval_geo_socket(repeat_in, s, scope, ctx, depth + 1))
         .collect();
+    // A grid item travels like geometry; its registers are marked as grids.
+    let grid_items: Vec<bool> = init_regs
+        .iter()
+        .map(|&r| super::volume_ops::is_grid(ctx.prog, r))
+        .collect();
+    for (item, _) in items.iter_mut().zip(&grid_items).filter(|(_, g)| **g) {
+        item.dyn_type = DynType::Geometry;
+    }
 
     let in_body = collect_zone_body_nodes(scope.tree, &repeat_in.name, &repeat_out.name, false);
     let mut body_scope = prepare_zone_body_scope(
@@ -1042,6 +1050,9 @@ fn lower_repeat_zone(
                     dyn_type: item.dyn_type.clone(),
                 })))
         };
+        if grid_items[idx] {
+            ctx.prog.grid_regs.insert(reg);
+        }
         body_scope
             .memo
             .insert((repeat_in.name.clone(), item.socket_id.clone()), reg);
@@ -1076,7 +1087,14 @@ fn lower_repeat_zone(
             body_max_reg,
         })));
 
-    cache_zone_outputs(repeat_out, requested_out_id, &items, zone_run, scope, ctx)
+    let requested = cache_zone_outputs(repeat_out, requested_out_id, &items, zone_run, scope, ctx);
+    for (item, _) in items.iter().zip(&grid_items).filter(|(_, g)| **g) {
+        let key = (repeat_out.name.clone(), item.socket_id.clone());
+        if let Some(&reg) = scope.memo.get(&key) {
+            ctx.prog.grid_regs.insert(reg);
+        }
+    }
+    requested
 }
 
 fn sim_zone_timing(

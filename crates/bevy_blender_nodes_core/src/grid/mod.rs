@@ -10,6 +10,7 @@ mod dense;
 mod diff;
 mod edit;
 mod filter;
+mod function;
 mod level_set;
 pub mod mesher;
 mod morph;
@@ -35,6 +36,7 @@ pub use edit::{
     set_grid_background, set_grid_transform, set_grid_transform_valid,
 };
 pub use filter::{grid_mean, grid_median};
+pub use function::grid_function_context;
 pub use level_set::{
     sdf_grid_fillet, sdf_grid_laplacian, sdf_grid_mean, sdf_grid_mean_curvature, sdf_grid_median,
     sdf_grid_offset,

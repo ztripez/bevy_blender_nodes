@@ -6,12 +6,14 @@
 
 mod emit;
 mod eval;
+mod function;
 mod lower;
 mod query;
 mod validate;
 
 pub(crate) use emit::emit;
 pub(crate) use eval::eval;
+pub(super) use function::{grid_function, is_grid};
 pub(super) use lower::lower;
 pub use query::GridQueryInstr;
 pub(crate) use query::{emit_query, eval_query};
@@ -85,6 +87,13 @@ pub enum SdfFilter {
     MeanCurvature,
     /// `GeometryNodeSDFGridFillet`.
     Fillet,
+}
+
+/// Hidden point attribute holding the values of grid operand `reg` inside a
+/// [`VolumeOpInstr::GridFunction`].
+#[must_use]
+pub fn grid_function_column(reg: GeoReg) -> String {
+    format!("\0grid_fn_{}", reg.0)
 }
 
 /// Volume and grid instructions producing geometry or grid values.
@@ -227,6 +236,17 @@ pub enum VolumeOpInstr {
         /// `Topology`.
         topology: GeoReg,
         /// Field evaluated on every active voxel and tile.
+        field: GeoReg,
+        /// Output grid value type.
+        value_type: GridValueType,
+    },
+    /// A function node, such as Math, with grid inputs: `field` evaluated on every voxel of
+    /// the union of the `inputs` grids' topologies. In `field`, each input is read as the
+    /// hidden point attribute [`grid_function_column`] of its register.
+    GridFunction {
+        /// Grid operands of the node.
+        inputs: Vec<GeoReg>,
+        /// The node's value, with its grid operands replaced by reads of their columns.
         field: GeoReg,
         /// Output grid value type.
         value_type: GridValueType,
@@ -406,6 +426,7 @@ impl VolumeOpInstr {
                 | Self::MeshToVolume { .. }
                 | Self::CubeGridTopology { .. }
                 | Self::FieldToGrid { .. }
+                | Self::GridFunction { .. }
                 | Self::GridToPoints { .. }
                 | Self::DistributePointsInVolume { .. }
                 | Self::DistributePointsInGrid { .. }
@@ -436,6 +457,7 @@ impl VolumeOpInstr {
                 | Self::MeshToDensityGrid { .. }
                 | Self::CubeGridTopology { .. }
                 | Self::FieldToGrid { .. }
+                | Self::GridFunction { .. }
                 | Self::ConvertGrid { .. }
                 | Self::SetGridBackground { .. }
                 | Self::SetGridTransform { .. }
@@ -470,7 +492,9 @@ impl VolumeOpInstr {
             | Self::Filter { grid, .. }
             | Self::SdfFilter { grid, .. } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
-            Self::SdfBoolean { grids, .. } => grids.clone(),
+            Self::SdfBoolean { grids, .. } | Self::GridFunction { inputs: grids, .. } => {
+                grids.clone()
+            }
             Self::Advect { grid, velocity, .. } => vec![*grid, *velocity],
             _ => Vec::new(),
         }
@@ -542,6 +566,9 @@ impl VolumeOpInstr {
             Self::FieldToGrid {
                 topology, field, ..
             } => vec![*topology, *field],
+            Self::GridFunction { inputs, field, .. } => {
+                inputs.iter().copied().chain([*field]).collect()
+            }
             Self::GridToPoints { grid, .. } => vec![*grid],
             Self::DistributePointsInVolume {
                 volume,
