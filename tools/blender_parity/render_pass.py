@@ -26,9 +26,16 @@ ROOT = Path(__file__).resolve().parents[2]
 RENDER_WORKER = ROOT / "tools/blender_parity/blender_render_worker.py"
 SCENE = ROOT / "tools/render-parity/scene.json"
 
-# Chosen from the first full run (see tools/render-parity/README.md): the p95 ΔE₀₀ of
-# fixtures whose shading both renderers implement the same way stays below this.
-P95_TOLERANCE = 5.0
+# Chosen from the full runs (see tools/render-parity/README.md). Shading both renderers
+# implement alike stays under a mean ΔE₀₀ of 3, near the just-noticeable 2.3; edge aliasing
+# of fine textures, which EEVEE supersamples and Bevy does not, stays under a p95 of 10.
+MEAN_TOLERANCE = 3.0
+P95_TOLERANCE = 10.0
+
+
+def within_tolerance(stats: dict) -> bool:
+    """Whether a fixture's ΔE₀₀ statistics are within the render tolerance."""
+    return stats["mean"] <= MEAN_TOLERANCE and stats["p95"] <= P95_TOLERANCE
 
 
 def eevee_blender_cmd(base_cmd: list[str]) -> list[str]:
@@ -173,10 +180,11 @@ def report_lines(records: list[dict]) -> list[str]:
     if not recs:
         return []
     rendered = sorted((r for r in recs if "render" in r), key=lambda r: -r["render"]["p95"])
-    within = [r for r in rendered if r["render"]["p95"] <= P95_TOLERANCE]
+    within = [r for r in rendered if within_tolerance(r["render"])]
     lines = [
         "",
-        f"## 7. GPU Render Parity (Bevy vs EEVEE, {len(within)}/{len(rendered)} within p95 ΔE₀₀ ≤ {P95_TOLERANCE})",
+        f"## 7. GPU Render Parity (Bevy vs EEVEE, {len(within)}/{len(rendered)} within mean ΔE₀₀ ≤ "
+        f"{MEAN_TOLERANCE} and p95 ≤ {P95_TOLERANCE})",
         "",
         "Each evaluated shader fixture's first material, rendered on a UV sphere and plane under one sun "
         "with no shadows or world light, by the generated plugin in headless Bevy and by Blender EEVEE. "
@@ -188,7 +196,7 @@ def report_lines(records: list[dict]) -> list[str]:
     ]
     for r in rendered:
         s = r["render"]
-        mark = "" if s["p95"] <= P95_TOLERANCE else " ⚠️"
+        mark = "" if within_tolerance(s) else " ⚠️"
         lines.append(
             f"| `{r['test_id']}`{mark} | {r['status']} | {s['mean']:.2f} | {s['p95']:.2f} | {s['max']:.2f} | "
             f"{100.0 * s['coverage_mismatch']:.1f}% |"
