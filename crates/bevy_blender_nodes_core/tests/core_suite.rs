@@ -4,8 +4,8 @@
 #![allow(clippy::float_cmp)]
 
 use bevy_blender_nodes_core::{
-    AttrColumn, CoordSpace, EvaluatedCurve, blender_mat4_to_bevy_trs,
-    blender_matrix_to_bevy_transform, blender_pos_to_bevy, curve_to_mesh,
+    AttrColumn, CoordSpace, DistributeMode, DistributeOptions, EvaluatedCurve,
+    blender_mat4_to_bevy_trs, blender_matrix_to_bevy_transform, blender_pos_to_bevy, curve_to_mesh,
     distribute_points_on_faces, extrude_faces, mesh_cube, mesh_grid, random_value_float,
     scale_elements_faces, set_material_index, subdivide_mesh, zup_trs_to_mat4,
 };
@@ -111,8 +111,19 @@ fn procedural_tangents_follow_rotated_and_mirrored_uvs() {
 #[test]
 fn poisson_disk_and_random_scatter_respect_minimum_distance_and_determinism() {
     let grid = mesh_grid(2.0, 2.0, 5, 5);
-    let scatter_a = distribute_points_on_faces(&grid, |_| true, 25.0, 0.25, 42, true);
-    let scatter_b = distribute_points_on_faces(&grid, |_| true, 25.0, 0.25, 42, true);
+    let options = DistributeOptions {
+        mode: DistributeMode::Poisson {
+            distance_min: 0.25,
+            density_max: 25.0,
+        },
+        seed: 42,
+        legacy_normal: false,
+        normal_attr: None,
+        rotation_attr: None,
+    };
+    let weights = vec![1.0; grid.points.face_corners.len()];
+    let scatter_a = distribute_points_on_faces(&grid, &weights, &options);
+    let scatter_b = distribute_points_on_faces(&grid, &weights, &options);
     assert!(!scatter_a.points.is_empty());
     assert_eq!(scatter_a.points.positions, scatter_b.points.positions);
 

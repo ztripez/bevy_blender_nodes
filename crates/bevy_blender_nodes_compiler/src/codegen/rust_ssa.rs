@@ -1439,29 +1439,35 @@ fn emit_geo_point_source_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String
         GeoInstr::DistributePointsOnFaces {
             mesh,
             selection,
-            density,
+            weight,
+            density_max,
             distance_min,
             seed,
             poisson_disk,
+            legacy_normal,
+            normal_attr,
+            rotation_attr,
         } => {
+            let corner_field = |reg: GeoReg, kind| {
+                call_field_as(reg, kinds, kind, "&reg_m", "AttrDomainIr::Corner", "c")
+            };
             let sel = selection.map_or_else(
                 || "true".to_string(),
-                |sr| {
-                    call_field_as(
-                        sr,
-                        kinds,
-                        RustValKind::Bool,
-                        "&reg_m",
-                        "AttrDomainIr::Face",
-                        "f",
-                    )
-                },
+                |sr| corner_field(sr, RustValKind::Bool),
             );
+            let mode = if *poisson_disk {
+                format!(
+                    "DistributeMode::Poisson {{ distance_min: {}, density_max: {} }}",
+                    call_scalar_as(*distance_min, kinds, RustValKind::Float),
+                    call_scalar_as(*density_max, kinds, RustValKind::Float),
+                )
+            } else {
+                "DistributeMode::Random".to_string()
+            };
             format!(
-                "{{ let reg_m = Arc::clone(&reg_{0}); Arc::new(distribute_points_on_faces(&reg_m, |f| {sel}, {1}, {2}, {3}, {poisson_disk})) }}",
+                "{{ let reg_m = Arc::clone(&reg_{0}); let weights: Vec<f32> = (0..reg_m.points.face_corners.len()).map(|c| if {sel} {{ {1} }} else {{ 0.0 }}).collect(); Arc::new(distribute_points_on_faces(&reg_m, &weights, &DistributeOptions {{ mode: {mode}, seed: {2}, legacy_normal: {legacy_normal}, normal_attr: Some({normal_attr:?}), rotation_attr: Some({rotation_attr:?}) }})) }}",
                 mesh.0,
-                call_scalar_as(*density, kinds, RustValKind::Float),
-                call_scalar_as(*distance_min, kinds, RustValKind::Float),
+                corner_field(*weight, RustValKind::Float),
                 call_scalar_as(*seed, kinds, RustValKind::Int),
             )
         }

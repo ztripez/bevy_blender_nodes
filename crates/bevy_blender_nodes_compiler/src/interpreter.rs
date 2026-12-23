@@ -12,21 +12,21 @@ use crate::{
     },
 };
 use bevy_blender_nodes_core::{
-    AccumulateMode, AttrColumn, EvaluatedCurve, FieldStatOp, FieldValueType, GeoData, PointTable,
-    TransferDomainIds, TransferPatternMode, align_euler_to_vector, align_rotation_to_vector,
-    axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix, combine_transform,
-    curve_to_mesh, curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat,
-    eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
-    eval_integer_math, flip_faces, hash_value_color, hash_value_float, hash_value_int,
-    hash_value_mat4, hash_value_quat, hash_value_string, hash_value_vec3, invert_matrix,
-    matrix_determinant, matrix_multiply, matrix_svd, mesh_circle, mesh_cone, mesh_cube,
-    mesh_cylinder, mesh_grid, mesh_ico_sphere, mesh_line, mesh_uv_sphere,
-    primitives::extrude_faces_with_offset, project_point, quat_to_euler_xyz,
-    quaternion_to_rotation, radial_tiling, random_value_bool, random_value_float, random_value_int,
-    random_value_vec3, rotate_euler, rotate_rotation, rotation_to_axis_angle,
-    rotation_to_quaternion_elem, scale_elements_faces, separate_matrix_element, separate_transform,
-    set_material_index, set_shade_smooth, subdivide_mesh, transform_direction, transform_point,
-    transpose_matrix, vector_rotate,
+    AccumulateMode, AttrColumn, DistributeMode, DistributeOptions, EvaluatedCurve, FieldStatOp,
+    FieldValueType, GeoData, PointTable, TransferDomainIds, TransferPatternMode,
+    align_euler_to_vector, align_rotation_to_vector, axes_to_rotation,
+    blackbody_temperature_to_rgb, combine_matrix, combine_transform, curve_to_mesh,
+    curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat, eval_blender_math,
+    eval_blender_vec_math, eval_boolean_math, eval_compare_f32, eval_integer_math, flip_faces,
+    hash_value_color, hash_value_float, hash_value_int, hash_value_mat4, hash_value_quat,
+    hash_value_string, hash_value_vec3, invert_matrix, matrix_determinant, matrix_multiply,
+    matrix_svd, mesh_circle, mesh_cone, mesh_cube, mesh_cylinder, mesh_grid, mesh_ico_sphere,
+    mesh_line, mesh_uv_sphere, primitives::extrude_faces_with_offset, project_point,
+    quat_to_euler_xyz, quaternion_to_rotation, radial_tiling, random_value_bool,
+    random_value_float, random_value_int, random_value_vec3, rotate_euler, rotate_rotation,
+    rotation_to_axis_angle, rotation_to_quaternion_elem, scale_elements_faces,
+    separate_matrix_element, separate_transform, set_material_index, set_shade_smooth,
+    subdivide_mesh, transform_direction, transform_point, transpose_matrix, vector_rotate,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
@@ -1228,34 +1228,48 @@ fn eval_geo_point_generation_ops(state: &mut InterpState<'_>, instr: &GeoInstr) 
         GeoInstr::DistributePointsOnFaces {
             mesh,
             selection,
-            density,
+            weight,
+            density_max,
             distance_min,
             seed,
             poisson_disk,
+            legacy_normal,
+            normal_attr,
+            rotation_attr,
         } => {
-            if let Some(s) = selection {
-                prewarm_geo_deps(state, *s);
+            for reg in selection.iter().chain([weight]) {
+                prewarm_geo_deps(state, *reg);
             }
-            let dens = eval_scalar(state, *density).as_f32();
-            let dmin = eval_scalar(state, *distance_min).as_f32();
-            let sd = eval_scalar(state, *seed).as_i32();
             let base = eval_geo_reg(state, *mesh);
-            let fc = base.points.face_count();
-            let mask: Vec<bool> = (0..fc)
-                .map(|f| {
-                    selection.is_none_or(|sr| {
-                        eval_field(state, sr, EvalContext::on(&base, AttrDomainIr::Face, f))
-                            .as_bool()
-                    })
+            // Blender evaluates the selection and density on the face corners.
+            let weights: Vec<f32> = (0..base.points.face_corners.len())
+                .map(|c| {
+                    let ectx = EvalContext::on(&base, AttrDomainIr::Corner, c);
+                    if selection.is_none_or(|sr| eval_field(state, sr, ectx).as_bool()) {
+                        eval_field(state, *weight, ectx).as_f32()
+                    } else {
+                        0.0
+                    }
                 })
                 .collect();
+            let mode = if *poisson_disk {
+                DistributeMode::Poisson {
+                    distance_min: eval_scalar(state, *distance_min).as_f32(),
+                    density_max: eval_scalar(state, *density_max).as_f32(),
+                }
+            } else {
+                DistributeMode::Random
+            };
             Some(distribute_points_on_faces(
                 &base,
-                |f| mask.get(f).copied().unwrap_or(false),
-                dens,
-                dmin,
-                sd,
-                *poisson_disk,
+                &weights,
+                &DistributeOptions {
+                    mode,
+                    seed: eval_scalar(state, *seed).as_i32(),
+                    legacy_normal: *legacy_normal,
+                    normal_attr: Some(normal_attr),
+                    rotation_attr: Some(rotation_attr),
+                },
             ))
         }
         _ => eval_geo_instance_ops(state, instr),

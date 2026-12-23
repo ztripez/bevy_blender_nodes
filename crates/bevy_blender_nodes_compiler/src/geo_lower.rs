@@ -1161,16 +1161,24 @@ pub enum GeoInstr {
     DistributePointsOnFaces {
         /// Surface mesh.
         mesh: GeoReg,
-        /// Optional face selection mask.
+        /// Optional selection field, evaluated on face corners.
         selection: Option<GeoReg>,
-        /// Points per square meter.
-        density: GeoReg,
+        /// `Density` (`RANDOM`) or `Density Factor` (`POISSON`) field, evaluated on corners.
+        weight: GeoReg,
+        /// `Density Max` of the initial Poisson sampling.
+        density_max: GeoReg,
         /// Minimum Poisson disk spacing in meters.
         distance_min: GeoReg,
         /// Integer seed.
         seed: GeoReg,
         /// `true` for `POISSON` disk mode.
         poisson_disk: bool,
+        /// `use_legacy_normal`.
+        legacy_normal: bool,
+        /// Anonymous attribute holding the `Normal` output.
+        normal_attr: String,
+        /// Anonymous attribute holding the `Rotation` output.
+        rotation_attr: String,
     },
     /// `GeometryNodeInstanceOnPoints` supporting both `CollectionInfo` and inline geometry.
     InstanceOnPoints {
@@ -2478,12 +2486,13 @@ impl GeoInstr {
             Self::DistributePointsOnFaces {
                 mesh,
                 selection,
-                density,
+                weight,
+                density_max,
                 distance_min,
                 seed,
                 ..
             } => {
-                let mut v = vec![*mesh, *density, *distance_min, *seed];
+                let mut v = vec![*mesh, *weight, *density_max, *distance_min, *seed];
                 if let Some(s) = selection {
                     v.push(*s);
                 }
@@ -4718,14 +4727,17 @@ fn lower_distribute_points(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
+    // Blender stores Normal and Rotation as anonymous attributes, invisible to artists.
+    let normal_attr = format!("\0distribute_normal_{}", node.name);
+    let rotation_attr = format!("\0distribute_rotation_{}", node.name);
     match out_name {
         "Normal" => ctx.prog.push(GeoInstr::FieldNamedAttribute {
-            name: "normal".to_string(),
+            name: normal_attr,
             domain: Some(AttrDomainIr::Point),
             ty: AttrStorageType::Vec3,
         }),
         "Rotation" => ctx.prog.push(GeoInstr::FieldNamedAttribute {
-            name: "rotation".to_string(),
+            name: rotation_attr,
             domain: Some(AttrDomainIr::Point),
             ty: AttrStorageType::Vec3,
         }),
@@ -4733,20 +4745,29 @@ fn lower_distribute_points(
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
             let poisson_disk = node_prop_str(node, "distribute_method", "RANDOM") == "POISSON";
-            let density = if poisson_disk && sockets::input(node, "Density Max").is_some() {
-                eval_geo_socket_in(node, "Density Max", 3, scope, ctx, depth + 1)
+            let weight = if poisson_disk {
+                eval_geo_socket_in(node, "Density Factor", 5, scope, ctx, depth + 1)
             } else {
                 eval_geo_socket_in(node, "Density", 4, scope, ctx, depth + 1)
             };
+            let density_max = eval_geo_socket_in(node, "Density Max", 3, scope, ctx, depth + 1);
             let distance_min = eval_geo_socket_in(node, "Distance Min", 2, scope, ctx, depth + 1);
             let seed = eval_geo_socket_in(node, "Seed", 6, scope, ctx, depth + 1);
+            let legacy_normal = node
+                .properties
+                .get("use_legacy_normal")
+                .is_some_and(SocketValue::as_bool);
             ctx.prog.push(GeoInstr::DistributePointsOnFaces {
                 mesh,
                 selection,
-                density,
+                weight,
+                density_max,
                 distance_min,
                 seed,
                 poisson_disk,
+                legacy_normal,
+                normal_attr,
+                rotation_attr,
             })
         }
     }

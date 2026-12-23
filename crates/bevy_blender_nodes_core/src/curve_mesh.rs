@@ -1,11 +1,10 @@
-//! Curve-to-mesh profile sweeping (`GeometryNodeCurveToMesh`), curve/mesh point conversion,
-//! and deterministic surface point scatter (`GeometryNodeDistributePointsOnFaces`).
+//! Curve-to-mesh profile sweeping (`GeometryNodeCurveToMesh`) and curve/mesh point conversion
+//! (Distribute Points on Faces lives in [`crate::distribute`]).
 
 use crate::{
     EvaluatedCurve,
-    blender_hash::random_value_float,
     curves::{EvaluatedSpline, ops::curve_to_points_with_fields},
-    domain::{AttrColumn, GeoData, PointTable},
+    domain::{GeoData, PointTable},
     primitives::{polygon_normal, recompute_vertex_normals},
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
@@ -292,93 +291,4 @@ fn point_face_neighbors(pt: &PointTable, target: AttrDomainIr) -> Vec<Vec<usize>
         }
     }
     neighbors
-}
-
-/// Deterministically scatters points across selected polygon faces (`GeometryNodeDistributePointsOnFaces`),
-/// supporting both `RANDOM` and `POISSON` minimum-distance modes and populating `normal` and `rotation`
-/// point attributes.
-pub fn distribute_points_on_faces<FSel>(
-    geo: &GeoData,
-    select_face: FSel,
-    density: f32,
-    distance_min: f32,
-    seed: i32,
-    poisson_disk: bool,
-) -> GeoData
-where
-    FSel: Fn(usize) -> bool,
-{
-    let pt = &geo.points;
-    let fc = pt.face_count();
-    if fc == 0 || density <= 0.0 {
-        return GeoData::default();
-    }
-
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut rotations = Vec::new();
-    let min_d2 = if poisson_disk && distance_min > 0.0 {
-        distance_min * distance_min
-    } else {
-        0.0
-    };
-
-    let mut sample_id = 0i32;
-    for f in 0..fc {
-        if !select_face(f) {
-            continue;
-        }
-        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
-        let corners = &pt.face_corners[s..e];
-        if corners.len() < 3 {
-            continue;
-        }
-        let fnrm = polygon_normal(&pt.positions, corners);
-        let rot_eul = crate::quat_to_euler_xyz(crate::align_rotation_to_vector_z_auto(fnrm));
-        let p0 = pt.positions[corners[0] as usize];
-
-        for k in 1..(corners.len() - 1) {
-            let p1 = pt.positions[corners[k] as usize];
-            let p2 = pt.positions[corners[k + 1] as usize];
-            let area = 0.5 * (p1 - p0).cross(p2 - p0).length();
-            let expected = area * density;
-            let base_cnt = expected.floor() as usize;
-            let frac = expected - (base_cnt as f32);
-            let extra = usize::from(random_value_float(0.0, 1.0, sample_id, seed) < frac);
-            sample_id = sample_id.wrapping_add(1);
-
-            for _ in 0..(base_cnt + extra) {
-                let mut u = random_value_float(0.0, 1.0, sample_id, seed.wrapping_add(101));
-                let mut v = random_value_float(0.0, 1.0, sample_id, seed.wrapping_add(313));
-                sample_id = sample_id.wrapping_add(1);
-                if u + v > 1.0 {
-                    u = 1.0 - u;
-                    v = 1.0 - v;
-                }
-                let cand = p0 + (p1 - p0) * u + (p2 - p0) * v;
-                if min_d2 > 0.0
-                    && positions
-                        .iter()
-                        .any(|&q: &Vec3| q.distance_squared(cand) < min_d2)
-                {
-                    continue;
-                }
-                positions.push(cand);
-                normals.push(fnrm);
-                rotations.push(rot_eul);
-            }
-        }
-    }
-
-    GeoData {
-        points: PointTable {
-            is_point_cloud: true,
-            positions,
-            normals: normals.clone(),
-            ..PointTable::default()
-        },
-        ..GeoData::default()
-    }
-    .store_attribute("normal", AttrColumn::Vec3(normals))
-    .store_attribute("rotation", AttrColumn::Vec3(rotations))
 }

@@ -169,7 +169,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeCurveSpiral": "`Reverse` must be literal (unlinked).",
     "GeometryNodeCurveToMesh": "`Fill Caps` must be literal (unlinked).",
     "GeometryNodeDeleteGeometry": "No Grease Pencil `LAYER` domain.",
-    "GeometryNodeDistributePointsOnFaces": "`RANDOM` and `POISSON` supported, but `POISSON` requires literal `Density Factor = 1.0`.",
+    "GeometryNodeDistributePointsOnFaces": "`RANDOM` and `POISSON` ported from Blender (same counts, positions and `id`); byte-color attributes are interpolated as float colors.",
     "GeometryNodeDuplicateElements": "Supports `POINT`, `EDGE`, `FACE`, `SPLINE`/`CURVE`, `INSTANCE`; no Grease Pencil `LAYER` domain.",
     "GeometryNodeFieldOnDomain": "`QUATERNION` data type rejected.",
     "GeometryNodeGetAttributeNames": "Only usable as the Transfer Attributes `Attribute Names` source.",

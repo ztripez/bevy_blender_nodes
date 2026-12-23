@@ -3,6 +3,7 @@
 pub mod blender_hash;
 pub mod curve_mesh;
 pub mod curves;
+pub mod distribute;
 pub mod domain;
 pub mod grid;
 pub mod image_sample;
@@ -21,12 +22,13 @@ pub use blender_hash::{
     perlin_fbm_3d, perlin_fbm_color_3d, random_value_bool, random_value_float, random_value_int,
     random_value_vec3, white_noise_3d,
 };
-pub use curve_mesh::{curve_to_mesh, curve_to_points, distribute_points_on_faces, mesh_to_points};
+pub use curve_mesh::{curve_to_mesh, curve_to_points, mesh_to_points};
 pub use curves::ops::{
     CurveNormalMode, CurveType, FillMode, FillRule, FilletMode, HandleSide, HandleType,
     NurbsKnotsMode, QuadMode,
 };
 pub use curves::{CurveSample, EvaluatedCurve, EvaluatedSpline};
+pub use distribute::{DistributeMode, DistributeOptions, distribute_points_on_faces};
 pub use domain::{
     AccumulateMode, AttrColumn, AttrValue, AttributeFilterSpec, AttributeStats, BaryMix,
     CollectionEdits, DeleteMode, FieldStatOp, FieldValueType, GeoData, GeometryComponent,

@@ -301,6 +301,35 @@ fn distribute_points_in_volume_and_grid_agree() {
     assert!(!geo.points.positions.is_empty());
 }
 
+/// Values read back from Blender 5.2 for the same graph and mesh.
+#[test]
+fn distribute_on_faces_matches_blender() {
+    let geo = both("distribute_on_faces");
+    assert_eq!(geo.points.positions.len(), 40);
+    for (p, e) in geo.points.positions.iter().zip([
+        Vec3::new(0.957_120_4, 0.454_811, 0.0),
+        Vec3::new(0.403_261_6, 0.191_800_4, 0.0),
+    ]) {
+        assert!(p.distance(e) < 1e-5, "{p} vs {e}");
+    }
+    assert_eq!(
+        ints(&geo, Domain::Point, "id")[..3],
+        [1_700_034_170, -1_203_392_142, 1_352_022_432]
+    );
+    let names: Vec<&str> = geo
+        .points
+        .attributes
+        .keys()
+        .map(|(_, name)| name.as_str())
+        .filter(|name| !name.starts_with('\0'))
+        .collect();
+    assert_eq!(names, ["id", "n"]);
+    match geo.points.attributes.get(&(Domain::Point, "n".to_string())) {
+        Some(AttrColumn::Vec3(n)) => assert!(n.iter().all(|v| *v == Vec3::Z)),
+        other => panic!("n: {other:?}"),
+    }
+}
+
 #[test]
 fn proximity_and_sample_surface_agree() {
     let geo = both("proximity_and_sample_surface");

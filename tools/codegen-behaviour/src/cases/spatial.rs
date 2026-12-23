@@ -11,6 +11,7 @@ pub(super) fn all() -> Vec<Case> {
         edge_paths_and_curves(),
         cluster_nodes(),
         uv_nodes(),
+        distribute_on_faces(),
     ]
 }
 
@@ -412,6 +413,67 @@ fn uv_nodes() -> Case {
             ("uv_out.Geometry", "tan_out.Geometry"),
             ("Tan.Tangent", "tan_out.Value"),
             ("tan_out.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// Distribute Points on Faces over the corners with x < 1.5 (density 20, seed 3), storing the
+/// anonymous Normal output as `n`.
+fn distribute_on_faces() -> Case {
+    case(
+        "distribute_on_faces",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Position",
+                "GeometryNodeInputPosition",
+                &[],
+                vec![],
+                vec![sock("Position", "Vector")],
+            ),
+            node(
+                "Separate",
+                "ShaderNodeSeparateXYZ",
+                &[],
+                vec![sock("Vector", "Vector")],
+                vec![sock("X", "Float"), sock("Y", "Float"), sock("Z", "Float")],
+            ),
+            node(
+                "Less",
+                "FunctionNodeCompare",
+                &[("data_type", "FLOAT"), ("operation", "LESS_THAN")],
+                vec![sock("A", "Float"), value("B", SocketValue::Float(1.5))],
+                vec![sock("Result", "Bool")],
+            ),
+            node(
+                "Distribute",
+                "GeometryNodeDistributePointsOnFaces",
+                &[("distribute_method", "RANDOM")],
+                vec![
+                    sock("Mesh", "Geometry"),
+                    sock("Selection", "Bool"),
+                    value("Distance Min", SocketValue::Float(0.0)),
+                    value("Density Max", SocketValue::Float(10.0)),
+                    value("Density", SocketValue::Float(20.0)),
+                    value("Density Factor", SocketValue::Float(1.0)),
+                    value("Seed", SocketValue::Int(3)),
+                ],
+                vec![
+                    sock("Points", "Geometry"),
+                    sock("Normal", "Vector"),
+                    sock("Rotation", "Rotation"),
+                ],
+            ),
+            store("n", "POINT", "FLOAT_VECTOR", "Vector"),
+        ],
+        &[
+            ("Position.Position", "Separate.Vector"),
+            ("Separate.X", "Less.A"),
+            ("Less.Result", "Distribute.Selection"),
+            ("In.Geometry", "Distribute.Mesh"),
+            ("Distribute.Points", "n.Geometry"),
+            ("Distribute.Normal", "n.Value"),
+            ("n.Geometry", "Out.Geometry"),
         ],
     )
 }
