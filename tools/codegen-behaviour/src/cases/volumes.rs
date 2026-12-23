@@ -842,6 +842,28 @@ fn grid_derivatives() -> Case {
             ],
             vec![sock("Volume", "Geometry"), sock("Grid", "Float")],
         ),
+        node(
+            "Mean",
+            "GeometryNodeGridMean",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Grid", "Float"),
+                value("Width", SocketValue::Int(1)),
+                value("Iterations", SocketValue::Int(2)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+        node(
+            "Median",
+            "GeometryNodeGridMedian",
+            &[("data_type", "FLOAT")],
+            vec![
+                sock("Grid", "Float"),
+                value("Width", SocketValue::Int(1)),
+                value("Iterations", SocketValue::Int(1)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
         op(
             "Gradient",
             "GeometryNodeGridGradient",
@@ -871,7 +893,9 @@ fn grid_derivatives() -> Case {
     ]);
     wires.extend([
         ("Cube.Volume", "Get.Volume"),
-        ("Get.Grid", "Gradient.Grid"),
+        ("Get.Grid", "Mean.Grid"),
+        ("Mean.Grid", "Median.Grid"),
+        ("Median.Grid", "Gradient.Grid"),
         ("Gradient.Gradient", "Curl.Grid"),
         ("Curl.Curl", "Divergence.Grid"),
         ("Gradient.Gradient", "Laplacian.Grid"),

@@ -330,3 +330,24 @@ fn grid_operators_use_central_differences_in_world_space() {
         "{curl:?}"
     );
 }
+
+#[test]
+fn mean_and_median_filter_active_leaf_voxels() {
+    use bevy_blender_nodes_core::grid::{grid_mean, grid_median};
+    let mut tree = Tree::new(0.0);
+    for x in 0..5 {
+        tree.set_on(IVec3::new(x, 0, 0), if x == 2 { 9.0 } else { 0.0 });
+    }
+    let grid = float_grid(tree);
+    let mean = float_tree(&grid_mean(&grid, 1, 1));
+    // The X pass spreads the spike; the Y and Z passes then average with empty background.
+    assert!((mean.value(IVec3::new(2, 0, 0)) - 1.0 / 3.0).abs() < 1e-6);
+    assert!((mean.value(IVec3::new(1, 0, 0)) - 1.0 / 3.0).abs() < 1e-6);
+    assert_eq!(mean.value(IVec3::new(0, 0, 0)), 0.0);
+    let median = float_tree(&grid_median(&grid, 1, 1));
+    assert_eq!(median.value(IVec3::new(2, 0, 0)), 0.0);
+    assert_eq!(
+        float_tree(&grid_mean(&grid, 0, 3)).value(IVec3::new(2, 0, 0)),
+        9.0
+    );
+}

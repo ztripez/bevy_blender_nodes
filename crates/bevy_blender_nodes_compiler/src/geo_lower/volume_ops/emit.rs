@@ -1,6 +1,6 @@
 //! Rust code generation, mirroring the interpreter through the same core functions.
 
-use super::{VolumeMeshMode, VolumeOpInstr};
+use super::{GridFilter, VolumeMeshMode, VolumeOpInstr};
 use crate::codegen::rust_ssa::{RustValKind, call_field_as, call_scalar_as};
 use bevy_blender_nodes_core::grid::GridValueType;
 
@@ -294,6 +294,21 @@ fn emit_grid_edit(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
         VolumeOpInstr::Voxelize { grid } => {
             Some(format!("Arc::new({GRID}::voxelize_grid(&reg_{}))", grid.0))
         }
+        VolumeOpInstr::Filter {
+            grid,
+            filter,
+            width,
+            iterations,
+        } => Some(format!(
+            "Arc::new({GRID}::{}(&reg_{}, {}, {}))",
+            match filter {
+                GridFilter::Mean => "grid_mean",
+                GridFilter::Median => "grid_median",
+            },
+            grid.0,
+            int(*width),
+            int(*iterations)
+        )),
         VolumeOpInstr::Derivative { grid, op } => Some(format!(
             "Arc::new({GRID}::{}(&reg_{}))",
             op.function(),
@@ -386,7 +401,8 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::ClipGrid { .. }
         | VolumeOpInstr::DilateErode { .. }
         | VolumeOpInstr::Voxelize { .. }
-        | VolumeOpInstr::Derivative { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::Derivative { .. }
+        | VolumeOpInstr::Filter { .. } => unreachable!("handled in helper"),
     }
 }
 

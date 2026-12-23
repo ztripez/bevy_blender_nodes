@@ -1,6 +1,6 @@
 //! Node to instruction lowering.
 
-use super::{GridDerivative, GridQueryInstr, VolumeMeshMode, VolumeOpInstr};
+use super::{GridDerivative, GridFilter, GridQueryInstr, VolumeMeshMode, VolumeOpInstr};
 use crate::geo_lower::{
     AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope,
     eval_geo_socket, eval_geo_socket_in, has_incoming_link, node_prop_str, strings,
@@ -504,6 +504,17 @@ fn derivative(n: &mut Node<'_, '_, '_, '_, '_>, op: GridDerivative) -> GeoReg {
     n.push(VolumeOpInstr::Derivative { grid, op })
 }
 
+fn grid_filter(n: &mut Node<'_, '_, '_, '_, '_>, filter: GridFilter) -> Option<GeoReg> {
+    let (grid, _) = n.typed_grid("Grid")?;
+    let op = VolumeOpInstr::Filter {
+        grid,
+        filter,
+        width: n.input("Width"),
+        iterations: n.input("Iterations"),
+    };
+    Some(n.push(op))
+}
+
 fn prune_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     let mode = match n.menu("Mode", "mode", "THRESHOLD")?.as_str() {
         "INACTIVE" => PruneMode::Inactive,
@@ -607,6 +618,8 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeGridPrune" => prune_grid(n),
         "GeometryNodeGridClip" => clip_grid(n),
         "GeometryNodeGridDilateAndErode" => dilate_erode(n),
+        "GeometryNodeGridMean" => grid_filter(n, GridFilter::Mean),
+        "GeometryNodeGridMedian" => grid_filter(n, GridFilter::Median),
         "GeometryNodeGridGradient" => Some(derivative(n, GridDerivative::Gradient)),
         "GeometryNodeGridDivergence" => Some(derivative(n, GridDerivative::Divergence)),
         "GeometryNodeGridCurl" => Some(derivative(n, GridDerivative::Curl)),

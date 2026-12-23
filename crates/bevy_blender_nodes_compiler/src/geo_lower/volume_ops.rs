@@ -60,6 +60,15 @@ impl GridDerivative {
     }
 }
 
+/// Filter of the Grid Mean and Grid Median nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GridFilter {
+    /// `GeometryNodeGridMean`.
+    Mean,
+    /// `GeometryNodeGridMedian`.
+    Median,
+}
+
 /// Volume and grid instructions producing geometry or grid values.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VolumeOpInstr {
@@ -299,6 +308,17 @@ pub enum VolumeOpInstr {
         /// `Grid`.
         grid: GeoReg,
     },
+    /// Grid Mean or Grid Median.
+    Filter {
+        /// `Grid`, already of the node's data type.
+        grid: GeoReg,
+        /// The filter.
+        filter: GridFilter,
+        /// `Width`.
+        width: GeoReg,
+        /// `Iterations`.
+        iterations: GeoReg,
+    },
     /// Grid Gradient, Divergence, Curl or Laplacian.
     Derivative {
         /// `Grid`, already of the operator's input type.
@@ -375,6 +395,7 @@ impl VolumeOpInstr {
                 | Self::DilateErode { .. }
                 | Self::Voxelize { .. }
                 | Self::Derivative { .. }
+                | Self::Filter { .. }
         )
     }
 
@@ -393,7 +414,8 @@ impl VolumeOpInstr {
             | Self::ClipGrid { grid, .. }
             | Self::DilateErode { grid, .. }
             | Self::Voxelize { grid }
-            | Self::Derivative { grid, .. } => vec![*grid],
+            | Self::Derivative { grid, .. }
+            | Self::Filter { grid, .. } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
@@ -465,11 +487,7 @@ impl VolumeOpInstr {
             Self::FieldToGrid {
                 topology, field, ..
             } => vec![*topology, *field],
-            Self::GridToPoints { grid, .. }
-            | Self::ConvertGrid { grid, .. }
-            | Self::Voxelize { grid }
-            | Self::Derivative { grid, .. } => vec![*grid],
-            Self::DilateErode { grid, steps, .. } => vec![*grid, *steps],
+            Self::GridToPoints { grid, .. } => vec![*grid],
             Self::DistributePointsInVolume {
                 volume,
                 density,
@@ -486,6 +504,23 @@ impl VolumeOpInstr {
                 threshold,
                 ..
             } => vec![*grid, *density, *seed, *spacing, *threshold],
+            _ => self.grid_edit_operands(),
+        }
+    }
+
+    /// Operands of the grid editing instructions.
+    fn grid_edit_operands(&self) -> Vec<GeoReg> {
+        match self {
+            Self::ConvertGrid { grid, .. }
+            | Self::Voxelize { grid }
+            | Self::Derivative { grid, .. } => vec![*grid],
+            Self::DilateErode { grid, steps, .. } => vec![*grid, *steps],
+            Self::Filter {
+                grid,
+                width,
+                iterations,
+                ..
+            } => vec![*grid, *width, *iterations],
             Self::SetGridBackground {
                 grid,
                 background,
@@ -501,6 +536,7 @@ impl VolumeOpInstr {
                 min: [a, b, c],
                 max: [d, e, f],
             } => vec![*grid, *a, *b, *c, *d, *e, *f],
+            _ => Vec::new(),
         }
     }
 }

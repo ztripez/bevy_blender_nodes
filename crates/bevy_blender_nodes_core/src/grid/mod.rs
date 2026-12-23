@@ -7,6 +7,7 @@ mod convert;
 mod dense;
 mod diff;
 mod edit;
+mod filter;
 pub mod mesher;
 mod morph;
 mod points;
@@ -28,6 +29,7 @@ pub use edit::{
     clip_grid, convert_grid, grid_background, grid_transform, grid_transform_valid,
     set_grid_background, set_grid_transform, set_grid_transform_valid,
 };
+pub use filter::{grid_mean, grid_median};
 pub use morph::{Connectivity, TilePolicy, dilate_erode_grid, voxelize_grid};
 pub use points::{
     DistributeVolumeMode, FieldGridPlan, GridToPointsAttrs, VOXEL_EXTENT_X_ATTR,
