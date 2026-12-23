@@ -130,7 +130,6 @@ impl Default for VMesh {
     }
 }
 
-#[allow(dead_code, reason = "grid accessors for the multi-segment (ADJ) port")]
 impl VMesh {
     /// `mesh_vert`: grid slot `(i, j, k)`.
     pub(super) fn idx(&self, i: i32, j: i32, k: i32) -> usize {

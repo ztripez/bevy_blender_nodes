@@ -207,14 +207,14 @@ fn next_bev(bv: &BevVert, from: Option<usize>) -> Option<usize> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AngleKind {
+pub(super) enum AngleKind {
     Smaller,
     Straight,
     Larger,
 }
 
 /// `edges_angle_kind`: is the angle swept from `e1` to `e2` below, at or above 180 degrees?
-fn edges_angle_kind(emesh: &EMesh, bv: &BevVert, e1: usize, e2: usize) -> AngleKind {
+pub(super) fn edges_angle_kind(emesh: &EMesh, bv: &BevVert, e1: usize, e2: usize) -> AngleKind {
     let v = bv.v;
     let (h1, h2) = (&bv.edges[e1], &bv.edges[e2]);
     let v_co = emesh.vert_position(v);

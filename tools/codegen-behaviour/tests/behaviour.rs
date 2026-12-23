@@ -516,6 +516,22 @@ fn mesh_bevel_vertices_agree() {
 }
 
 #[test]
+fn mesh_bevel_segments_agree() {
+    let geo = both("mesh_bevel_segments");
+    // Two segments: 7 grid vertices and 3 ring quads per corner, two strips per edge.
+    assert_eq!(geo.points.positions.len(), 56);
+    assert_eq!(geo.points.face_count(), 6 + 24 + 24);
+    assert_eq!(geo.points.edges.len(), 108);
+    assert_eq!(bools(&geo, Domain::Face, "ef"), 24);
+    assert_eq!(bools(&geo, Domain::Face, "vf"), 24);
+    // Every point lies on the beveled surface: inside the cube, outside the inset cube.
+    assert!(geo.points.positions.iter().all(|p| {
+        let a = p.abs();
+        a.max_element() <= 1.0 + 1e-6 && a.min_element() >= 0.75 - 1e-6
+    }));
+}
+
+#[test]
 fn uv_unwrap_in_a_repeat_zone_sees_each_iterations_positions() {
     let looped = both("repeat_uv_unwrap");
     let unrolled = both("unrolled_uv_unwrap");

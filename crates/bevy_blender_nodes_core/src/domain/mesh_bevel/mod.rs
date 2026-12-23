@@ -3,7 +3,7 @@
 //! The port keeps Blender's construction order so that vertex, edge, face and corner order of
 //! the result match: surviving source elements come first, then new elements in creation order.
 //! Pointers of the C++ records are indices (see [`types`]). Supported today: vertex and edge
-//! bevels with one segment, including miters. Multi-segment (ADJ grid) vmeshes and custom
+//! bevels with any segment count and the superellipse profile, including miters. Custom
 //! profiles are not ported yet; [`mesh_bevel_unsupported`] names them so lowering can reject
 //! them instead of producing an approximate mesh.
 //!
@@ -11,16 +11,21 @@
 //! attributes) plus the table's primary `corner_uvs`. A genuine 3D corner vector attribute
 //! with zero Z is treated as a UV map too, which only changes how its new corner values merge.
 
+mod adj;
 mod boundary;
+mod cube;
 mod emesh;
 mod faces;
 mod geom;
 mod interp;
 mod math;
+mod mix;
 mod order;
 mod output;
+mod pipe;
 mod profile;
 mod rep_face;
+mod rings;
 mod state;
 mod types;
 mod uv;
@@ -95,9 +100,6 @@ pub struct MeshBevelFields<'a> {
 pub fn mesh_bevel_unsupported(params: &MeshBevelParams) -> Option<&'static str> {
     if !params.profile.is_empty() {
         return Some("a custom Profile curve is not ported yet");
-    }
-    if params.segments > 1 {
-        return Some("more than one segment (ADJ vmesh grid) is not ported yet");
     }
     None
 }

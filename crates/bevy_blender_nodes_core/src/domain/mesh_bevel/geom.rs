@@ -257,7 +257,6 @@ pub(super) fn make_unit_square_map(va: Vec3, vmid: Vec3, vb: Vec3) -> Option<Mat
 }
 
 /// `sabin_gamma`.
-#[allow(dead_code, reason = "used by the multi-segment (ADJ) port")]
 pub(super) fn sabin_gamma(n: i32) -> f32 {
     match n {
         ..=2 => 0.0,

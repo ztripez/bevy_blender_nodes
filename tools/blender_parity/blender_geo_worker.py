@@ -209,6 +209,16 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
             mesh.materials.append(mat)
 
     face_materials = mesh_data.get("face_materials", [])
+    # `face_materials` index the geometry's material list; the expected mesh uses slot order.
+    geo_mats = geo.get("materials", [])
+    if exp_mats and geo_mats:
+        slot_of = {}
+        for slot, mat in enumerate(exp_mats):
+            if mat is not None:
+                slot_of.setdefault(mat.name, slot)
+        face_materials = [
+            slot_of.get(geo_mats[m], m) if 0 <= m < len(geo_mats) else m for m in face_materials
+        ]
     if len(face_materials) == len(mesh.polygons) and len(mesh.polygons) > 0:
         if any(m != 0 for m in face_materials) or "material_index" in expected_mesh.attributes:
             mesh.polygons.foreach_set("material_index", face_materials)

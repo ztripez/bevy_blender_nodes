@@ -4,12 +4,13 @@ use super::BevelOutputNames;
 use super::emesh::{EMesh, NewEdgeKind, NewFaceKind};
 use super::interp::CornerWeights;
 use super::math;
+use super::mix;
 use super::state::State;
 use super::uv::UvSource;
 use crate::domain::mesh_topology::gather_column;
 use crate::domain::{AttrColumn, PointTable};
 use bevy_blender_nodes_ir::AttrDomainIr;
-use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use bevy_math::{Vec2, Vec3};
 
 /// Old-to-new index maps and counts of the surviving source elements.
 struct Survivors {
@@ -121,29 +122,6 @@ fn build_topology(emesh: &EMesh, s: &Survivors, pt: &mut PointTable) {
     pt.face_corners = corners;
 }
 
-/// `mix_groups` of one column over new corners' weighted source corners.
-/// Blender's `mix_groups` for float-like values: weighted sum times `safe_rcp(total)`.
-fn mix_f<T: Copy + Default + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>>(
-    v: &[T],
-    groups: &[Vec<(usize, f32)>],
-) -> Vec<T> {
-    groups
-        .iter()
-        .map(|g| {
-            if g.is_empty() {
-                return T::default();
-            }
-            let mut sum = T::default();
-            let mut total = 0.0f32;
-            for &(c, wt) in g {
-                sum = sum + v[c] * wt;
-                total += wt;
-            }
-            sum * if total == 0.0 { 0.0 } else { 1.0 / total }
-        })
-        .collect()
-}
-
 fn mix_corner_column(col: &AttrColumn, w: &CornerWeights, emesh: &EMesh) -> AttrColumn {
     let groups: Vec<Vec<(usize, f32)>> = w
         .src_faces
@@ -162,65 +140,14 @@ fn mix_corner_column(col: &AttrColumn, w: &CornerWeights, emesh: &EMesh) -> Attr
         })
         .collect();
     match col {
-        AttrColumn::Float(v) => AttrColumn::Float(mix_f(v, &groups)),
-        AttrColumn::Vec3(v) => AttrColumn::Vec3(mix_f(v, &groups)),
-        AttrColumn::Color(v) => {
-            let as_vec: Vec<bevy_math::Vec4> =
-                v.iter().map(|c| bevy_math::Vec4::from_array(*c)).collect();
-            AttrColumn::Color(
-                mix_f(&as_vec, &groups)
-                    .into_iter()
-                    .map(|c| c.to_array())
-                    .collect(),
-            )
-        }
-        AttrColumn::Int(v) => AttrColumn::Int(
-            groups
-                .iter()
-                .map(|g| {
-                    let mut sum = 0.0f64;
-                    let mut total = 0.0f32;
-                    for &(c, wt) in g {
-                        sum += f64::from(v[c]) * f64::from(wt);
-                        total += wt;
-                    }
-                    if total == 0.0 {
-                        0
-                    } else {
-                        (sum * f64::from(1.0 / total)).round() as i32
-                    }
-                })
-                .collect(),
-        ),
-        AttrColumn::Bool(v) => AttrColumn::Bool(
-            groups
-                .iter()
-                .map(|g| g.iter().any(|&(c, wt)| v[c] && wt > 0.0))
-                .collect(),
-        ),
-        AttrColumn::Quat(v) => AttrColumn::Quat(
-            groups
-                .iter()
-                .map(|g| heaviest(g).map_or(Quat::IDENTITY, |c| v[c]))
-                .collect(),
-        ),
-        AttrColumn::Mat4(v) => AttrColumn::Mat4(
-            groups
-                .iter()
-                .map(|g| heaviest(g).map_or(Mat4::IDENTITY, |c| v[c]))
-                .collect(),
-        ),
+        AttrColumn::Float(v) => AttrColumn::Float(mix::mix_simple(v, &groups, 0.0)),
+        AttrColumn::Vec3(v) => AttrColumn::Vec3(mix::mix_simple(v, &groups, Vec3::ZERO)),
+        AttrColumn::Color(v) => AttrColumn::Color(mix::mix_colors(v, &groups)),
+        AttrColumn::Int(v) => AttrColumn::Int(mix::mix_ints(v, &groups)),
+        AttrColumn::Bool(v) => AttrColumn::Bool(mix::mix_bools(v, &groups)),
+        AttrColumn::Quat(v) => AttrColumn::Quat(mix::mix_quats(v, &groups)),
+        AttrColumn::Mat4(v) => AttrColumn::Mat4(mix::mix_mats(v, &groups)),
     }
-}
-
-fn heaviest(g: &[(usize, f32)]) -> Option<usize> {
-    g.iter()
-        .copied()
-        .fold(None, |best: Option<(usize, f32)>, (c, w)| match best {
-            Some((_, bw)) if bw >= w => best,
-            _ => Some((c, w)),
-        })
-        .map(|(c, _)| c)
 }
 
 fn concat(a: AttrColumn, b: AttrColumn) -> AttrColumn {
@@ -258,6 +185,24 @@ fn concat(a: AttrColumn, b: AttrColumn) -> AttrColumn {
 }
 
 /// Generic attribute propagation (UV layers are written separately).
+/// `try_propagate_single_value`: Blender keeps a single-value attribute single, so new
+/// elements without a source get the value too. The IR does not record how an attribute is
+/// stored, so a uniform column stands in for a single value.
+fn single_value(col: &AttrColumn, domain: AttrDomainIr, out: &PointTable) -> Option<AttrColumn> {
+    let n = col.len();
+    if n == 0 || gather_column(col, &vec![0; n]) != *col {
+        return None;
+    }
+    let n_out = match domain {
+        AttrDomainIr::Point => out.positions.len(),
+        AttrDomainIr::Edge => out.edges.len(),
+        AttrDomainIr::Face => out.face_offsets.len().saturating_sub(1),
+        AttrDomainIr::Corner => out.face_corners.len(),
+        _ => return None,
+    };
+    Some(gather_column(col, &vec![0; n_out]))
+}
+
 fn propagate_attributes(
     state: &State,
     s: &Survivors,
@@ -279,6 +224,10 @@ fn propagate_attributes(
     let corner_src = s.corner_indices(emesh);
     for ((domain, name), col) in &src.attributes {
         if *domain == AttrDomainIr::Corner && uv_names.contains(&name.as_str()) {
+            continue;
+        }
+        if let Some(single) = single_value(col, *domain, out) {
+            out.attributes.insert((*domain, name.clone()), single);
             continue;
         }
         let new_col = match domain {
@@ -360,9 +309,15 @@ fn write_uv_layers(state: &State, s: &Survivors, src: &PointTable, out: &mut Poi
 /// Face materials and smooth flags from the face examples, consistent with the attributes.
 fn write_face_flags(emesh: &EMesh, s: &Survivors, src: &PointTable, out: &mut PointTable) {
     let list = gather_list(&s.faces, &emesh.new_face_examples);
+    // A uniform `material_index` is single-valued in Blender (see `single_value`).
+    let uniform = src
+        .face_materials
+        .first()
+        .copied()
+        .filter(|&m| src.face_materials.iter().all(|&x| x == m));
     out.face_materials = list
         .iter()
-        .map(|&f| src.face_materials.get(f).copied().unwrap_or(0))
+        .map(|&f| src.face_materials.get(f).copied().or(uniform).unwrap_or(0))
         .collect();
     out.face_smooth = list
         .iter()

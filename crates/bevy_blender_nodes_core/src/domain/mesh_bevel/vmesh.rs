@@ -5,6 +5,7 @@ use super::profile;
 use super::rep_face::{self, CornerRule};
 use super::state::Ctx;
 use super::types::{BevVert, MeshKind, VMesh};
+use super::{adj, pipe, rings};
 
 /// Ring corners of the center polygon: (mesh vertex, rep face, snap edge).
 fn center_ring(emesh: &EMesh, bv: &BevVert, rule: &CornerRule) -> Vec<(i32, i32, i32)> {
@@ -211,6 +212,37 @@ fn build_weld(emesh: &mut EMesh, bv: &mut BevVert, w1: usize, w2: usize) {
     }
 }
 
+/// The `MeshKind::Adj` arm of `build_vmesh`: grid vertices, then the ring faces.
+fn build_adj(ctx: &Ctx, emesh: &mut EMesh, bv: &mut BevVert) {
+    let n = bv.vmesh.count;
+    let ns = bv.vmesh.seg;
+    #[allow(clippy::float_cmp)]
+    let square_out = ctx.pro_super_r == profile::PRO_SQUARE_R
+        && bv.selcount >= 3
+        && ns % 2 == 0
+        && ctx.custom_profile.is_empty();
+    let vpipe = pipe::pipe_test(emesh, bv);
+    let vm_adj = match vpipe {
+        _ if square_out => pipe::square_out_adj_vmesh(emesh, bv),
+        Some(vp) => pipe::pipe_adj_vmesh(ctx, emesh, bv, vp),
+        None => adj::adj_vmesh(ctx, emesh, bv),
+    };
+    for i in 0..n {
+        for j in 0..=ns / 2 {
+            for k in 0..=ns {
+                if (j == 0 && (k == 0 || k == ns)) || !bv.vmesh.is_canon(i, j, k) {
+                    continue;
+                }
+                let co = vm_adj.at(i, j, k).co;
+                let v = emesh.vert_create(co, bv.v);
+                *bv.vmesh.at_mut(i, j, k) = super::types::NewVert { v, co };
+            }
+        }
+    }
+    bv.vmesh.copy_equiv_verts();
+    rings::bevel_build_rings(ctx, emesh, bv);
+}
+
 /// `build_vmesh`.
 pub(super) fn build_vmesh(ctx: &Ctx, emesh: &mut EMesh, bv: &mut BevVert) {
     let n = bv.vmesh.count;
@@ -243,7 +275,6 @@ pub(super) fn build_vmesh(ctx: &Ctx, emesh: &mut EMesh, bv: &mut BevVert) {
             bevel_build_poly(ctx, emesh, bv);
         }
         MeshKind::TriFan => bevel_build_trifan(ctx, emesh, bv),
-        // ADJ grids (segments > 1) are rejected by `mesh_bevel` until they are ported.
-        MeshKind::Adj => {}
+        MeshKind::Adj => build_adj(ctx, emesh, bv),
     }
 }

@@ -136,28 +136,13 @@ fn fill_missing_faces(emesh: &EMesh, bv: &mut BevVert) {
         if bv.edges[i].fnext != -1 || bv.edges[i2].fprev != -1 {
             continue;
         }
+        // Blender 5.2.0 keeps the last shared face that has a corner at the vertex.
         let mut bestf = -1;
-        let mut directional = false;
         let e2_faces = emesh.src.edge_to_face.get(e2);
         for &f in emesh.src.edge_to_face.get(e) {
-            if !e2_faces.contains(&f) {
-                continue;
-            }
-            for c in emesh.face_corners(f) {
-                if emesh.corner_vert(c) != bv.v {
-                    continue;
-                }
-                if emesh.corner_edge(c) == e {
-                    bestf = f;
-                    directional = true;
-                    break;
-                }
-                if bestf == -1 {
-                    bestf = f;
-                }
-            }
-            if directional {
-                break;
+            if e2_faces.contains(&f) && emesh.face_corners(f).any(|c| emesh.corner_vert(c) == bv.v)
+            {
+                bestf = f;
             }
         }
         if bestf != -1 {

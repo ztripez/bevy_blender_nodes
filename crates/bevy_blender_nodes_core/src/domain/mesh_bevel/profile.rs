@@ -433,7 +433,7 @@ pub(super) fn move_weld_profile_planes(bv: &mut BevVert, b1: usize, b2: usize, v
 }
 
 /// `calculate_profile_segments`.
-fn calculate_profile_segments(
+pub(super) fn calculate_profile_segments(
     pro: &Profile,
     map: Option<&Mat4>,
     reversed: bool,

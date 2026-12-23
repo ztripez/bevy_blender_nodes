@@ -130,6 +130,14 @@ pub(super) fn dist_squared_to_plane(p: Vec3, plane: Vec4) -> f32 {
     len_sq * (fac * fac)
 }
 
+/// `math::closest_to_plane`.
+pub(super) fn closest_to_plane(plane: Vec4, pt: Vec3) -> Vec3 {
+    let n = plane.truncate();
+    let len_sq = n.dot(n);
+    let side = n.dot(pt) + plane.w;
+    pt - (side / len_sq) * n
+}
+
 /// `math::transform_point` of a column-major 4x4 matrix.
 pub(super) fn transform_point(m: &Mat4, p: Vec3) -> Vec3 {
     let c0 = m.x_axis.truncate();

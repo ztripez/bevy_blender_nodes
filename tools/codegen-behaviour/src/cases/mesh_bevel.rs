@@ -1,12 +1,13 @@
-//! Mesh Bevel on vertices and edges with one segment.
+//! Mesh Bevel on vertices and edges.
 
 use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
     vec![
-        bevel_case("mesh_bevel_edges", "EDGES"),
-        bevel_case("mesh_bevel_vertices", "VERTICES"),
+        bevel_case("mesh_bevel_edges", "EDGES", 1),
+        bevel_case("mesh_bevel_vertices", "VERTICES", 1),
+        bevel_case("mesh_bevel_segments", "EDGES", 2),
     ]
 }
 
@@ -20,7 +21,7 @@ fn cube() -> GraphNodeIr {
     )
 }
 
-fn bevel(affect: &str) -> GraphNodeIr {
+fn bevel(affect: &str, segments: i32) -> GraphNodeIr {
     let offset = |name: &str| value(name, SocketValue::Float(0.25));
     node(
         "Bevel",
@@ -34,7 +35,7 @@ fn bevel(affect: &str) -> GraphNodeIr {
             offset("End Left Offset"),
             offset("End Right Offset"),
             offset("Offset"),
-            value("Segments", SocketValue::Int(1)),
+            value("Segments", SocketValue::Int(segments)),
         ],
         vec![
             sock("Mesh", "Geometry"),
@@ -47,13 +48,13 @@ fn bevel(affect: &str) -> GraphNodeIr {
 }
 
 /// A 2 m cube with every vertex or edge beveled by 0.25, storing the anonymous selections.
-fn bevel_case(name: &str, affect: &str) -> Case {
+fn bevel_case(name: &str, affect: &str, segments: i32) -> Case {
     case(
         name,
         two_quads(vec![]),
         vec![
             cube(),
-            bevel(affect),
+            bevel(affect, segments),
             store("vf", "FACE", "BOOLEAN", "Bool"),
             store("ef", "FACE", "BOOLEAN", "Bool"),
             store("oe", "EDGE", "BOOLEAN", "Bool"),

@@ -13,10 +13,7 @@ use crate::{
 };
 use bevy_blender_nodes_core::domain::{
     GeoData,
-    mesh_bevel::{
-        BevelAffect, BevelOutputNames, MeshBevelFields, MeshBevelParams, mesh_bevel,
-        mesh_bevel_unsupported,
-    },
+    mesh_bevel::{BevelAffect, BevelOutputNames, MeshBevelFields, MeshBevelParams, mesh_bevel},
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 use serde::{Deserialize, Serialize};
@@ -151,24 +148,7 @@ fn check_supported(node: &GraphNodeIr, scope: &TreeScope<'_>) -> Result<(), Stri
     {
         return Err("a custom Profile curve is not ported yet".to_owned());
     }
-    let Some(sock) = sockets::input(node, "Segments") else {
-        return Ok(());
-    };
-    if has_incoming_link(scope.tree, &node.name, &sock.identifier) {
-        return Err("a linked Segments input is not ported yet".to_owned());
-    }
-    let segments = sock
-        .default_value
-        .as_ref()
-        .map_or(1, bevy_blender_nodes_ir::SocketValue::as_i32);
-    let probe = MeshBevelParams {
-        affect: BevelAffect::Edges,
-        segments,
-        shape: 0.5,
-        profile: Vec::new(),
-        outputs: BevelOutputNames::default(),
-    };
-    mesh_bevel_unsupported(&probe).map_or(Ok(()), |m| Err(m.to_owned()))
+    Ok(())
 }
 
 /// Lowers the node to its primary geometry register.
