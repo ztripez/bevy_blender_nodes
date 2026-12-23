@@ -403,10 +403,14 @@ fn join_tables(tables: &[&PointTable]) -> PointTable {
             joined
                 .face_corners
                 .extend(table.face_corners.iter().map(|v| v + base));
-            joined.corner_uvs.extend_from_slice(&table.corner_uvs);
-            joined
-                .corner_uvs
-                .resize(joined.face_corners.len(), [0.0; 2]);
+            // A mesh without UVs joins with zeros, wherever it comes in the join.
+            if !table.corner_uvs.is_empty() || !joined.corner_uvs.is_empty() {
+                joined.corner_uvs.resize(corner_base as usize, [0.0; 2]);
+                joined.corner_uvs.extend_from_slice(&table.corner_uvs);
+                joined
+                    .corner_uvs
+                    .resize(joined.face_corners.len(), [0.0; 2]);
+            }
             joined
                 .face_materials
                 .extend_from_slice(&table.face_materials);

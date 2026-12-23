@@ -41,14 +41,13 @@ fn finish_primitive(mut pt: PointTable, uv_attr: Option<&str>) -> GeoData {
     if pt.face_offsets.len() <= 1 {
         pt.face_offsets.clear();
     }
+    // Blender's primitives have no UV map of their own: their UVs exist only as the `UV Map`
+    // output, which is stored only when it is used.
+    let uvs = std::mem::take(&mut pt.corner_uvs);
     if let Some(name) = uv_attr
-        && !pt.corner_uvs.is_empty()
+        && !uvs.is_empty()
     {
-        let vecs = pt
-            .corner_uvs
-            .iter()
-            .map(|&[u, v]| Vec3::new(u, v, 0.0))
-            .collect();
+        let vecs = uvs.iter().map(|&[u, v]| Vec3::new(u, v, 0.0)).collect();
         pt.attributes.insert(
             (AttrDomainIr::Corner, name.to_owned()),
             AttrColumn::Vec3(vecs),

@@ -77,3 +77,19 @@ fn cone_edges_follow_blender_ring_order() {
     let cone = mesh_cone(3, 1, 0., 1., 2.).points;
     assert_eq!(cone.edges, [[0, 1], [0, 2], [0, 3], [1, 2], [2, 3], [3, 1]]);
 }
+
+/// Blender's primitives have no UV map: their UVs exist only as the `UV Map` output. Joined
+/// after them, a mesh with a UV map keeps its UVs on its own corners and theirs are zero.
+#[test]
+fn primitives_have_no_uv_map_and_join_with_zero_uvs() {
+    let grid = mesh_grid(1., 1., 2, 2);
+    assert!(grid.points.corner_uvs.is_empty());
+    let mut painted = mesh_grid(1., 1., 2, 2);
+    painted.points.corner_uvs = vec![[0.5, 0.25]; 4];
+    let joined = bevy_blender_nodes_core::GeoData::join(&[grid, painted]);
+    let expected: Vec<[f32; 2]> = [[0.0, 0.0]; 4]
+        .into_iter()
+        .chain([[0.5, 0.25]; 4])
+        .collect();
+    assert_eq!(joined.points.corner_uvs, expected);
+}

@@ -3,6 +3,7 @@
 // The expected values are exactly representable, so bit equality is intended.
 #![allow(clippy::float_cmp)]
 
+use bevy_blender_nodes_core::domain::mesh_ops;
 use bevy_blender_nodes_core::{
     AttrColumn, CoordSpace, DistributeMode, DistributeOptions, EvaluatedCurve,
     blender_mat4_to_bevy_trs, blender_matrix_to_bevy_transform, blender_pos_to_bevy, curve_to_mesh,
@@ -89,10 +90,15 @@ fn procedural_tangents_follow_rotated_and_mirrored_uvs() {
         (CoordSpace::BevyYUp, Vec3::NEG_Z, Vec3::Z),
     ] {
         for (v_scale, sign) in [(-1.0, 1.0), (1.0, -1.0)] {
-            let mut plane = mesh_grid(2.0, 2.0, 2, 2);
-            for [u, v] in &mut plane.points.corner_uvs {
-                (*u, *v) = (*v, *u * v_scale);
-            }
+            let mut plane = mesh_ops::mesh_grid_with_attrs(2.0, 2.0, 2, 2, Some("uv"));
+            let Some(AttrColumn::Vec3(uvs)) = plane
+                .points
+                .attributes
+                .get(&(AttrDomainIr::Corner, "uv".into()))
+            else {
+                panic!("the grid's UV Map output");
+            };
+            plane.points.corner_uvs = uvs.iter().map(|uv| [uv.y, uv.x * v_scale]).collect();
             let parts = plane.triangulate_by_material(space);
             for [x, y, z, w] in &parts[0].tangents {
                 assert!(Vec3::new(*x, *y, *z).distance(expected_t) < 1e-6);
