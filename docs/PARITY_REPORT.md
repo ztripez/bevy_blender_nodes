@@ -8,8 +8,8 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 
 | Suite | Total | ✅ PASS | ⚠️ XFAIL_COMPARE (Parity Bug) | 🟡 XFAIL_UNSUPPORTED (Validate) | 🟠 XFAIL_UNSUPPORTED (Export) | ⚪ SKIP | Pass / Runnable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Geometry Nodes** | 387 | **143** | 90 | 108 | 39 | 7 | **143/233 (61.4%)** |
-| **Shader Nodes** | 134 | **100** | 8 | 17 | 1 | 8 | **100/108 (92.6%)** |
+| **Geometry Nodes** | 387 | **223** | 91 | 32 | 34 | 7 | **223/314 (71.0%)** |
+| **Shader Nodes** | 134 | **101** | 8 | 17 | 0 | 8 | **101/109 (92.7%)** |
 
 ## 2. Geometry Nodes Breakdown by Blender Directory
 
@@ -19,30 +19,30 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `attributes` | 15 | 11 | 3 | 0 | 1 | 0 |
 | `closure` | 11 | 5 | 4 | 2 | 0 | 0 |
 | `curve_primitives` | 7 | 7 | 0 | 0 | 0 | 0 |
-| `curves` | 38 | 20 | 11 | 3 | 4 | 0 |
+| `curves` | 38 | 20 | 12 | 3 | 3 | 0 |
 | `curves/interpolate_curves` | 6 | 3 | 0 | 0 | 3 | 0 |
 | `empty_object` | 1 | 0 | 0 | 0 | 1 | 0 |
 | `essentials` | 2 | 0 | 0 | 1 | 1 | 0 |
 | `foreach_geometry_element_zone` | 11 | 6 | 4 | 0 | 1 | 0 |
-| `geometry` | 29 | 10 | 12 | 5 | 2 | 0 |
+| `geometry` | 29 | 10 | 12 | 6 | 1 | 0 |
 | `grease_pencil` | 2 | 0 | 0 | 0 | 2 | 0 |
 | `import` | 7 | 6 | 1 | 0 | 0 | 0 |
 | `instance` | 7 | 1 | 3 | 1 | 2 | 0 |
 | `list` | 7 | 0 | 4 | 3 | 0 | 0 |
-| `mesh` | 33 | 16 | 8 | 4 | 5 | 0 |
-| `mesh/bevel` | 78 | 0 | 0 | 77 | 1 | 0 |
+| `mesh` | 33 | 17 | 8 | 4 | 4 | 0 |
+| `mesh/bevel` | 78 | 77 | 0 | 0 | 1 | 0 |
 | `mesh/boolean` | 3 | 0 | 2 | 1 | 0 | 0 |
 | `mesh/extrude` | 30 | 3 | 13 | 3 | 11 | 0 |
 | `mesh/split_edges` | 9 | 8 | 1 | 0 | 0 | 0 |
 | `mesh/subdivision` | 7 | 0 | 6 | 0 | 1 | 0 |
-| `mesh/triangulate` | 6 | 0 | 5 | 0 | 1 | 0 |
+| `mesh/triangulate` | 6 | 1 | 5 | 0 | 0 | 0 |
 | `mesh_primitives` | 12 | 12 | 0 | 0 | 0 | 0 |
 | `physics_solver` | 6 | 0 | 0 | 0 | 0 | 6 |
 | `points` | 3 | 1 | 2 | 0 | 0 | 0 |
 | `repeat_zone` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `simulation` | 7 | 5 | 1 | 0 | 1 | 0 |
 | `texture` | 5 | 5 | 0 | 0 | 0 | 0 |
-| `utilities` | 23 | 14 | 3 | 4 | 2 | 0 |
+| `utilities` | 23 | 15 | 3 | 4 | 1 | 0 |
 | `vector` | 4 | 1 | 3 | 0 | 0 | 0 |
 | `volume` | 9 | 1 | 4 | 4 | 0 | 0 |
 
@@ -53,10 +53,10 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `attributes` | 5 | 1 | 0 | 4 | 0 | 0 |
 | `displacement` | 21 | 17 | 0 | 4 | 0 | 0 |
 | `principled_bsdf` | 15 | 14 | 0 | 1 | 0 | 0 |
-| `shader` | 51 | 43 | 3 | 4 | 1 | 0 |
+| `shader` | 51 | 44 | 3 | 4 | 0 | 0 |
 | `texture` | 42 | 25 | 5 | 4 | 0 | 8 |
 
-## 4. Known Parity Divergences (`XFAIL_COMPARE`: 98)
+## 4. Known Parity Divergences (`XFAIL_COMPARE`: 99)
 
 Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge from Blender's ground-truth oracle:
 
@@ -78,6 +78,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `curves/normals_free_normal_input` | The number of points is different |
 | geo | `curves/normals_free_nurbs` | The number of points is different |
 | geo | `curves/reverse_bezier_curves` | The geometries are the same up to a change of indices |
+| geo | `curves/set_handle_position_topology_change` | The sets of attribute ids are different |
 | geo | `curves/spline_parameter` | Some values of the point attributes are different |
 | geo | `curves/tangent_normal` | The number of points is different |
 | geo | `foreach_geometry_element_zone/attribute_propagation` | The sets of attribute ids are different |
@@ -161,7 +162,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | shader | `texture/voronoi_smooth_f1` | Shader channel mismatch (max_diff=0.01810 at Voronoi - 2D - Position[2].emission_color.B (got=-0.01810, cycles=0.00000)) |
 | shader | `texture/voronoi_smooth_f1_fractal` | Shader channel mismatch (max_diff=0.00605 at Voronoi - 2D - Position[2].emission_color.B (got=-0.00605, cycles=0.00000)) |
 
-## 5. Divergence clusters (38)
+## 5. Divergence clusters (39)
 
 `XFAIL_COMPARE` failures grouped by root cause, largest first. Attribute-set clusters list the attributes Blender has that geo-bevy lacks (missing) and the reverse (extra); count clusters list the domains whose sizes differ.
 
@@ -186,6 +187,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | attribute set | missing [.sculpt_face_set, .sculpt_mask] / extra [radius] | 1 | `curves/mesh_to_curve` |
 | geo | attribute set | missing [.select_edge, .select_poly, UVMap] / extra [] | 1 | `instance/instance_to_points` |
 | geo | attribute set | missing [UVMap] / extra [.select_edge, .select_poly] | 1 | `simulation/simple_particles` |
+| geo | attribute set | missing [] / extra [UVMap] | 1 | `curves/set_handle_position_topology_change` |
 | geo | attribute set | missing [attr1] / extra [] | 1 | `foreach_geometry_element_zone/attribute_propagation` |
 | geo | attribute set | missing [custom_normal, sharp_edge] / extra [] | 1 | `import/import_obj` |
 | geo | attribute set | missing [id, uv_map] / extra [normal, rotation] | 1 | `geometry/duplicate_elements_pointcloud_points` |
@@ -206,7 +208,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | value | POINT `signed_angle` | 1 | `mesh/edge_angle` |
 | geo | value | POINT `value` | 1 | `attributes/bake_anonymous_attribute_reference` |
 
-## 6. Passing Upstream Blender Tests (243)
+## 6. Passing Upstream Blender Tests (324)
 
 | Suite | Test ID | Oracle Result |
 | --- | --- | --- |
@@ -279,6 +281,84 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `import/import_ply` | Same |
 | geo | `import/import_stl` | Same |
 | geo | `instance/realize_instances_selection` | Same |
+| geo | `mesh/bevel/BentL_test` | Same |
+| geo | `mesh/bevel/Bent_test` | Same |
+| geo | `mesh/bevel/Bentlines_test_1` | Same |
+| geo | `mesh/bevel/Blocksteps_test_1` | Same |
+| geo | `mesh/bevel/Blocksteps_test_2` | Same |
+| geo | `mesh/bevel/Blocksteps_test_3` | Same |
+| geo | `mesh/bevel/Blocksteps_test_7` | Same |
+| geo | `mesh/bevel/Blocksteps_test_8` | Same |
+| geo | `mesh/bevel/Bumptop` | Same |
+| geo | `mesh/bevel/Cube_test_1` | Same |
+| geo | `mesh/bevel/Cube_test_10` | Same |
+| geo | `mesh/bevel/Cube_test_11` | Same |
+| geo | `mesh/bevel/Cube_test_12` | Same |
+| geo | `mesh/bevel/Cube_test_13` | Same |
+| geo | `mesh/bevel/Cube_test_4` | Same |
+| geo | `mesh/bevel/Cube_test_5` | Same |
+| geo | `mesh/bevel/Cube_test_6` | Same |
+| geo | `mesh/bevel/Cube_test_7` | Same |
+| geo | `mesh/bevel/Cube_test_8` | Same |
+| geo | `mesh/bevel/Cube_test_9` | Same |
+| geo | `mesh/bevel/Flaretop_test_1` | Same |
+| geo | `mesh/bevel/Flaretop_test_2` | Same |
+| geo | `mesh/bevel/Multisegment_test_1` | Same |
+| geo | `mesh/bevel/Pyramid4_test_1` | Same |
+| geo | `mesh/bevel/Pyramid4_test_2` | Same |
+| geo | `mesh/bevel/Pyramid4_test_3` | Same |
+| geo | `mesh/bevel/Pyramid4_test_4` | Same |
+| geo | `mesh/bevel/Pyramid4_test_5` | Same |
+| geo | `mesh/bevel/Pyramid4_test_6` | Same |
+| geo | `mesh/bevel/Pyramid4_test_7` | Same |
+| geo | `mesh/bevel/Pyramid4_test_8` | Same |
+| geo | `mesh/bevel/Pyramid4_test_9` | Same |
+| geo | `mesh/bevel/Pyramid6_test_1` | Same |
+| geo | `mesh/bevel/Pyramid6_test_2` | Same |
+| geo | `mesh/bevel/Pyramid6_test_3` | Same |
+| geo | `mesh/bevel/Saddle_test_1` | Same |
+| geo | `mesh/bevel/Saddle_test_2` | Same |
+| geo | `mesh/bevel/Sept_test_1` | Same |
+| geo | `mesh/bevel/Spike_test` | Same |
+| geo | `mesh/bevel/Tray` | Same |
+| geo | `mesh/bevel/Window_test` | Same |
+| geo | `mesh/bevel/Wires_test_1` | Same |
+| geo | `mesh/bevel/Wires_test_2` | Same |
+| geo | `mesh/bevel/cube3_test_1` | Same |
+| geo | `mesh/bevel/cube3_test_2` | Same |
+| geo | `mesh/bevel/cube3_test_3` | Same |
+| geo | `mesh/bevel/cube3_test_4` | Same |
+| geo | `mesh/bevel/cube3_test_5` | Same |
+| geo | `mesh/bevel/cube3_test_6` | Same |
+| geo | `mesh/bevel/tri1gap_test_1` | Same |
+| geo | `mesh/bevel/tri1gap_test_10` | Same |
+| geo | `mesh/bevel/tri1gap_test_2` | Same |
+| geo | `mesh/bevel/tri1gap_test_3` | Same |
+| geo | `mesh/bevel/tri1gap_test_4` | Same |
+| geo | `mesh/bevel/tri1gap_test_5` | Same |
+| geo | `mesh/bevel/tri1gap_test_6` | Same |
+| geo | `mesh/bevel/tri1gap_test_7` | Same |
+| geo | `mesh/bevel/tri1gap_test_8` | Same |
+| geo | `mesh/bevel/tri1gap_test_9` | Same |
+| geo | `mesh/bevel/tri2gaps_test_1` | Same |
+| geo | `mesh/bevel/tri2gaps_test_2` | Same |
+| geo | `mesh/bevel/tri2gaps_test_3` | Same |
+| geo | `mesh/bevel/tri2gaps_test_4` | Same |
+| geo | `mesh/bevel/tri2gaps_test_5` | Same |
+| geo | `mesh/bevel/tri2gaps_test_6` | Same |
+| geo | `mesh/bevel/tri3gaps_test_1` | Same |
+| geo | `mesh/bevel/tri3gaps_test_2` | Same |
+| geo | `mesh/bevel/tri3gaps_test_3` | Same |
+| geo | `mesh/bevel/tri_test_1` | Same |
+| geo | `mesh/bevel/tri_test_2` | Same |
+| geo | `mesh/bevel/tri_test_3` | Same |
+| geo | `mesh/bevel/tri_test_4` | Same |
+| geo | `mesh/bevel/tri_test_5` | Same |
+| geo | `mesh/bevel/tri_test_6` | Same |
+| geo | `mesh/bevel/tri_test_7` | Same |
+| geo | `mesh/bevel/tri_test_8` | Same |
+| geo | `mesh/bevel/tri_test_9` | Same |
+| geo | `mesh/dual_mesh_2poly_verts` | Same |
 | geo | `mesh/dual_mesh_flipped_normals` | Same |
 | geo | `mesh/dual_mesh_non_manifold_vert` | Same |
 | geo | `mesh/dual_mesh_suzanne` | Same |
@@ -305,6 +385,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `mesh/split_edges/ugly_cube` | Same |
 | geo | `mesh/split_edges/vertex_groups` | Same |
 | geo | `mesh/triangulate` | Same |
+| geo | `mesh/triangulate/triangle_deduplication` | Same |
 | geo | `mesh/vertex_neighbors` | Same |
 | geo | `mesh_primitives/cone` | Same |
 | geo | `mesh_primitives/cube` | Same |
@@ -345,6 +426,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `utilities/math_matrix_svd` | Same |
 | geo | `utilities/menu_switch_no_unnecessary_evaluation` | Same |
 | geo | `utilities/menu_switch_variations` | Same |
+| geo | `utilities/muted_groups_different_input_subtype` | Same |
 | geo | `utilities/nan_value` | Same |
 | geo | `utilities/reverse_string` | Same |
 | geo | `utilities/string_to_value_invalid` | Same |
@@ -422,6 +504,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | shader | `shader/tex_voronoi` | Same (max_diff=2.88e-08) |
 | shader | `shader/texture_coordinate_camera` | Same (max_diff=2.19e-08) |
 | shader | `shader/texture_coordinate_generated` | Same (max_diff=1.81e-08) |
+| shader | `shader/texture_coordinate_normal` | Same (max_diff=0.00e+00) |
 | shader | `shader/texture_coordinate_object` | Same (max_diff=1.03e-08) |
 | shader | `shader/texture_coordinate_reflection` | Same (max_diff=1.19e-08) |
 | shader | `shader/texture_coordinate_uv` | Same (max_diff=1.81e-08) |
