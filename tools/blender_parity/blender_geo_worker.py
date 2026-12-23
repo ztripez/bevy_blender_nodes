@@ -283,11 +283,29 @@ def read_attribute_values(attr, size: int) -> list | None:
     return [flat[i:i + ncomp] for i in range(0, len(flat), ncomp)]
 
 
-def snapshot_geometry(data) -> dict:
+def vertex_group_attributes(mesh, group_names: list[str]) -> dict[str, dict]:
+    """Vertex groups as float POINT attributes, as Blender's mesh AttributeAccessor lists them.
+
+    `mesh.attributes` omits them, but `unit_test_compare` sees every name in the mesh's
+    vertex group list, with weight 0 where a vertex is not in the group.
+    """
+    weights = [[0.0] * len(mesh.vertices) for _ in group_names]
+    for vert in mesh.vertices:
+        for elem in vert.groups:
+            if 0 <= elem.group < len(group_names):
+                weights[elem.group][vert.index] = elem.weight
+    return {
+        name: {"domain": "POINT", "data_type": "FLOAT", "values": weights[i]}
+        for i, name in enumerate(group_names)
+    }
+
+
+def snapshot_geometry(data, vertex_groups: list[str] | None = None) -> dict:
     """Snapshot a Mesh, Curves or PointCloud datablock for `geo_diff.diff_geometries`.
 
     Reads the same `data.attributes` collection Blender's `unit_test_compare` walks, so
-    built-in and internal (dot-prefixed) attributes are included.
+    built-in and internal (dot-prefixed) attributes are included. A mesh's vertex groups
+    are not in that collection; pass their names (`obj.vertex_groups`) to include them.
     """
     group = data.attributes
     counts: dict[str, int] = {}
@@ -308,6 +326,9 @@ def snapshot_geometry(data) -> dict:
             "data_type": attr.data_type,
             "values": read_attribute_values(attr, size),
         }
+    if vertex_groups and isinstance(data, bpy.types.Mesh):
+        for name, info in vertex_group_attributes(data, vertex_groups).items():
+            attributes.setdefault(name, info)
     return {"counts": counts, "attributes": attributes}
 
 
@@ -410,7 +431,8 @@ def run_compare(jobs: list[dict], out_path: Path) -> None:
                         # Diff only after Blender's comparator has failed, against the very
                         # mesh it compared, before `validate()` can change it.
                         record["diff"] = safe_diff(
-                            lambda: snapshot_geometry(exp_obj.data), lambda: snapshot_geometry(actual_mesh)
+                            lambda: snapshot_geometry(exp_obj.data, [vg.name for vg in exp_obj.vertex_groups]),
+                            lambda: snapshot_geometry(actual_mesh),
                         )
                     invalid = actual_mesh.validate(verbose=False)
                 finally:
