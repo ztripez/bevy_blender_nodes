@@ -488,7 +488,11 @@ def write_project(root_obj, out_json_path, export_pack):
         elif obj.type == "MESH":
             meshes[obj.name] = read_mesh(obj)
         elif obj.type == "EMPTY" and obj in object_targets:
-            pass  # No geometry; Object Info reads its transform from object_world_transforms.
+            # Object Info reads only the transform of a plain empty. Geometry produced by its
+            # own modifiers, or an instanced collection, is not exported.
+            if has_modifiers(obj) or obj.instance_type != "NONE":
+                raise ValueError(f"{obj.name}: Object Info on an empty with modifiers or instancing "
+                                 "is unsupported")
         else:
             raise ValueError(f"{obj.name}: unsupported Object Info target type {obj.type}")
 
