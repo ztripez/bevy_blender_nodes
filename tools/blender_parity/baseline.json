@@ -615,14 +615,14 @@
       "detail": "Some attributes with the same name have different types"
     },
     "geo:curves/deform_curves_on_surface": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeObjectInfo",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Curves: unsupported Object Info target type CURVES"
+      "detail": "Same"
     },
     "geo:curves/fake_extrude_and_weld": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -704,7 +704,7 @@
       "detail": "Same"
     },
     "geo:curves/interpolate_curves/one_neighbor": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeDistributePointsOnFaces",
@@ -713,7 +713,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Curves: unsupported Object Info target type CURVES"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/interpolate_curves/same_root_position": {
       "status": "PASS",
@@ -729,7 +729,7 @@
       "detail": "Same"
     },
     "geo:curves/interpolate_curves/separate_groups": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeRandomValue",
@@ -745,7 +745,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Curves: unsupported Object Info target type CURVES"
+      "detail": "The number of points is different"
     },
     "geo:curves/interpolate_curves/single_group_no_up": {
       "status": "PASS",
@@ -764,13 +764,13 @@
       "detail": "Same"
     },
     "geo:curves/interpolate_curves/single_group_with_surface": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeObjectInfo",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Curves: unsupported Object Info target type CURVES"
+      "detail": "Same"
     },
     "geo:curves/knot_structure": {
       "status": "PASS",
@@ -907,13 +907,13 @@
       "detail": "The geometries are the same up to a change of indices"
     },
     "geo:curves/sample_curves": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeObjectInfo",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Curves: unsupported Object Info target type CURVES"
+      "detail": "Same"
     },
     "geo:curves/set_curve_handles": {
       "status": "PASS",
@@ -1010,7 +1010,7 @@
         "NodeGroupOutput",
         "ShaderNodeCombineXYZ"
       ],
-      "detail": "[Error] Geometry Nodes::Rotate Instances (GeometryNodeRotateInstances): linked `Pivot Point` input is unsupported"
+      "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
     },
     "geo:curves/tangent_normal": {
       "status": "XFAIL_COMPARE",
@@ -1886,7 +1886,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:instance/instance_transforms": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeInputInstanceRotation",
         "GeometryNodeInputInstanceScale",
@@ -1899,7 +1899,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Scale Instances.001 (GeometryNodeScaleInstances): `Center` value Vec3([1.6999999, 0.0, 0.0]) is unsupported (expected Vec3([0.0, 0.0, 0.0]))"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:instance/realize_instances_depth": {
       "status": "XFAIL_COMPARE",
@@ -2242,7 +2242,7 @@
       "detail": "Same"
     },
     "geo:mesh/bevel/Cube_test_14": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "GeometryNodeCollectionInfo",
         "GeometryNodeGroup",
@@ -2258,7 +2258,7 @@
         "NodeReroute",
         "ShaderNodeValue"
       ],
-      "detail": "Profile: unsupported Object Info target type CURVES"
+      "detail": "[Error] Geometry Nodes::Mesh Bevel (GeometryNodeMeshBevel): Mesh Bevel: a custom Profile curve is not ported yet"
     },
     "geo:mesh/bevel/Cube_test_4": {
       "status": "PASS",
@@ -3115,7 +3115,7 @@
       "detail": "Same"
     },
     "geo:mesh/extrude/complex_extrude_and_scale": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeBooleanMath",
         "GeometryNodeCaptureAttribute",
@@ -3130,7 +3130,7 @@
         "NodeReroute",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Extrude and Scale::Scale Elements.001 (GeometryNodeScaleElements): `Scale Mode` value Str(\"Single Axis\") is unsupported (expected Str(\"Uniform\"))"
+      "detail": "Some values of the face attributes are different"
     },
     "geo:mesh/extrude/edge_corner_propagation": {
       "status": "XFAIL_COMPARE",
@@ -3246,7 +3246,7 @@
       "detail": "Same"
     },
     "geo:mesh/extrude/edge_from_loose_edges_1": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -3260,10 +3260,10 @@
         "ShaderNodeMath",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/edge_from_loose_edges_2": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -3278,7 +3278,7 @@
         "ShaderNodeMath",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "[Error] Geometry Nodes.006::Scale Elements.001 (GeometryNodeScaleElements): unsupported `domain` value `EDGE`"
+      "detail": "Same"
     },
     "geo:mesh/extrude/face_extrude_and_scale": {
       "status": "XFAIL_COMPARE",
@@ -3412,7 +3412,7 @@
       "detail": "The geometries are the same up to a change of indices"
     },
     "geo:mesh/extrude/individual_shade_smooth_propagate": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeInputVector",
         "FunctionNodeRandomValue",
@@ -3429,7 +3429,7 @@
         "ShaderNodeMath",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Shader Nodetree::Principled BSDF (ShaderNodeBsdfPrincipled): unsupported driven or linked Principled BSDF input Specular Tint"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/extrude/indivudual_corner_color_propagate": {
       "status": "XFAIL_COMPARE",
@@ -3629,7 +3629,7 @@
       "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
     },
     "geo:mesh/flip_faces": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3638,7 +3638,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Shader Nodetree::Principled BSDF (ShaderNodeBsdfPrincipled): unsupported driven or linked Principled BSDF input Specular Tint"
+      "detail": "Some values of the corner attributes are different"
     },
     "geo:mesh/material_selection": {
       "status": "XFAIL_COMPARE",
@@ -4716,7 +4716,7 @@
         "NodeGroupOutput",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "Geometry Nodes: exposed input names must be distinct"
+      "detail": "Geometry Nodes: exposed input names must be distinct; rename the repeated inputs 'Menu'"
     },
     "geo:utilities/menu_switch_no_unnecessary_evaluation": {
       "status": "PASS",
@@ -5010,7 +5010,7 @@
       "detail": "The number of points is different"
     },
     "geo:volume/grid_advect": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCombineTransform",
         "FunctionNodeMatrixMultiply",
@@ -5027,10 +5027,10 @@
         "ShaderNodeTexNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes:: (): unsupported use of a volume grid: this operation does not accept grids"
+      "detail": "The number of points is different"
     },
     "geo:volume/grid_dilate": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeGetNamedGrid",
         "GeometryNodeGridDilateAndErode",
@@ -5042,7 +5042,7 @@
         "ShaderNodeMath",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Geometry Nodes:: (): unsupported use of a volume grid: this operation does not accept grids"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:volume/grid_operators": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5126,7 +5126,7 @@
       "detail": "The number of points is different"
     },
     "geo:volume/sdf_grid_filtering": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeGridToMesh",
@@ -5147,7 +5147,7 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes:: (): unsupported use of a volume grid: this operation does not accept grids"
+      "detail": "The number of points is different"
     },
     "geo:volume/volume_to_mesh": {
       "status": "PASS",

@@ -8,7 +8,7 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 
 | Suite | Total | ✅ PASS | ⚠️ XFAIL_COMPARE (Parity Bug) | 🟡 XFAIL_UNSUPPORTED (Validate) | 🟠 XFAIL_UNSUPPORTED (Export) | ⚪ SKIP | Pass / Runnable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Geometry Nodes** | 387 | **229** | 103 | 29 | 19 | 7 | **229/332 (69.0%)** |
+| **Geometry Nodes** | 387 | **234** | 111 | 22 | 13 | 7 | **234/345 (67.8%)** |
 | **Shader Nodes** | 134 | **101** | 8 | 17 | 0 | 8 | **101/109 (92.7%)** |
 
 ## 2. Geometry Nodes Breakdown by Blender Directory
@@ -19,20 +19,20 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `attributes` | 15 | 11 | 3 | 0 | 1 | 0 |
 | `closure` | 11 | 6 | 5 | 0 | 0 | 0 |
 | `curve_primitives` | 7 | 7 | 0 | 0 | 0 | 0 |
-| `curves` | 38 | 20 | 12 | 3 | 3 | 0 |
-| `curves/interpolate_curves` | 6 | 3 | 0 | 0 | 3 | 0 |
+| `curves` | 38 | 22 | 12 | 3 | 1 | 0 |
+| `curves/interpolate_curves` | 6 | 4 | 2 | 0 | 0 | 0 |
 | `empty_object` | 1 | 0 | 0 | 0 | 1 | 0 |
 | `essentials` | 2 | 0 | 1 | 1 | 0 | 0 |
 | `foreach_geometry_element_zone` | 11 | 6 | 4 | 0 | 1 | 0 |
 | `geometry` | 29 | 11 | 12 | 6 | 0 | 0 |
 | `grease_pencil` | 2 | 0 | 0 | 0 | 2 | 0 |
 | `import` | 7 | 6 | 1 | 0 | 0 | 0 |
-| `instance` | 7 | 1 | 4 | 1 | 1 | 0 |
+| `instance` | 7 | 1 | 5 | 0 | 1 | 0 |
 | `list` | 7 | 0 | 4 | 3 | 0 | 0 |
-| `mesh` | 33 | 18 | 9 | 2 | 4 | 0 |
-| `mesh/bevel` | 78 | 77 | 0 | 0 | 1 | 0 |
+| `mesh` | 33 | 18 | 10 | 1 | 4 | 0 |
+| `mesh/bevel` | 78 | 77 | 0 | 1 | 0 | 0 |
 | `mesh/boolean` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `mesh/extrude` | 30 | 5 | 20 | 5 | 0 | 0 |
+| `mesh/extrude` | 30 | 7 | 21 | 2 | 0 | 0 |
 | `mesh/split_edges` | 9 | 8 | 1 | 0 | 0 | 0 |
 | `mesh/subdivision` | 7 | 0 | 6 | 0 | 1 | 0 |
 | `mesh/triangulate` | 6 | 1 | 5 | 0 | 0 | 0 |
@@ -44,7 +44,7 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `texture` | 5 | 5 | 0 | 0 | 0 | 0 |
 | `utilities` | 23 | 16 | 2 | 4 | 1 | 0 |
 | `vector` | 4 | 1 | 3 | 0 | 0 | 0 |
-| `volume` | 9 | 1 | 4 | 4 | 0 | 0 |
+| `volume` | 9 | 1 | 7 | 1 | 0 | 0 |
 
 ## 3. Shader Nodes Breakdown by Blender Directory
 
@@ -56,7 +56,7 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `shader` | 51 | 44 | 3 | 4 | 0 | 0 |
 | `texture` | 42 | 25 | 5 | 4 | 0 | 8 |
 
-## 4. Known Parity Divergences (`XFAIL_COMPARE`: 111)
+## 4. Known Parity Divergences (`XFAIL_COMPARE`: 119)
 
 Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge from Blender's ground-truth oracle:
 
@@ -75,6 +75,8 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `curves/curve_trim` | Some attributes with the same name have different types |
 | geo | `curves/fill_non_cyclic` | The geometries are the same up to a change of indices |
 | geo | `curves/fillet_bezier_and_cyclic` | The number of points is different |
+| geo | `curves/interpolate_curves/one_neighbor` | The sets of attribute ids are different |
+| geo | `curves/interpolate_curves/separate_groups` | The number of points is different |
 | geo | `curves/mesh_to_curve` | The sets of attribute ids are different |
 | geo | `curves/normals_free_normal_input` | The number of points is different |
 | geo | `curves/normals_free_nurbs` | The number of points is different |
@@ -103,6 +105,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `instance/instance_on_points` | The number of points is different |
 | geo | `instance/instance_on_points_in_instances` | The number of points is different |
 | geo | `instance/instance_to_points` | The sets of attribute ids are different |
+| geo | `instance/instance_transforms` | The sets of attribute ids are different |
 | geo | `instance/realize_instances_depth` | The number of points is different |
 | geo | `list/basic_eval` | Some values of the point attributes are different |
 | geo | `list/get_item_dynamic` | Some values of the point attributes are different |
@@ -113,11 +116,11 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `mesh/boolean/manifold_boolean_diff` | Some values of the face attributes are different |
 | geo | `mesh/dual_mesh_propagate_attributes` | Some values of the point attributes are different |
 | geo | `mesh/edge_angle` | Some values of the point attributes are different |
+| geo | `mesh/extrude/complex_extrude_and_scale` | Some values of the face attributes are different |
 | geo | `mesh/extrude/edge_corner_propagation` | The number of points is different |
 | geo | `mesh/extrude/edge_edge_selection_propagation_1` | The sets of attribute ids are different |
 | geo | `mesh/extrude/edge_edge_selection_propagation_2` | The sets of attribute ids are different |
 | geo | `mesh/extrude/edge_face_orientation_1` | The number of points is different |
-| geo | `mesh/extrude/edge_from_loose_edges_1` | Some values of the point attributes are different |
 | geo | `mesh/extrude/face_extrude_and_scale` | Some values of the point attributes are different |
 | geo | `mesh/extrude/face_individual_selection_propagation_1` | Some values of the corner attributes are different |
 | geo | `mesh/extrude/face_individual_selection_propagation_2` | Some values of the corner attributes are different |
@@ -128,12 +131,14 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `mesh/extrude/face_selection_propagation_3` | Some values of the corner attributes are different |
 | geo | `mesh/extrude/faces_corner_interpolation` | Some values of the corner attributes are different |
 | geo | `mesh/extrude/flip_faces` | The geometries are the same up to a change of indices |
+| geo | `mesh/extrude/individual_shade_smooth_propagate` | Some values of the point attributes are different |
 | geo | `mesh/extrude/indivudual_corner_color_propagate` | Some values of the point attributes are different |
 | geo | `mesh/extrude/region_edge_propagation` | The sets of attribute ids are different |
 | geo | `mesh/extrude/simple_random_grid` | Some attributes with the same name have different types |
 | geo | `mesh/extrude/sphere_set_material` | Some values of the face attributes are different |
 | geo | `mesh/extrude/vertex_extrude_and_propagate` | The sets of attribute ids are different |
 | geo | `mesh/face_group_boundaries` | The number of points is different |
+| geo | `mesh/flip_faces` | Some values of the corner attributes are different |
 | geo | `mesh/material_selection` | The number of points is different |
 | geo | `mesh/sample_nearest_mesh` | The number of points is different |
 | geo | `mesh/sample_nearest_surface` | The number of points is different |
@@ -163,8 +168,11 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `vector/vector_map_range_plane` | Some values of the face attributes are different |
 | geo | `volume/clip_grid` | The number of points is different |
 | geo | `volume/cube_grid_topology` | The number of points is different |
+| geo | `volume/grid_advect` | The number of points is different |
+| geo | `volume/grid_dilate` | Some values of the point attributes are different |
 | geo | `volume/grid_to_points` | The number of points is different |
 | geo | `volume/mesh_to_volume` | The number of points is different |
+| geo | `volume/sdf_grid_filtering` | The number of points is different |
 | shader | `shader/mix_color` | Shader channel mismatch (max_diff=0.00109 at Divide[1].emission_color.G (got=4727.21300, cycles=4727.21191)) |
 | shader | `shader/normal_map_transform` | Shader channel mismatch (max_diff=0.42456 at Material[1].emission_color.G (got=0.00000, cycles=0.42456)) |
 | shader | `shader/texture_coordinate_object_with_reference` | Shader channel mismatch (max_diff=0.87017 at Object[2].emission_color.B (got=0.90909, cycles=0.03892)) |
@@ -174,31 +182,33 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | shader | `texture/voronoi_smooth_f1` | Shader channel mismatch (max_diff=0.01810 at Voronoi - 2D - Position[2].emission_color.B (got=-0.01810, cycles=0.00000)) |
 | shader | `texture/voronoi_smooth_f1_fractal` | Shader channel mismatch (max_diff=0.00605 at Voronoi - 2D - Position[2].emission_color.B (got=-0.00605, cycles=0.00000)) |
 
-## 5. Divergence clusters (43)
+## 5. Divergence clusters (45)
 
 `XFAIL_COMPARE` failures grouped by root cause, largest first. Attribute-set clusters list the attributes Blender has that geo-bevy lacks (missing) and the reverse (extra); count clusters list the domains whose sizes differ.
 
 | Suite | Kind | Cluster | Count | Fixtures |
 | --- | --- | --- | ---: | --- |
-| geo | value | POINT `position` | 19 | `attributes/modifier_write_to_position`, `closure/capture_anonymous_attribute`, `closure/output_anonymous_attribute`, `closure/recursive_closure`, `curves/fill_non_cyclic`, `curves/reverse_bezier_curves`, `geometry/duplicate_elements_mesh_faces`, `list/to_single_value`, `mesh/boolean/boolean_diff`, `mesh/boolean/boolean_intersect`, `mesh/extrude/edge_from_loose_edges_1`, `mesh/extrude/face_extrude_and_scale`, `mesh/extrude/indivudual_corner_color_propagate`, `mesh/subdivision/loose_verts_edges`, `mesh/subdivision/subdivide`, `mesh/subdivision/vertex_groups`, `simulation/anonymous_attribute_through_border`, `vector/radial_tiling`, `vector/vector_map_range_plane` |
-| geo | count | domain POINT, EDGE, FACE, CORNER | 13 | `curves/tangent_normal`, `geometry/merge_by_distance`, `geometry/merge_geometry_simple`, `geometry/set_grid_transform`, `mesh/extrude/edge_corner_propagation`, `mesh/extrude/edge_face_orientation_1`, `mesh/face_group_boundaries`, `utilities/invalid_trees`, `utilities/join_bundle`, `volume/clip_grid`, `volume/cube_grid_topology`, `volume/grid_to_points`, `volume/mesh_to_volume` |
+| geo | value | POINT `position` | 20 | `attributes/modifier_write_to_position`, `closure/capture_anonymous_attribute`, `closure/output_anonymous_attribute`, `closure/recursive_closure`, `curves/fill_non_cyclic`, `curves/reverse_bezier_curves`, `geometry/duplicate_elements_mesh_faces`, `list/to_single_value`, `mesh/boolean/boolean_diff`, `mesh/boolean/boolean_intersect`, `mesh/extrude/face_extrude_and_scale`, `mesh/extrude/individual_shade_smooth_propagate`, `mesh/extrude/indivudual_corner_color_propagate`, `mesh/subdivision/loose_verts_edges`, `mesh/subdivision/subdivide`, `mesh/subdivision/vertex_groups`, `simulation/anonymous_attribute_through_border`, `vector/radial_tiling`, `vector/vector_map_range_plane`, `volume/grid_dilate` |
+| geo | count | domain POINT, EDGE, FACE, CORNER | 15 | `curves/tangent_normal`, `geometry/merge_by_distance`, `geometry/merge_geometry_simple`, `geometry/set_grid_transform`, `mesh/extrude/edge_corner_propagation`, `mesh/extrude/edge_face_orientation_1`, `mesh/face_group_boundaries`, `utilities/invalid_trees`, `utilities/join_bundle`, `volume/clip_grid`, `volume/cube_grid_topology`, `volume/grid_advect`, `volume/grid_to_points`, `volume/mesh_to_volume`, `volume/sdf_grid_filtering` |
 | shader | shader | channel mismatch | 8 | `shader/mix_color`, `shader/normal_map_transform`, `shader/texture_coordinate_object_with_reference`, `texture/image`, `texture/noise`, `texture/noise_lacunarity`, `texture/voronoi_smooth_f1`, `texture/voronoi_smooth_f1_fractal` |
 | geo | value | CORNER `test` | 6 | `mesh/extrude/face_individual_selection_propagation_1`, `mesh/extrude/face_individual_selection_propagation_2`, `mesh/extrude/face_individual_selection_propagation_3`, `mesh/extrude/face_selection_propagation_1`, `mesh/extrude/face_selection_propagation_2`, `mesh/extrude/face_selection_propagation_3` |
 | geo | attribute set | missing [sharp_edge] / extra [] | 5 | `curves/curve_to_mesh_simple_caps`, `mesh/extrude/edge_edge_selection_propagation_1`, `mesh/extrude/edge_edge_selection_propagation_2`, `mesh/extrude/region_edge_propagation`, `mesh/extrude/vertex_extrude_and_propagate` |
 | geo | count | domain POINT, EDGE | 5 | `curves/fillet_bezier_and_cyclic`, `curves/normals_free_normal_input`, `curves/normals_free_nurbs`, `geometry/delete_geometry`, `mesh/split_edges/partial_selection` |
 | geo | value | EDGE `.select_edge` | 5 | `mesh/extrude/faces_corner_interpolation`, `mesh/subdivision/color_attribute`, `mesh/subdivision/crease_duplicated`, `mesh/subdivision/subdivision_surface`, `mesh/triangulate/ngons` |
+| geo | value | CORNER `UVMap` | 4 | `foreach_geometry_element_zone/empty_zones`, `mesh/flip_faces`, `mesh/triangulate/more_deduplication`, `mesh/triangulate_deduplication` |
+| geo | value | FACE `material_index` | 4 | `mesh/boolean/manifold_boolean_diff`, `mesh/extrude/complex_extrude_and_scale`, `mesh/extrude/face_not_even_set_material`, `mesh/extrude/sphere_set_material` |
 | geo | attribute set | missing [.select_poly, Col, UVMap, id] / extra [normal, rotation] | 3 | `mesh/sample_nearest_mesh`, `mesh/sample_nearest_surface`, `mesh/sample_uv_surface` |
+| geo | attribute set | missing [UVMap] / extra [] | 3 | `instance/instance_on_points`, `instance/instance_on_points_in_instances`, `instance/instance_transforms` |
 | geo | type | .select_edge (POINT:BOOLEAN vs EDGE:BOOLEAN) | 3 | `geometry/duplicate_elements_mesh_edges`, `mesh/extrude/simple_random_grid`, `points/point_instance` |
-| geo | value | CORNER `UVMap` | 3 | `foreach_geometry_element_zone/empty_zones`, `mesh/triangulate/more_deduplication`, `mesh/triangulate_deduplication` |
-| geo | value | FACE `material_index` | 3 | `mesh/boolean/manifold_boolean_diff`, `mesh/extrude/face_not_even_set_material`, `mesh/extrude/sphere_set_material` |
 | geo | attribute set | missing [.select_poly, UVMap, id] / extra [normal, rotation] | 2 | `geometry/merge_by_distance_distribute_points`, `points/point_distribute` |
-| geo | attribute set | missing [UVMap] / extra [] | 2 | `instance/instance_on_points`, `instance/instance_on_points_in_instances` |
 | geo | count | domain FACE, CORNER | 2 | `geometry/delete_geometry_propogate_corner_attribute`, `geometry/merge_geometry` |
 | geo | other | The edge topology is different | 2 | `mesh/triangulate/mixed`, `mesh/triangulate/quads_selection` |
 | geo | type | .select_edge (POINT:BOOLEAN vs EDGE:BOOLEAN), .select_poly (POINT:BOOLEAN vs FACE:BOOLEAN) | 2 | `curves/curve_trim`, `geometry/realize_instances_materials` |
 | geo | value | POINT `test` | 2 | `list/basic_eval`, `list/get_item_dynamic` |
 | geo | attribute set | missing [.sculpt_face_set, .sculpt_mask] / extra [radius] | 1 | `curves/mesh_to_curve` |
 | geo | attribute set | missing [.select_edge, .select_poly, UVMap] / extra [] | 1 | `instance/instance_to_points` |
+| geo | attribute set | missing [.select_poly, Group, UVMap, id, rest_position] / extra [normal, rotation] | 1 | `curves/interpolate_curves/separate_groups` |
+| geo | attribute set | missing [.select_poly, UVMap, id, rest_position] / extra [normal, rotation] | 1 | `curves/interpolate_curves/one_neighbor` |
 | geo | attribute set | missing [Group] / extra [] | 1 | `instance/realize_instances_depth` |
 | geo | attribute set | missing [UVMap] / extra [.select_edge, .select_poly] | 1 | `simulation/simple_particles` |
 | geo | attribute set | missing [] / extra [UVMap] | 1 | `curves/set_handle_position_topology_change` |
@@ -224,7 +234,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | value | POINT `signed_angle` | 1 | `mesh/edge_angle` |
 | geo | value | POINT `value` | 1 | `attributes/bake_anonymous_attribute_reference` |
 
-## 6. Passing Upstream Blender Tests (330)
+## 6. Passing Upstream Blender Tests (335)
 
 | Suite | Test ID | Oracle Result |
 | --- | --- | --- |
@@ -258,11 +268,13 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `curves/curve_to_mesh` | Same |
 | geo | `curves/curve_to_points_spiral` | Same |
 | geo | `curves/curve_topology` | Same |
+| geo | `curves/deform_curves_on_surface` | Same |
 | geo | `curves/fillet_three_point` | Same |
 | geo | `curves/handle_type_selection` | Same |
 | geo | `curves/interpolate_curves/group_mismatch` | Same |
 | geo | `curves/interpolate_curves/same_root_position` | Same |
 | geo | `curves/interpolate_curves/single_group_no_up` | Same |
+| geo | `curves/interpolate_curves/single_group_with_surface` | Same |
 | geo | `curves/knot_structure` | Same |
 | geo | `curves/many_nurbs_curves` | Same |
 | geo | `curves/nurbs_to_bezier` | Same |
@@ -271,6 +283,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `curves/primitive_quadrilateral` | Same |
 | geo | `curves/resolution_add` | Same |
 | geo | `curves/resolution_default` | Same |
+| geo | `curves/sample_curves` | Same |
 | geo | `curves/set_curve_handles` | Same |
 | geo | `curves/set_handle_type` | Same |
 | geo | `curves/tangents_robust` | Same |
@@ -387,6 +400,8 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `mesh/edge_vertices` | Same |
 | geo | `mesh/extrude/edge_corner_selection_propagation` | Same |
 | geo | `mesh/extrude/edge_face_propagation` | Same |
+| geo | `mesh/extrude/edge_from_loose_edges_1` | Same |
+| geo | `mesh/extrude/edge_from_loose_edges_2` | Same |
 | geo | `mesh/extrude/loose_edge_vert_extrude` | Same |
 | geo | `mesh/extrude/plane_face_region` | Same |
 | geo | `mesh/extrude/region_third_edge_type` | Same |
