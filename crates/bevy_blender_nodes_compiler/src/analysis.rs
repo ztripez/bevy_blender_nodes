@@ -909,9 +909,10 @@ fn scalar_ports(surface: &OpenPbrSurface) -> [&Input<f32>; 23] {
     ]
 }
 
-fn vec3_ports(surface: &OpenPbrSurface) -> [&Input<[f32; 3]>; 10] {
+fn vec3_ports(surface: &OpenPbrSurface) -> [&Input<[f32; 3]>; 11] {
     [
         &surface.base_color,
+        &surface.specular_color,
         &surface.geometry_tangent,
         &surface.coat_color,
         &surface.fuzz_color,

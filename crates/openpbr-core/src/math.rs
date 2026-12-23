@@ -457,6 +457,7 @@ pub fn evaluate_openpbr(
         base_metalness: eval_input_f32(&surface.base_metalness, graph, ctx).clamp(0.0, 1.0),
         specular_roughness: eval_input_f32(&surface.specular_roughness, graph, ctx).clamp(0.0, 1.0),
         specular_ior: eval_input_f32(&surface.specular_ior, graph, ctx).clamp(1.0, 3.0),
+        specular_color: eval_input_vec3(&surface.specular_color, graph, ctx).max(Vec3::ZERO),
         specular_roughness_anisotropy: eval_input_f32(
             &surface.specular_roughness_anisotropy,
             graph,
@@ -537,8 +538,9 @@ pub fn map_openpbr_to_bevy_pbr(s: &EvaluatedOpenPbr, ndotv: f32) -> BevyPbrMappe
     }
     let rough = coat_roughened_base(s.specular_roughness, s.coat_roughness, s.coat_weight);
     let f0_scalar = normal_reflectance(s.specular_ior);
+    // Blender's Specular Tint scales the dielectric reflectance at normal incidence.
     let f0_tinted = thin_film_airy(
-        Vec3::splat(f0_scalar),
+        Vec3::splat(f0_scalar) * s.specular_color,
         ndotv,
         s.thin_film_weight,
         s.thin_film_thickness,

@@ -1288,7 +1288,8 @@ fn emit_pbr_lobe_assignments(
     );
     let _ = writeln!(
         out,
-        "    let opbr_f0 = openpbr_thin_film(vec3<f32>(openpbr_normal_reflectance(opbr_ior)), opbr_ndotv, {}, {}, {});",
+        "    let opbr_f0 = openpbr_thin_film(vec3<f32>(openpbr_normal_reflectance(opbr_ior)) * max(vec3<f32>(0.0), {}), opbr_ndotv, {}, {}, {});",
+        vec3_in(&surface.specular_color),
         f32_in(&surface.thin_film_weight),
         f32_in(&surface.thin_film_thickness),
         f32_in(&surface.thin_film_ior)
@@ -1366,6 +1367,7 @@ fn fragment_nodes(surface: &OpenPbrSurface, graph: &ExprGraph) -> BTreeSet<ExprI
         &surface.emission_color,
         &surface.transmission_color,
         &surface.geometry_tangent,
+        &surface.specular_color,
     ] {
         if let Input::Expression(id) = input {
             collect_reachable(graph, *id, &mut roots);

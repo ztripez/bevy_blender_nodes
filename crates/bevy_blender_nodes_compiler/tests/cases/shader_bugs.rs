@@ -314,3 +314,94 @@ fn an_unconnected_surface_shades_black() {
     let emission = eval_input_vec3(&lowered.surface.emission_color, &lowered.expressions, &ctx);
     assert_eq!((base, emission), (Vec3::ZERO, Vec3::ZERO));
 }
+
+fn bevy_reflectance(
+    lowered: &bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial,
+) -> Vec3 {
+    let ctx = SurfaceSampleCtx::standard_test();
+    let evaluated = evaluate_openpbr(&lowered.surface, &lowered.expressions, &ctx);
+    Vec3::from_array(map_openpbr_to_bevy_pbr(&evaluated, ctx.ndotv).reflectance)
+}
+
+/// Blender scales the dielectric reflectance at normal incidence by `Specular Tint`.
+#[test]
+fn specular_tint_scales_dielectric_reflectance() {
+    let tint = [1.0, 0.25, 0.0];
+    let white = surface_node("ShaderNodeBsdfPrincipled", vec![float("IOR", 1.5)]);
+    let tinted = surface_node(
+        "ShaderNodeBsdfPrincipled",
+        vec![float("IOR", 1.5), color("Specular Tint", tint)],
+    );
+    assert!(errors(&tinted).is_empty(), "{:?}", tinted.diagnostics);
+    assert!(warnings(&tinted).is_empty(), "{:?}", tinted.diagnostics);
+    assert_eq!(tinted.surface.specular_color.as_constant(), Some(tint));
+    // Bevy's F0 is `0.16 * reflectance^2`, so the reflectance scales by the tint's square root.
+    let expected = bevy_reflectance(&white) * Vec3::from_array(tint).map(f32::sqrt);
+    close(bevy_reflectance(&tinted), expected);
+
+    let mut principled = node(
+        "BSDF",
+        "ShaderNodeBsdfPrincipled",
+        &[],
+        vec![color("Specular Tint", [1.0; 3])],
+        vec![shader_out()],
+    );
+    principled.inputs.push(float("Metallic", 1.0));
+    let rgb = node(
+        "Tint",
+        "ShaderNodeRGB",
+        &[],
+        vec![],
+        vec![super::sock(
+            "Color",
+            "NodeSocketColor",
+            Some(bevy_blender_nodes_ir::SocketValue::Vec4([
+                0.5, 0.5, 1.0, 1.0,
+            ])),
+        )],
+    );
+    let surface = tree(
+        vec![rgb, principled],
+        vec![
+            super::link("Tint", "Color", "BSDF", "Specular Tint", 0),
+            super::link("BSDF", "BSDF", "Output", "Surface", 0),
+        ],
+    );
+    let linked = bevy_blender_nodes_compiler::lower_blender_material(
+        &material(surface.clone()),
+        &std::collections::BTreeMap::new(),
+    );
+    assert!(errors(&linked).is_empty(), "{:?}", linked.diagnostics);
+    close(
+        eval_input_vec3(
+            &linked.surface.specular_color,
+            &linked.expressions,
+            &SurfaceSampleCtx::standard_test(),
+        ),
+        Vec3::new(0.5, 0.5, 1.0),
+    );
+    // Metals tint at grazing angles in Blender (F82), which Bevy cannot express.
+    assert!(
+        warnings(&linked).contains("F82"),
+        "{:?}",
+        linked.diagnostics
+    );
+    let (_, fragment) = shaders(surface);
+    assert!(
+        fragment.contains("openpbr_normal_reflectance(opbr_ior)) * max(vec3<f32>(0.0), "),
+        "{fragment}"
+    );
+}
+
+#[test]
+fn specular_ior_level_is_diagnosed() {
+    let lowered = surface_node(
+        "ShaderNodeBsdfPrincipled",
+        vec![float("Specular IOR Level", 0.8)],
+    );
+    assert!(
+        warnings(&lowered).contains("Specular IOR Level"),
+        "{:?}",
+        lowered.diagnostics
+    );
+}

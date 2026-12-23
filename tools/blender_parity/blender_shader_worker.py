@@ -417,6 +417,7 @@ def bake_surface_channels(mat) -> dict | None:
             "transmission_weight": 0.0,
             "subsurface_weight": 0.0,
             "specular_ior": 1.5,
+            "specular_color": [1.0, 1.0, 1.0],
             "anisotropy": 0.0,
             "emission_color": [1.0, 1.0, 1.0],
             "emission_luminance": 0.0,
@@ -571,6 +572,14 @@ def bake_surface_channels(mat) -> dict | None:
             if kind == "ShaderNodeBsdfPrincipled":
                 for sample, rgb in zip(samples, bake_socket_rgb(inner_node.inputs["Base Color"])):
                     sample["base_color"] = rgb
+                tint_sock = inner_node.inputs.get("Specular Tint")
+                if tint_sock is not None and tint_sock.is_linked:
+                    for sample, rgb in zip(samples, bake_socket_rgb(tint_sock)):
+                        sample["specular_color"] = rgb
+                elif tint_sock is not None:
+                    tint = [float(c) for c in list(tint_sock.default_value)[:3]]
+                    for sample in samples:
+                        sample["specular_color"] = tint
                 bake_scalars([
                     ("Roughness", "roughness"),
                     ("Metallic", "metallic"),

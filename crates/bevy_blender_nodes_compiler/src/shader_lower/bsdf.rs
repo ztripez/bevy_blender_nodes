@@ -445,6 +445,7 @@ fn mix_surfaces(
     out.specular_roughness =
         mix_scalar_port(&sa.specular_roughness, &sb.specular_roughness, t, graph);
     out.specular_ior = mix_scalar_port(&sa.specular_ior, &sb.specular_ior, t, graph);
+    out.specular_color = mix_vec3_port(&sa.specular_color, &sb.specular_color, t, graph);
     out.specular_roughness_anisotropy = mix_scalar_port(
         &sa.specular_roughness_anisotropy,
         &sb.specular_roughness_anisotropy,

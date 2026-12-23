@@ -28,7 +28,7 @@ pub enum MaterialXError {
     /// `<open_pbr_surface>` declared an unsupported OpenPBR specification version.
     #[error("unsupported OpenPBR version `{0}` (expected 1.1.1 or 1.1.2)")]
     UnsupportedSurfaceVersion(String),
-    /// `<open_pbr_surface>` specified an input port outside the supported 31-input profile.
+    /// `<open_pbr_surface>` specified an input port outside the supported 32-input profile.
     #[error("unsupported or out-of-profile OpenPBR input `{port}` on `{material}`")]
     UnsupportedOpenPbrInput {
         /// Name of the rejected material.
@@ -540,6 +540,7 @@ fn apply_shader_input(
         "base_metalness" => surface.base_metalness = expr_to_scalar_input(id, graph),
         "specular_roughness" => surface.specular_roughness = expr_to_scalar_input(id, graph),
         "specular_ior" => surface.specular_ior = expr_to_scalar_input(id, graph),
+        "specular_color" => surface.specular_color = expr_to_vec3_input(id, graph),
         "specular_roughness_anisotropy" => {
             surface.specular_roughness_anisotropy = expr_to_scalar_input(id, graph);
         }

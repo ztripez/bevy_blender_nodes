@@ -686,6 +686,18 @@ fn lower_principled_bsdf(
                         sock.name
                     ),
                 );
+            } else if sock.identifier == "Specular IOR Level"
+                && sock
+                    .default_value
+                    .as_ref()
+                    .is_some_and(|v| (v.as_f32() - 0.5).abs() > 1e-6)
+            {
+                shader_warning(
+                    ctx,
+                    env.tree,
+                    bsdf,
+                    "Specular IOR Level is ignored: reflection follows IOR as if it were 0.5",
+                );
             }
             continue;
         };
@@ -739,6 +751,7 @@ fn assign_openpbr_port(
         "base_metalness" => surface.base_metalness = simplify_scalar_input(id, graph),
         "specular_roughness" => surface.specular_roughness = simplify_scalar_input(id, graph),
         "specular_ior" => surface.specular_ior = simplify_scalar_input(id, graph),
+        "specular_color" => surface.specular_color = simplify_vec3_input(id, graph),
         "specular_roughness_anisotropy" => {
             surface.specular_roughness_anisotropy = simplify_scalar_input(id, graph);
         }

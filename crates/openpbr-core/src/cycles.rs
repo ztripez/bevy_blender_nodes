@@ -13,6 +13,7 @@ const PRINCIPLED_PORTS: &[(&str, &str)] = &[
     ("base_metalness", "Metallic"),
     ("specular_roughness", "Roughness"),
     ("specular_ior", "IOR"),
+    ("specular_color", "Specular Tint"),
     ("geometry_normal", "Normal"),
     ("geometry_tangent", "Tangent"),
     ("specular_roughness_anisotropy", "Anisotropic"),

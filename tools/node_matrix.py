@@ -250,7 +250,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeBsdfDiffuse": "`Roughness` only sets specular roughness at IOR 1; no rough diffuse effect.",
     "ShaderNodeBsdfGlass": "`distribution` ignored; `Color` tints `base_color` once; no refraction depth unless `StandardMaterial::thickness` is set (warned).",
     "ShaderNodeBsdfMetallic": "`Edge Tint` and `distribution` ignored; `PHYSICAL_CONDUCTOR` is reduced to F0; anisotropy without a linked `Tangent` follows the mesh UV tangent (warned).",
-    "ShaderNodeBsdfPrincipled": "Linking `Diffuse Roughness`, `Subsurface IOR`, `Specular IOR Level` or `Specular Tint` is an error (constants and `distribution`/`subsurface_method` are ignored); `Subsurface Scale`/`Radius`/`Anisotropy` have no Bevy equivalent (warned).",
+    "ShaderNodeBsdfPrincipled": "Linking `Diffuse Roughness`, `Subsurface IOR` or `Specular IOR Level` is an error (constants and `distribution`/`subsurface_method` are ignored; a `Specular IOR Level` other than 0.5 is warned); `Specular Tint` tints dielectric F0, but not the metallic F82 edge tint (warned); `Subsurface Scale`/`Radius`/`Anisotropy` have no Bevy equivalent (warned).",
     "ShaderNodeBsdfRefraction": "`distribution` ignored; also gets Fresnel reflection, like Glass; no refraction depth unless `StandardMaterial::thickness` is set (warned).",
     "ShaderNodeBsdfSheen": "Approximated as an edge tint; `distribution` ignored.",
     "ShaderNodeBsdfToon": "`Size` maps to roughness; `Smooth` and `component` ignored (no toon banding).",

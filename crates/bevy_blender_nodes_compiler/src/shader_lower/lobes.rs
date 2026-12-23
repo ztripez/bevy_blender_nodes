@@ -137,6 +137,16 @@ pub(super) fn diagnose_unsupported(
              tangent is radial around the object Z axis",
         );
     }
+    if !is_off(&surface.base_metalness)
+        && !matches!(surface.specular_color, Input::Constant([1.0, 1.0, 1.0]))
+    {
+        warn(
+            tree,
+            diagnostics,
+            "Specular Tint only tints dielectric reflection: Bevy metals have no F82 edge tint, \
+             so the metallic part reflects untinted at grazing angles",
+        );
+    }
     if !is_off(&surface.transmission_weight)
         && matches!(surface.geometry_thin_walled, Input::Constant(false))
     {

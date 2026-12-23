@@ -188,7 +188,7 @@ pub enum NormalSpace {
     BlenderWorld,
 }
 
-/// All 31 named OpenPBR `1.1.2` surface inputs in the shared `Substansiate` / `bevy_blender_nodes`
+/// All 32 named OpenPBR `1.1.2` surface inputs in the shared `Substansiate` / `bevy_blender_nodes`
 /// profile, plus signed `base_height` and `coat_height` displacement utilities.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpenPbrSurface {
@@ -202,6 +202,9 @@ pub struct OpenPbrSurface {
     pub specular_roughness: Input<f32>,
     /// Dielectric index of refraction (default `1.5`).
     pub specular_ior: Input<f32>,
+    /// Tint of the dielectric reflection at normal incidence (default white).
+    #[serde(default = "white")]
+    pub specular_color: Input<[f32; 3]>,
     /// Anisotropy ratio `[0, 1]` stretching specular highlights along [`Self::geometry_tangent`].
     pub specular_roughness_anisotropy: Input<f32>,
     /// Tangent direction for anisotropic specular reflection.
@@ -274,6 +277,10 @@ pub struct OpenPbrSurface {
     pub double_sided: bool,
 }
 
+const fn white() -> Input<[f32; 3]> {
+    Input::Constant([1.0, 1.0, 1.0])
+}
+
 impl Default for OpenPbrSurface {
     fn default() -> Self {
         Self::new("OpenPBRSurface")
@@ -289,6 +296,7 @@ impl OpenPbrSurface {
             base_metalness: Input::Constant(0.0),
             specular_roughness: Input::Constant(0.3),
             specular_ior: Input::Constant(1.5),
+            specular_color: Input::Constant([1.0, 1.0, 1.0]),
             specular_roughness_anisotropy: Input::Constant(0.0),
             geometry_tangent: Input::Constant([1.0, 0.0, 0.0]),
             coat_weight: Input::Constant(0.0),
@@ -326,12 +334,13 @@ impl OpenPbrSurface {
         }
     }
 
-    /// Canonical list of the 31 named OpenPBR `1.1.2` BSDF ports supported by this profile.
-    pub const NAMED_OPENPBR_INPUTS: [&'static str; 31] = [
+    /// Canonical list of the 32 named OpenPBR `1.1.2` BSDF ports supported by this profile.
+    pub const NAMED_OPENPBR_INPUTS: [&'static str; 32] = [
         "base_color",
         "base_metalness",
         "specular_roughness",
         "specular_ior",
+        "specular_color",
         "specular_roughness_anisotropy",
         "geometry_tangent",
         "coat_weight",
@@ -373,6 +382,8 @@ pub struct EvaluatedOpenPbr {
     pub specular_roughness: f32,
     /// Clamped dielectric IOR `[1, 3]`.
     pub specular_ior: f32,
+    /// Non-negative dielectric reflection tint.
+    pub specular_color: Vec3,
     /// Clamped anisotropy strength `[0, 1]`.
     pub specular_roughness_anisotropy: f32,
     /// Unit tangent vector.
