@@ -72,14 +72,18 @@ pub(in crate::geo_lower) fn validate(
     for (index, instr) in prog.instructions.iter().enumerate() {
         let accepted = match instr {
             GeoInstr::VolumeOp(op) => op.grid_operands(),
+            GeoInstr::GridQuery(op) => op.grid_operands(),
             GeoInstr::SwitchGeometry {
                 if_false, if_true, ..
             } if grids[index] => vec![*if_false, *if_true],
             _ => Vec::new(),
         };
-        if let GeoInstr::VolumeOp(op) = instr
-            && op.grid_operands().iter().any(|r| !is_grid(r.0))
-        {
+        let required = match instr {
+            GeoInstr::VolumeOp(op) => op.grid_operands(),
+            GeoInstr::GridQuery(op) => op.grid_operands(),
+            _ => Vec::new(),
+        };
+        if required.iter().any(|r| !is_grid(r.0)) {
             report(
                 tree,
                 "unsupported value on a volume grid input: it is not produced by a supported grid node",

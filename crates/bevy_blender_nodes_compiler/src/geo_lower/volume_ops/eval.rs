@@ -7,7 +7,7 @@ use crate::interpreter::{
 };
 use bevy_blender_nodes_core::{GeoData, grid};
 use bevy_blender_nodes_ir::AttrDomainIr;
-use bevy_math::Vec3;
+use bevy_math::{IVec3, Vec3};
 
 fn float(state: &mut InterpState<'_>, reg: GeoReg) -> f32 {
     eval_scalar(state, reg).as_f32()
@@ -256,9 +256,67 @@ fn eval_points_and_topo(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Opti
     }
 }
 
+/// A single value of `value_type` from a scalar register.
+fn grid_value(
+    state: &mut InterpState<'_>,
+    reg: GeoReg,
+    value_type: grid::GridValueType,
+) -> grid::GridValue {
+    let v = eval_scalar(state, reg);
+    match value_type {
+        grid::GridValueType::Float => grid::GridValue::Float(v.as_f32()),
+        grid::GridValueType::Int => grid::GridValue::Int(v.as_i32()),
+        grid::GridValueType::Bool => grid::GridValue::Bool(v.as_bool()),
+        grid::GridValueType::Vec3 => grid::GridValue::Vec3(v.as_vec3()),
+    }
+}
+
+fn eval_grid_edit(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> Option<GeoData> {
+    match op {
+        VolumeOpInstr::ConvertGrid { grid, value_type } => {
+            Some(grid::convert_grid(&eval_geo_reg(state, *grid), *value_type))
+        }
+        VolumeOpInstr::SetGridBackground {
+            grid,
+            value_type,
+            background,
+            update_inactive,
+        } => {
+            let g = eval_geo_reg(state, *grid);
+            let background = grid_value(state, *background, *value_type);
+            let update = eval_scalar(state, *update_inactive).as_bool();
+            Some(grid::set_grid_background(&g, background, update))
+        }
+        VolumeOpInstr::SetGridTransform { grid, transform } => {
+            let g = eval_geo_reg(state, *grid);
+            let matrix = eval_scalar(state, *transform).as_mat4();
+            Some(grid::set_grid_transform(&g, matrix))
+        }
+        VolumeOpInstr::PruneGrid {
+            grid,
+            value_type,
+            mode,
+            threshold,
+        } => {
+            let g = eval_geo_reg(state, *grid);
+            let threshold = grid_value(state, *threshold, *value_type);
+            Some(grid::prune_grid(&g, *mode, threshold))
+        }
+        VolumeOpInstr::ClipGrid { grid, min, max } => {
+            let g = eval_geo_reg(state, *grid);
+            let [min, max] = [min, max].map(|r| IVec3::from_array(r.map(|c| int(state, c))));
+            Some(grid::clip_grid(&g, min, max))
+        }
+        _ => None,
+    }
+}
+
 /// Evaluates a [`VolumeOpInstr`].
 pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
-    if let Some(out) = eval_convert(state, op).or_else(|| eval_points_and_topo(state, op)) {
+    if let Some(out) = eval_convert(state, op)
+        .or_else(|| eval_points_and_topo(state, op))
+        .or_else(|| eval_grid_edit(state, op))
+    {
         return out;
     }
     match op {
@@ -321,6 +379,11 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &VolumeOpInstr) -> GeoData {
         | VolumeOpInstr::FieldToGrid { .. }
         | VolumeOpInstr::GridToPoints { .. }
         | VolumeOpInstr::DistributePointsInVolume { .. }
-        | VolumeOpInstr::DistributePointsInGrid { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::DistributePointsInGrid { .. }
+        | VolumeOpInstr::ConvertGrid { .. }
+        | VolumeOpInstr::SetGridBackground { .. }
+        | VolumeOpInstr::SetGridTransform { .. }
+        | VolumeOpInstr::PruneGrid { .. }
+        | VolumeOpInstr::ClipGrid { .. } => unreachable!("handled in helper"),
     }
 }

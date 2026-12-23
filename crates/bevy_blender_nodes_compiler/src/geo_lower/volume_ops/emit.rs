@@ -226,9 +226,71 @@ fn emit_points_and_topo(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<Str
     }
 }
 
+/// A `GridValue` of `value_type` from a scalar register.
+fn grid_value(kinds: &[RustValKind], reg: GeoReg, value_type: GridValueType) -> String {
+    let kind = match value_type {
+        GridValueType::Float => RustValKind::Float,
+        GridValueType::Int => RustValKind::Int,
+        GridValueType::Bool => RustValKind::Bool,
+        GridValueType::Vec3 => RustValKind::Vec3,
+    };
+    format!(
+        "{GRID}::GridValue::{value_type:?}({})",
+        call_scalar_as(reg, kinds, kind)
+    )
+}
+
+fn emit_grid_edit(kinds: &[RustValKind], op: &VolumeOpInstr) -> Option<String> {
+    let int = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Int);
+    match op {
+        VolumeOpInstr::ConvertGrid { grid, value_type } => Some(format!(
+            "Arc::new({GRID}::convert_grid(&reg_{}, {GRID}::GridValueType::{value_type:?}))",
+            grid.0
+        )),
+        VolumeOpInstr::SetGridBackground {
+            grid,
+            value_type,
+            background,
+            update_inactive,
+        } => Some(format!(
+            "Arc::new({GRID}::set_grid_background(&reg_{}, {}, {}))",
+            grid.0,
+            grid_value(kinds, *background, *value_type),
+            call_scalar_as(*update_inactive, kinds, RustValKind::Bool)
+        )),
+        VolumeOpInstr::SetGridTransform { grid, transform } => Some(format!(
+            "Arc::new({GRID}::set_grid_transform(&reg_{}, {}))",
+            grid.0,
+            call_scalar_as(*transform, kinds, RustValKind::Mat4)
+        )),
+        VolumeOpInstr::PruneGrid {
+            grid,
+            value_type,
+            mode,
+            threshold,
+        } => Some(format!(
+            "Arc::new({GRID}::prune_grid(&reg_{}, {GRID}::PruneMode::{mode:?}, {}))",
+            grid.0,
+            grid_value(kinds, *threshold, *value_type)
+        )),
+        VolumeOpInstr::ClipGrid { grid, min, max } => {
+            let [a, b, c] = min.map(int);
+            let [d, e, f] = max.map(int);
+            Some(format!(
+                "Arc::new({GRID}::clip_grid(&reg_{}, bevy_math::IVec3::new({a}, {b}, {c}), bevy_math::IVec3::new({d}, {e}, {f})))",
+                grid.0
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// Emits a Rust expression producing `Arc<GeoData>` for `op`.
 pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
-    if let Some(expr) = emit_convert(kinds, op).or_else(|| emit_points_and_topo(kinds, op)) {
+    if let Some(expr) = emit_convert(kinds, op)
+        .or_else(|| emit_points_and_topo(kinds, op))
+        .or_else(|| emit_grid_edit(kinds, op))
+    {
         return expr;
     }
     let float = |r: GeoReg| call_scalar_as(r, kinds, RustValKind::Float);
@@ -298,7 +360,12 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &VolumeOpInstr) -> String {
         | VolumeOpInstr::FieldToGrid { .. }
         | VolumeOpInstr::GridToPoints { .. }
         | VolumeOpInstr::DistributePointsInVolume { .. }
-        | VolumeOpInstr::DistributePointsInGrid { .. } => unreachable!("handled in helper"),
+        | VolumeOpInstr::DistributePointsInGrid { .. }
+        | VolumeOpInstr::ConvertGrid { .. }
+        | VolumeOpInstr::SetGridBackground { .. }
+        | VolumeOpInstr::SetGridTransform { .. }
+        | VolumeOpInstr::PruneGrid { .. }
+        | VolumeOpInstr::ClipGrid { .. } => unreachable!("handled in helper"),
     }
 }
 

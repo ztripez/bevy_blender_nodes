@@ -345,3 +345,20 @@ fn uv_nodes_agree() {
     assert_eq!(tans.len(), 8);
     assert!(tans.iter().all(|v| v.length() > 0.9 && v.z.abs() < 1e-4));
 }
+
+#[test]
+fn grid_edits_agree_and_keep_the_clipped_voxels() {
+    let geo = both("grid_edits");
+    assert_eq!(geo.points.positions.len(), 64);
+    assert_eq!(ints(&geo, Domain::Point, "bg"), vec![2; 64]);
+    match geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "valid".to_string()))
+    {
+        Some(bevy_blender_nodes_core::AttrColumn::Bool(values)) => {
+            assert!(values.iter().all(|&v| v))
+        }
+        other => panic!("valid: expected a boolean column, got {other:?}"),
+    }
+}

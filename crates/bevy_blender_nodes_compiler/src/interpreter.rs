@@ -1964,6 +1964,7 @@ fn eval_field_leaf_or_query(
         GeoInstr::SpatialQuery(op) => Some(crate::geo_lower::spatial_queries::eval_spatial_query(
             state, op, ectx,
         )),
+        GeoInstr::GridQuery(op) => Some(crate::geo_lower::volume_ops::eval_query(state, op, ectx)),
         GeoInstr::CurveNode(op) => crate::geo_lower::curve_nodes::eval_field_val(state, op, ectx),
         GeoInstr::InstanceNode(op) => {
             crate::geo_lower::instance_nodes::eval_field_val(state, op, ectx)

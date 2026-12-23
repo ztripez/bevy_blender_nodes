@@ -5,18 +5,25 @@
 
 mod convert;
 mod dense;
+mod edit;
 pub mod mesher;
 mod points;
+mod prune;
 mod resample;
 mod sockets;
 mod surface;
 pub mod tree;
+mod value;
 
 pub use convert::{
     mesh_to_density_grid, mesh_to_sdf_grid, mesh_to_volume, points_to_sdf_grid, points_to_volume,
     voxel_size_valid,
 };
 pub use dense::{copy_from_dense, volume_cube, volume_cube_context, volume_cube_positions};
+pub use edit::{
+    clip_grid, convert_grid, grid_background, grid_transform, grid_transform_valid,
+    set_grid_background, set_grid_transform, set_grid_transform_valid,
+};
 pub use points::{
     DistributeVolumeMode, FieldGridPlan, GridToPointsAttrs, VOXEL_EXTENT_X_ATTR,
     VOXEL_EXTENT_Y_ATTR, VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR,
@@ -24,10 +31,12 @@ pub use points::{
     field_to_grid_bool, field_to_grid_context, field_to_grid_float, field_to_grid_int,
     field_to_grid_vec3, grid_to_points,
 };
+pub use prune::{PruneMode, prune_grid};
 pub use sockets::{
     grid_value, named_grid, remove_named_grid, socket_grid, socket_grid_to_mesh, store_named_grid,
 };
 pub use surface::{VolumeResolution, grid_to_mesh, volume_to_mesh};
+pub use value::GridValue;
 
 use bevy_math::{DMat4, Vec3};
 use serde::{Deserialize, Serialize};

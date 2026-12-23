@@ -11,6 +11,7 @@ pub(super) fn all() -> Vec<Case> {
         mesh_to_sdf_density_and_volume(),
         cube_field_grid_to_points(),
         distribute_in_volume_and_grid(),
+        grid_edits(),
     ]
 }
 
@@ -489,4 +490,170 @@ fn distribute_in_volume_and_grid() -> Case {
         nodes,
         &wires,
     )
+}
+
+/// A topology grid through Set Grid Background, Prune, Clip and Set Grid Transform, with
+/// Grid Info values stored on the resulting grid points.
+fn grid_edits() -> Case {
+    let int = SocketValue::Int;
+    let grid_node = |name: &str, kind: &str, ty: &str, mut inputs: Vec<_>, outputs| {
+        inputs.insert(0, sock("Grid", "Float"));
+        node(name, kind, &[("data_type", ty)], inputs, outputs)
+    };
+    let nodes = vec![
+        node(
+            "Topo",
+            "GeometryNodeCubeGridTopology",
+            &[],
+            vec![
+                value("Bounds Min", SocketValue::Vec3([-1.0, -1.0, -1.0])),
+                value("Bounds Max", SocketValue::Vec3([1.0, 1.0, 1.0])),
+                value("Resolution X", int(6)),
+                value("Resolution Y", int(6)),
+                value("Resolution Z", int(6)),
+                value("Min X", int(0)),
+                value("Min Y", int(0)),
+                value("Min Z", int(0)),
+            ],
+            vec![sock("Topology", "Bool")],
+        ),
+        node(
+            "Position",
+            "GeometryNodeInputPosition",
+            &[],
+            vec![],
+            vec![sock("Position", "Vector")],
+        ),
+        node(
+            "Length",
+            "ShaderNodeVectorMath",
+            &[("operation", "LENGTH")],
+            vec![sock("Vector", "Vector")],
+            vec![sock("Value", "Float")],
+        ),
+        node(
+            "F2G",
+            "GeometryNodeFieldToGrid",
+            &[("data_type", "FLOAT")],
+            vec![sock("Topology", "Bool"), sock("Field_0", "Float")],
+            vec![sock("Grid_0", "Float")],
+        ),
+        grid_node(
+            "SetBg",
+            "GeometryNodeSetGridBackground",
+            "FLOAT",
+            vec![
+                value("Background", SocketValue::Float(2.0)),
+                value("Update Inactive", SocketValue::Bool(true)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+        grid_node(
+            "Prune",
+            "GeometryNodeGridPrune",
+            "FLOAT",
+            vec![
+                value("Mode", SocketValue::Str("THRESHOLD".into())),
+                value("Threshold", SocketValue::Float(0.5)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+        grid_node(
+            "Clip",
+            "GeometryNodeGridClip",
+            "FLOAT",
+            vec![
+                value("Min X", int(1)),
+                value("Min Y", int(1)),
+                value("Min Z", int(1)),
+                value("Max X", int(4)),
+                value("Max Y", int(4)),
+                value("Max Z", int(4)),
+            ],
+            vec![sock("Grid", "Float")],
+        ),
+        grid_node(
+            "Info",
+            "GeometryNodeGridInfo",
+            "FLOAT",
+            vec![],
+            vec![
+                sock("Transform", "Matrix"),
+                sock("Background Value", "Float"),
+            ],
+        ),
+        node(
+            "Square",
+            "FunctionNodeMatrixMultiply",
+            &[],
+            vec![sock("Matrix", "Matrix"), sock("Matrix_001", "Matrix")],
+            vec![sock("Matrix", "Matrix")],
+        ),
+        grid_node(
+            "SetT",
+            "GeometryNodeSetGridTransform",
+            "FLOAT",
+            vec![sock("Transform", "Matrix")],
+            vec![sock("Is Valid", "Bool"), sock("Grid", "Float")],
+        ),
+        grid_node(
+            "Info2",
+            "GeometryNodeGridInfo",
+            "INT",
+            vec![],
+            vec![sock("Transform", "Matrix"), sock("Background Value", "Int")],
+        ),
+        grid_node(
+            "G2P",
+            "GeometryNodeGridToPoints",
+            "FLOAT",
+            vec![],
+            vec![sock("Points", "Geometry"), sock("Value", "Float")],
+        ),
+        node(
+            "StoreBg",
+            "GeometryNodeStoreNamedAttribute",
+            &[("data_type", "INT"), ("domain", "POINT")],
+            vec![
+                sock("Geometry", "Geometry"),
+                value("Selection", SocketValue::Bool(true)),
+                value("Name", SocketValue::Str("bg".into())),
+                sock("Value", "Int"),
+            ],
+            vec![sock("Geometry", "Geometry")],
+        ),
+        node(
+            "StoreValid",
+            "GeometryNodeStoreNamedAttribute",
+            &[("data_type", "BOOLEAN"), ("domain", "POINT")],
+            vec![
+                sock("Geometry", "Geometry"),
+                value("Selection", SocketValue::Bool(true)),
+                value("Name", SocketValue::Str("valid".into())),
+                sock("Value", "Bool"),
+            ],
+            vec![sock("Geometry", "Geometry")],
+        ),
+    ];
+    let wires = vec![
+        ("Topo.Topology", "F2G.Topology"),
+        ("Position.Position", "Length.Vector"),
+        ("Length.Value", "F2G.Field_0"),
+        ("F2G.Grid_0", "SetBg.Grid"),
+        ("SetBg.Grid", "Prune.Grid"),
+        ("Prune.Grid", "Clip.Grid"),
+        ("Clip.Grid", "Info.Grid"),
+        ("Info.Transform", "Square.Matrix"),
+        ("Info.Transform", "Square.Matrix_001"),
+        ("Clip.Grid", "SetT.Grid"),
+        ("Square.Matrix", "SetT.Transform"),
+        ("SetT.Grid", "Info2.Grid"),
+        ("SetT.Grid", "G2P.Grid"),
+        ("G2P.Points", "StoreBg.Geometry"),
+        ("Info2.Background Value", "StoreBg.Value"),
+        ("StoreBg.Geometry", "StoreValid.Geometry"),
+        ("SetT.Is Valid", "StoreValid.Value"),
+        ("StoreValid.Geometry", "Out.Geometry"),
+    ];
+    case("grid_edits", two_quads(vec![]), nodes, &wires)
 }

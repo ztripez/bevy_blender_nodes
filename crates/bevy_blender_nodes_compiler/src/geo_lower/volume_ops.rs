@@ -7,15 +7,18 @@
 mod emit;
 mod eval;
 mod lower;
+mod query;
 mod validate;
 
 pub(crate) use emit::emit;
 pub(crate) use eval::eval;
 pub(super) use lower::lower;
+pub use query::GridQueryInstr;
+pub(crate) use query::{emit_query, eval_query};
 pub(super) use validate::validate;
 
 use super::GeoReg;
-use bevy_blender_nodes_core::grid::{DistributeVolumeMode, GridValueType};
+use bevy_blender_nodes_core::grid::{DistributeVolumeMode, GridValueType, PruneMode};
 use serde::{Deserialize, Serialize};
 
 /// Resolution mode of Volume to Mesh.
@@ -207,6 +210,51 @@ pub enum VolumeOpInstr {
         /// `Threshold`.
         threshold: GeoReg,
     },
+    /// Blender's implicit conversion of a grid linked to a socket of another type.
+    ConvertGrid {
+        /// Grid value.
+        grid: GeoReg,
+        /// Type of the receiving socket.
+        value_type: GridValueType,
+    },
+    /// `GeometryNodeSetGridBackground`.
+    SetGridBackground {
+        /// `Grid`, already of `value_type`.
+        grid: GeoReg,
+        /// Node data type.
+        value_type: GridValueType,
+        /// `Background`.
+        background: GeoReg,
+        /// `Update Inactive`.
+        update_inactive: GeoReg,
+    },
+    /// `Grid` output of `GeometryNodeSetGridTransform`.
+    SetGridTransform {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Transform`.
+        transform: GeoReg,
+    },
+    /// `GeometryNodeGridPrune`.
+    PruneGrid {
+        /// `Grid`, already of `value_type`.
+        grid: GeoReg,
+        /// Node data type.
+        value_type: GridValueType,
+        /// `Mode`.
+        mode: PruneMode,
+        /// `Threshold`.
+        threshold: GeoReg,
+    },
+    /// `GeometryNodeGridClip`.
+    ClipGrid {
+        /// `Grid`.
+        grid: GeoReg,
+        /// `Min X`, `Y` and `Z`.
+        min: [GeoReg; 3],
+        /// `Max X`, `Y` and `Z`.
+        max: [GeoReg; 3],
+    },
     /// `GeometryNodeDistributePointsInGrid`.
     DistributePointsInGrid {
         /// `Grid`.
@@ -268,6 +316,11 @@ impl VolumeOpInstr {
                 | Self::MeshToDensityGrid { .. }
                 | Self::CubeGridTopology { .. }
                 | Self::FieldToGrid { .. }
+                | Self::ConvertGrid { .. }
+                | Self::SetGridBackground { .. }
+                | Self::SetGridTransform { .. }
+                | Self::PruneGrid { .. }
+                | Self::ClipGrid { .. }
         )
     }
 
@@ -278,7 +331,12 @@ impl VolumeOpInstr {
             Self::GridToMesh { grid, .. }
             | Self::StoreNamedGrid { grid, .. }
             | Self::GridToPoints { grid, .. }
-            | Self::DistributePointsInGrid { grid, .. } => vec![*grid],
+            | Self::DistributePointsInGrid { grid, .. }
+            | Self::ConvertGrid { grid, .. }
+            | Self::SetGridBackground { grid, .. }
+            | Self::SetGridTransform { grid, .. }
+            | Self::PruneGrid { grid, .. }
+            | Self::ClipGrid { grid, .. } => vec![*grid],
             Self::FieldToGrid { topology, .. } => vec![*topology],
             _ => Vec::new(),
         }
@@ -350,7 +408,7 @@ impl VolumeOpInstr {
             Self::FieldToGrid {
                 topology, field, ..
             } => vec![*topology, *field],
-            Self::GridToPoints { grid, .. } => vec![*grid],
+            Self::GridToPoints { grid, .. } | Self::ConvertGrid { grid, .. } => vec![*grid],
             Self::DistributePointsInVolume {
                 volume,
                 density,
@@ -367,6 +425,21 @@ impl VolumeOpInstr {
                 threshold,
                 ..
             } => vec![*grid, *density, *seed, *spacing, *threshold],
+            Self::SetGridBackground {
+                grid,
+                background,
+                update_inactive,
+                ..
+            } => vec![*grid, *background, *update_inactive],
+            Self::SetGridTransform { grid, transform } => vec![*grid, *transform],
+            Self::PruneGrid {
+                grid, threshold, ..
+            } => vec![*grid, *threshold],
+            Self::ClipGrid {
+                grid,
+                min: [a, b, c],
+                max: [d, e, f],
+            } => vec![*grid, *a, *b, *c, *d, *e, *f],
         }
     }
 }

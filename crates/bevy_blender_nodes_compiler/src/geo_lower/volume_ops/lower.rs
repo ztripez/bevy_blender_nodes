@@ -1,6 +1,6 @@
 //! Node to instruction lowering.
 
-use super::{VolumeMeshMode, VolumeOpInstr};
+use super::{GridQueryInstr, VolumeMeshMode, VolumeOpInstr};
 use crate::geo_lower::{
     AttrStorageType, GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope,
     eval_geo_socket, eval_geo_socket_in, has_incoming_link, node_prop_str, strings,
@@ -8,7 +8,7 @@ use crate::geo_lower::{
 };
 use crate::sockets;
 use bevy_blender_nodes_core::grid::{
-    DistributeVolumeMode, GridValueType, VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR,
+    DistributeVolumeMode, GridValueType, PruneMode, VOXEL_EXTENT_X_ATTR, VOXEL_EXTENT_Y_ATTR,
     VOXEL_EXTENT_Z_ATTR, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR, VOXEL_Z_ATTR,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
@@ -58,6 +58,22 @@ impl Node<'_, '_, '_, '_, '_> {
         } else {
             self.push(VolumeOpInstr::EmptyGrid)
         }
+    }
+
+    /// A Grid input converted to the node's `data_type`, as Blender converts on the link.
+    fn typed_grid(&mut self, name: &str) -> Option<(GeoReg, GridValueType)> {
+        let Some(value_type) = grid_type(self.source) else {
+            return self.unsupported("grid data type");
+        };
+        let grid = self.grid(name);
+        Some((
+            self.push(VolumeOpInstr::ConvertGrid { grid, value_type }),
+            value_type,
+        ))
+    }
+
+    fn query(&mut self, op: GridQueryInstr) -> GeoReg {
+        self.ctx.prog.push(GeoInstr::GridQuery(op))
     }
 
     fn unsupported<T>(&mut self, what: &str) -> Option<T> {
@@ -394,6 +410,68 @@ fn get_named_grid(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<Ge
     Some(n.push(op))
 }
 
+fn set_grid_background(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let (grid, value_type) = n.typed_grid("Grid")?;
+    let op = VolumeOpInstr::SetGridBackground {
+        grid,
+        value_type,
+        background: n.input("Background"),
+        update_inactive: n.input("Update Inactive"),
+    };
+    Some(n.push(op))
+}
+
+fn set_grid_transform(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<GeoReg> {
+    let (grid, _) = n.typed_grid("Grid")?;
+    let transform = n.input("Transform");
+    Some(if out_name == "Is Valid" {
+        n.query(GridQueryInstr::TransformValid { grid, transform })
+    } else {
+        n.push(VolumeOpInstr::SetGridTransform { grid, transform })
+    })
+}
+
+fn grid_info(n: &mut Node<'_, '_, '_, '_, '_>, out_name: &str) -> Option<GeoReg> {
+    let (grid, value_type) = n.typed_grid("Grid")?;
+    Some(if out_name == "Transform" {
+        n.query(GridQueryInstr::Transform { grid })
+    } else {
+        n.query(GridQueryInstr::Background { grid, value_type })
+    })
+}
+
+fn prune_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let mode = match n.menu("Mode", "mode", "THRESHOLD")?.as_str() {
+        "INACTIVE" => PruneMode::Inactive,
+        "THRESHOLD" => PruneMode::Threshold,
+        "SDF" => PruneMode::Sdf,
+        other => return n.unsupported(other),
+    };
+    let (grid, value_type) = n.typed_grid("Grid")?;
+    let threshold = if value_type == GridValueType::Bool {
+        n.ctx.prog.push(GeoInstr::ConstFloat(0.0))
+    } else {
+        n.input("Threshold")
+    };
+    let op = VolumeOpInstr::PruneGrid {
+        grid,
+        value_type,
+        mode,
+        threshold,
+    };
+    Some(n.push(op))
+}
+
+fn clip_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
+    let (grid, _) = n.typed_grid("Grid")?;
+    let op = VolumeOpInstr::ClipGrid {
+        grid,
+        min: [n.input("Min X"), n.input("Min Y"), n.input("Min Z")],
+        max: [n.input("Max X"), n.input("Max Y"), n.input("Max Z")],
+    };
+    Some(n.push(op))
+}
+
 /// Lowers a volume or grid node, or returns `None` for other nodes.
 pub(in crate::geo_lower) fn lower(
     node: &GraphNodeIr,
@@ -459,6 +537,11 @@ pub(in crate::geo_lower) fn lower(
         "GeometryNodeGridToPoints" => grid_to_points(n, out_name),
         "GeometryNodeDistributePointsInVolume" => distribute_in_volume(n),
         "GeometryNodeDistributePointsInGrid" => distribute_in_grid(n),
+        "GeometryNodeSetGridBackground" => set_grid_background(n),
+        "GeometryNodeSetGridTransform" => set_grid_transform(n, out_name),
+        "GeometryNodeGridInfo" => grid_info(n, out_name),
+        "GeometryNodeGridPrune" => prune_grid(n),
+        "GeometryNodeGridClip" => clip_grid(n),
         _ => None,
     }
 }

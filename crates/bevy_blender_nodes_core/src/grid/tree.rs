@@ -235,6 +235,12 @@ impl<T: Copy> Tree<T> {
         self.leaves.get(&BlockKey::of(c))
     }
 
+    /// Tile of the block containing `c`.
+    #[must_use]
+    pub fn tile(&self, c: IVec3) -> Option<&Tile<T>> {
+        self.tiles.get(&BlockKey::of(c))
+    }
+
     /// Leaf containing `c`, expanding a tile or background block when needed.
     pub fn leaf_mut(&mut self, c: IVec3) -> &mut Leaf<T> {
         let key = BlockKey::of(c);
@@ -274,6 +280,26 @@ impl<T: Copy> Tree<T> {
         let key = BlockKey::of(tile.origin);
         self.leaves.remove(&key);
         self.tiles.insert(key, tile);
+    }
+
+    /// Removes any leaf or tile of the block containing `c`, leaving background there.
+    pub fn remove_block(&mut self, c: IVec3) {
+        let key = BlockKey::of(c);
+        self.leaves.remove(&key);
+        self.tiles.remove(&key);
+    }
+
+    /// Origins of all stored leaves and tiles in traversal order.
+    #[must_use]
+    pub fn block_origins(&self) -> Vec<IVec3> {
+        let mut keys: Vec<BlockKey> = self
+            .leaves
+            .keys()
+            .chain(self.tiles.keys())
+            .copied()
+            .collect();
+        keys.sort_unstable();
+        keys.into_iter().map(BlockKey::origin).collect()
     }
 
     /// Leaves in `OpenVDB` traversal order.

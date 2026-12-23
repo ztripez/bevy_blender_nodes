@@ -1,0 +1,171 @@
+//! Grid editing nodes, checked against the `OpenVDB` behaviour Blender 5.2 relies on.
+
+use bevy_blender_nodes_core::GeoData;
+use bevy_blender_nodes_core::grid::tree::{Leaf, Tile, Tree};
+use bevy_blender_nodes_core::grid::{
+    GridClass, GridStorage, GridValue, GridValueType, PruneMode, VolumeGrid, clip_grid,
+    convert_grid, grid_background, grid_transform, grid_value, prune_grid, set_grid_background,
+    set_grid_transform, set_grid_transform_valid, socket_grid,
+};
+use bevy_math::{DMat4, IVec3, Mat4, Vec3};
+use std::sync::Arc;
+
+fn float_grid(tree: Tree<f32>) -> GeoData {
+    grid_value(Arc::new(VolumeGrid::float(
+        tree,
+        DMat4::IDENTITY,
+        GridClass::Unknown,
+    )))
+}
+
+fn float_tree(value: &GeoData) -> Tree<f32> {
+    match &socket_grid(value).expect("grid").data {
+        GridStorage::Float(tree) => tree.clone(),
+        _ => panic!("not a float grid"),
+    }
+}
+
+#[test]
+fn set_background_replaces_old_background_and_its_negation() {
+    let mut tree = Tree::new(3.0);
+    tree.set_off(IVec3::ZERO, 3.0);
+    tree.set_off(IVec3::X, -3.0);
+    tree.set_off(IVec3::Y, 1.0);
+    tree.set_on(IVec3::Z, 3.0);
+    let out = float_tree(&set_grid_background(
+        &float_grid(tree.clone()),
+        GridValue::Float(5.0),
+        false,
+    ));
+    assert_eq!(out.background(), 5.0);
+    assert_eq!(out.probe(IVec3::ZERO), (5.0, false));
+    assert_eq!(out.probe(IVec3::X), (-5.0, false));
+    assert_eq!(out.probe(IVec3::Y), (1.0, false));
+    assert_eq!(out.probe(IVec3::Z), (3.0, true));
+    assert_eq!(out.value(IVec3::splat(100)), 5.0);
+
+    let all = float_tree(&set_grid_background(
+        &float_grid(tree),
+        GridValue::Float(5.0),
+        true,
+    ));
+    assert_eq!(all.probe(IVec3::Y), (5.0, false));
+    assert_eq!(all.probe(IVec3::Z), (3.0, true));
+}
+
+#[test]
+fn a_null_grid_stays_null() {
+    let null = GeoData::default();
+    assert!(socket_grid(&set_grid_background(&null, GridValue::Float(1.0), true)).is_none());
+    assert!(!set_grid_transform_valid(&null, Mat4::IDENTITY));
+    assert_eq!(grid_transform(&null), Mat4::IDENTITY);
+    assert_eq!(grid_background(&null), GridValue::Float(0.0));
+}
+
+#[test]
+fn set_transform_rejects_singular_and_projective_matrices() {
+    let grid = float_grid(Tree::new(2.0));
+    let scale = Mat4::from_scale(Vec3::new(0.5, 2.0, 1.0));
+    assert!(set_grid_transform_valid(&grid, scale));
+    assert_eq!(grid_transform(&set_grid_transform(&grid, scale)), scale);
+
+    let singular = Mat4::from_scale(Vec3::new(1.0, 0.0, 1.0));
+    assert!(!set_grid_transform_valid(&grid, singular));
+    assert_eq!(
+        grid_transform(&set_grid_transform(&grid, singular)),
+        Mat4::IDENTITY
+    );
+    let mut projective = Mat4::IDENTITY;
+    projective.x_axis.w = 0.5;
+    assert!(!set_grid_transform_valid(&grid, projective));
+    assert_eq!(grid_background(&grid), GridValue::Float(2.0));
+}
+
+#[test]
+fn grids_convert_on_the_link() {
+    let mut tree = Tree::new(0.0);
+    tree.set_on(IVec3::ZERO, 2.7);
+    let int = convert_grid(&float_grid(tree), GridValueType::Int);
+    let grid = socket_grid(&int).expect("grid");
+    assert_eq!(grid.value_type(), GridValueType::Int);
+    match &grid.data {
+        GridStorage::Int(t) => assert_eq!(t.probe(IVec3::ZERO), (2, true)),
+        _ => panic!("not an int grid"),
+    }
+}
+
+#[test]
+fn clip_clears_voxels_outside_the_box() {
+    let mut tree = Tree::new(0.0);
+    tree.insert_tile(Tile {
+        origin: IVec3::ZERO,
+        value: 1.0,
+        active: true,
+    });
+    tree.set_on(IVec3::splat(20), 2.0);
+    let out = float_tree(&clip_grid(
+        &float_grid(tree),
+        IVec3::splat(2),
+        IVec3::splat(10),
+    ));
+    assert_eq!(out.probe(IVec3::splat(2)), (1.0, true));
+    assert_eq!(out.probe(IVec3::splat(7)), (1.0, true));
+    assert_eq!(out.probe(IVec3::new(1, 3, 3)), (0.0, false));
+    assert_eq!(out.probe(IVec3::splat(20)), (0.0, false));
+    assert_eq!(out.active_voxel_count(), 6 * 6 * 6);
+}
+
+#[test]
+fn prune_inactive_drops_inactive_leaves() {
+    let mut tree = Tree::new(0.0);
+    tree.set_off(IVec3::ZERO, 4.0);
+    tree.set_on(IVec3::splat(8), 1.0);
+    tree.set_off(IVec3::splat(9), 4.0);
+    let out = float_tree(&prune_grid(
+        &float_grid(tree),
+        PruneMode::Inactive,
+        GridValue::Float(0.0),
+    ));
+    assert!(out.leaf(IVec3::ZERO).is_none());
+    assert_eq!(out.probe(IVec3::ZERO), (0.0, false));
+    assert_eq!(out.probe(IVec3::splat(9)), (4.0, false));
+    assert_eq!(out.probe(IVec3::splat(8)), (1.0, true));
+}
+
+#[test]
+fn prune_threshold_merges_near_constant_leaves_to_their_median() {
+    let mut tree = Tree::new(0.0);
+    let mut leaf = Leaf::filled(IVec3::ZERO, 1.0, true);
+    leaf.values[0] = 1.004;
+    leaf.values[1] = 0.998;
+    tree.insert_leaf(leaf);
+    let mut rough = Leaf::filled(IVec3::splat(8), 1.0, true);
+    rough.values[3] = 1.5;
+    tree.insert_leaf(rough);
+    let out = float_tree(&prune_grid(
+        &float_grid(tree),
+        PruneMode::Threshold,
+        GridValue::Float(0.01),
+    ));
+    let tile = out.tile(IVec3::ZERO).expect("merged into a tile");
+    assert_eq!((tile.value, tile.active), (1.0, true));
+    assert!(out.leaf(IVec3::splat(8)).is_some());
+}
+
+#[test]
+fn prune_sdf_turns_inactive_leaves_into_inside_or_outside_tiles() {
+    let mut tree = Tree::new(0.3);
+    tree.insert_leaf(Leaf::filled(IVec3::ZERO, -0.2, false));
+    tree.insert_leaf(Leaf::filled(IVec3::new(8, 0, 0), 0.1, false));
+    tree.set_on(IVec3::new(16, 0, 0), 0.0);
+    let out = float_tree(&prune_grid(
+        &float_grid(tree),
+        PruneMode::Sdf,
+        GridValue::Float(0.0),
+    ));
+    let inside = out.tile(IVec3::ZERO).expect("inside tile");
+    assert_eq!((inside.value, inside.active), (-0.3, false));
+    assert!(out.leaf(IVec3::new(8, 0, 0)).is_none());
+    assert!(out.tile(IVec3::new(8, 0, 0)).is_none());
+    assert_eq!(out.probe(IVec3::new(16, 0, 0)), (0.0, true));
+}

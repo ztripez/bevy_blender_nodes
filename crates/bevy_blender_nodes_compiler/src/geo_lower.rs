@@ -1876,6 +1876,8 @@ pub enum GeoInstr {
     VolumeOp(volume_ops::VolumeOpInstr),
     /// Spatial proximity, raycast, and surface-sampling field queries.
     SpatialQuery(spatial_queries::SpatialQueryInstr),
+    /// Values and fields read from grid socket values.
+    GridQuery(volume_ops::GridQueryInstr),
 }
 
 /// Complete lowered Geometry Nodes SSA program for a [`ProjectIr`].
@@ -2813,6 +2815,7 @@ impl GeoInstr {
             Self::VolumeOp(op) => op.operand_regs(),
             Self::MeshTopo(op) => op.operand_regs(),
             Self::SpatialQuery(op) => op.operand_regs(),
+            Self::GridQuery(op) => op.operand_regs(),
             _ => matrices_utils::operand_regs(self),
         }
     }

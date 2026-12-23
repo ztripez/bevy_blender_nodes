@@ -126,6 +126,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeInputVoxelIndex": "Tiles are at most 8³ (`Extent` 8), and the background sample reports index 0 instead of `OpenVDB`'s infinite box.",
     "GeometryNodeFieldToGrid": "Tiles are at most 8³; the background value is evaluated at the index-space origin, not `OpenVDB`'s infinite box centre.",
     "GeometryNodeGridToPoints": "Tiles are at most 8³, so large constant regions give more tile points than Blender.",
+    "GeometryNodeGridPrune": "`Mode` must not be linked; merged regions are stored as 8³ tiles, and whole 4096³ nodes are not merged by `Threshold` or filled with inside tiles by `SDF`.",
     "GeometryNodeDistributePointsInVolume": "`Mode` must not be linked; `Random` uses its own Poisson sampler, not `OpenVDB`'s point scatter, so point positions and counts differ from Blender.",
     "GeometryNodeDistributePointsInGrid": "`Mode` must not be linked; `Random` uses its own Poisson sampler, not `OpenVDB`'s point scatter, so point positions and counts differ from Blender.",
     "GeometryNodePointsToSDFGrid": "Distances are the exact union of point spheres, not `OpenVDB`'s particle rasterizer; band values near the surface can differ.",
