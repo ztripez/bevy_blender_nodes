@@ -57,8 +57,28 @@ def attributes(mesh, include_internal=False):
         yield attr, kind, column(attr.data, field, width, dtype)
 
 
-def geometry_mesh(mesh, material_slots):
-    """Extract indexed polygons, per-face materials and typed domain attributes."""
+def vertex_group_attributes(mesh, group_names):
+    """Vertex groups as float point attributes, the way Blender's nodes read them.
+
+    Geometry Nodes see each vertex group as a float `POINT` attribute, with weight 0 where a
+    vertex is not in the group, and carry it through like any other attribute.
+    """
+    weights = np.zeros((len(group_names), len(mesh.vertices)), dtype=np.float32)
+    if group_names:
+        for vert in mesh.vertices:
+            for elem in vert.groups:
+                if 0 <= elem.group < len(group_names):
+                    weights[elem.group, vert.index] = elem.weight
+    return [{"name": name, "domain": "Point", "values": {"Float": weights[i].tolist()}}
+            for i, name in enumerate(group_names)]
+
+
+def geometry_mesh(mesh, material_slots, vertex_groups=()):
+    """Extract indexed polygons, per-face materials and typed domain attributes.
+
+    `vertex_groups` names the object's vertex groups (`obj.vertex_groups`), which the mesh
+    datablock's attribute collection does not list.
+    """
     offsets = [face.loop_start for face in mesh.polygons]
     if offsets:
         offsets.append(len(mesh.loops))
@@ -74,7 +94,8 @@ def geometry_mesh(mesh, material_slots):
         "face_materials": [material_slots[face.material_index] if material_slots else 0
                            for face in mesh.polygons],
         "attributes": [{"name": a.name, "domain": a.domain.title(), "values": {k: v.tolist()}}
-                       for a, k, v in attributes(mesh, include_internal=True)],
+                       for a, k, v in attributes(mesh, include_internal=True)]
+        + vertex_group_attributes(mesh, list(vertex_groups)),
     }
 
 

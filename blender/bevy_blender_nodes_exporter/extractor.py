@@ -411,7 +411,7 @@ def extract_project(root_obj, out_json_path, export_pack=True):
 
     def read_mesh(obj):
         slots = [material_index.get(s.material, 0) for s in obj.material_slots]
-        return mesh.geometry_mesh(obj.data, slots)
+        return mesh.geometry_mesh(obj.data, slots, [vg.name for vg in obj.vertex_groups])
 
     curves, meshes = {}, {}
     for obj in sorted(objects, key=lambda o: o.name):

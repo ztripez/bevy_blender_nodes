@@ -11,6 +11,7 @@ from mathutils import Vector
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bevy_blender_nodes_exporter import extractor, graphs
+from bevy_blender_nodes_exporter import mesh as mesh_export
 
 
 def check_curve_mappings():
@@ -56,6 +57,27 @@ def check_dynamic_sockets():
     record = graphs.node_record(switch)
     assert [item["identifier"] for item in record["dynamic_items"]] == ["Item_1", "Item_2"]
     bpy.data.node_groups.remove(tree)
+
+
+def check_evaluation_mesh_attributes():
+    """Vertex groups and internal layers reach node evaluation; the UV selection layer does not."""
+    data = bpy.data.meshes.new("Carried attributes")
+    data.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+    obj = bpy.data.objects.new("Carried attributes", data)
+    group = obj.vertex_groups.new(name="Weights")
+    group.add([1, 3], 0.25, "REPLACE")
+    mask = data.attributes.new(".sculpt_mask", "FLOAT", "POINT")
+    mask.data.foreach_set("value", [0.0, 0.5, 1.0, 0.5])
+    data.attributes.new(".sculpt_face_set", "INT", "FACE")
+    data.attributes.new(".uv_select_vert", "BOOLEAN", "CORNER")
+    record = mesh_export.geometry_mesh(data, [], [vg.name for vg in obj.vertex_groups])
+    by_name = {a["name"]: a for a in record["attributes"]}
+    assert by_name["Weights"] == {"name": "Weights", "domain": "Point", "values": {"Float": [0, 0.25, 0, 0.25]}}
+    assert by_name[".sculpt_mask"]["values"] == {"Float": [0.0, 0.5, 1.0, 0.5]}
+    assert by_name[".sculpt_face_set"]["domain"] == "Face"
+    assert ".uv_select_vert" not in by_name and ".edge_verts" not in by_name and "position" not in by_name
+    bpy.data.objects.remove(obj)
+    bpy.data.meshes.remove(data)
 
 
 def check_shader_channels():
@@ -600,6 +622,7 @@ def main():
     check_curve_mappings()
     check_shader_channels()
     check_byte_images()
+    check_evaluation_mesh_attributes()
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")
