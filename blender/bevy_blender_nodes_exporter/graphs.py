@@ -201,14 +201,76 @@ def node_record(node):
     return record
 
 
+def live_links(socket):
+    """Return the links Blender evaluates into an input socket."""
+    return [l for l in socket.links
+            if l.is_valid and not l.is_muted and l.from_socket.enabled and l.to_socket.enabled]
+
+
+ZONE_KINDS = ("Repeat", "Simulation", "Foreach", "Closure")
+
+
+def is_zone_node(node):
+    """Zone input and output nodes, which Blender cannot bypass one at a time."""
+    name = node.bl_idname
+    return name.endswith(("Input", "Output")) and any(kind in name for kind in ZONE_KINDS)
+
+
+def bypass_source(socket):
+    """Resolve an output of a muted node to the socket Blender passes through to it.
+
+    A muted node forwards one input to each output through its internal links.
+    Chains of muted nodes are followed. Blender gives an output with no internal link
+    its type's default, and forwards an unlinked input's own value. Neither can be
+    expressed as a link, so both raise instead of exporting a different value.
+    """
+    seen = set()
+    while socket.node.mute:
+        node = socket.node
+        where = f"{node.id_data.name}.{node.name}"
+        if node in seen:
+            raise ValueError(f"{where}: muted nodes form a cycle")
+        seen.add(node)
+        passed = [l.from_socket for l in node.internal_links if l.to_socket == socket]
+        if not passed:
+            raise ValueError(
+                f"{where}: muted node output `{socket.name}` has no pass-through input; "
+                "Blender outputs a default value here, which the exporter cannot represent"
+            )
+        incoming = live_links(passed[0])
+        if not incoming:
+            raise ValueError(
+                f"{where}: muted node passes the unlinked input `{passed[0].name}` to "
+                f"`{socket.name}`; link the input or remove the node"
+            )
+        if len(incoming) > 1:
+            raise ValueError(
+                f"{where}: muted node passes the multi-input `{passed[0].name}`; "
+                "remove the node or unmute it"
+            )
+        socket = incoming[0].from_socket
+    return socket
+
+
 def tree_record(tree):
-    """Serialize nodes and order multi-input edges according to their Blender sort IDs."""
-    nodes = sorted(tree.nodes, key=lambda n: not getattr(n, "is_active_output", False))
+    """Serialize nodes and order multi-input edges according to their Blender sort IDs.
+
+    Muted nodes are left out, and links leaving them are rewired to the input
+    Blender passes through (see `bypass_source`).
+    """
+    for node in tree.nodes:
+        if node.mute and is_zone_node(node):
+            raise ValueError(f"{tree.name}.{node.name}: muted zone nodes are unsupported")
+    nodes = sorted((n for n in tree.nodes if not n.mute),
+                   key=lambda n: not getattr(n, "is_active_output", False))
     links = []
     for link in tree.links:
         if link.is_valid and not link.is_muted and link.to_socket.enabled and link.from_socket.enabled:
-            links.append({"from_node": link.from_node.name, "from_socket": link.from_socket.identifier,
-                          "from_socket_name": link.from_socket.name, "to_node": link.to_node.name,
+            if link.to_node.mute:
+                continue
+            source = bypass_source(link.from_socket)
+            links.append({"from_node": source.node.name, "from_socket": source.identifier,
+                          "from_socket_name": source.name, "to_node": link.to_node.name,
                           "to_socket": link.to_socket.identifier, "to_socket_name": link.to_socket.name,
                           "multi_input_sort_id": link.multi_input_sort_id})
     # Blender stores the first visible multi-input link with the greatest sort ID.
@@ -231,7 +293,7 @@ def walk_trees(root):
             continue
         seen.add(tree)
         yield tree
-        pending.extend(n.node_tree for n in tree.nodes if getattr(n, "node_tree", None))
+        pending.extend(n.node_tree for n in tree.nodes if getattr(n, "node_tree", None) and not n.mute)
 
 
 def shader_tree(tree, root, modifier_targets):

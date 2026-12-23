@@ -59,6 +59,36 @@ def check_dynamic_sockets():
     bpy.data.node_groups.remove(tree)
 
 
+def check_muted_bypass():
+    """Muted nodes are rewired through their internal links, or rejected when Blender's value cannot be linked."""
+    tree = bpy.data.node_groups.new("Muted chain", "GeometryNodeTree")
+    tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    cube = tree.nodes.new("GeometryNodeMeshCube")
+    first = tree.nodes.new("GeometryNodeTriangulate")
+    second = tree.nodes.new("GeometryNodeSubdivideMesh")
+    out = tree.nodes.new("NodeGroupOutput")
+    tree.links.new(cube.outputs["Mesh"], first.inputs["Mesh"])
+    tree.links.new(first.outputs["Mesh"], second.inputs["Mesh"])
+    tree.links.new(second.outputs["Mesh"], out.inputs[0])
+    first.mute = second.mute = True
+    record = graphs.tree_record(tree)
+    assert {n["name"] for n in record["nodes"]} == {cube.name, out.name}
+    assert [(l["from_node"], l["from_socket"], l["to_node"]) for l in record["links"]] == [
+        (cube.name, "Mesh", out.name)
+    ]
+    math_node = tree.nodes.new("ShaderNodeMath")
+    position = tree.nodes.new("GeometryNodeSetPosition")
+    tree.links.new(math_node.outputs[0], position.inputs["Offset"])
+    math_node.mute = True
+    try:
+        graphs.tree_record(tree)
+    except ValueError as error:
+        assert "unlinked input" in str(error), error
+    else:
+        raise AssertionError("a muted node passing an unlinked input must be rejected")
+    bpy.data.node_groups.remove(tree)
+
+
 def check_evaluation_mesh_attributes():
     """Vertex groups and internal layers reach node evaluation; the UV selection layer does not."""
     data = bpy.data.meshes.new("Carried attributes")
@@ -623,6 +653,7 @@ def main():
     check_shader_channels()
     check_byte_images()
     check_evaluation_mesh_attributes()
+    check_muted_bypass()
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")
