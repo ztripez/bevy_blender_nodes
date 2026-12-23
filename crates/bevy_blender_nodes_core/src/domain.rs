@@ -1047,6 +1047,15 @@ impl GeoData {
             || (domain == AttrDomainIr::Point && self.points.is_empty() && self.curves.is_some())
         {
             self.store_spline_attribute(domain, &name_s, &col);
+        } else if name_s == "position" {
+            // A builtin attribute is written only on its own domain and type
+            // (`try_capture_fields_on_geometry`): point positions move, anything else is skipped.
+            if let (AttrDomainIr::Point, AttrColumn::Vec3(values)) = (domain, col)
+                && values.len() == self.points.positions.len()
+            {
+                self.points.positions = values;
+                crate::primitives::recompute_vertex_normals(&mut self.points);
+            }
         } else {
             self.points.attributes.insert((domain, name_s), col);
         }

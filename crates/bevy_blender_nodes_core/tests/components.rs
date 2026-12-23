@@ -241,3 +241,32 @@ fn mesh_to_points_transfers_vertex_values_to_edges_and_corners() {
         }
     }
 }
+
+/// Storing the builtin `position` writes the points only as a point vector, as Blender's
+/// `try_capture_fields_on_geometry` does; on another domain or type nothing is written.
+#[test]
+fn storing_position_moves_the_points_only_as_a_point_vector() {
+    let line = mesh_line(3, Vec3::ZERO, Vec3::X);
+    let lifted: Vec<Vec3> = line.points.positions.iter().map(|p| *p + Vec3::Z).collect();
+    let moved = line.clone().store_attribute_on(
+        AttrDomainIr::Point,
+        "position",
+        AttrColumn::Vec3(lifted.clone()),
+    );
+    assert_eq!(moved.points.positions, lifted);
+    assert!(moved.points.attributes.is_empty());
+    let floats = line.clone().store_attribute_on(
+        AttrDomainIr::Point,
+        "position",
+        AttrColumn::Float(vec![1.0; 3]),
+    );
+    assert_eq!(floats.points.positions, line.points.positions);
+    assert!(floats.points.attributes.is_empty());
+    let edges = line.clone().store_attribute_on(
+        AttrDomainIr::Edge,
+        "position",
+        AttrColumn::Vec3(vec![Vec3::ONE; 2]),
+    );
+    assert_eq!(edges.points.positions, line.points.positions);
+    assert!(edges.points.attributes.is_empty());
+}
