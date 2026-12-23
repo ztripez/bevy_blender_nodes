@@ -112,7 +112,7 @@ SHADER_MISSING_NOTES: dict[str, str] = {
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
 GEO_PARTIAL: dict[str, str] = {
-    "GeometryNodeMeshBoolean": "Uses the pure-Rust `manifold-rust` crate (Apache-2.0); Blender's triangle-to-polygon reassembly is ported. `Manifold` matches Blender's solver; `Exact` and `Float` use its exact-rational robust engine, so their topology and face order can differ from Blender. Open operands give an empty mesh (with a warning when `Hole Tolerant` is on). Instance meshes in `Mesh 2` must be inline. Per-operand material slots are not remapped.",
+    "GeometryNodeMeshBoolean": "Uses the pure-Rust `manifold-rust` crate (Apache-2.0); Blender's triangle-to-polygon reassembly is ported. `Manifold` matches Blender's solver; `Exact` and `Float` use its exact-rational robust engine: on the Blender test files the polygons and positions match, but vertex and face order differ from Blender's mesh arrangement, and topology can differ on coplanar cases. Open operands give an empty mesh (with a warning when `Hole Tolerant` is on). Instance meshes in `Mesh 2` must be inline. Per-operand material slots are not remapped.",
     "GeometryNodeInterpolateCurves": "Rotation and matrix guide attributes take the closest guide's value; guide materials are not copied.",
     "GeometryNodeSetCurveNormal": "`Mode` must be literal (unlinked).",
     "GeometryNodeSetInstanceTransform": "Shear and projective parts of the matrix are dropped.",
