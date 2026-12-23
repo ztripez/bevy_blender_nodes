@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/blender_parity"))
 
 from fetch_blends import assert_outside_repo, fetch_fixtures  # noqa: E402
+from geo_diff import cluster_key  # noqa: E402
 
 GEO_WORKER = ROOT / "tools/blender_parity/blender_geo_worker.py"
 SHADER_WORKER = ROOT / "tools/blender_parity/blender_shader_worker.py"
@@ -187,23 +188,26 @@ def run_geo_suite(
             rec = by_id[cre["test_id"]]
             rec["status"] = cre["status"]
             rec["detail"] = cre.get("detail", "")
+            if "diff" in cre:
+                rec["diff"] = cre["diff"]
 
     final_records: list[dict] = []
     for e in entries:
         rec = by_id[e["test_id"]]
         status = rec.get("status") or rec.get("stage", "SKIP_NON_MODIFIER")
-        final_records.append(
-            {
-                "suite": "geo",
-                "test_id": e["test_id"],
-                "category": e["test_id"].rsplit("/", 1)[0] if "/" in e["test_id"] else "root",
-                "status": status,
-                "detail": rec.get("detail", ""),
-                "ir_path": rec.get("ir_path", ""),
-                "geo_path": rec.get("geo_path", ""),
-                "nodes": rec.get("nodes", []),
-            }
-        )
+        final = {
+            "suite": "geo",
+            "test_id": e["test_id"],
+            "category": e["test_id"].rsplit("/", 1)[0] if "/" in e["test_id"] else "root",
+            "status": status,
+            "detail": rec.get("detail", ""),
+            "ir_path": rec.get("ir_path", ""),
+            "geo_path": rec.get("geo_path", ""),
+            "nodes": rec.get("nodes", []),
+        }
+        if status == "XFAIL_COMPARE" and "diff" in rec:
+            final["diff"] = rec["diff"]
+        final_records.append(final)
     return final_records
 
 
@@ -373,6 +377,37 @@ def verify_codegen_batch(cli: Path, target_dir: Path, geo_records: list[dict], w
     print(f"[codegen] All {len(members)} generated Bevy 0.20 plugin crates type-checked cleanly!", flush=True)
 
 
+def divergence_cluster_lines(xfails: list[dict]) -> list[str]:
+    """Render "Divergence clusters": compare failures grouped by root cause, largest first.
+
+    Geometry failures group by the worker's structured `diff` (see `geo_diff.cluster_key`):
+    attribute-set mismatches by (missing, extra) attributes, count mismatches by domain.
+    """
+    clusters: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    for r in xfails:
+        if r["suite"] == "geo":
+            kind, label = cluster_key(r.get("diff"), r.get("detail", ""))
+        else:
+            kind, label = "shader", "channel mismatch"
+        clusters[(r["suite"], kind, label)].append(r["test_id"])
+    lines = [
+        "",
+        f"## 5. Divergence clusters ({len(clusters)})",
+        "",
+        "`XFAIL_COMPARE` failures grouped by root cause, largest first. Attribute-set clusters list "
+        "the attributes Blender has that geo-bevy lacks (missing) and the reverse (extra); count "
+        "clusters list the domains whose sizes differ.",
+        "",
+        "| Suite | Kind | Cluster | Count | Fixtures |",
+        "| --- | --- | --- | ---: | --- |",
+    ]
+    for (suite, kind, label), ids in sorted(clusters.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        cell = label.replace("|", "\\|")
+        fixtures = ", ".join(f"`{t}`" for t in sorted(ids))
+        lines.append(f"| {suite} | {kind} | {cell} | {len(ids)} | {fixtures} |")
+    return lines
+
+
 def write_report(blender_src: Path, records: list[dict], out_path: Path) -> None:
     res = subprocess.run(
         ["git", "-C", str(blender_src), "describe", "--tags", "--always"],
@@ -449,11 +484,13 @@ def write_report(blender_src: Path, records: list[dict], out_path: Path) -> None
         detail = r["detail"].splitlines()[0].replace("|", "\\|")[:200]
         lines.append(f"| {r['suite']} | `{r['test_id']}` | {detail} |")
 
+    lines.extend(divergence_cluster_lines(xfails))
+
     passing = [r for r in records if r["status"] == "PASS"]
     lines.extend(
         [
             "",
-            f"## 5. Passing Upstream Blender Tests ({len(passing)})",
+            f"## 6. Passing Upstream Blender Tests ({len(passing)})",
             "",
             "| Suite | Test ID | Oracle Result |",
             "| --- | --- | --- |",
@@ -506,7 +543,14 @@ def main() -> int:
     if sh_entries:
         records.extend(run_shader_suite(args, cli, sh_entries, work_dir, cache_dir))
 
-    counts = Counter((r["suite"], r["status"]) for r in records)
+    # Full per-fixture results, including each compare failure's structured `diff`, and a
+    # report preview, both in the work dir so a run without --update-baseline can be read.
+    results_path = work_dir / "parity_results.json"
+    results_path.write_text(json.dumps(records, indent=2) + "\n")
+    preview_path = work_dir / "PARITY_REPORT.md"
+    write_report(blender_src, records, preview_path)
+    print(f"Wrote results ({results_path}) and report preview ({preview_path}).")
+
     print("\n=== Blender Parity Summary ===")
     for suite in ("geo", "shader"):
         suite_recs = [r for r in records if r["suite"] == suite]

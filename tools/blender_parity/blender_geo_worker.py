@@ -26,7 +26,25 @@ sys.path.insert(0, str(ROOT / "blender"))
 from bevy_blender_nodes_exporter.extractor import extract_project  # noqa: E402
 from bevy_blender_nodes_exporter.graphs import walk_trees  # noqa: E402
 
-THRESHOLD = 1e-4
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from geo_diff import THRESHOLD, diff_geometries  # noqa: E402
+
+# `foreach_get` property and component count per Blender attribute data type.
+ATTR_READERS = {
+    "FLOAT": ("value", 1),
+    "INT": ("value", 1),
+    "INT8": ("value", 1),
+    "BOOLEAN": ("value", 1),
+    "FLOAT2": ("vector", 2),
+    "INT32_2D": ("value", 2),
+    "INT16_2D": ("value", 2),
+    "FLOAT_VECTOR": ("vector", 3),
+    "FLOAT_COLOR": ("color", 4),
+    "BYTE_COLOR": ("color", 4),
+    "QUATERNION": ("value", 4),
+    "FLOAT4X4": ("value", 16),
+}
+SNAPSHOT_DOMAINS = ("POINT", "EDGE", "FACE", "CORNER", "CURVE", "INSTANCE")
 
 
 def collect_modifier_nodes(obj) -> list[str]:
@@ -247,6 +265,93 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     return mesh
 
 
+def read_attribute_values(attr, size: int) -> list | None:
+    """Read a Blender attribute's values as plain Python values, or None if unreadable."""
+    reader = ATTR_READERS.get(attr.data_type)
+    if reader is None or size == 0:
+        return [] if reader is not None else None
+    prop, ncomp = reader
+    flat = [0] * (size * ncomp) if attr.data_type in {"INT", "INT8", "BOOLEAN", "INT32_2D", "INT16_2D"} else [0.0] * (size * ncomp)
+    try:
+        attr.data.foreach_get(prop, flat)
+    except Exception:
+        return None
+    if attr.data_type == "BOOLEAN":
+        return [bool(v) for v in flat]
+    if ncomp == 1:
+        return flat
+    return [flat[i:i + ncomp] for i in range(0, len(flat), ncomp)]
+
+
+def snapshot_geometry(data) -> dict:
+    """Snapshot a Mesh, Curves or PointCloud datablock for `geo_diff.diff_geometries`.
+
+    Reads the same `data.attributes` collection Blender's `unit_test_compare` walks, so
+    built-in and internal (dot-prefixed) attributes are included.
+    """
+    group = data.attributes
+    counts: dict[str, int] = {}
+    for domain in SNAPSHOT_DOMAINS:
+        try:
+            counts[domain] = int(group.domain_size(domain))
+        except Exception:
+            continue
+    if isinstance(data, bpy.types.Mesh):
+        counts.update(
+            POINT=len(data.vertices), EDGE=len(data.edges), FACE=len(data.polygons), CORNER=len(data.loops)
+        )
+    attributes: dict[str, dict] = {}
+    for attr in group:
+        size = counts.get(attr.domain, len(attr.data))
+        attributes[attr.name] = {
+            "domain": attr.domain,
+            "data_type": attr.data_type,
+            "values": read_attribute_values(attr, size),
+        }
+    return {"counts": counts, "attributes": attributes}
+
+
+def snapshot_point_cloud_geo(pc: dict | None) -> dict:
+    """Snapshot geo-bevy's evaluated point cloud JSON in the `geo_diff` format."""
+    pc = pc or {}
+    positions = pc.get("positions", [])
+    attributes = {"position": {"domain": "POINT", "data_type": "FLOAT_VECTOR", "values": positions}}
+    if pc.get("radii"):
+        attributes["radius"] = {"domain": "POINT", "data_type": "FLOAT", "values": pc["radii"]}
+    for attr in pc.get("attributes", []):
+        attributes.setdefault(
+            attr["name"], {"domain": attr["domain"], "data_type": attr["data_type"], "values": attr["values"]}
+        )
+    return {"counts": {"POINT": len(positions)}, "attributes": attributes}
+
+
+def safe_diff(expected_fn, actual_fn) -> dict:
+    """Run `diff_geometries` on lazily built snapshots; a failure becomes an `error` entry.
+
+    With an `actual_fn` returning None, `expected_fn` must return the finished diff.
+    """
+    try:
+        actual = actual_fn()
+        if actual is None:
+            return expected_fn()
+        return diff_geometries(expected_fn(), actual)
+    except Exception as exc:
+        return {"error": f"diff failed: {exc}"}
+
+
+def legacy_curve_count_diff(geo: dict, exp_obj) -> dict:
+    """Count-only diff for a legacy CURVE expected_object, which has no attribute API."""
+    exp_eval = exp_obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    exp_splines = list(exp_eval.data.splines)
+    exp_points = sum(len(sp.bezier_points if sp.type == "BEZIER" else sp.points) for sp in exp_splines)
+    splines = geo.get("curves", [])
+    act_points = sum(len(sp.get("positions", [])) for sp in splines)
+    return diff_geometries(
+        {"counts": {"CURVE": len(exp_splines), "POINT": exp_points}, "attributes": {}},
+        {"counts": {"CURVE": len(splines), "POINT": act_points}, "attributes": {}},
+    )
+
+
 def compare_legacy_curve(geo: dict, exp_obj) -> tuple[bool, str]:
     """Compare evaluated curves against a legacy Blender CURVE expected_object."""
     splines = geo.get("curves", [])
@@ -301,6 +406,12 @@ def run_compare(jobs: list[dict], out_path: Path) -> None:
                 actual_mesh = build_mesh_from_geo(geo, exp_obj.data)
                 try:
                     cmp_result = exp_obj.data.unit_test_compare(mesh=actual_mesh, threshold=THRESHOLD)
+                    if cmp_result != "Same":
+                        # Diff only after Blender's comparator has failed, against the very
+                        # mesh it compared, before `validate()` can change it.
+                        record["diff"] = safe_diff(
+                            lambda: snapshot_geometry(exp_obj.data), lambda: snapshot_geometry(actual_mesh)
+                        )
                     invalid = actual_mesh.validate(verbose=False)
                 finally:
                     bpy.data.meshes.remove(actual_mesh)
@@ -311,22 +422,33 @@ def run_compare(jobs: list[dict], out_path: Path) -> None:
                 if ok and invalid:
                     ok = False
                     cmp_result = "Invalid Mesh (mesh.validate() returned True)"
+                    record["diff"] = {"error": "mesh.validate() reported an invalid mesh"}
                 record["status"] = "PASS" if ok else "XFAIL_COMPARE"
                 record["detail"] = cmp_result
+                if ok:
+                    record.pop("diff", None)
             elif exp_obj.type == "CURVE":
                 ok, detail = compare_legacy_curve(geo, exp_obj)
                 record["status"] = "PASS" if ok else "XFAIL_COMPARE"
                 record["detail"] = detail
+                if not ok:
+                    record["diff"] = safe_diff(lambda: legacy_curve_count_diff(geo, exp_obj), lambda: None)
             elif exp_obj.type == "POINTCLOUD":
                 ok, detail = compare_point_cloud(geo, exp_obj)
                 record["status"] = "PASS" if ok else "XFAIL_COMPARE"
                 record["detail"] = detail
+                if not ok:
+                    record["diff"] = safe_diff(
+                        lambda: snapshot_geometry(exp_obj.data),
+                        lambda: snapshot_point_cloud_geo(geo.get("point_cloud")),
+                    )
             else:
                 record["status"] = "SKIP_NON_MODIFIER"
                 record["detail"] = f"comparison for {exp_obj.type} not implemented yet"
         except Exception as exc:
             record["status"] = "XFAIL_COMPARE"
             record["detail"] = f"compare error: {exc}\n{traceback.format_exc(limit=3)}"
+            record.setdefault("diff", {"error": f"compare error: {exc}"})
         results.append(record)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
