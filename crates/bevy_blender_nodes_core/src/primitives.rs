@@ -595,6 +595,11 @@ where
             *dst = mat_fn(f);
         }
     }
+    // A stored `material_index` column would shadow the new indices on read.
+    geo.points.attributes.remove(&(
+        bevy_blender_nodes_ir::AttrDomainIr::Face,
+        "material_index".to_owned(),
+    ));
     geo
 }
 

@@ -219,6 +219,14 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
         face_materials = [
             slot_of.get(geo_mats[m], m) if 0 <= m < len(geo_mats) else m for m in face_materials
         ]
+    # A stored `material_index` attribute already holds slot indices, as in Blender.
+    for attr in mesh_data.get("attributes", []):
+        if attr["name"] == "material_index" and attr["domain"] == "FACE":
+            values = attr["values"]
+            if isinstance(values, dict):
+                values = next(iter(values.values()), [])
+            if len(values) == len(face_materials):
+                face_materials = [int(v) for v in values]
     if len(face_materials) == len(mesh.polygons) and len(mesh.polygons) > 0:
         if any(m != 0 for m in face_materials) or "material_index" in expected_mesh.attributes:
             mesh.polygons.foreach_set("material_index", face_materials)
