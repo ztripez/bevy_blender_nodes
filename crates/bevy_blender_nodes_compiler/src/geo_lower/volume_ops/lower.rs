@@ -89,7 +89,8 @@ impl Node<'_, '_, '_, '_, '_> {
         }
     }
 
-    /// Identifier chosen on an unconnected Menu input or enum property.
+    /// Item chosen on an unconnected Menu input or enum property, as an upper snake case
+    /// identifier or display name.
     fn menu(&mut self, socket: &str, property: &str, default: &str) -> Option<String> {
         if self.linked(socket) {
             return self.unsupported(&format!("linked {socket}"));
@@ -99,7 +100,9 @@ impl Node<'_, '_, '_, '_, '_> {
                 .and_then(|s| s.default_value.as_ref())
                 .and_then(SocketValue::as_str)
                 .unwrap_or_else(|| node_prop_str(self.source, property, default))
-                .to_ascii_uppercase(),
+                .trim()
+                .to_ascii_uppercase()
+                .replace([' ', '-'], "_"),
         )
     }
 }
@@ -447,7 +450,7 @@ fn sample_grid(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
         .menu("Interpolation", "interpolation_mode", "TRILINEAR")?
         .as_str()
     {
-        "NEAREST" => GridInterpolation::Nearest,
+        "NEAREST" | "NEAREST_NEIGHBOR" => GridInterpolation::Nearest,
         "TRILINEAR" => GridInterpolation::TriLinear,
         "TRIQUADRATIC" => GridInterpolation::TriQuadratic,
         other => return n.unsupported(other),
@@ -475,8 +478,8 @@ fn sample_grid_index(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
 fn dilate_erode(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
     let connectivity = match n.menu("Connectivity", "connectivity", "FACE")?.as_str() {
         "FACE" => Connectivity::Face,
-        "FACE_EDGE" => Connectivity::FaceEdge,
-        "FACE_EDGE_VERTEX" => Connectivity::FaceEdgeVertex,
+        "FACE_EDGE" | "EDGE" => Connectivity::FaceEdge,
+        "FACE_EDGE_VERTEX" | "VERTEX" => Connectivity::FaceEdgeVertex,
         other => return n.unsupported(other),
     };
     let policy = match n.menu("Tiles", "tiles", "PRESERVE")?.as_str() {
@@ -577,11 +580,11 @@ fn advect(n: &mut Node<'_, '_, '_, '_, '_>) -> Option<GeoReg> {
         .menu("Integration Scheme", "integration_scheme", "RK3")?
         .as_str()
     {
-        "SEMI" => AdvectScheme::SemiLagrangian,
-        "MID" => AdvectScheme::Midpoint,
-        "RK3" => AdvectScheme::RungeKutta3,
-        "RK4" => AdvectScheme::RungeKutta4,
-        "MAC" => AdvectScheme::MacCormack,
+        "SEMI" | "SEMI_LAGRANGIAN" => AdvectScheme::SemiLagrangian,
+        "MID" | "MIDPOINT" => AdvectScheme::Midpoint,
+        "RK3" | "RUNGE_KUTTA_3" => AdvectScheme::RungeKutta3,
+        "RK4" | "RUNGE_KUTTA_4" => AdvectScheme::RungeKutta4,
+        "MAC" | "MACCORMACK" => AdvectScheme::MacCormack,
         "BFECC" => AdvectScheme::Bfecc,
         other => return n.unsupported(other),
     };
