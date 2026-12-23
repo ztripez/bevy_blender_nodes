@@ -372,8 +372,10 @@ impl EvaluatedSpline {
         let l0 = self.cumulative_lengths[idx];
         let l1 = self.cumulative_lengths[idx + 1];
         let seg_len = l1 - l0;
+        // Blender's `length_parameterize::sample_at_length` multiplies by the inverse length;
+        // dividing rounds differently and tilts short trimmed segments.
         let alpha = if seg_len > 1e-12 {
-            ((target - l0) / seg_len).clamp(0.0, 1.0)
+            ((target - l0) * (1.0 / seg_len)).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -409,6 +411,24 @@ impl EvaluatedSpline {
             radius: self.radii[idx] + (self.radii[idx + 1] - self.radii[idx]) * alpha,
             tilt: self.tilts[idx] + (self.tilts[idx + 1] - self.tilts[idx]) * alpha,
         }
+    }
+}
+
+/// Blender's `math::interpolate` / `attribute_math::mix2`: `a * (1 - t) + b * t`.
+///
+/// glam's `lerp` evaluates `a + (b - a) * t`, which rounds differently.
+pub(crate) fn mix_vec3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    a * (1.0 - t) + b * t
+}
+
+/// Blender's `math::normalize`: divides by the length (glam multiplies by its reciprocal) and
+/// returns zero for vectors with a squared length at or below `1e-35`.
+pub(crate) fn normalize_div(v: Vec3) -> Vec3 {
+    let len_sq = v.length_squared();
+    if len_sq > 1.0e-35 {
+        v / len_sq.sqrt()
+    } else {
+        Vec3::ZERO
     }
 }
 
@@ -455,9 +475,17 @@ impl EvaluatedCurve {
     pub fn circle(resolution: u32, radius: f32) -> Self {
         let res = resolution.max(3) as usize;
         let mut pts = Vec::with_capacity(res);
+        // Blender divides `2 * M_PI` in double, steps in float and evaluates the C `cos`/`sin`
+        // in double before rounding each coordinate back to float.
+        let step = (std::f64::consts::TAU / res as f64) as f32;
+        let r = f64::from(radius);
         for i in 0..res {
-            let a = TAU * (i as f32) / (res as f32);
-            pts.push(Vec3::new(radius * a.cos(), radius * a.sin(), 0.0));
+            let theta = f64::from(step * i as f32);
+            pts.push(Vec3::new(
+                (r * theta.cos()) as f32,
+                (r * theta.sin()) as f32,
+                0.0,
+            ));
         }
         Self {
             splines: vec![EvaluatedSpline::from_polyline(

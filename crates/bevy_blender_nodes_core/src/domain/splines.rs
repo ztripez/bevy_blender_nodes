@@ -437,7 +437,10 @@ impl AttrColumn {
                 rows.map(|(a, b, t)| if t < 0.5 { v[a] } else { v[b] })
                     .collect(),
             ),
-            Self::Vec3(v) => Self::Vec3(rows.map(|(a, b, t)| v[a].lerp(v[b], t)).collect()),
+            Self::Vec3(v) => Self::Vec3(
+                rows.map(|(a, b, t)| crate::curves::mix_vec3(v[a], v[b], t))
+                    .collect(),
+            ),
             Self::Color(v) => Self::Color(
                 rows.map(|(a, b, t)| std::array::from_fn(|j| mix(v[a][j], v[b][j], t)))
                     .collect(),
