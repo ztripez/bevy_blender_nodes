@@ -631,6 +631,14 @@ fn floats(geo: &GeoData, domain: Domain, name: &str) -> Vec<f32> {
 }
 
 #[test]
+fn a_chain_of_fields_sharing_operands_compiles_and_agrees() {
+    // M0 = 2i and M1 = 3i, then each adds the two before it, so M29 = F(32) i.
+    let geo = both("shared_operand_chain");
+    let expected: Vec<f32> = (0..6u16).map(|i| 2_178_309.0 * f32::from(i)).collect();
+    assert_eq!(floats(&geo, Domain::Point, "chain"), expected);
+}
+
+#[test]
 fn output_attribute_is_stored_on_its_domain() {
     let geo = both("output_attribute_corner");
     assert_eq!(

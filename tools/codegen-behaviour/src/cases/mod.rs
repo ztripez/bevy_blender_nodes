@@ -15,6 +15,7 @@ mod mesh_scale;
 mod object_info;
 mod output_attributes;
 mod params;
+mod shared_operands;
 mod spatial;
 mod statistics;
 mod strings;
@@ -48,6 +49,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(params::all());
     cases.extend(object_info::all());
     cases.extend(text::all());
+    cases.extend(shared_operands::all());
     cases
 }
 

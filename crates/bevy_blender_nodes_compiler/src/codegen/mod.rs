@@ -4,6 +4,7 @@
 //! - [`wesl_fragment`]: OpenPBR `1.1.2` WESL fragment shader (`shaders/fragment.wesl`)
 //! - [`rust_ssa`]: Two-stage pure-Rust SSA (`evaluate_creation` + `evaluate_dynamic`)
 
+mod closure_erasure;
 pub mod material_ext;
 mod menu_items;
 pub mod rust_ssa;
@@ -205,7 +206,8 @@ bevy_math = {{ version = "0.20.1", features = ["serialize"] }}
             fnv1a_u32(&fragment_wesl),
         ],
     );
-    let syntax = syn::parse_file(&raw_rs)?;
+    let mut syntax = syn::parse_file(&raw_rs)?;
+    closure_erasure::erase_deep_closures(&mut syntax);
     let lib_rs = prettyplease::unparse(&syntax);
 
     Ok(GeneratedCrateFiles {
