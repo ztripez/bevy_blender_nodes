@@ -325,6 +325,28 @@ def check_muted_bypass():
     bpy.data.node_groups.remove(tree)
 
 
+def check_invalid_list_links():
+    """A list linked into a single-value input reads the type's default, as Blender evaluates it."""
+    tree = bpy.data.node_groups.new("List into single value", "GeometryNodeTree")
+    to_list = tree.nodes.new("GeometryNodeFieldToList")
+    to_list.list_items.new("FLOAT", "Float")
+    repeat_in = tree.nodes.new("GeometryNodeRepeatInput")
+    repeat_out = tree.nodes.new("GeometryNodeRepeatOutput")
+    repeat_in.pair_with_output(repeat_out)
+    repeat_in.inputs["Iterations"].default_value = 3
+    link = tree.links.new(to_list.outputs[0], repeat_in.inputs["Iterations"])
+    tree.update_tag()
+    bpy.context.view_layer.update()
+    assert not link.is_valid, "a list into Iterations must be an invalid link"
+    record = graphs.tree_record(tree)
+    node = next(n for n in record["nodes"] if n["name"] == repeat_in.name)
+    iterations = next(s for s in node["inputs"] if s["identifier"] == "Iterations")
+    assert iterations["default_value"] == 0, iterations
+    assert not any(l["to_node"] == repeat_in.name and l["to_socket"] == "Iterations"
+                   for l in record["links"])
+    bpy.data.node_groups.remove(tree)
+
+
 def check_evaluation_mesh_attributes():
     """Vertex groups and internal layers reach node evaluation; the UV selection layer does not."""
     data = bpy.data.meshes.new("Carried attributes")
@@ -975,6 +997,7 @@ def main():
     check_byte_images()
     check_evaluation_mesh_attributes()
     check_muted_bypass()
+    check_invalid_list_links()
     check_attribute_inputs()
     check_evaluated_meshes()
     check_curves_targets(out / "curves")

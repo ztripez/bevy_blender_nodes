@@ -53,6 +53,8 @@ mod guides;
 mod import_vdb;
 #[path = "cases/instance_nodes.rs"]
 mod instance_nodes;
+#[path = "cases/lists.rs"]
+mod lists;
 #[path = "cases/matrices_utils.rs"]
 mod matrices_utils;
 #[path = "cases/mesh_boolean.rs"]

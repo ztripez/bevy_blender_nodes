@@ -13,6 +13,7 @@ mod duplicate;
 mod enable_output;
 mod fields_attrs;
 pub(crate) mod instance_nodes;
+mod list_broadcast;
 mod matrices_utils;
 pub mod mesh_bevel;
 pub mod mesh_boolean;
@@ -3512,6 +3513,7 @@ pub(super) fn eval_geo_node_out(
     };
     let reg = lower_resolved_node(node, out_ident, out_name, scope, ctx, depth);
     let reg = volume_ops::grid_function(ctx.prog, reg);
+    let reg = list_broadcast::broadcast_lists(node, reg, scope, ctx);
 
     scope.resolving.remove(&memo_key);
     scope.memo.insert(memo_key, reg);

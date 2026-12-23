@@ -1023,3 +1023,30 @@ fn vectors_become_the_mean_of_their_components_in_float_sockets() {
         assert!((got - want).abs() < 1e-6, "{mean:?}");
     }
 }
+
+#[test]
+fn math_over_lists_runs_per_item_in_both_backends() {
+    let geo = both("list_math");
+    let picked = floats(&geo, Domain::Point, "picked");
+    // Items 0..5 repeat the three-item list; the sixth point reads past the list's end.
+    assert_eq!(picked.len(), 6);
+    assert_eq!(picked[3].to_bits(), picked[0].to_bits());
+    assert_eq!(picked[4].to_bits(), picked[1].to_bits());
+    assert!((picked[1] - picked[0] - 1.0).abs() > 1e-6, "{picked:?}");
+    assert_eq!(picked[5].to_bits(), 0.0_f32.to_bits());
+}
+
+#[test]
+fn get_item_with_a_list_index_gathers_in_both_backends() {
+    let geo = both("list_gather");
+    assert_eq!(ints(&geo, Domain::Point, "gathered"), [6, 4, 2, 0, 0, 0]);
+}
+
+#[test]
+fn a_list_travels_through_a_repeat_zone_in_both_backends() {
+    let geo = both("list_repeat");
+    assert_eq!(
+        floats(&geo, Domain::Point, "picked"),
+        [2.0, 3.0, 4.0, 0.0, 0.0, 0.0]
+    );
+}

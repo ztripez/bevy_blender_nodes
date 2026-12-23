@@ -13,7 +13,7 @@ mod validate;
 
 pub(crate) use emit::emit;
 pub(crate) use eval::eval;
-pub(super) use function::{grid_function, is_grid};
+pub(super) use function::{grid_function, is_grid, retire, signature};
 pub(super) use lower::lower;
 pub use query::GridQueryInstr;
 pub(crate) use query::{emit_query, eval_query};

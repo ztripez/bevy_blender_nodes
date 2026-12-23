@@ -10,6 +10,7 @@ mod colors;
 mod conversions;
 mod curves;
 mod instances;
+mod lists;
 mod mesh_bevel;
 mod mesh_boolean;
 mod mesh_scale;
@@ -56,6 +57,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(subdivision::all());
     cases.extend(object_modifiers::all());
     cases.extend(conversions::all());
+    cases.extend(lists::all());
     cases
 }
 

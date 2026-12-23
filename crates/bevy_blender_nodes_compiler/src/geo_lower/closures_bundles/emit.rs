@@ -371,6 +371,25 @@ pub(crate) fn emit_rust_field_instr(
     cb: &CbInstr,
     has_dynamic: bool,
 ) -> bool {
+    if matches!(
+        cb,
+        CbInstr::FieldToList { .. } | CbInstr::FilterList { .. } | CbInstr::SortList { .. }
+    ) {
+        // A list does not depend on the element that reads it: build it once, as the
+        // interpreter caches it, instead of once per read.
+        let id = r.0;
+        let ty = kind.rust_type_str();
+        let body = rust_field_expr(kinds, kind, cb);
+        let _ = writeln!(
+            out,
+            "        let val_{id}: {ty} = {{ let g = &empty_geo; let dom = AttrDomainIr::Point; let i = 0_usize; let _ = (g, dom, i); {body} }};"
+        );
+        let _ = writeln!(
+            out,
+            "        let reg_{id} = |_g: &GeoData, _dom: AttrDomainIr, _i: usize| -> {ty} {{ val_{id}.clone() }};"
+        );
+        return true;
+    }
     let CbInstr::ClosureListRun {
         slot,
         count,

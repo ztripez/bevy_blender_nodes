@@ -997,6 +997,28 @@ fn collect_paired_items(
     (items, in_socks, out_socks)
 }
 
+/// Gives grid and list items the type their initial values carry, and returns which items are
+/// grids. A grid item travels like geometry, and a list item carries the whole list from one
+/// iteration to the next.
+fn mark_value_items(
+    items: &mut [ZoneItemDesc],
+    init_regs: &[GeoReg],
+    prog: &GeoSsaProgram,
+) -> Vec<bool> {
+    let grid_items: Vec<bool> = init_regs
+        .iter()
+        .map(|&r| super::volume_ops::is_grid(prog, r))
+        .collect();
+    for ((item, &init), &grid) in items.iter_mut().zip(init_regs).zip(&grid_items) {
+        if grid {
+            item.dyn_type = DynType::Geometry;
+        } else if super::list_broadcast::is_list(prog, init) {
+            item.dyn_type = DynType::List(Box::new(item.dyn_type.clone()));
+        }
+    }
+    grid_items
+}
+
 fn lower_repeat_zone(
     repeat_out: &GraphNodeIr,
     requested_out_id: &str,
@@ -1023,14 +1045,7 @@ fn lower_repeat_zone(
         .iter()
         .map(|s| eval_geo_socket(repeat_in, s, scope, ctx, depth + 1))
         .collect();
-    // A grid item travels like geometry; its registers are marked as grids.
-    let grid_items: Vec<bool> = init_regs
-        .iter()
-        .map(|&r| super::volume_ops::is_grid(ctx.prog, r))
-        .collect();
-    for (item, _) in items.iter_mut().zip(&grid_items).filter(|(_, g)| **g) {
-        item.dyn_type = DynType::Geometry;
-    }
+    let grid_items = mark_value_items(&mut items, &init_regs, ctx.prog);
 
     let in_body = collect_zone_body_nodes(scope.tree, &repeat_in.name, &repeat_out.name, false);
     let mut body_scope = prepare_zone_body_scope(

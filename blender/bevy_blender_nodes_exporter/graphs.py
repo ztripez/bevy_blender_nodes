@@ -342,7 +342,49 @@ def tree_record(tree):
         order = order + 1 if target == previous else 0
         link["multi_input_sort_id"] = order
         previous = target
-    return {"name": tree.name, "nodes": [node_record(n) for n in nodes], "links": links}
+    records = [node_record(n) for n in nodes]
+    apply_invalid_list_links(tree, records)
+    return {"name": tree.name, "nodes": records, "links": links}
+
+
+# What a socket reads from a list linked into a socket that takes no lists: Blender keeps the
+# invalid link, and `SocketValueVariant::extract` gives the type's default-constructed value.
+LIST_LINK_VALUES = {"NodeSocketFloat": 0.0, "NodeSocketInt": 0, "NodeSocketBool": False,
+                    "NodeSocketVector": [0.0, 0.0, 0.0], "NodeSocketColor": [0.0, 0.0, 0.0, 0.0],
+                    "NodeSocketString": ""}
+
+
+def list_link_value(bl_idname):
+    """The value a socket of type `bl_idname` reads from an invalid list link, or None."""
+    for prefix, value in LIST_LINK_VALUES.items():
+        if bl_idname.startswith(prefix):
+            return value
+    return None
+
+
+def apply_invalid_list_links(tree, records):
+    """Give each input fed by an invalid list link the value Blender evaluates it to.
+
+    Blender draws a list linked into a single-value or field input as an invalid link but still
+    evaluates it, and the input then reads its type's default value instead of its own.
+    """
+    by_name = {r["name"]: r for r in records}
+    for link in tree.links:
+        if link.is_valid or link.is_muted or not (link.to_socket.enabled and link.from_socket.enabled):
+            continue
+        if link.from_socket.display_shape != "LIST" or link.to_socket.display_shape == "LIST":
+            continue
+        record = by_name.get(link.to_node.name)
+        if record is None:
+            continue
+        value = list_link_value(link.to_socket.bl_idname)
+        where = f"{tree.name}.{link.to_node.name}"
+        if value is None:
+            raise ValueError(f"{where}: a list linked into `{link.to_socket.name}` "
+                             f"({link.to_socket.bl_idname}) is unsupported")
+        for sock in record["inputs"]:
+            if sock["identifier"] == link.to_socket.identifier:
+                sock["default_value"] = value
 
 
 def walk_trees(root):

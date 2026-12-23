@@ -53,26 +53,7 @@ impl StringOpKind {
 
 /// `true` when `reg` yields a list (a list operand would need per-item broadcasting).
 fn is_list(ctx: &GeoLowerCtx<'_>, reg: GeoReg) -> bool {
-    use crate::geo_lower::closures_bundles::CbInstr;
-    let Some(GeoInstr::ZonesVol(zv)) = ctx.prog.instructions.get(reg.0 as usize) else {
-        return false;
-    };
-    match zv.as_ref() {
-        ZonesVolInstr::StringOp {
-            op: StringOpKind::Split | StringOpKind::CompareList { .. },
-            ..
-        } => true,
-        ZonesVolInstr::Str(s) => matches!(s.as_ref(), StrInstr::NameList { .. }),
-        ZonesVolInstr::Cb(cb) => matches!(
-            cb.as_ref(),
-            CbInstr::ClosureListRun { .. }
-                | CbInstr::ListSlot { .. }
-                | CbInstr::FieldToList { .. }
-                | CbInstr::FilterList { .. }
-                | CbInstr::SortList { .. }
-        ),
-        _ => false,
-    }
+    crate::geo_lower::list_broadcast::is_list(ctx.prog, reg)
 }
 
 /// Reports a list operand of `node`; Blender would broadcast over its items.

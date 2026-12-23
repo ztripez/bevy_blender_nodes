@@ -128,6 +128,8 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeVolumeCube": "Volume data only feeds other volume nodes (a volume reaching the output is an error); `OpenVDB` tiles larger than 8³ are stored as 8³ blocks.",
     "GeometryNodeVolumeToMesh": "`Resolution Mode` must not be linked; several grids are meshed in name order.",
     "GeometryNodeGridToMesh": "Grid values connect to grid inputs, reroutes, groups, Switch, Index Switch and Repeat zone items. Math, Vector Math, Integer Math, Boolean Math, Compare, Map Range, Clamp, float Mix, Combine XYZ, Separate XYZ and Float to Integer run on every voxel of their grid inputs' union; other nodes, closures and lists reject grids.",
+    "GeometryNodeFieldToList": "Math, Vector Math, Integer Math, Boolean Math, Compare, Map Range, Clamp, float Mix, Combine XYZ, Separate XYZ and Float to Integer run once per item when an input is a list, repeating shorter lists as Blender does; other nodes reject a list input. A list linked into an input that takes no lists reads the type's default, as in Blender.",
+    "GeometryNodeListGetItem": "A list `Index` gathers the items of number, vector and boolean lists; for other item types it is rejected.",
     "GeometryNodeStoreNamedGrid": "`Name` must be constant.",
     "GeometryNodeGetNamedGrid": "`Name` must be constant; vector grids convert to scalar grids by component average.",
     "GeometryNodeUVTangent": "`Method` must not be linked; `Exact` gives faces with more than four corners `Fast` tangents instead of MikkTSpace ones.",

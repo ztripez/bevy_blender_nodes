@@ -32,7 +32,9 @@ fn all(ty: AttrStorageType, regs: Vec<&mut GeoReg>) -> Vec<(&mut GeoReg, AttrSto
 
 /// Result type and operands, with the type each reads, of a function instruction that can run
 /// on grids. Other instructions give `None`.
-fn signature(instr: &mut GeoInstr) -> Option<(GridValueType, Vec<(&mut GeoReg, AttrStorageType)>)> {
+pub(in crate::geo_lower) fn signature(
+    instr: &mut GeoInstr,
+) -> Option<(GridValueType, Vec<(&mut GeoReg, AttrStorageType)>)> {
     use AttrStorageType::{Bool, Float, Int, Vec3};
     Some(match instr {
         GeoInstr::FloatToInt(a, _) => (GridValueType::Int, vec![(a, Float)]),
@@ -121,7 +123,7 @@ fn grid_switch(prog: &GeoSsaProgram, instr: &GeoInstr) -> Option<GeoInstr> {
 }
 
 /// Retires `reg`, replaced by a grid version, when nothing reads it yet.
-fn retire(prog: &mut GeoSsaProgram, reg: GeoReg) {
+pub(in crate::geo_lower) fn retire(prog: &mut GeoSsaProgram, reg: GeoReg) {
     let unread = !prog
         .instructions
         .iter()
