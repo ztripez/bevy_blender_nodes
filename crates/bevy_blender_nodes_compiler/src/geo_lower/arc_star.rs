@@ -12,7 +12,8 @@ pub(super) fn star(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
-    let key = |id| format!("_star_outer_{id}");
+    // Anonymous (`\0`-prefixed), like Blender's anonymous attributes: never visible on the output.
+    let key = |id| format!("\0star_outer_{id}");
     let geo = if let Some(&geo) = scope.node_primary_geo.get(&node.name) {
         geo
     } else {

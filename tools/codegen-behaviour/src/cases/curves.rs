@@ -4,11 +4,46 @@ use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
-    vec![curve_handles(), curve_nurbs(), interpolate(), offset_only()]
+    vec![
+        curve_handles(),
+        curve_nurbs(),
+        interpolate(),
+        offset_only(),
+        star_outer_points(),
+    ]
 }
 
 fn vector(ident: &str, x: f32, y: f32) -> bevy_blender_nodes_ir::NodeSocketIr {
     value(ident, SocketValue::Vec3([x, y, 0.]))
+}
+
+/// Star's `Outer Points` selection, stored as `outer`; the node's own selection attribute
+/// stays anonymous.
+fn star_outer_points() -> Case {
+    case(
+        "star_outer_points",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Star",
+                "GeometryNodeCurveStar",
+                &[],
+                vec![
+                    value("Points", SocketValue::Int(3)),
+                    value("Inner Radius", SocketValue::Float(1.0)),
+                    value("Outer Radius", SocketValue::Float(2.0)),
+                    value("Twist", SocketValue::Float(0.0)),
+                ],
+                vec![sock("Curve", "Geometry"), sock("Outer Points", "Bool")],
+            ),
+            store("outer", "POINT", "BOOLEAN", "Bool"),
+        ],
+        &[
+            ("Star.Curve", "outer.Geometry"),
+            ("Star.Outer Points", "outer.Value"),
+            ("outer.Geometry", "Out.Geometry"),
+        ],
+    )
 }
 
 /// An arch from the origin to `(3, 0, 0)`.

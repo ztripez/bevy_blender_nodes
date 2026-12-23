@@ -518,3 +518,23 @@ fn output_attributes_are_evaluated_before_any_is_stored() {
     assert_eq!(ints(&geo, Domain::Point, "a"), [0, 1, 2, 3, 4, 5]);
     assert_eq!(ints(&geo, Domain::Point, "b"), [10, 11, 12, 13, 14, 15]);
 }
+
+#[test]
+fn star_outer_points_selection_stays_anonymous() {
+    let geo = both("star_outer_points");
+    let curves = geo.curves.as_deref();
+    let Some(spline) = curves.and_then(|c| c.splines.first()) else {
+        panic!("expected a star spline")
+    };
+    let names: Vec<&str> = spline
+        .attributes
+        .keys()
+        .map(|(_, name)| name.as_str())
+        .filter(|name| !name.starts_with('\0'))
+        .collect();
+    assert_eq!(names, ["outer"]);
+    let outer: Vec<bool> = (0..6)
+        .map(|i| geo.attr_on_domain(Domain::Point, "outer", i).as_bool())
+        .collect();
+    assert_eq!(outer, [true, false, true, false, true, false]);
+}

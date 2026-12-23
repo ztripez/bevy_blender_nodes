@@ -83,6 +83,13 @@ fn star_twists_inner_points_and_captures_the_outer_selection() {
     assert_eq!(s.control_point_count, 6);
     assert_eq!(s.polyline[0], 2.0 * Vec3::X);
     assert!(s.polyline[1].abs_diff_eq(Vec3::X, 1e-6));
+    assert!(
+        s.attributes
+            .keys()
+            .all(|(_, name)| name == "Outer Points" || name.starts_with('\0')),
+        "the star's own selection attribute must stay anonymous: {:?}",
+        s.attributes.keys()
+    );
     for i in 0..6 {
         assert_eq!(
             geo.attr_on_domain(AttrDomainIr::Point, "Outer Points", i)
