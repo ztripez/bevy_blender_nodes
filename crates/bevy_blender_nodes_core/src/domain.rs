@@ -71,8 +71,19 @@ pub enum AttrValue {
     Mat4(Mat4),
 }
 
+/// Blender's implicit vector to float conversion: the mean of the components.
+fn vec3_to_float(v: Vec3) -> f32 {
+    (v.x + v.y + v.z) / 3.0
+}
+
+/// Blender's implicit color to float conversion: the luminance with the default color
+/// configuration's Rec. 709 coefficients.
+fn color_luminance(c: [f32; 4]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
 impl AttrValue {
-    /// Coerces this value to a scalar `f32`.
+    /// Coerces this value to a scalar `f32` like Blender's implicit socket conversions.
     pub fn as_f32(self) -> f32 {
         match self {
             Self::Float(v) => v,
@@ -84,8 +95,8 @@ impl AttrValue {
                     0.0
                 }
             }
-            Self::Vec3(v) => v.x,
-            Self::Color(c) => c[0],
+            Self::Vec3(v) => vec3_to_float(v),
+            Self::Color(c) => color_luminance(c),
             Self::Quat(q) => q.x,
             Self::Mat4(m) => m.x_axis.x,
         }
@@ -97,8 +108,8 @@ impl AttrValue {
             Self::Float(v) => v as i32,
             Self::Int(i) => i,
             Self::Bool(b) => i32::from(b),
-            Self::Vec3(v) => v.x as i32,
-            Self::Color(c) => c[0] as i32,
+            Self::Vec3(v) => vec3_to_float(v) as i32,
+            Self::Color(c) => color_luminance(c) as i32,
             Self::Quat(q) => q.x as i32,
             Self::Mat4(m) => m.x_axis.x as i32,
         }
@@ -111,7 +122,7 @@ impl AttrValue {
             Self::Int(i) => i != 0,
             Self::Bool(b) => b,
             Self::Vec3(v) => v.length_squared() > 0.0,
-            Self::Color(c) => c[0] != 0.0 || c[1] != 0.0 || c[2] != 0.0,
+            Self::Color(c) => color_luminance(c) > 0.0,
             Self::Quat(_) | Self::Mat4(_) => true,
         }
     }

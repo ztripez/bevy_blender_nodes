@@ -678,3 +678,13 @@ fn material_index_reaches_instanced_meshes() {
     let expected: Vec<u16> = (0..6).flat_map(|_| 0..6).collect();
     assert_eq!(geo.points.face_materials, expected);
 }
+
+#[test]
+fn vectors_become_the_mean_of_their_components_in_float_sockets() {
+    let geo = both("vector_to_float");
+    let mean = floats(&geo, Domain::Point, "mean");
+    let expected = [0.0, 1.0 / 3.0, 1.0, 1.0 / 3.0, 2.0 / 3.0, 4.0 / 3.0];
+    for (got, want) in mean.iter().zip(expected) {
+        assert!((got - want).abs() < 1e-6, "{mean:?}");
+    }
+}

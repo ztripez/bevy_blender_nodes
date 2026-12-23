@@ -12,8 +12,8 @@ use crate::{
     },
 };
 use bevy_blender_nodes_core::{
-    AccumulateMode, AttrColumn, DistributeMode, DistributeOptions, EvaluatedCurve, FieldStatOp,
-    FieldValueType, GeoData, PointTable, TransferDomainIds, TransferPatternMode,
+    AccumulateMode, AttrColumn, AttrValue, DistributeMode, DistributeOptions, EvaluatedCurve,
+    FieldStatOp, FieldValueType, GeoData, PointTable, TransferDomainIds, TransferPatternMode,
     align_euler_to_vector, align_rotation_to_vector, axes_to_rotation,
     blackbody_temperature_to_rgb, combine_matrix, combine_transform, curve_to_mesh,
     curves::ops as curve_ops, distribute_points_on_faces, euler_xyz_to_quat, eval_blender_math,
@@ -61,8 +61,9 @@ impl FieldVal {
                     0.0
                 }
             }
-            Self::Vec3(v) => v.x,
-            Self::Color(c) => c.x,
+            // Blender's implicit conversions: a vector's mean and a color's luminance.
+            Self::Vec3(v) => AttrValue::Vec3(v).as_f32(),
+            Self::Color(c) => AttrValue::Color(c.to_array()).as_f32(),
             Self::Quat(q) => q.x,
             Self::Mat4(m) => m.x_axis.x,
         }
@@ -73,8 +74,8 @@ impl FieldVal {
             Self::Float(v) => v as i32,
             Self::Int(i) => i,
             Self::Bool(b) => i32::from(b),
-            Self::Vec3(v) => v.x as i32,
-            Self::Color(c) => c.x as i32,
+            Self::Vec3(v) => AttrValue::Vec3(v).as_i32(),
+            Self::Color(c) => AttrValue::Color(c.to_array()).as_i32(),
             Self::Quat(q) => q.x as i32,
             Self::Mat4(m) => m.x_axis.x as i32,
         }
@@ -86,7 +87,7 @@ impl FieldVal {
             Self::Int(i) => i != 0,
             Self::Bool(b) => b,
             Self::Vec3(v) => v.length_squared() > 0.0,
-            Self::Color(c) => c.truncate().length_squared() > 0.0,
+            Self::Color(c) => AttrValue::Color(c.to_array()).as_bool(),
             Self::Quat(_) | Self::Mat4(_) => true,
         }
     }

@@ -7,6 +7,7 @@ use bevy_blender_nodes_ir::{
 
 mod caches;
 mod colors;
+mod conversions;
 mod curves;
 mod instances;
 mod mesh_boolean;
@@ -44,6 +45,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(subdivision::all());
     cases.extend(object_modifiers::all());
     cases.extend(primitives::all());
+    cases.extend(conversions::all());
     cases
 }
 

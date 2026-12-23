@@ -315,7 +315,11 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Dyn => format!("({expr}).as_f32()"),
             RustValKind::Int => format!("(({expr}) as f32)"),
             RustValKind::Bool => format!("(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})"),
-            RustValKind::Vec3 | RustValKind::Color | RustValKind::Quat => format!("({expr}).x"),
+            RustValKind::Vec3 => format!("(({expr}).element_sum() / 3.0_f32)"),
+            RustValKind::Color => {
+                format!("({expr}).truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722))")
+            }
+            RustValKind::Quat => format!("({expr}).x"),
             RustValKind::Mat4 => format!("({expr}).x_axis.x"),
             _ => expr.to_string(),
         },
@@ -323,9 +327,11 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Dyn => format!("({expr}).as_i32()"),
             RustValKind::Float => format!("(({expr}) as i32)"),
             RustValKind::Bool => format!("i32::from({expr})"),
-            RustValKind::Vec3 | RustValKind::Color | RustValKind::Quat => {
-                format!("(({expr}).x as i32)")
+            RustValKind::Vec3 => format!("((({expr}).element_sum() / 3.0_f32) as i32)"),
+            RustValKind::Color => {
+                format!("(({expr}).truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722)) as i32)")
             }
+            RustValKind::Quat => format!("(({expr}).x as i32)"),
             RustValKind::Mat4 => format!("(({expr}).x_axis.x as i32)"),
             _ => expr.to_string(),
         },
@@ -334,7 +340,9 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Float => format!("(({expr}) > 0.0_f32)"),
             RustValKind::Int => format!("(({expr}) != 0)"),
             RustValKind::Vec3 => format!("(({expr}).length_squared() > 0.0_f32)"),
-            RustValKind::Color => format!("(({expr}).truncate().length_squared() > 0.0_f32)"),
+            RustValKind::Color => {
+                format!("(({expr}).truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722)) > 0.0_f32)")
+            }
             RustValKind::Quat | RustValKind::Mat4 => "true".to_string(),
             _ => expr.to_string(),
         },

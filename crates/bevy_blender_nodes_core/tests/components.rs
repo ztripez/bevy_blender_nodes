@@ -399,3 +399,16 @@ fn mesh_to_points_carries_corner_attributes_and_the_vertex_selection() {
             .contains_key(&attr(AttrDomainIr::Point, ".select_vert"))
     );
 }
+
+/// Blender's implicit conversions: a vector becomes the mean of its components and a color its
+/// luminance with the Rec. 709 coefficients of Blender's default color configuration.
+#[test]
+fn vectors_and_colors_convert_to_numbers_like_blender() {
+    let vector = AttrValue::Vec3(Vec3::new(1., 2., 6.));
+    assert_eq!(vector.as_f32(), 3.);
+    assert_eq!(AttrValue::Vec3(Vec3::new(1., 2., 5.)).as_i32(), 2);
+    let red = AttrValue::Color([1., 0., 0., 1.]);
+    assert_eq!(red.as_f32(), 0.2126);
+    assert!(red.as_bool());
+    assert!(!AttrValue::Color([0., 0., 0., 1.]).as_bool());
+}
