@@ -676,6 +676,13 @@ pub fn bake_uv_height_to_normal_rgba8(
 }
 
 fn sample_tex(tex: &TextureBinding, ctx: &SurfaceSampleCtx) -> (Vec3, f32) {
+    if let Some(img) = ctx.images.get(&tex.slot_name) {
+        // The mesh UV through the binding's constant Point mapping, as the GPU samples it.
+        let uv =
+            ctx.uv * bevy_math::Vec2::from(tex.uv_scale) + bevy_math::Vec2::from(tex.uv_offset);
+        let rgba = decode_image_sample(tex, img.sample(uv, tex.wrap, false));
+        return (rgba.truncate(), rgba.w);
+    }
     let raw = ctx
         .textures_rgb
         .get(&tex.slot_name)
@@ -810,11 +817,12 @@ pub fn eval_expr_vec3(id: ExprId, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> 
             }
         }
         ExprNode::TangentNormalMap { color, strength } => {
+            // Blender's `node_normal_map` scales the tangent-space XY by Strength, then
+            // normalizes in the tangent frame.
             let frame = sample_tangent_frame(ctx);
+            let weight = eval_expr_vec3(*strength, graph, ctx).x;
             let tangent = eval_expr_vec3(*color, graph, ctx) * 2.0 - Vec3::ONE;
-            let mapped = unit_or_z(frame * tangent);
-            let weight = eval_expr_vec3(*strength, graph, ctx).x.max(0.0);
-            unit_or_z(frame.z_axis.lerp(mapped, weight))
+            unit_or_z(frame * (tangent * Vec3::new(weight, weight, 1.0)))
         }
         ExprNode::Geometry(g) => match g {
             GeometryInput::Uv0 => Vec3::new(ctx.uv.x, ctx.uv.y, 0.0),

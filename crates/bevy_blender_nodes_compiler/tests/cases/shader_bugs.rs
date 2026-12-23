@@ -503,3 +503,32 @@ fn texture_coordinate_object_reference_reaches_the_shader() {
     let (_, fragment) = shaders(surface);
     assert!(fragment.contains("in.world_position"), "{fragment}");
 }
+
+/// The Normal Map output for a constant `color`, on the `+Z` normal with tangent `+X`.
+fn normal_map(color_value: [f32; 3], strength: f32, convention: &str) -> Vec3 {
+    let map = node(
+        "Normal Map",
+        "ShaderNodeNormalMap",
+        &[("space", text("TANGENT")), ("convention", text(convention))],
+        vec![float("Strength", strength), color("Color", color_value)],
+        vec![out("Normal", "NodeSocketVector")],
+    );
+    let lowered = emission(vec![map], vec![], ("Normal Map", "Normal"));
+    sample(&lowered, &SurfaceSampleCtx::standard_test())
+}
+
+#[test]
+fn normal_map_strength_scales_the_tangent_xy() {
+    // Blender's `node_normal_map`: `(2c - 1).xy *= Strength`, then normalize; Cycles agrees.
+    let got = normal_map([0.75, 0.5, 1.0], 2.0, "OPENGL");
+    close(got, Vec3::new(1.0, 0.0, 1.0).normalize());
+    close(normal_map([0.75, 0.5, 1.0], 0.0, "OPENGL"), Vec3::Z);
+}
+
+#[test]
+fn directx_normal_maps_invert_green() {
+    let directx = normal_map([0.5, 0.25, 1.0], 1.0, "DIRECTX");
+    close(directx, Vec3::new(0.0, 0.5, 1.0).normalize());
+    let opengl = normal_map([0.5, 0.25, 1.0], 1.0, "OPENGL");
+    close(opengl, Vec3::new(0.0, -0.5, 1.0).normalize());
+}

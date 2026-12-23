@@ -273,7 +273,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeLightPath": "Bevy shades camera rays only: `Is Camera Ray` is 1, `Ray Length` is the camera distance, other outputs are 0 (warned).",
     "ShaderNodeMixShader": "Blends surface parameters rather than closures.",
     "ShaderNodeNewGeometry": "`Position`, `Normal`, `True Normal` (same smoothed normal), radial `Tangent`, `Incoming` and `Backfacing`; `Parametric`, `Pointiness` and `Random Per Island` are errors.",
-    "ShaderNodeNormalMap": "`space=TANGENT` on active UV map only (rejects non-tangent space or named UV map; ignores `convention`/`base`).",
+    "ShaderNodeNormalMap": "`space=TANGENT` on active UV map only (rejects non-tangent space or named UV map). Strength scales the tangent-space XY as in Blender; `OPENGL` and `DIRECTX` conventions; ignores `base`.",
     "ShaderNodeObjectInfo": "`Random` is hashed from the object's position (warned); `Color`, `Alpha` and pass indices are not exported and are errors.",
     "ShaderNodeOutputMaterial": "Surface closures are flattened into one OpenPBR surface; `Displacement` must link directly from `ShaderNodeDisplacement`; `Volume` rejected, `Thickness` ignored.",
     "ShaderNodeRadialTiling": "Only a constant zero `Roundness`; rounded tiles are an error.",

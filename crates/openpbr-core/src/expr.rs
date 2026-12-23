@@ -815,7 +815,7 @@ pub enum ExprNode {
     TangentNormalMap {
         /// Encoded RGB vector in [0, 1].
         color: ExprId,
-        /// Weight for blending the decoded normal with the geometric normal.
+        /// Scale of the decoded tangent-space X and Y before normalizing.
         strength: ExprId,
     },
     /// Perturbs a normal from a scalar height field (`ShaderNodeBump`).

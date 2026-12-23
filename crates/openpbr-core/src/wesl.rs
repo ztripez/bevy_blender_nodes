@@ -206,16 +206,16 @@ pub fn emit_expr_ssa_bindings(
                 );
             }
             ExprNode::TangentNormalMap { color, strength } => {
+                // Blender scales the tangent-space XY by Strength before normalizing.
                 let rgb = vref(*color);
                 let weight = sref(*strength);
-                let n = resolver.resolve_geometry(GeometryInput::WorldNormal);
                 let _ = writeln!(
                     out,
-                    "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, {rgb} * 2.0 - vec3<f32>(1.0));"
+                    "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, ({rgb} * 2.0 - vec3<f32>(1.0)) * vec3<f32>({weight}, {weight}, 1.0));"
                 );
                 let _ = writeln!(
                     out,
-                    "    let {var} = normalize(mix({n}, vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y), max({weight}, 0.0)));"
+                    "    let {var} = normalize(vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y));"
                 );
             }
             other => emit_expr_node_wgsl(&mut out, &var, other, var_prefix, resolver),

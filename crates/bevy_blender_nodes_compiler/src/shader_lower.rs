@@ -2042,7 +2042,27 @@ fn lower_shader_normal_or_ao_node(
                     "Normal Map supports tangent space on the active UV map",
                 );
             }
-            let color = eval_socket_in(node, "Color", 1, env, ctx, depth + 1);
+            let mut color = eval_socket_in(node, "Color", 1, env, ctx, depth + 1);
+            if node
+                .properties
+                .get("convention")
+                .and_then(SocketValue::as_str)
+                == Some("DIRECTX")
+            {
+                // DirectX maps store green inverted: decoding `1 - g` negates the tangent Y.
+                let flip = ctx.graph.const_vec3([1.0, -1.0, 1.0]);
+                let shift = ctx.graph.const_vec3([0.0, 1.0, 0.0]);
+                let flipped = ctx.graph.push(ExprNode::VecBinary {
+                    op: VecBinaryOp::Multiply,
+                    lhs: color,
+                    rhs: flip,
+                });
+                color = ctx.graph.push(ExprNode::VecBinary {
+                    op: VecBinaryOp::Add,
+                    lhs: flipped,
+                    rhs: shift,
+                });
+            }
             let strength = eval_socket_in(node, "Strength", 0, env, ctx, depth + 1);
             Some(
                 ctx.graph
