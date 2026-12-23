@@ -70,3 +70,28 @@ These differences between Bevy and EEVEE remain when the compiler is right.
 - **Material output target.** EEVEE renders the Material Output whose target is EEVEE. The compiler follows Cycles, as channel parity does. A fixture with separate Cycles and EEVEE outputs renders different shaders: `shader/material_output_selection` is one.
 - **Alpha.** The shader parity worker exports every material as opaque, so a blended material renders opaque in Bevy and blended in EEVEE.
 - **Shadows and occlusion.** Neither render has shadows, ambient light or ambient occlusion. A fixture whose look depends on them, such as one with an Ambient Occlusion node, compares only its direct lighting.
+
+## Results
+
+On 23 December 2026 the full run compared all 109 evaluated shader fixtures on astor. 78 were within tolerance. The median fixture had a mean ΔE₀₀ of 0.73 and a p95 of 1.78.
+
+The pass found two compiler bugs, both now fixed:
+
+- **Subsurface was diffuse transmission.** Principled `Subsurface Weight` and Subsurface Scattering mapped to Bevy's diffuse transmission, which sends the light out of the back of the object, so the lit side rendered black. Now only thin walls and Translucent BSDF transmit. `principled_bsdf_subsurface` went from a mean of 59.4 to 1.3, and `principled_bsdf_specular` from 57.3 to 1.9.
+- **Displacement Method was ignored.** Every displacement moved the vertices, although Blender's default, `Bump Only`, only bumps the normal. `displacement/compare_bump` went from 22.8 to 4.4.
+
+Earlier runs also found that generated vertex shaders failed to build, and that GPU Generated coordinates were the raw object position. Both are fixed: see `CHANGELOG.md`.
+
+The 31 flagged fixtures, by cause:
+
+| Cause | Fixtures | Kind |
+| --- | --- | --- |
+| Material Output target: EEVEE renders its own output | `shader/material_output_selection` | Expected: the compiler follows Cycles |
+| Energy compensation on rough `GGX`/`Beckmann` glossy | `shader/node_group_float`, `displacement/bump_glossy`, `shader/glossy_normal_map` | Renderer difference |
+| Displaced vertices keep their undisplaced normals | `displacement/both_displacement*`, `displacement/true_displacement*`, `displacement/vector_displacement_*`, `displacement/displacement_flat_*`, `displacement/bump_with_displacement`, `shader/normal_map_displaced` | Compiler limitation, warned |
+| Edge aliasing of fine textures | `texture/noise_lacunarity`, `texture/musgrave_*_36` (4), `texture/voronoi_f1`, `texture/voronoi_f2`, `texture/voronoi_f2_fractal` | Renderer difference |
+| Bump of a fine noise on a coarse plane | `displacement/compare_bump` | Renderer difference |
+| Anisotropy, which EEVEE ignores | `principled_bsdf/principled_bsdf_metallic` | Renderer difference; Bevy's highlight is not yet checked against Cycles |
+| Sheen and coat lobes | `principled_bsdf/principled_bsdf_sheen`, `principled_bsdf/principled_bsdf_coat` | Renderer difference |
+| Worker exports every material opaque | `principled_bsdf/principled_bsdf_emission_alpha` | Test-harness limitation |
+| Diffuse about 1.3 times brighter in Bevy when Principled has emission | `principled_bsdf/principled_bsdf_emission` | Not explained yet. Channel parity passes, so the material values match Cycles |
