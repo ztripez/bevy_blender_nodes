@@ -2,7 +2,7 @@
 //!
 //! The port keeps Blender's construction order so that vertex, edge, face and corner order of
 //! the result match: surviving source elements come first, then new elements in creation order.
-//! Pointers of the C++ records are indices (see [`types`]). Supported today: vertex and edge
+//! Pointers of the C++ records are indices (see the `types` module). Supported today: vertex and edge
 //! bevels with any segment count and the superellipse profile, including miters. Custom
 //! profiles are not ported yet; [`mesh_bevel_unsupported`] names them so lowering can reject
 //! them instead of producing an approximate mesh.
