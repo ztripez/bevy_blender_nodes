@@ -865,16 +865,24 @@ fn emit_geo_mesh_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String>
             position,
             offset,
         } => {
-            let field = |r, ty| call_field_as(r, kinds, ty, "g", "AttrDomainIr::Point", "k");
-            let sel = selection.map_or_else(|| "true".to_string(), |r| field(r, RustValKind::Bool));
-            let pos = position.map_or_else(
-                || "g.domain_position(AttrDomainIr::Point, k)".to_string(),
-                |r| field(r, RustValKind::Vec3),
+            let fields = |domain: &str, current: &str| {
+                let field = |r, ty| call_field_as(r, kinds, ty, "g", domain, "k");
+                let sel =
+                    selection.map_or_else(|| "true".to_string(), |r| field(r, RustValKind::Bool));
+                let pos =
+                    position.map_or_else(|| current.to_string(), |r| field(r, RustValKind::Vec3));
+                let off = offset
+                    .map_or_else(|| "Vec3::ZERO".to_string(), |r| field(r, RustValKind::Vec3));
+                (sel, format!("({pos}) + ({off})"))
+            };
+            let point = "g.domain_position(AttrDomainIr::Point, k)";
+            let (sel, moved) = fields("AttrDomainIr::Point", point);
+            let (inst_sel, inst_moved) = fields(
+                "AttrDomainIr::Instance",
+                "g.instance_origin(k, &ctx.collections)",
             );
-            let off =
-                offset.map_or_else(|| "Vec3::ZERO".to_string(), |r| field(r, RustValKind::Vec3));
             Some(format!(
-                "Arc::new((*reg_{}).clone().set_position_with_fields(|g, k| if {sel} {{ ({pos}) + ({off}) }} else {{ g.domain_position(AttrDomainIr::Point, k) }}))",
+                "Arc::new((*reg_{}).clone().set_position_with_fields(|g, k| if {sel} {{ {moved} }} else {{ {point} }}).set_instance_positions(&ctx.collections, |g, k| ({inst_sel}).then(|| {inst_moved})))",
                 geo.0
             ))
         }

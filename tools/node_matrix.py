@@ -209,7 +209,6 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeSeparateComponents": "`Mesh`, `Point Cloud`, `Curve`, `Instances` only; `Grease Pencil` and `Volume` rejected.",
     "GeometryNodeSeparateGeometry": "No Grease Pencil `LAYER` domain.",
     "GeometryNodeSetMaterial": "`Material` must be an unlinked value or a Material node naming an exported material (or empty).",
-    "GeometryNodeSetPosition": "Instances are not moved; the edit applies to inline instance geometry.",
     "GeometryNodeSetShadeSmooth": "`domain=FACE` only (`EDGE` rejected).",
     "GeometryNodeSimulationInput": "No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps.",
     "GeometryNodeSimulationOutput": "No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps.",

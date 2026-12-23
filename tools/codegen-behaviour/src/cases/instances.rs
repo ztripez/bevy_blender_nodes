@@ -9,6 +9,7 @@ pub(super) fn all() -> Vec<Case> {
         split_instances(),
         split_curve_points(),
         components(),
+        set_instance_position(),
     ]
 }
 
@@ -227,6 +228,87 @@ fn components() -> Case {
             ("viewport.Geometry", "Join.Geometry"),
             ("Get.Geometry", "Join.Geometry"),
             ("Join.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// Cubes on a 3 x 3 grid lifted by Set Position, then instance 0 alone moved to (5, 0, 0).
+fn set_instance_position() -> Case {
+    let set_position = |name: &str, offset: [f32; 3]| {
+        node(
+            name,
+            "GeometryNodeSetPosition",
+            &[],
+            vec![
+                sock("Geometry", "Geometry"),
+                sock("Selection", "Bool"),
+                sock("Position", "Vector"),
+                vector("Offset", offset),
+            ],
+            vec![sock("Geometry", "Geometry")],
+        )
+    };
+    let mut target = node(
+        "Target",
+        "FunctionNodeInputVector",
+        &[],
+        vec![],
+        vec![sock("Vector", "Vector")],
+    );
+    target
+        .properties
+        .insert("vector".to_string(), SocketValue::Vec3([5., 0., 0.]));
+    case(
+        "set_instance_position",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Grid",
+                "GeometryNodeMeshGrid",
+                &[],
+                vec![
+                    value("Size X", SocketValue::Float(2.0)),
+                    value("Size Y", SocketValue::Float(2.0)),
+                    value("Vertices X", SocketValue::Int(3)),
+                    value("Vertices Y", SocketValue::Int(3)),
+                ],
+                vec![sock("Mesh", "Geometry"), sock("UV Map", "Vector")],
+            ),
+            node(
+                "Cube",
+                "GeometryNodeMeshCube",
+                &[],
+                vec![vector("Size", [0.5; 3])],
+                vec![sock("Mesh", "Geometry")],
+            ),
+            node(
+                "Place",
+                "GeometryNodeInstanceOnPoints",
+                &[],
+                vec![sock("Points", "Geometry"), sock("Instance", "Geometry")],
+                vec![sock("Instances", "Geometry")],
+            ),
+            set_position("Lift", [0., 0., 1.]),
+            source("Index", "GeometryNodeInputIndex", "Index", "Int"),
+            node(
+                "First",
+                "FunctionNodeCompare",
+                &[("data_type", "INT"), ("operation", "EQUAL")],
+                vec![sock("A", "Int"), value("B", SocketValue::Int(0))],
+                vec![sock("Result", "Bool")],
+            ),
+            target,
+            set_position("Reset", [0.; 3]),
+        ],
+        &[
+            ("Grid.Mesh", "Place.Points"),
+            ("Cube.Mesh", "Place.Instance"),
+            ("Place.Instances", "Lift.Geometry"),
+            ("Lift.Geometry", "Reset.Geometry"),
+            ("Index.Index", "First.A"),
+            ("First.Result", "Reset.Selection"),
+            ("Target.Vector", "Reset.Position"),
+            ("Reset.Geometry", "Out.Geometry"),
         ],
     )
 }

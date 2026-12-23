@@ -137,6 +137,25 @@ fn instance_transforms_bounds_and_references_agree() {
 }
 
 #[test]
+fn set_position_moves_instance_origins() {
+    let geo = both("set_instance_position");
+    let none = std::collections::BTreeMap::new();
+    let origins: Vec<Vec3> = (0..geo.instances.len())
+        .map(|i| geo.instance_origin(i, &none))
+        .collect();
+    assert_eq!(origins.len(), 9);
+    assert!(origins[0].abs_diff_eq(Vec3::new(5., 0., 0.), 1e-6));
+    let grid = [-1., 0., 1.];
+    for (i, origin) in origins.iter().enumerate().skip(1) {
+        let expected = Vec3::new(grid[i / 3], grid[i % 3], 1.);
+        assert!(origin.abs_diff_eq(expected, 1e-6), "{i}: {origin}");
+    }
+    // The cube inside each instance is left alone.
+    let bounds = geo.instance_bounds(4, false, &none, &std::collections::BTreeMap::new());
+    assert!(bounds.1.abs_diff_eq(Vec3::splat(0.25), 1e-6), "{bounds:?}");
+}
+
+#[test]
 fn split_to_instances_makes_one_instance_per_group() {
     let geo = both("split_instances");
     let group = |i| geo.attr_on_domain(Domain::Instance, "group", i).as_i32();

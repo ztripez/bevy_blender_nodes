@@ -867,20 +867,20 @@ impl GeoData {
         })
     }
 
-    /// Updates mesh, cloud, and curve positions using the original geometry as field context.
+    /// Updates top-level mesh, cloud, and curve positions using the original geometry as field
+    /// context. Like Blender, geometry inside instances is not edited; instances move with
+    /// [`Self::set_instance_positions`].
     #[must_use]
     pub fn set_position_with_fields(self, field: impl Fn(&Self, usize) -> Vec3) -> Self {
-        self.map_inline_geometry(|root| {
-            root.map_point_components(|mut g| {
-                g.points.positions = (0..g.points.len()).map(|i| field(&g, i)).collect();
-                if g.points.face_count() > 0 {
-                    crate::primitives::recompute_vertex_normals(&mut g.points);
-                }
-                if g.curves.is_some() {
-                    g = crate::curves::ops::set_curve_positions(g, &field);
-                }
-                g
-            })
+        self.map_point_components(|mut g| {
+            g.points.positions = (0..g.points.len()).map(|i| field(&g, i)).collect();
+            if g.points.face_count() > 0 {
+                crate::primitives::recompute_vertex_normals(&mut g.points);
+            }
+            if g.curves.is_some() {
+                g = crate::curves::ops::set_curve_positions(g, &field);
+            }
+            g
         })
     }
 

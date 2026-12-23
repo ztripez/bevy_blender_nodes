@@ -143,6 +143,36 @@ impl GeoData {
         })
     }
 
+    /// Origin (matrix location) of top-level instance `i`: its `Position` field.
+    #[must_use]
+    pub fn instance_origin(&self, i: usize, collections: &Collections) -> Vec3 {
+        self.instances
+            .get(i)
+            .map_or(Vec3::ZERO, |instance| instance.origin_zup(collections))
+    }
+
+    /// `GeometryNodeSetPosition` on the instance domain: sets the translation of each top-level
+    /// instance for which `position` returns a value. Rotation, scale and the referenced
+    /// geometry are kept. All targets are read before any instance moves.
+    #[must_use]
+    pub fn set_instance_positions(
+        mut self,
+        collections: &Collections,
+        position: impl Fn(&Self, usize) -> Option<Vec3>,
+    ) -> Self {
+        let targets: Vec<Option<Vec3>> = (0..self.instances.len())
+            .map(|i| position(&self, i))
+            .collect();
+        for (instance, target) in self.instances.iter_mut().zip(targets) {
+            if let Some(target) = target {
+                // The matrix location is the origin, which moves one for one with the
+                // placement whatever the packed child frame is.
+                instance.position_zup += target - instance.origin_zup(collections);
+            }
+        }
+        self
+    }
+
     /// `GeometryNodeSetInstanceTransform`. Instances store no shear, so it is dropped.
     #[must_use]
     pub fn set_instance_transforms(

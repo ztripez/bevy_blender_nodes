@@ -183,8 +183,13 @@ fn nested_set_delete_and_mesh_to_points_use_prototype_indices() {
         |_, _| Vec3::ZERO,
         |_, _| Vec3::ONE,
     );
+    // Set Position moves the instances, not the geometry inside them.
+    let collections = std::collections::BTreeMap::new();
     let shifted = placed
-        .set_position_with_fields(|g, i| g.points.positions[i] + 5. * Vec3::Y)
+        .set_position_with_fields(|g, i| g.points.positions[i] + 5. * Vec3::Z)
+        .set_instance_positions(&collections, |g, i| {
+            Some(g.instance_origin(i, &collections) + 5. * Vec3::Y)
+        })
         .delete_points(|_, i| i == 0);
     let clouds = mesh_to_points(&shifted, AttrDomainIr::Point, 0.25);
     let realized = clouds.realize_inline_instances();
