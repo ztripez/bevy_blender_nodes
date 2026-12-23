@@ -7,18 +7,21 @@ use bevy_blender_nodes_ir::{
 
 mod caches;
 mod colors;
+mod conversions;
 mod curves;
 mod instances;
 mod mesh_bevel;
 mod mesh_boolean;
 mod mesh_scale;
 mod object_info;
+mod object_modifiers;
 mod output_attributes;
 mod params;
 mod shared_operands;
 mod spatial;
 mod statistics;
 mod strings;
+mod subdivision;
 mod text;
 mod textures;
 mod volumes;
@@ -50,6 +53,9 @@ pub fn all() -> Vec<Case> {
     cases.extend(object_info::all());
     cases.extend(text::all());
     cases.extend(shared_operands::all());
+    cases.extend(subdivision::all());
+    cases.extend(object_modifiers::all());
+    cases.extend(conversions::all());
     cases
 }
 

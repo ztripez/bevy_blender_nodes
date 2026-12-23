@@ -85,7 +85,7 @@ impl SocketValue {
             }
             Self::Int(i) => *i as f32,
             Self::Float(f) => *f,
-            Self::Vec3(v) => v[0],
+            Self::Vec3(v) => (v[0] + v[1] + v[2]) / 3.0,
             Self::Vec4(v) => v[0],
             Self::Mat4(m) => m[0],
             Self::Str(_) => 0.0,
@@ -98,7 +98,7 @@ impl SocketValue {
             Self::Bool(b) => i32::from(*b),
             Self::Int(i) => *i,
             Self::Float(f) => *f as i32,
-            Self::Vec3(v) => v[0] as i32,
+            Self::Vec3(v) => ((v[0] + v[1] + v[2]) / 3.0) as i32,
             Self::Vec4(v) => v[0] as i32,
             Self::Mat4(m) => m[0] as i32,
             Self::Str(_) => 0,

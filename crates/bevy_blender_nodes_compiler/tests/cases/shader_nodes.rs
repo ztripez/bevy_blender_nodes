@@ -2,7 +2,9 @@
 
 use super::node;
 use super::shader_support::*;
-use bevy_blender_nodes_compiler::shader_lower::DisplacementSpace;
+use bevy_blender_nodes_compiler::{
+    analyze_project, codegen::generate_plugin, shader_lower::DisplacementSpace,
+};
 use bevy_blender_nodes_ir::{GraphNodeIr, NodeSocketIr, RawShaderTreeIr, SocketValue};
 use bevy_math::{Affine3A, Quat, Vec3, Vec3A};
 use openpbr_core::{SurfaceSampleCtx, math::eval_expr_vec3};
@@ -408,4 +410,39 @@ fn raycast_is_rejected() {
     let raycast = converter("ShaderNodeRaycast", &[], vec![], &["Is Hit"]);
     let lowered = emission(vec![raycast], vec![], ("Node", "Is Hit"));
     assert!(!errors(&lowered).is_empty(), "{lowered:?}");
+}
+
+/// The exporter's "no material" entry at index 0 (an object without a first material slot)
+/// has no shader tree. It compiles to the default surface alongside the real material.
+#[test]
+fn unnamed_material_without_a_tree_is_the_default_surface() {
+    let emit = node(
+        "Emit",
+        "ShaderNodeEmission",
+        &[],
+        vec![color("Color", [1.0, 0.0, 0.0]), float("Strength", 1.0)],
+        vec![shader_out()],
+    );
+    let mut project = project(tree(
+        vec![emit],
+        vec![super::link("Emit", "BSDF", "Output", "Surface", 0)],
+    ));
+    let mut none = material(tree(vec![], vec![]));
+    none.name = String::new();
+    none.double_sided = true;
+    none.raw_blender_tree = None;
+    project.materials.insert(0, none);
+    let bundle = analyze_project(&project);
+    assert!(
+        !bundle.report.has_errors(),
+        "{:?}",
+        bundle.report.diagnostics
+    );
+    assert_eq!(bundle.materials.len(), 2);
+    assert_eq!(bundle.materials[0].name, "");
+    assert!(bundle.materials[0].surface.double_sided);
+    super::assert_valid_shader_syntax(&bundle);
+    if let Err(error) = generate_plugin(&bundle, "probe", None, None) {
+        panic!("code generation failed: {error}");
+    }
 }

@@ -209,37 +209,47 @@ impl EvaluatedSpline {
             return self.with_cyclic(false);
         }
         let resolution = self.resolution();
+        // Keys are exact (control segment, factor) pairs: folding them into one float loses
+        // the factor's low bits past the first segment.
         let parameter = |v| {
             let length = if use_length { v } else { v * self.total_length };
             let (left, t) = self.sample_segment(length);
-            self.sample_to_control_param(left, t)
+            if self.curve_type == CurveType::Poly {
+                return (left, t);
+            }
+            let p = self.sample_to_control_param(left, t);
+            (p.floor() as usize, p.fract())
         };
         let a = parameter(start);
         let mut b = parameter(end);
-        if b < a {
-            b = if self.cyclic { b + n as f32 } else { a };
+        let flat = |(i, t): (usize, f32)| i as f32 + t;
+        if flat(b) < flat(a) {
+            b = if self.cyclic { (b.0 + n, b.1) } else { a };
         }
         let mut keys = vec![a];
-        if b > a {
-            keys.extend((a.floor() as usize + 1..b.ceil() as usize).map(|i| i as f32));
+        if flat(b) > flat(a) {
+            keys.extend((a.0 + 1..b.0 + usize::from(b.1 > 0.)).map(|i| (i, 0.)));
             keys.push(b);
         }
         let controls = self.controls();
-        let source = |key: f32| {
-            (
-                key.floor() as usize % n,
-                (key.floor() as usize + 1) % n,
-                key.fract(),
-            )
-        };
+        // Blender only interpolates attributes that exist; a curve without a radius keeps
+        // reading the default instead of drifting to `(1 - t) + t`.
+        let default_radius = self
+            .control_radii
+            .iter()
+            .all(|r| r.to_bits() == 1.0_f32.to_bits());
+        let source = |(i, t): (usize, f32)| (i % n, (i + 1) % n, t);
         let mut points = keys
             .iter()
             .map(|&key| {
                 let (i, j, t) = source(key);
                 let mut p = controls[i].clone();
                 if t > 0. {
-                    p.radius += (controls[j].radius - p.radius) * t;
-                    p.tilt += (controls[j].tilt - p.tilt) * t;
+                    // Blender's `attribute_math::mix2`.
+                    if !default_radius {
+                        p.radius = (1. - t) * p.radius + t * controls[j].radius;
+                    }
+                    p.tilt = (1. - t) * p.tilt + t * controls[j].tilt;
                     p.co = segment(&controls[i], &controls[j], t, self.bezier_handles.is_some())
                         .0
                         .to_array();
@@ -250,7 +260,7 @@ impl EvaluatedSpline {
         if self.bezier_handles.is_some() {
             for (k, pair) in keys.windows(2).enumerate() {
                 let (i, j, t) = source(pair[0]);
-                let width = pair[1] - pair[0];
+                let width = flat(pair[1]) - flat(pair[0]);
                 // The derivative of the restricted cubic scales with the parameter interval.
                 let (start, d0) = segment(&controls[i], &controls[j], t, true);
                 let (end, d1) = segment(&controls[i], &controls[j], t + width, true);
@@ -275,7 +285,7 @@ fn segment(a: &BezierPointIr, b: &BezierPointIr, t: f32, cubic: bool) -> (Vec3, 
     let p = Vec3::from_array(a.co);
     let q = Vec3::from_array(b.co);
     if !cubic {
-        return (p.lerp(q, t), Vec3::ZERO);
+        return (crate::curves::mix_vec3(p, q, t), Vec3::ZERO);
     }
     let h = Vec3::from_array(a.handle_right);
     let k = Vec3::from_array(b.handle_left);

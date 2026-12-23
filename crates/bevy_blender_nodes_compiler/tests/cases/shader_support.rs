@@ -135,6 +135,11 @@ pub fn close(actual: Vec3, expected: Vec3) {
 
 /// Analyze one material inside an otherwise empty project.
 pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
+    analyze_project(&project(tree))
+}
+
+/// A pass-through geometry tree with one material whose surface is `tree`.
+pub fn project(tree: RawShaderTreeIr) -> ProjectIr {
     let mut geo_link = link("Group Input", "Geometry", "Group Output", "Geometry", 0);
     geo_link.from_socket_name = "Geometry".into();
     let geo = GeoTreeIr {
@@ -158,7 +163,7 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
         ],
         links: vec![geo_link],
     };
-    let project = ProjectIr {
+    ProjectIr {
         schema_version: 2,
         asset_name: "Probe".into(),
         blender_version: Some("5.2.0".into()),
@@ -174,6 +179,7 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
         collection_children: BTreeMap::new(),
         referenced_meshes: BTreeMap::new(),
         referenced_curves: BTreeMap::new(),
+        referenced_modifiers: BTreeMap::new(),
         object_relative_transforms: BTreeMap::new(),
         object_world_transforms: BTreeMap::new(),
         input_mesh: None,
@@ -181,8 +187,7 @@ pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
         modifier_drivers: vec![],
         variants: BTreeMap::new(),
         output_attributes: vec![],
-    };
-    analyze_project(&project)
+    }
 }
 
 /// Generated `(vertex, fragment)` shaders for a material, after checking WESL syntax.

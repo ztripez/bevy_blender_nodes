@@ -376,6 +376,35 @@ fn distribute_points_in_volume_and_grid_agree() {
     assert!(!geo.points.positions.is_empty());
 }
 
+/// Values read back from Blender 5.2 for the same graph and mesh.
+#[test]
+fn distribute_on_faces_matches_blender() {
+    let geo = both("distribute_on_faces");
+    assert_eq!(geo.points.positions.len(), 40);
+    for (p, e) in geo.points.positions.iter().zip([
+        Vec3::new(0.957_120_4, 0.454_811, 0.0),
+        Vec3::new(0.403_261_6, 0.191_800_4, 0.0),
+    ]) {
+        assert!(p.distance(e) < 1e-5, "{p} vs {e}");
+    }
+    assert_eq!(
+        ints(&geo, Domain::Point, "id")[..3],
+        [1_700_034_170, -1_203_392_142, 1_352_022_432]
+    );
+    let names: Vec<&str> = geo
+        .points
+        .attributes
+        .keys()
+        .map(|(_, name)| name.as_str())
+        .filter(|name| !name.starts_with('\0'))
+        .collect();
+    assert_eq!(names, ["id", "n"]);
+    match geo.points.attributes.get(&(Domain::Point, "n".to_string())) {
+        Some(AttrColumn::Vec3(n)) => assert!(n.iter().all(|v| *v == Vec3::Z)),
+        other => panic!("n: {other:?}"),
+    }
+}
+
 #[test]
 fn proximity_and_sample_surface_agree() {
     let geo = both("proximity_and_sample_surface");
@@ -655,6 +684,17 @@ fn output_attributes_are_evaluated_before_any_is_stored() {
 }
 
 #[test]
+fn captured_point_values_adapt_to_the_read_domain() {
+    let geo = both("capture_read_on_other_domains");
+    // Point x is [0, 1, 3, 0, 1, 3]; faces average their corners' points.
+    assert_eq!(floats(&geo, Domain::Face, "face_x"), [0.5, 2.0]);
+    assert_eq!(
+        floats(&geo, Domain::Corner, "corner_x"),
+        [0., 1., 1., 0., 1., 3., 3., 1.]
+    );
+}
+
+#[test]
 fn star_outer_points_selection_stays_anonymous() {
     let geo = both("star_outer_points");
     let curves = geo.curves.as_deref();
@@ -879,4 +919,107 @@ fn collection_children_lists_descendants_in_name_order() {
     assert_eq!(ints(&geo, Domain::Point, "things"), [3; 6]);
     // Item 1 is `Top`, whose two children become instances.
     assert_eq!(geo.instances.len(), 2);
+}
+
+/// Blender 5.2: the body moves the points by the vector captured outside the closure (+1 in z),
+/// and the positions it captures there are read after the closure, below the final +1.
+#[test]
+fn closure_bodies_share_anonymous_attributes() {
+    let geo = both("closure_anonymous_attributes");
+    let moved = match geo
+        .points
+        .attributes
+        .get(&(Domain::Point, "moved".to_string()))
+    {
+        Some(AttrColumn::Vec3(v)) => v.clone(),
+        other => panic!("moved: {other:?}"),
+    };
+    for (p, m) in geo.points.positions.iter().zip(&moved) {
+        assert!((p.z - 2.0).abs() < 1e-6, "position {p}");
+        assert_eq!(*m, Vec3::new(p.x, p.y, 1.0));
+    }
+}
+
+/// Blender 5.2 evaluates the self-recursive closure 99 times (stack limit 100, the modifier
+/// context included) before the innermost evaluation becomes pass-through: z rises by 1.98.
+#[test]
+fn closure_recursion_stops_at_blenders_stack_limit() {
+    let geo = both("closure_recursion");
+    for p in &geo.points.positions {
+        assert!((p.z - 1.98).abs() < 1e-4, "position {p}");
+    }
+}
+
+/// Blender 5.2 (level 2, Quality 1): the free corner of a 2 m quad sits at its first boundary
+/// refinement, 0.25 in from each side, not at the level-2 limit.
+#[test]
+fn subdivision_corner_follows_quality() {
+    let geo = both("subdivision_quality");
+    let corner = geo.points.positions[0];
+    assert!(
+        corner.abs_diff_eq(Vec3::new(-0.75, -0.75, 0.0), 1e-6),
+        "corner {corner}"
+    );
+}
+
+/// Blender 5.2 Object Info reads the evaluated object: the modifier on `Source` lifts it by
+/// the (0, 0, 2) its `Offset` input holds.
+#[test]
+fn object_info_runs_the_objects_modifier() {
+    let geo = both("object_info_modifier");
+    assert_eq!(geo.points.positions.len(), 6);
+    for p in &geo.points.positions {
+        assert!((p.z - 2.0).abs() < 1e-6, "position {p}");
+    }
+}
+
+#[test]
+fn pick_instance_defaults_to_the_point_index() {
+    // Points 0, 2 and 4 take the cube (8 vertices), 1, 3 and 5 the quads (6 vertices).
+    let geo = both("pick_instance_by_index");
+    assert_eq!(geo.points.positions.len(), 3 * 8 + 3 * 6);
+}
+
+#[test]
+fn instance_on_points_reaches_nested_instances() {
+    // Each of the six nested cubes gets a cube on its eight corners; the quads add six more.
+    let geo = both("instance_on_nested_points");
+    assert_eq!(geo.points.positions.len(), 6 * 8 * 8 + 6 * 8);
+    // The existing (nested) instances come first, as in Blender's `foreach_real_geometry`.
+    let first = geo.points.positions[0];
+    assert!((first.x + 0.25).abs() < 1e-6, "first position {first}");
+}
+
+#[test]
+fn index_switch_past_its_items_gives_the_default() {
+    let geo = both("index_switch_out_of_range");
+    assert_eq!(ints(&geo, Domain::Point, "picked"), [7, 9, 0, 0, 0, 0]);
+}
+
+#[test]
+fn instance_on_points_reaches_curve_control_points() {
+    // Six quad points, then the line's two control points at z = 5, eight vertices each.
+    let geo = both("instance_on_curve_points");
+    assert_eq!(geo.points.positions.len(), (6 + 2) * 8);
+    let lifted = geo.points.positions.iter().filter(|p| p.z > 4.0).count();
+    assert_eq!(lifted, 2 * 8);
+    assert!(geo.points.positions[..6 * 8].iter().all(|p| p.z < 1.0));
+}
+
+#[test]
+fn material_index_reaches_instanced_meshes() {
+    // Six cubes, each with its own face indices 0..6 as material indices.
+    let geo = both("material_index_on_instances");
+    let expected: Vec<u16> = (0..6).flat_map(|_| 0..6).collect();
+    assert_eq!(geo.points.face_materials, expected);
+}
+
+#[test]
+fn vectors_become_the_mean_of_their_components_in_float_sockets() {
+    let geo = both("vector_to_float");
+    let mean = floats(&geo, Domain::Point, "mean");
+    let expected = [0.0, 1.0 / 3.0, 1.0, 1.0 / 3.0, 2.0 / 3.0, 4.0 / 3.0];
+    for (got, want) in mean.iter().zip(expected) {
+        assert!((got - want).abs() < 1e-6, "{mean:?}");
+    }
 }

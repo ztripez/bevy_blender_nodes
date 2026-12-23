@@ -319,7 +319,11 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Dyn => format!("({expr}).as_f32()"),
             RustValKind::Int => format!("(({expr}) as f32)"),
             RustValKind::Bool => format!("(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})"),
-            RustValKind::Vec3 | RustValKind::Color | RustValKind::Quat => format!("({expr}).x"),
+            RustValKind::Vec3 => format!("(({expr}).element_sum() / 3.0_f32)"),
+            RustValKind::Color => {
+                format!("({expr}).truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722))")
+            }
+            RustValKind::Quat => format!("({expr}).x"),
             RustValKind::Mat4 => format!("({expr}).x_axis.x"),
             _ => expr.to_string(),
         },
@@ -327,9 +331,11 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Dyn => format!("({expr}).as_i32()"),
             RustValKind::Float => format!("(({expr}) as i32)"),
             RustValKind::Bool => format!("i32::from({expr})"),
-            RustValKind::Vec3 | RustValKind::Color | RustValKind::Quat => {
-                format!("(({expr}).x as i32)")
+            RustValKind::Vec3 => format!("((({expr}).element_sum() / 3.0_f32) as i32)"),
+            RustValKind::Color => {
+                format!("(({expr}).truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722)) as i32)")
             }
+            RustValKind::Quat => format!("(({expr}).x as i32)"),
             RustValKind::Mat4 => format!("(({expr}).x_axis.x as i32)"),
             _ => expr.to_string(),
         },
@@ -338,7 +344,9 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Float => format!("(({expr}) > 0.0_f32)"),
             RustValKind::Int => format!("(({expr}) != 0)"),
             RustValKind::Vec3 => format!("(({expr}).length_squared() > 0.0_f32)"),
-            RustValKind::Color => format!("(({expr}).truncate().length_squared() > 0.0_f32)"),
+            RustValKind::Color => {
+                format!("(({expr}).truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722)) > 0.0_f32)")
+            }
             RustValKind::Quat | RustValKind::Mat4 => "true".to_string(),
             _ => expr.to_string(),
         },
@@ -1356,7 +1364,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
             let sel = face_selection(*selection, kinds);
             let mi = face_field(*material_index, kinds, RustValKind::Int);
             Some(format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new(set_material_index((*reg_{0}).clone(), |f| {sel}, |f| ({mi}).max(0) as u16)) }}",
+                "Arc::new((*reg_{0}).clone().map_real_geometry(|snap| set_material_index(snap.clone(), |f| {sel}, |f| ({mi}).max(0) as u16)))",
                 mesh.0
             ))
         }
@@ -1459,29 +1467,35 @@ fn emit_geo_point_source_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String
         GeoInstr::DistributePointsOnFaces {
             mesh,
             selection,
-            density,
+            weight,
+            density_max,
             distance_min,
             seed,
             poisson_disk,
+            legacy_normal,
+            normal_attr,
+            rotation_attr,
         } => {
+            let corner_field = |reg: GeoReg, kind| {
+                call_field_as(reg, kinds, kind, "&reg_m", "AttrDomainIr::Corner", "c")
+            };
             let sel = selection.map_or_else(
                 || "true".to_string(),
-                |sr| {
-                    call_field_as(
-                        sr,
-                        kinds,
-                        RustValKind::Bool,
-                        "&reg_m",
-                        "AttrDomainIr::Face",
-                        "f",
-                    )
-                },
+                |sr| corner_field(sr, RustValKind::Bool),
             );
+            let mode = if *poisson_disk {
+                format!(
+                    "DistributeMode::Poisson {{ distance_min: {}, density_max: {} }}",
+                    call_scalar_as(*distance_min, kinds, RustValKind::Float),
+                    call_scalar_as(*density_max, kinds, RustValKind::Float),
+                )
+            } else {
+                "DistributeMode::Random".to_string()
+            };
             format!(
-                "{{ let reg_m = Arc::clone(&reg_{0}); Arc::new(distribute_points_on_faces(&reg_m, |f| {sel}, {1}, {2}, {3}, {poisson_disk})) }}",
+                "{{ let reg_m = Arc::clone(&reg_{0}); let weights: Vec<f32> = (0..reg_m.points.face_corners.len()).map(|c| if {sel} {{ {1} }} else {{ 0.0 }}).collect(); Arc::new(distribute_points_on_faces(&reg_m, &weights, &DistributeOptions {{ mode: {mode}, seed: {2}, legacy_normal: {legacy_normal}, normal_attr: Some({normal_attr:?}), rotation_attr: Some({rotation_attr:?}) }})) }}",
                 mesh.0,
-                call_scalar_as(*density, kinds, RustValKind::Float),
-                call_scalar_as(*distance_min, kinds, RustValKind::Float),
+                corner_field(*weight, RustValKind::Float),
                 call_scalar_as(*seed, kinds, RustValKind::Int),
             )
         }
@@ -1545,7 +1559,7 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
                 |sr| point_field(sr, kinds, RustValKind::Vec3),
             );
             format!(
-                "Arc::new(reg_{0}.map_point_components_ref(|pts_g| pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc})))",
+                "Arc::new((*reg_{0}).clone().map_real_geometry(|real| real.map_point_and_curve_components_ref(|pts_g| pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc}))))",
                 points.0
             )
         }
@@ -2356,8 +2370,7 @@ fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<St
             SplineParamKind::Factor => "g.spline_parameter(dom, i).1",
             SplineParamKind::Index => "g.spline_parameter(dom, i).2",
         }.to_string()),
-        GeoInstr::FieldNamedAttribute { name, domain, ty } => {
-            let dom_e = domain.map_or("dom", domain_tokens);
+        GeoInstr::FieldNamedAttribute { name, ty, .. } => {
             let conv = match ty {
                 AttrStorageType::Float => "as_f32()",
                 AttrStorageType::Int => "as_i32()",
@@ -2368,7 +2381,7 @@ fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<St
                 AttrStorageType::Mat4 => "as_mat4()",
             };
             Some(format!(
-                "g.attr_on_domain_full({dom_e}, {name:?}, i).{conv}"
+                "g.attr_on_domain_full(dom, {name:?}, i).{conv}"
             ))
         }
         GeoInstr::FieldAttributeExists { name } => {
@@ -3261,9 +3274,11 @@ fn emit_field_wave_or_switch_body(
                     .iter()
                     .map(|b| call_field_as(*b, kinds, out_kind, "g", "dom", "i"))
                     .collect();
+                // Blender fills an out-of-range index with the type's default value.
                 format!(
-                    "{{ let opts = [{}]; let k = ({idx}).max(0) as usize; opts.get(k).copied().unwrap_or_else(|| opts[opts.len() - 1]) }}",
-                    opts.join(", ")
+                    "{{ let opts = [{}]; usize::try_from({idx}).ok().and_then(|k| opts.get(k).copied()).unwrap_or({}) }}",
+                    opts.join(", "),
+                    out_kind.default_expr_str()
                 )
             }
         }

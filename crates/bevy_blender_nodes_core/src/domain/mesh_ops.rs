@@ -2,11 +2,9 @@
 //! attributes) and mesh geometry operations.
 
 use super::{
-    AttrColumn, AttrValue, EvaluatedCurve, GeoData, PointTable,
-    mesh_topology::{
-        adapt_attr_on_domain, corner_edges_from_table, default_column_like, gather_column,
-        mix_column,
-    },
+    AttrColumn, EvaluatedCurve, GeoData, PointTable,
+    mesh_topology::{corner_edges_from_table, default_column_like, gather_column, mix_column},
+    subdiv_order::{self, SubdivOrder},
 };
 use crate::{
     CircleFillType, EvaluatedSpline,
@@ -43,14 +41,13 @@ fn finish_primitive(mut pt: PointTable, uv_attr: Option<&str>) -> GeoData {
     if pt.face_offsets.len() <= 1 {
         pt.face_offsets.clear();
     }
+    // Blender's primitives have no UV map of their own: their UVs exist only as the `UV Map`
+    // output, which is stored only when it is used.
+    let uvs = std::mem::take(&mut pt.corner_uvs);
     if let Some(name) = uv_attr
-        && !pt.corner_uvs.is_empty()
+        && !uvs.is_empty()
     {
-        let vecs = pt
-            .corner_uvs
-            .iter()
-            .map(|&[u, v]| Vec3::new(u, v, 0.0))
-            .collect();
+        let vecs = uvs.iter().map(|&[u, v]| Vec3::new(u, v, 0.0)).collect();
         pt.attributes.insert(
             (AttrDomainIr::Corner, name.to_owned()),
             AttrColumn::Vec3(vecs),
@@ -699,7 +696,42 @@ pub fn mesh_cone_with_attrs(
         }
     }
 
+    pt.edges = cone_edges(
+        pt.positions.len() as u32,
+        sides,
+        top_center.is_some() || !has_top,
+        bot_center.is_some() || !has_bot,
+    );
     finish_primitive(pt, attrs.uv_map.as_deref())
+}
+
+/// Lists cone edges in the order of Blender's `calculate_cone_edges`: the top fan, then each
+/// vertex ring followed by the edges joining it to the next ring, then the bottom fan.
+fn cone_edges(
+    total_verts: u32,
+    sides: u32,
+    top_center: bool,
+    bottom_center: bool,
+) -> Vec<[u32; 2]> {
+    let first_ring = u32::from(top_center);
+    let rings = (total_verts - first_ring - u32::from(bottom_center)) / sides;
+    let mut edges = Vec::new();
+    if top_center {
+        edges.extend((0..sides).map(|i| [0, first_ring + i]));
+    }
+    for ring in 0..rings {
+        let start = first_ring + ring * sides;
+        edges.extend((0..sides).map(|j| [start + j, start + (j + 1) % sides]));
+        if ring + 1 < rings {
+            edges.extend((0..sides).map(|j| [start + j, start + sides + j]));
+        }
+    }
+    if bottom_center {
+        let last = total_verts - 1;
+        let last_ring = last - sides;
+        edges.extend((0..sides).map(|i| [last_ring + i, last]));
+    }
+    edges
 }
 
 /// Builds a Blender 5.2.0-exact UV sphere (`GeometryNodeMeshUVSphere`) with pole fans and `UV Map`.
@@ -2666,7 +2698,6 @@ pub fn triangulate_mesh(
     geo.map_inline_geometry(|g| triangulate_component(g, quad_mode, ngon_mode, &select))
 }
 
-#[allow(clippy::too_many_lines)]
 fn triangulate_component(
     mut g: GeoData,
     quad_mode: TriangulateQuadMode,
@@ -2677,132 +2708,171 @@ fn triangulate_component(
         return g;
     }
     let nf = g.points.face_count();
-    let sel: Vec<bool> = (0..nf).map(|f| select(&g, f)).collect();
-    let needs_work =
-        (0..nf).any(|f| sel[f] && (g.points.face_offsets[f + 1] - g.points.face_offsets[f]) >= 4);
-    if !needs_work {
+    let size = |pt: &PointTable, f: usize| (pt.face_offsets[f + 1] - pt.face_offsets[f]) as usize;
+    let sel: Vec<bool> = (0..nf)
+        .map(|f| size(&g.points, f) > 3 && select(&g, f))
+        .collect();
+    if !sel.iter().any(|&s| s) {
         return g;
     }
-
-    let mut edge_seen: HashMap<[u32; 2], u32> = HashMap::with_capacity(g.points.edges.len());
-    for (ei, &[a, b]) in g.points.edges.iter().enumerate() {
-        edge_seen.insert([a.min(b), a.max(b)], ei as u32);
-    }
-    let mut tri_seen: std::collections::HashSet<[u32; 3]> = std::collections::HashSet::new();
-    for f in 0..nf {
-        let s = g.points.face_offsets[f] as usize;
-        let e = g.points.face_offsets[f + 1] as usize;
-        if e - s == 3 {
-            let mut key = [
-                g.points.face_corners[s],
-                g.points.face_corners[s + 1],
-                g.points.face_corners[s + 2],
-            ];
-            key.sort_unstable();
-            tri_seen.insert(key);
-        }
-    }
-
-    let mut new_face_corners = Vec::with_capacity(g.points.face_corners.len() * 2);
-    let mut new_face_offsets = vec![0_u32];
-    let mut face_src = Vec::with_capacity(nf * 2);
-    let mut corner_src = Vec::with_capacity(g.points.face_corners.len() * 2);
-    let mut added_edges = 0usize;
-
-    for (f, &selected) in sel.iter().enumerate().take(nf) {
-        let s = g.points.face_offsets[f] as usize;
-        let e = g.points.face_offsets[f + 1] as usize;
-        let len = e - s;
-        if !selected || len <= 3 {
-            new_face_corners.extend_from_slice(&g.points.face_corners[s..e]);
-            new_face_offsets.push(new_face_corners.len() as u32);
-            face_src.push(f);
-            corner_src.extend(s..e);
-            continue;
-        }
-        let f_verts = &g.points.face_corners[s..e];
-        let local_tris = if len == 4 {
-            triangulate_quad_indices(&g.points.positions, f_verts, quad_mode)
-        } else {
-            triangulate_ngon_indices(
-                &g.points.positions,
-                f_verts,
-                ngon_mode == TriangulateNgonMode::Beauty,
-            )
-        };
-        for [k0, k1, k2] in local_tris {
-            let [v0, v1, v2] = [f_verts[k0], f_verts[k1], f_verts[k2]];
-            if v0 == v1 || v1 == v2 || v0 == v2 {
-                continue;
-            }
-            let mut tri_key = [v0, v1, v2];
-            tri_key.sort_unstable();
-            if !tri_seen.insert(tri_key) {
-                continue;
-            }
-            for [ea, eb] in [[v0, v1], [v1, v2], [v2, v0]] {
-                let key = [ea.min(eb), ea.max(eb)];
-                if let std::collections::hash_map::Entry::Vacant(slot) = edge_seen.entry(key) {
-                    slot.insert(g.points.edges.len() as u32);
-                    g.points.edges.push([ea, eb]);
-                    added_edges += 1;
-                }
-            }
-            new_face_corners.extend_from_slice(&[v0, v1, v2]);
-            new_face_offsets.push(new_face_corners.len() as u32);
-            face_src.push(f);
-            corner_src.extend([s + k0, s + k1, s + k2]);
-        }
-    }
-
-    let new_corner_uvs = if g.points.corner_uvs.is_empty() {
-        Vec::new()
-    } else {
-        corner_src
-            .iter()
-            .map(|&c| g.points.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]))
-            .collect()
+    // Blender's `mesh_triangulate`: n-gon triangles first, then quad triangles, each a triple of
+    // source corners.
+    let (tris, tri_face) = selected_face_tris(&g.points, &sel, quad_mode, ngon_mode);
+    let pt = &g.points;
+    let key = |tri: [usize; 3]| {
+        let mut k = tri.map(|c| pt.face_corners[c]);
+        k.sort_unstable();
+        k
     };
-    let new_mats = face_src
-        .iter()
-        .map(|&f| g.points.face_materials.get(f).copied().unwrap_or(0))
+    // Duplicates resolve greedily: the first new triangle wins and original triangles that
+    // match a new one are dropped.
+    let mut unique: HashSet<[u32; 3]> = HashSet::with_capacity(tris.len());
+    let kept: Vec<usize> = (0..tris.len())
+        .filter(|&t| unique.insert(key(tris[t])))
         .collect();
-    let new_smooth = face_src
-        .iter()
-        .map(|&f| g.points.face_smooth.get(f).copied().unwrap_or(false))
+    let kept_src: Vec<usize> = (0..nf)
+        .filter(|&f| {
+            if sel[f] {
+                return false;
+            }
+            let s = pt.face_offsets[f] as usize;
+            size(pt, f) != 3 || !unique.contains(&key([s, s + 1, s + 2]))
+        })
         .collect();
 
-    let old_attrs = std::mem::take(&mut g.points.attributes);
-    let mut new_attrs = std::collections::BTreeMap::new();
-    for ((dom, name), col) in &old_attrs {
-        match dom {
-            AttrDomainIr::Face => {
-                new_attrs.insert((*dom, name.clone()), gather_column(col, &face_src));
-            }
-            AttrDomainIr::Corner => {
-                new_attrs.insert((*dom, name.clone()), gather_column(col, &corner_src));
-            }
-            AttrDomainIr::Edge => {
-                let mut cloned = col.clone();
-                if added_edges > 0 {
-                    let ext = default_column_like(col, added_edges);
-                    append_column(&mut cloned, &ext);
-                }
-                new_attrs.insert((*dom, name.clone()), cloned);
-            }
-            _ => {
-                new_attrs.insert((*dom, name.clone()), col.clone());
+    let mut face_corners = Vec::with_capacity(kept.len() * 3 + pt.face_corners.len());
+    let mut face_offsets = Vec::with_capacity(kept.len() + kept_src.len() + 1);
+    face_offsets.push(0_u32);
+    let mut face_src = Vec::with_capacity(kept.len() + kept_src.len());
+    let mut corner_src = Vec::with_capacity(face_corners.capacity());
+    for &t in &kept {
+        corner_src.extend(tris[t]);
+        face_corners.extend(tris[t].map(|c| pt.face_corners[c]));
+        face_offsets.push(face_corners.len() as u32);
+        face_src.push(tri_face[t]);
+    }
+    for &f in &kept_src {
+        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
+        corner_src.extend(s..e);
+        face_corners.extend_from_slice(&pt.face_corners[s..e]);
+        face_offsets.push(face_corners.len() as u32);
+        face_src.push(f);
+    }
+    // `mesh_calc_edges` keeps the existing edges and adds the missing ones.
+    let mut edge_seen: HashSet<[u32; 2]> = pt
+        .edges
+        .iter()
+        .map(|&[a, b]| [a.min(b), a.max(b)])
+        .collect();
+    let mut new_edges = Vec::new();
+    for w in face_offsets.windows(2) {
+        let f = &face_corners[w[0] as usize..w[1] as usize];
+        for k in 0..f.len() {
+            let (a, b) = (f[k], f[(k + 1) % f.len()]);
+            if edge_seen.insert([a.min(b), a.max(b)]) {
+                new_edges.push([a, b]);
             }
         }
     }
-
-    g.points.face_corners = new_face_corners;
-    g.points.face_offsets = new_face_offsets;
-    g.points.face_materials = new_mats;
-    g.points.face_smooth = new_smooth;
-    g.points.corner_uvs = new_corner_uvs;
-    g.points.attributes = new_attrs;
+    remap_triangulated(&mut g.points, &face_src, &corner_src, new_edges.len());
+    g.points.edges.extend(new_edges);
+    g.points.face_corners = face_corners;
+    g.points.face_offsets = face_offsets;
     g
+}
+
+/// Triangles (as source corner triples) for the selected faces: n-gons first, then quads,
+/// in face order, with the face each came from.
+fn selected_face_tris(
+    pt: &PointTable,
+    sel: &[bool],
+    quad_mode: TriangulateQuadMode,
+    ngon_mode: TriangulateNgonMode,
+) -> (Vec<[usize; 3]>, Vec<usize>) {
+    let mut tris = Vec::new();
+    let mut tri_face = Vec::new();
+    let faces = |quads: bool| {
+        (0..sel.len()).filter(move |&f| {
+            let n = (pt.face_offsets[f + 1] - pt.face_offsets[f]) as usize;
+            sel[f] && (n == 4) == quads
+        })
+    };
+    for f in faces(false) {
+        let s = pt.face_offsets[f] as usize;
+        let verts = &pt.face_corners[s..pt.face_offsets[f + 1] as usize];
+        let normal = super::polyfill::face_normal(&pt.positions, verts);
+        let beauty = ngon_mode == TriangulateNgonMode::Beauty;
+        for [a, b, c] in super::polyfill::ngon_tris(&pt.positions, verts, normal, beauty) {
+            tris.push([s + a, s + b, s + c]);
+            tri_face.push(f);
+        }
+    }
+    for f in faces(true) {
+        let s = pt.face_offsets[f] as usize;
+        let p = [0, 1, 2, 3].map(|k| pt.positions[pt.face_corners[s + k] as usize]);
+        let local = if quad_uses_0_2(p, quad_mode) {
+            [[2, 0, 1], [0, 2, 3]]
+        } else {
+            [[1, 3, 0], [3, 1, 2]]
+        };
+        for tri in local {
+            tris.push(tri.map(|k| s + k));
+            tri_face.push(f);
+        }
+    }
+    (tris, tri_face)
+}
+
+/// `calc_quad_directions` (`mesh_triangulate.cc`): whether a quad splits along corners 0-2.
+fn quad_uses_0_2(p: [Vec3; 4], mode: TriangulateQuadMode) -> bool {
+    match mode {
+        TriangulateQuadMode::Fixed => true,
+        TriangulateQuadMode::FixedAlternate => false,
+        TriangulateQuadMode::ShortestDiagonal => {
+            p[0].distance_squared(p[2]) < p[1].distance_squared(p[3])
+        }
+        TriangulateQuadMode::LongestDiagonal => {
+            p[0].distance_squared(p[2]) > p[1].distance_squared(p[3])
+        }
+        TriangulateQuadMode::Beauty => {
+            super::polyfill::quad_beauty_uses_0_2(p[0], p[1], p[2], p[3])
+        }
+    }
+}
+
+/// Gathers face and corner data onto the triangulated faces and extends edge attributes for
+/// `added_edges` new edges with default values.
+fn remap_triangulated(
+    pt: &mut PointTable,
+    face_src: &[usize],
+    corner_src: &[usize],
+    added_edges: usize,
+) {
+    if !pt.corner_uvs.is_empty() {
+        pt.corner_uvs = corner_src
+            .iter()
+            .map(|&c| pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]))
+            .collect();
+    }
+    pt.face_materials = face_src
+        .iter()
+        .map(|&f| pt.face_materials.get(f).copied().unwrap_or(0))
+        .collect();
+    pt.face_smooth = face_src
+        .iter()
+        .map(|&f| pt.face_smooth.get(f).copied().unwrap_or(false))
+        .collect();
+    for ((dom, _), col) in &mut pt.attributes {
+        match dom {
+            AttrDomainIr::Face => *col = gather_column(col, face_src),
+            AttrDomainIr::Corner => *col = gather_column(col, corner_src),
+            AttrDomainIr::Edge if added_edges > 0 => {
+                let ext = default_column_like(col, added_edges);
+                append_column(col, &ext);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn tri_min_angle(a: Vec3, b: Vec3, c: Vec3) -> f32 {
@@ -2812,48 +2882,6 @@ fn tri_min_angle(a: Vec3, b: Vec3, c: Vec3) -> f32 {
         d1.dot(d2).clamp(-1.0, 1.0).acos()
     };
     min_cos(a, b, c).min(min_cos(b, c, a)).min(min_cos(c, a, b))
-}
-
-fn triangulate_quad_indices(
-    positions: &[Vec3],
-    verts: &[u32],
-    mode: TriangulateQuadMode,
-) -> Vec<[usize; 3]> {
-    let p = [
-        positions[verts[0] as usize],
-        positions[verts[1] as usize],
-        positions[verts[2] as usize],
-        positions[verts[3] as usize],
-    ];
-    let use_02 = match mode {
-        TriangulateQuadMode::Fixed => true,
-        TriangulateQuadMode::FixedAlternate => false,
-        TriangulateQuadMode::ShortestDiagonal => {
-            p[0].distance_squared(p[2]) <= p[1].distance_squared(p[3])
-        }
-        TriangulateQuadMode::LongestDiagonal => {
-            p[0].distance_squared(p[2]) >= p[1].distance_squared(p[3])
-        }
-        TriangulateQuadMode::Beauty => {
-            let n = polygon_normal(positions, verts);
-            let ok_02 = (p[1] - p[0]).cross(p[2] - p[0]).dot(n) >= 0.0
-                && (p[2] - p[0]).cross(p[3] - p[0]).dot(n) >= 0.0;
-            let ok_13 = (p[2] - p[1]).cross(p[3] - p[1]).dot(n) >= 0.0
-                && (p[3] - p[1]).cross(p[0] - p[1]).dot(n) >= 0.0;
-            if ok_02 == ok_13 {
-                let q02 = tri_min_angle(p[0], p[1], p[2]).min(tri_min_angle(p[0], p[2], p[3]));
-                let q13 = tri_min_angle(p[1], p[2], p[3]).min(tri_min_angle(p[1], p[3], p[0]));
-                q02 >= q13
-            } else {
-                ok_02
-            }
-        }
-    };
-    if use_02 {
-        vec![[0, 1, 2], [0, 2, 3]]
-    } else {
-        vec![[1, 2, 3], [1, 3, 0]]
-    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -3042,10 +3070,14 @@ pub fn subdivide_mesh(geo: GeoData, level: i32) -> GeoData {
             uv_smooth: SubdivUvSmooth::None,
             edge_sharp: vec![0.0; g.points.edges.len()],
             vert_sharp: vec![0.0; g.points.positions.len()],
+            face_uv_winding: Vec::new(),
         };
+        let mut order = SubdivOrder::new(&g.points, levels as u32);
         for _ in 0..levels {
+            order.step(&g.points);
             subdiv_refine_step(&mut g.points, &mut opts);
         }
+        let _ = order.apply(&mut g.points);
         g.points.normals.resize(g.points.positions.len(), Vec3::Z);
         recompute_vertex_normals(&mut g.points);
         g
@@ -3053,11 +3085,14 @@ pub fn subdivide_mesh(geo: GeoData, level: i32) -> GeoData {
 }
 
 /// Catmull-Clark subdivides a mesh (`GeometryNodeSubdivisionSurface`) with crease and limit-surface support.
+///
+/// `limit_quality` is `None` with Limit Surface off, otherwise the node's Quality input: the
+/// adaptive isolation level `OpenSubdiv` evaluates the limit patches at.
 #[must_use]
 pub fn subdivision_surface(
     geo: GeoData,
     level: i32,
-    limit_surface: bool,
+    limit_quality: Option<i32>,
     uv_smooth: SubdivUvSmooth,
     boundary_smooth: SubdivBoundarySmooth,
     edge_crease: impl Fn(&GeoData, usize) -> f32,
@@ -3080,24 +3115,51 @@ pub fn subdivision_surface(
                 c * c * 10.0
             })
             .collect();
-        let vert_sharp = (0..nv)
+        let mut vert_sharp: Vec<f32> = (0..nv)
             .map(|vi| {
                 let c = vert_crease(&g, vi).clamp(0.0, 1.0);
                 c * c * 10.0
             })
             .collect();
+        // Blender's mesh converter marks every vertex of a loose edge infinitely sharp.
+        let loose = subdiv_order::loose_edges(&g.points);
+        for (&[a, b], _) in g.points.edges.iter().zip(&loose).filter(|(_, l)| **l) {
+            vert_sharp[a as usize] = 10.0;
+            vert_sharp[b as usize] = 10.0;
+        }
+        let coarse_positions = g.points.positions.clone();
+        let coarse_edges = g.points.edges.clone();
         let mut opts = SubdivStepOpts {
             is_simple: false,
             boundary_smooth,
             uv_smooth,
             edge_sharp,
             vert_sharp,
+            face_uv_winding: Vec::new(),
         };
+        let mut order = SubdivOrder::new(&g.points, levels as u32);
         for _ in 0..levels {
+            order.step(&g.points);
             subdiv_refine_step(&mut g.points, &mut opts);
         }
-        if limit_surface && g.points.face_count() > 0 {
-            apply_catmull_clark_limit_surface(&mut g.points, &opts);
+        if let Some(quality) = limit_quality
+            && g.points.face_count() > 0
+        {
+            // Blender clamps Quality to 1..=10 before building the evaluator.
+            let isolation = quality.clamp(1, 10) - levels;
+            apply_catmull_clark_limit_surface(&mut g.points, &opts, isolation);
+            apply_catmull_clark_limit_uvs(&mut g.points, &opts);
+        }
+        // The limit surface reads `opts` per refined vertex, so reorder afterwards.
+        if order.apply(&mut g.points) {
+            let levels = levels as u32;
+            subdiv_order::smooth_loose_edges(
+                &mut g.points,
+                &coarse_positions,
+                &coarse_edges,
+                &loose,
+                levels,
+            );
         }
         g.points.normals.resize(g.points.positions.len(), Vec3::Z);
         recompute_vertex_normals(&mut g.points);
@@ -3111,6 +3173,34 @@ struct SubdivStepOpts {
     uv_smooth: SubdivUvSmooth,
     edge_sharp: Vec<f32>,
     vert_sharp: Vec<f32>,
+    /// Per-face UV winding of the coarse face each face comes from; empty before the first
+    /// step. Blender's converter only joins UV corners of faces that wind the same way.
+    face_uv_winding: Vec<bool>,
+}
+
+/// Blender `cross_poly_v2(face_uvs) < 0` (trapezium rule), the winding
+/// `BKE_mesh_uv_vert_map_create` compares when building face-varying topology.
+fn face_uv_windings(pt: &PointTable) -> Vec<bool> {
+    let uv = |c: usize| pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]);
+    (0..pt.face_count())
+        .map(|f| {
+            let s = pt.face_offsets[f] as usize;
+            let e = pt.face_offsets[f + 1] as usize;
+            let mut prev = uv(e - 1);
+            let mut cross = 0.0_f32;
+            for c in s..e {
+                let cur = uv(c);
+                cross += (prev[0] - cur[0]) * (cur[1] + prev[1]);
+                prev = cur;
+            }
+            cross < 0.0
+        })
+        .collect()
+}
+
+/// Blender `STD_UV_CONNECT_LIMIT`: UV corners closer than this on both axes join.
+fn uvs_connect(a: Vec2, b: Vec2) -> bool {
+    (a.x - b.x).abs() < 0.0001 && (a.y - b.y).abs() < 0.0001
 }
 
 fn subdiv_uv_attr_names(pt: &PointTable) -> Vec<String> {
@@ -3244,12 +3334,61 @@ struct SubdivStepUvs {
     corner_edges: Vec<[f32; 2]>,
 }
 
+/// The next corner of `face` after corner `c`.
+fn next_corner(pt: &PointTable, face: usize, c: usize) -> usize {
+    let s = pt.face_offsets[face] as usize;
+    let len = pt.face_offsets[face + 1] as usize - s;
+    s + (c - s + 1) % len
+}
+
+/// For each manifold edge (two faces), the first two corners whose next edge it is.
+fn edge_corner_pairs(corner_edges: &[u32], edge_faces: &[Vec<usize>]) -> Vec<Option<[usize; 2]>> {
+    let mut found: Vec<Vec<usize>> = vec![Vec::new(); edge_faces.len()];
+    for (c, &e) in corner_edges.iter().enumerate() {
+        if let Some(list) = found.get_mut(e as usize)
+            && list.len() < 2
+        {
+            list.push(c);
+        }
+    }
+    found
+        .into_iter()
+        .zip(edge_faces)
+        .map(|(cs, faces)| (faces.len() == 2 && cs.len() == 2).then(|| [cs[0], cs[1]]))
+        .collect()
+}
+
+/// Whether each edge is continuous in UV space: manifold, with matching UVs at both ends on
+/// both of its faces.
+fn edge_uv_continuity(
+    pt: &PointTable,
+    corner_edges: &[u32],
+    edge_faces: &[Vec<usize>],
+    corner_face: &[usize],
+    winding: &[bool],
+) -> Vec<bool> {
+    let uv = |c: usize| Vec2::from(pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]));
+    edge_corner_pairs(corner_edges, edge_faces)
+        .into_iter()
+        .map(|pair| {
+            pair.is_some_and(|[c0, c1]| {
+                let n0 = next_corner(pt, corner_face[c0], c0);
+                let n1 = next_corner(pt, corner_face[c1], c1);
+                winding.get(corner_face[c0]) == winding.get(corner_face[c1])
+                    && uvs_connect(uv(c0), uv(n1))
+                    && uvs_connect(uv(n0), uv(c1))
+            })
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_lines)]
 fn subdiv_step_uvs(
     pt: &PointTable,
     corner_edges: &[u32],
     edge_faces: &[Vec<usize>],
     uv_smooth: SubdivUvSmooth,
+    winding: &[bool],
 ) -> SubdivStepUvs {
     let nc = pt.face_corners.len();
     let nf = pt.face_count();
@@ -3314,6 +3453,8 @@ fn subdiv_step_uvs(
         }
     }
 
+    let uv_continuous = edge_uv_continuity(pt, corner_edges, edge_faces, &corner_face, winding);
+    let wind = |c: usize| winding.get(corner_face[c]).copied();
     for corners_at_v in vert_corners {
         let mut visited = vec![false; corners_at_v.len()];
         for i in 0..corners_at_v.len() {
@@ -3324,21 +3465,23 @@ fn subdiv_step_uvs(
             let u_ref = vert_uv_out[corners_at_v[i]];
             let mut cluster = vec![corners_at_v[i]];
             for j in (i + 1)..corners_at_v.len() {
-                if !visited[j] && vert_uv_out[corners_at_v[j]].distance(u_ref) < 1e-4 {
+                let cj = corners_at_v[j];
+                if !visited[j]
+                    && wind(cj) == wind(corners_at_v[i])
+                    && uvs_connect(vert_uv_out[cj], u_ref)
+                {
                     visited[j] = true;
                     cluster.push(corners_at_v[j]);
                 }
             }
-            // Check whether every edge touching this UV vertex cluster is continuous (2 matching corners).
-            let mut is_interior = cluster.len() >= 3;
-            for &c in &cluster {
-                let e0 = corner_edges[c] as usize;
-                let e1 = corner_edges[corner_prev[c]] as usize;
-                if edge_faces[e0].len() != 2 || edge_faces[e1].len() != 2 {
-                    is_interior = false;
-                    break;
-                }
-            }
+            // A UV vertex is interior only when every edge around it is continuous in UV space
+            // too: an edge whose sides carry different UVs is a face-varying boundary for
+            // OpenSubdiv even when its end at this vertex shares one UV value.
+            let is_interior = cluster.len() >= 3
+                && cluster.iter().all(|&c| {
+                    uv_continuous[corner_edges[c] as usize]
+                        && uv_continuous[corner_edges[corner_prev[c]] as usize]
+                });
             if !is_interior && uv_smooth != SubdivUvSmooth::All {
                 continue;
             }
@@ -3359,38 +3502,19 @@ fn subdiv_step_uvs(
     }
 
     // Also smooth continuous interior edge midpoints if `uv_smooth != None`.
-    for (ei, inc) in edge_faces.iter().enumerate() {
-        if inc.len() != 2 {
+    for (ei, pair) in edge_corner_pairs(corner_edges, edge_faces)
+        .into_iter()
+        .enumerate()
+    {
+        let Some([c0, c1]) = pair.filter(|_| uv_continuous[ei]) else {
             continue;
-        }
-        let mut pair = [0usize; 2];
-        let mut found = 0;
-        for (c, &ce) in corner_edges.iter().enumerate() {
-            if ce as usize == ei && found < 2 {
-                pair[found] = c;
-                found += 1;
-            }
-        }
-        if found == 2 {
-            let c0 = pair[0];
-            let c1 = pair[1];
-            let s0 = pt.face_offsets[corner_face[c0]] as usize;
-            let l0 = pt.face_offsets[corner_face[c0] + 1] as usize - s0;
-            let n0 = s0 + (c0 - s0 + 1) % l0;
-            let s1 = pt.face_offsets[corner_face[c1]] as usize;
-            let l1 = pt.face_offsets[corner_face[c1] + 1] as usize - s1;
-            let n1 = s1 + (c1 - s1 + 1) % l1;
-            let u_c0 = Vec2::from(pt.corner_uvs.get(c0).copied().unwrap_or([0.0, 0.0]));
-            let u_n0 = Vec2::from(pt.corner_uvs.get(n0).copied().unwrap_or([0.0, 0.0]));
-            let u_c1 = Vec2::from(pt.corner_uvs.get(c1).copied().unwrap_or([0.0, 0.0]));
-            let u_n1 = Vec2::from(pt.corner_uvs.get(n1).copied().unwrap_or([0.0, 0.0]));
-            if u_c0.distance(u_n1) < 1e-4 && u_n0.distance(u_c1) < 1e-4 {
-                let smooth_e =
-                    (u_c0 + u_n0 + face_uvs[corner_face[c0]] + face_uvs[corner_face[c1]]) * 0.25;
-                edge_next_uv[c0] = smooth_e;
-                edge_next_uv[c1] = smooth_e;
-            }
-        }
+        };
+        let n0 = next_corner(pt, corner_face[c0], c0);
+        let uv = |c: usize| Vec2::from(pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]));
+        let smooth_e =
+            (uv(c0) + uv(n0) + face_uvs[corner_face[c0]] + face_uvs[corner_face[c1]]) * 0.25;
+        edge_next_uv[c0] = smooth_e;
+        edge_next_uv[c1] = smooth_e;
     }
     SubdivStepUvs {
         corner_verts: vert_uv_out.into_iter().map(|v| [v.x, v.y]).collect(),
@@ -3495,7 +3619,16 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
         faces: face_uvs,
         corner_edges: corner_edge_uvs,
     } = if has_uv {
-        subdiv_step_uvs(pt, &corner_edges, &edge_faces, opts.uv_smooth)
+        if opts.face_uv_winding.len() != nf {
+            opts.face_uv_winding = face_uv_windings(pt);
+        }
+        subdiv_step_uvs(
+            pt,
+            &corner_edges,
+            &edge_faces,
+            opts.uv_smooth,
+            &opts.face_uv_winding,
+        )
     } else {
         SubdivStepUvs {
             corner_verts: Vec::new(),
@@ -3525,7 +3658,14 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
             let v_k = pt.face_corners[c_cur];
             let m_cur = edge_mid_vi[e_cur];
             let m_prev = edge_mid_vi[e_prev];
-            next_face_corners.extend_from_slice(&[v_k, m_cur, fc_vi, m_prev]);
+            // Blender builds the result from ptex grids: a quad's children follow its (u, v)
+            // grid, so child `k` is rotated to put the coarse vertex at its corner `k`
+            // (`subdiv_foreach_loops_of_face`); n-gon children start at the coarse vertex.
+            let rot = if len == 4 { k } else { 0 };
+            let rotated = |a: [usize; 4]| [0, 1, 2, 3].map(|i| a[(i + 4 - rot) % 4]);
+            let order = rotated([0, 1, 2, 3]);
+            let verts = [v_k, m_cur, fc_vi, m_prev];
+            next_face_corners.extend(order.map(|i| verts[i]));
             next_face_offsets.push(next_face_corners.len() as u32);
             face_src.push(f);
 
@@ -3534,12 +3674,18 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
                 let u_next = corner_edge_uvs[c_cur];
                 let u_center = face_uvs[f];
                 let u_prev = corner_edge_uvs[c_prev];
-                next_uvs.extend_from_slice(&[u_k, u_next, u_center, u_prev]);
+                let uvs = [u_k, u_next, u_center, u_prev];
+                next_uvs.extend(order.map(|i| uvs[i]));
             }
-            corner_groups.push(vec![c_cur]);
-            corner_groups.push(vec![c_cur, s + (k + 1) % len]);
-            corner_groups.push(face_c_range.clone());
-            corner_groups.push(vec![c_prev, c_cur]);
+            let mut groups = [
+                vec![c_cur],
+                vec![c_cur, s + (k + 1) % len],
+                face_c_range.clone(),
+                vec![c_prev, c_cur],
+            ];
+            for i in order {
+                corner_groups.push(std::mem::take(&mut groups[i]));
+            }
         }
     }
 
@@ -3639,6 +3785,9 @@ fn subdiv_refine_step(pt: &mut PointTable, opts: &mut SubdivStepOpts) {
     pt.attributes = new_attrs;
     opts.edge_sharp = new_edge_sharp;
     opts.vert_sharp = next_vert_sharp;
+    if has_uv {
+        opts.face_uv_winding = face_src.iter().map(|&f| opts.face_uv_winding[f]).collect();
+    }
 }
 
 /// For each vertex, the `(face, corner-in-face)` pairs that reference it.
@@ -3656,7 +3805,14 @@ fn vertex_face_corners(pt: &PointTable) -> Vec<Vec<(usize, usize)>> {
     vert_corners
 }
 
-fn apply_catmull_clark_limit_surface(pt: &mut PointTable, opts: &SubdivStepOpts) {
+/// `extra_levels` is the isolation level minus the refinement level: smooth boundary corners
+/// of a single face end on a corner patch `OpenSubdiv` approximates as sharp
+/// (`approxSmoothCornerWithSharp`), so their limit is the corner refined to the isolation level.
+fn apply_catmull_clark_limit_surface(
+    pt: &mut PointTable,
+    opts: &SubdivStepOpts,
+    extra_levels: i32,
+) {
     let nv = pt.positions.len();
     let corner_edges = corner_edges_from_table(pt);
     let edge_faces = build_edge_to_face_map(pt, &corner_edges);
@@ -3737,6 +3893,10 @@ fn apply_catmull_clark_limit_surface(pt: &mut PointTable, opts: &SubdivStepOpts)
             || (opts.boundary_smooth == SubdivBoundarySmooth::KeepCorners && inc.len() == 1)
         {
             p
+        } else if inc.len() == 1 {
+            let q0 = pt.positions[other_v(bnd_edges[0])];
+            let q1 = pt.positions[other_v(bnd_edges[1])];
+            smooth_corner_at_level(p, q0, q1, extra_levels)
         } else {
             let q0 = pt.positions[other_v(bnd_edges[0])];
             let q1 = pt.positions[other_v(bnd_edges[1])];
@@ -3756,6 +3916,153 @@ fn apply_catmull_clark_limit_surface(pt: &mut PointTable, opts: &SubdivStepOpts)
     pt.positions = limit_pos;
 }
 
+/// Face-varying limit for UVs, as Blender evaluates them on `OpenSubdiv` limit patches: each
+/// interior UV vertex (one UV value and winding around a closed fan of continuous UV edges) takes
+/// the Catmull-Clark limit mask of its UV neighbours, blended toward crease and corner sharpness
+/// like positions. UV vertices on island boundaries stay where refinement put them, the linear
+/// interpolation the boundary modes this refinement supports keep there.
+fn apply_catmull_clark_limit_uvs(pt: &mut PointTable, opts: &SubdivStepOpts) {
+    if pt.corner_uvs.is_empty() || opts.uv_smooth == SubdivUvSmooth::None {
+        return;
+    }
+    let corner_edges = corner_edges_from_table(pt);
+    let edge_faces = build_edge_to_face_map(pt, &corner_edges);
+    let mut corner_face = vec![0usize; pt.face_corners.len()];
+    for f in 0..pt.face_count() {
+        corner_face[pt.face_offsets[f] as usize..pt.face_offsets[f + 1] as usize].fill(f);
+    }
+    let continuous = edge_uv_continuity(
+        pt,
+        &corner_edges,
+        &edge_faces,
+        &corner_face,
+        &opts.face_uv_winding,
+    );
+    let fan = UvFan {
+        pt,
+        corner_face: &corner_face,
+    };
+    let mut vert_corners = vec![Vec::new(); pt.positions.len()];
+    for (c, &v) in pt.face_corners.iter().enumerate() {
+        vert_corners[v as usize].push(c);
+    }
+    let mut out = pt.corner_uvs.clone();
+    for (vi, cs) in vert_corners.iter().enumerate() {
+        let Some(&c0) = cs.first() else { continue };
+        let wind = |c: usize| opts.face_uv_winding.get(corner_face[c]);
+        let interior = cs.len() >= 3
+            && cs.iter().all(|&c| {
+                wind(c) == wind(c0)
+                    && uvs_connect(fan.uv(c), fan.uv(c0))
+                    && continuous[corner_edges[c] as usize]
+                    && continuous[corner_edges[fan.step(c, -1)] as usize]
+            });
+        if interior {
+            let lp = fan.interior_limit(opts, cs, &corner_edges, vi);
+            for &c in cs {
+                out[c] = [lp.x, lp.y];
+            }
+        }
+    }
+    pt.corner_uvs = out;
+    for name in subdiv_uv_attr_names(pt) {
+        let vecs = pt
+            .corner_uvs
+            .iter()
+            .map(|&[u, v]| Vec3::new(u, v, 0.0))
+            .collect();
+        pt.attributes
+            .insert((AttrDomainIr::Corner, name), AttrColumn::Vec3(vecs));
+    }
+}
+
+/// Corner navigation for [`apply_catmull_clark_limit_uvs`].
+struct UvFan<'a> {
+    pt: &'a PointTable,
+    corner_face: &'a [usize],
+}
+
+impl UvFan<'_> {
+    fn uv(&self, c: usize) -> Vec2 {
+        Vec2::from(self.pt.corner_uvs[c])
+    }
+
+    fn face_len(&self, c: usize) -> usize {
+        let f = self.corner_face[c];
+        (self.pt.face_offsets[f + 1] - self.pt.face_offsets[f]) as usize
+    }
+
+    /// The corner `step` places further round the face of corner `c`.
+    fn step(&self, c: usize, step: isize) -> usize {
+        let s = self.pt.face_offsets[self.corner_face[c]] as usize;
+        let len = self.face_len(c) as isize;
+        s + ((c - s) as isize + step).rem_euclid(len) as usize
+    }
+
+    /// The limit of one interior UV vertex `vi` with corners `cs`: the masks
+    /// [`apply_catmull_clark_limit_surface`] applies to an interior position.
+    fn interior_limit(
+        &self,
+        opts: &SubdivStepOpts,
+        cs: &[usize],
+        corner_edges: &[u32],
+        vi: usize,
+    ) -> Vec2 {
+        let p = self.uv(cs[0]);
+        let n = cs.len() as f32;
+        let mut sum_e = Vec2::ZERO;
+        let mut sum_d = Vec2::ZERO;
+        let all_quads = cs.iter().all(|&c| self.face_len(c) >= 4);
+        let mut sharp: Vec<(usize, f32, Vec2)> = Vec::new();
+        for &c in cs {
+            let next = self.step(c, 1);
+            sum_e += self.uv(next);
+            sum_d += self.uv(self.step(c, 2));
+            let ei = corner_edges[c] as usize;
+            let s = opts.edge_sharp.get(ei).copied().unwrap_or(0.0);
+            if s > 0.0 && !sharp.iter().any(|&(e, _, _)| e == ei) {
+                sharp.push((ei, s, self.uv(next)));
+            }
+        }
+        let smooth = if all_quads {
+            (n * n * p + 4.0 * sum_e + sum_d) / (n * (n + 5.0))
+        } else {
+            p
+        };
+        let mut lp = match sharp.as_slice() {
+            [] | [_] => smooth,
+            [(_, s0, q0), (_, s1, q1)] => {
+                let crease = (*q0 + 4.0 * p + *q1) / 6.0;
+                smooth.lerp(crease, f32::midpoint(*s0, *s1).clamp(0.0, 1.0))
+            }
+            many => {
+                let w = many.iter().map(|&(_, s, _)| s).sum::<f32>() / many.len() as f32;
+                smooth.lerp(p, w.clamp(0.0, 1.0))
+            }
+        };
+        let vs = opts
+            .vert_sharp
+            .get(vi)
+            .copied()
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        if vs > 0.0 {
+            lp = lp.lerp(p, vs);
+        }
+        lp
+    }
+}
+
+/// A smooth single-face boundary corner `p` with boundary neighbours `q0`, `q1`, moved
+/// `extra_levels` boundary refinements on (back when negative). Each step maps
+/// `p ← (q0 + 6p + q1) / 8` and the neighbours to edge midpoints, which divides the
+/// second difference `s = q0 + q1 - 2p` by 4, so `p_k = p + s·(1 - 4^-k) / 6`.
+fn smooth_corner_at_level(p: Vec3, q0: Vec3, q1: Vec3, extra_levels: i32) -> Vec3 {
+    let s = q0 + q1 - 2.0 * p;
+    let factor = (1.0 - 4f64.powi(-extra_levels)) / 6.0;
+    p + s * factor as f32
+}
+
 /// Element mode for `GeometryNodeMeshToCurve`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MeshToCurveMode {
@@ -3765,80 +4072,96 @@ pub enum MeshToCurveMode {
     Faces,
 }
 
+/// Mesh attributes as Blender's mesh-to-curve conversions read them on curve points
+/// (`create_curve_from_vert_indices`, `mesh_faces_to_curves_convert`): point attributes plus
+/// edge, face and corner attributes adapted to points, skipping mesh builtins. With
+/// `edges_only` only edge attributes are adapted (faces mode maps faces and corners directly).
+pub(crate) fn curve_point_sources(pt: &PointTable, edges_only: bool) -> Vec<(String, AttrColumn)> {
+    let builtin = super::point_adaptation::is_mesh_builtin;
+    let mut out: Vec<(String, AttrColumn)> = pt
+        .attributes
+        .iter()
+        .filter(|((dom, name), _)| *dom == AttrDomainIr::Point && !builtin(name))
+        .map(|((_, name), col)| (name.clone(), col.clone()))
+        .collect();
+    out.extend(pt.attributes_adapted_to_points(|name| {
+        !builtin(name)
+            && (!edges_only
+                || pt
+                    .attributes
+                    .contains_key(&(AttrDomainIr::Edge, name.to_owned())))
+    }));
+    out
+}
+
+/// Stores `sources` (from [`curve_point_sources`]) on a spline built from `vert_indices`. In
+/// faces mode, face attributes go to the curve and corner attributes to the points directly.
 pub(crate) fn push_adapted_point_attrs(
     pt: &PointTable,
+    sources: &[(String, AttrColumn)],
     vert_indices: &[usize],
-    corner_indices: Option<&[usize]>,
-    face_idx: Option<usize>,
+    face: Option<(usize, &[usize])>,
     spline: &mut EvaluatedSpline,
 ) {
+    let mut evaluation_changed = false;
+    for (name, col) in sources {
+        evaluation_changed |=
+            store_curve_point_attr(spline, name, gather_column(col, vert_indices));
+    }
+    let Some((f, corners)) = face else {
+        if evaluation_changed {
+            spline.recompute_evaluation();
+        }
+        return;
+    };
     for ((dom, name), col) in &pt.attributes {
-        if name.starts_with('.')
-            || matches!(name.as_str(), "position" | "sharp_edge" | "sharp_face")
-        {
+        if super::point_adaptation::is_mesh_builtin(name) {
             continue;
         }
-        if *dom == AttrDomainIr::Face
-            && let Some(f) = face_idx
-        {
-            spline.attributes.insert(
-                (AttrDomainIr::Curve, name.clone()),
-                gather_column(col, &[f]),
-            );
-            continue;
+        match dom {
+            AttrDomainIr::Face => {
+                spline.attributes.insert(
+                    (AttrDomainIr::Curve, name.clone()),
+                    gather_column(col, &[f]),
+                );
+            }
+            AttrDomainIr::Corner => {
+                evaluation_changed |=
+                    store_curve_point_attr(spline, name, gather_column(col, corners));
+            }
+            _ => {}
         }
-        let target_vals: Vec<AttrValue> = match (dom, corner_indices) {
-            (AttrDomainIr::Corner, Some(cs)) => cs.iter().map(|&c| col.get(c)).collect(),
-            (AttrDomainIr::Point, _) => vert_indices.iter().map(|&v| col.get(v)).collect(),
-            _ => vert_indices
-                .iter()
-                .map(|&v| adapt_attr_on_domain(pt, AttrDomainIr::Point, name, v))
-                .collect(),
-        };
-        spline.attributes.insert(
-            (AttrDomainIr::Point, name.clone()),
-            attr_column_from_values(col, &target_vals),
-        );
+    }
+    if evaluation_changed {
+        spline.recompute_evaluation();
     }
 }
 
-fn attr_column_from_values(template: &AttrColumn, vals: &[AttrValue]) -> AttrColumn {
-    match template {
-        AttrColumn::Float(_) => {
-            AttrColumn::Float(vals.iter().copied().map(AttrValue::as_f32).collect())
-        }
-        AttrColumn::Int(_) => {
-            AttrColumn::Int(vals.iter().copied().map(AttrValue::as_i32).collect())
-        }
-        AttrColumn::Bool(_) => {
-            AttrColumn::Bool(vals.iter().copied().map(AttrValue::as_bool).collect())
-        }
-        AttrColumn::Vec3(_) => {
-            AttrColumn::Vec3(vals.iter().copied().map(AttrValue::as_vec3).collect())
-        }
-        AttrColumn::Color(_) => AttrColumn::Color(
-            vals.iter()
-                .map(|v| {
-                    if let AttrValue::Color(c) = v {
-                        *c
-                    } else {
-                        let p = v.as_vec3();
-                        [p.x, p.y, p.z, 1.0]
-                    }
-                })
-                .collect(),
-        ),
-        AttrColumn::Quat(_) => {
-            AttrColumn::Quat(vals.iter().copied().map(AttrValue::as_quat).collect())
-        }
-        AttrColumn::Mat4(_) => {
-            AttrColumn::Mat4(vals.iter().copied().map(AttrValue::as_mat4).collect())
+/// Stores a point attribute on a curve. `radius` and `tilt` are builtin on curves, so they set
+/// the spline's own radii and tilts (returns true: the evaluation must be redone).
+fn store_curve_point_attr(spline: &mut EvaluatedSpline, name: &str, values: AttrColumn) -> bool {
+    let floats = || (0..values.len()).map(|i| values.get(i).as_f32()).collect();
+    match name {
+        "radius" => spline.control_radii = floats(),
+        "tilt" => spline.control_tilts = floats(),
+        _ => {
+            spline
+                .attributes
+                .insert((AttrDomainIr::Point, name.to_owned()), values);
+            return false;
         }
     }
+    true
+}
+
+/// The mesh a Mesh to Curve conversion reads, with its curve point attribute sources.
+struct CurveSource<'a> {
+    pt: &'a PointTable,
+    sources: &'a [(String, AttrColumn)],
 }
 
 fn push_edge_curve_chain(
-    pt: &PointTable,
+    src: &CurveSource<'_>,
     vert_adj: &[Vec<(usize, usize)>],
     visited: &mut [bool],
     splines: &mut Vec<EvaluatedSpline>,
@@ -3862,10 +4185,10 @@ fn push_edge_curve_chain(
     if cyclic {
         chain.pop();
     }
-    let pts: Vec<Vec3> = chain.iter().map(|&v| pt.positions[v]).collect();
+    let pts: Vec<Vec3> = chain.iter().map(|&v| src.pt.positions[v]).collect();
     let n = pts.len();
     let mut sp = EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], cyclic);
-    push_adapted_point_attrs(pt, &chain, None, None, &mut sp);
+    push_adapted_point_attrs(src.pt, src.sources, &chain, None, &mut sp);
     splines.push(sp);
 }
 
@@ -3887,6 +4210,7 @@ pub fn edge_paths_to_curves(
         let next_indices: Vec<i32> = (0..nv).map(|v| next_vert_fn(&g, v)).collect();
         let mut visited = vec![false; nv];
         let mut splines = Vec::new();
+        let sources = curve_point_sources(&g.points, false);
         for (first_v, &is_start) in start_verts.iter().enumerate() {
             if !is_start {
                 continue;
@@ -3915,7 +4239,7 @@ pub fn edge_paths_to_curves(
             let pts: Vec<Vec3> = path_verts.iter().map(|&v| g.points.positions[v]).collect();
             let n = pts.len();
             let mut sp = EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], false);
-            push_adapted_point_attrs(&g.points, &path_verts, None, None, &mut sp);
+            push_adapted_point_attrs(&g.points, &sources, &path_verts, None, &mut sp);
             splines.push(sp);
         }
         g.points = PointTable::default();
@@ -3938,6 +4262,7 @@ pub fn mesh_to_curve(
             return g;
         }
         let mut splines = Vec::new();
+        let sources = curve_point_sources(&g.points, mode == MeshToCurveMode::Faces);
         match mode {
             MeshToCurveMode::Edges => {
                 let ne = g.points.edges.len();
@@ -3953,6 +4278,10 @@ pub fn mesh_to_curve(
                     }
                 }
                 let mut visited = vec![false; ne];
+                let src = CurveSource {
+                    pt: &g.points,
+                    sources: &sources,
+                };
 
                 // Open paths starting at endpoints/junctions (`degree != 2`) first.
                 for (v, adj) in vert_adj.iter().enumerate() {
@@ -3962,7 +4291,7 @@ pub fn mesh_to_curve(
                     for &(ei, nxt) in adj {
                         if !visited[ei] {
                             push_edge_curve_chain(
-                                &g.points,
+                                &src,
                                 &vert_adj,
                                 &mut visited,
                                 &mut splines,
@@ -3977,7 +4306,7 @@ pub fn mesh_to_curve(
                 for (ei, &[a, b]) in g.points.edges.iter().enumerate() {
                     if sel[ei] && !visited[ei] {
                         push_edge_curve_chain(
-                            &g.points,
+                            &src,
                             &vert_adj,
                             &mut visited,
                             &mut splines,
@@ -4007,7 +4336,13 @@ pub fn mesh_to_curve(
                     let n = pts.len();
                     let mut sp =
                         EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], true);
-                    push_adapted_point_attrs(&g.points, &verts, Some(&corners), Some(f), &mut sp);
+                    push_adapted_point_attrs(
+                        &g.points,
+                        &sources,
+                        &verts,
+                        Some((f, &corners)),
+                        &mut sp,
+                    );
                     splines.push(sp);
                 }
             }
@@ -4228,4 +4563,398 @@ pub fn delete_mesh_domain(
         new_attrs.insert((*dom, name.clone()), mapped);
     }
     pt.attributes = new_attrs;
+}
+
+#[cfg(test)]
+mod subdivision_tests {
+    use super::*;
+
+    /// Blender 5.2 Subdivision Surface (level 2, Quality 3, Keep Boundaries) of an open box
+    /// whose bottom has a proper UV face and whose sides are UV-degenerate (zero area): every
+    /// 7th corner UV. The bottom winds differently from the sides, so Blender's converter keeps
+    /// it a separate UV island (linear), and the sides take the face-varying limit.
+    const OPEN_BOX_UVS: [(usize, [f32; 2]); 46] = [
+        (0, [0.4375, 0.8125]),
+        (7, [0.5, 0.875]),
+        (14, [0.5625, 0.9375]),
+        (21, [0.375, 0.875]),
+        (28, [0.375, 0.9375]),
+        (35, [0.5, 0.9375]),
+        (42, [0.625, 1.0]),
+        (49, [0.5625, 0.875]),
+        (56, [0.5, 0.75]),
+        (63, [0.5, 0.75]),
+        (70, [0.388_021, 0.824_653]),
+        (77, [0.388_021, 0.824_653]),
+        (84, [0.375, 0.9375]),
+        (91, [0.379_774, 0.875]),
+        (98, [0.409_722, 0.784_722]),
+        (105, [0.403_646, 0.778_646]),
+        (112, [0.384_332, 0.928_765]),
+        (119, [0.375, 1.0]),
+        (126, [0.388_021, 0.925_347]),
+        (133, [0.446_235, 0.990_668]),
+        (140, [0.5, 0.993_056]),
+        (147, [0.596_354, 0.971_354]),
+        (154, [0.446_235, 0.990_668]),
+        (161, [0.403_646, 0.971_354]),
+        (168, [0.446_235, 0.990_668]),
+        (175, [0.5, 1.0]),
+        (182, [0.5625, 1.0]),
+        (189, [0.553_765, 0.990_668]),
+        (196, [0.620_226, 0.875]),
+        (203, [0.615_668, 0.821_235]),
+        (210, [0.615_668, 0.821_235]),
+        (217, [0.625, 0.9375]),
+        (224, [0.615_668, 0.928_765]),
+        (231, [0.615_668, 0.928_765]),
+        (238, [0.625, 0.9375]),
+        (245, [0.615_668, 0.821_235]),
+        (252, [0.596_354, 0.778_646]),
+        (259, [0.449_653, 0.763_021]),
+        (266, [0.5, 0.754_774]),
+        (273, [0.4375, 0.75]),
+        (280, [0.5, 0.75]),
+        (287, [0.553_765, 0.759_332]),
+        (294, [0.596_354, 0.778_646]),
+        (301, [0.553_765, 0.759_332]),
+        (308, [0.403_646, 0.778_646]),
+        (315, [0.403_646, 0.778_646]),
+    ];
+
+    fn open_box() -> GeoData {
+        let bottom = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+        let buv = [[0.375, 0.75], [0.375, 1.0], [0.625, 1.0], [0.625, 0.75]];
+        let positions = (0..8)
+            .map(|i| {
+                let [x, y] = bottom[i % 4];
+                Vec3::new(x, y, if i < 4 { 0.0 } else { 1.0 })
+            })
+            .collect();
+        let mut face_corners = vec![0, 1, 2, 3];
+        let mut corner_uvs = buv.to_vec();
+        for a in 0..4 {
+            let b = (a + 1) % 4;
+            face_corners.extend([b, a, a + 4, b + 4]);
+            corner_uvs.extend([
+                buv[b as usize],
+                buv[a as usize],
+                buv[a as usize],
+                buv[b as usize],
+            ]);
+        }
+        let pt = PointTable {
+            positions,
+            normals: vec![Vec3::Z; 8],
+            edges: vec![
+                [0, 3],
+                [0, 1],
+                [1, 2],
+                [2, 3],
+                [1, 5],
+                [0, 4],
+                [4, 5],
+                [2, 6],
+                [5, 6],
+                [3, 7],
+                [6, 7],
+                [4, 7],
+            ],
+            face_offsets: vec![0, 4, 8, 12, 16, 20],
+            face_corners,
+            corner_uvs,
+            face_materials: vec![0; 5],
+            face_smooth: vec![false; 5],
+            ..PointTable::default()
+        };
+        GeoData {
+            points: pt,
+            ..GeoData::default()
+        }
+    }
+
+    #[test]
+    fn uv_islands_split_by_winding_and_take_the_limit() {
+        let out = subdivision_surface(
+            open_box(),
+            2,
+            Some(3),
+            SubdivUvSmooth::KeepBoundaries,
+            SubdivBoundarySmooth::All,
+            |_, _| 0.0,
+            |_, _| 0.0,
+        );
+        assert_eq!(out.points.corner_uvs.len(), 320);
+        for (c, [u, v]) in OPEN_BOX_UVS {
+            let [au, av] = out.points.corner_uvs[c];
+            assert!(
+                (au - u).abs() < 1e-5 && (av - v).abs() < 1e-5,
+                "corner {c}: [{au}, {av}] != [{u}, {v}]"
+            );
+        }
+    }
+
+    /// Blender 5.2 Subdivision Surface (level 2, Quality 3) of a unit quad with a loose edge
+    /// chain hanging off its corner 2: every result position. The chain's vertices lie on its
+    /// cubic B-spline, the corner holding the loose edge stays put (infinitely sharp) and the
+    /// free quad corners sit at their Quality-level refinement.
+    const LOOSE_CHAIN_POSITIONS: [[f32; 3]; 37] = [
+        [0.164_063, 0.164_063, 0.0],
+        [0.835_938, 0.164_063, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.164_063, 0.835_938, 0.0],
+        [2.0, 1.333_333, 0.5],
+        [3.0, 1.25, 0.833_333],
+        [4.0, 2.0, 0.5],
+        [1.25, 1.122_396, 0.125],
+        [1.5, 1.229_167, 0.25],
+        [1.75, 1.304_688, 0.375],
+        [2.25, 1.308_594, 0.622_396],
+        [2.5, 1.260_417, 0.729_167],
+        [2.75, 1.227_865, 0.804_688],
+        [3.25, 1.355_469, 0.804_688],
+        [3.5, 1.531_25, 0.729_167],
+        [3.75, 1.753_906, 0.622_396],
+        [0.072_917, 0.317_708, 0.0],
+        [0.041_667, 0.5, 0.0],
+        [0.072_917, 0.682_292, 0.0],
+        [0.317_708, 0.072_917, 0.0],
+        [0.5, 0.041_667, 0.0],
+        [0.682_292, 0.072_917, 0.0],
+        [0.929_688, 0.320_313, 0.0],
+        [0.979_167, 0.520_833, 0.0],
+        [0.997_396, 0.752_604, 0.0],
+        [0.752_604, 0.997_396, 0.0],
+        [0.520_833, 0.979_167, 0.0],
+        [0.320_313, 0.929_688, 0.0],
+        [0.284_776, 0.284_777, 0.0],
+        [0.500_434, 0.271_267, 0.0],
+        [0.716_634, 0.286_079, 0.0],
+        [0.271_267, 0.500_434, 0.0],
+        [0.503_472, 0.503_472, 0.0],
+        [0.740_017, 0.510_851, 0.0],
+        [0.286_079, 0.716_634, 0.0],
+        [0.510_851, 0.740_017, 0.0],
+        [0.750_054, 0.750_054, 0.0],
+    ];
+
+    #[test]
+    fn loose_edges_follow_blenders_bspline() {
+        let pt = PointTable {
+            positions: vec![
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(2.0, 1.5, 0.5),
+                Vec3::new(3.0, 1.0, 1.0),
+                Vec3::new(4.0, 2.0, 0.5),
+            ],
+            normals: vec![Vec3::Z; 7],
+            edges: vec![[2, 4], [4, 5], [5, 6], [0, 3], [0, 1], [1, 2], [2, 3]],
+            face_offsets: vec![0, 4],
+            face_corners: vec![0, 1, 2, 3],
+            face_materials: vec![0],
+            face_smooth: vec![false],
+            ..PointTable::default()
+        };
+        let geo = GeoData {
+            points: pt,
+            ..GeoData::default()
+        };
+        let out = subdivision_surface(
+            geo,
+            2,
+            Some(3),
+            SubdivUvSmooth::KeepBoundaries,
+            SubdivBoundarySmooth::All,
+            |_, _| 0.0,
+            |_, _| 0.0,
+        );
+        assert_eq!(out.points.positions.len(), LOOSE_CHAIN_POSITIONS.len());
+        for (i, (p, e)) in out
+            .points
+            .positions
+            .iter()
+            .zip(LOOSE_CHAIN_POSITIONS)
+            .enumerate()
+        {
+            assert!(p.distance(Vec3::from(e)) < 1e-5, "vertex {i}: {p} != {e:?}");
+        }
+    }
+
+    /// Blender's default cube with its standard UV layout, as the parity fixture
+    /// `mesh/subdivision/subdivision_surface` stores it.
+    fn uv_cube() -> GeoData {
+        let mut pt = PointTable {
+            positions: [
+                [1.0, 1.0, 1.0],
+                [1.0, 1.0, -1.0],
+                [1.0, -1.0, 1.0],
+                [1.0, -1.0, -1.0],
+                [-1.0, 1.0, 1.0],
+                [-1.0, 1.0, -1.0],
+                [-1.0, -1.0, 1.0],
+                [-1.0, -1.0, -1.0],
+            ]
+            .map(Vec3::from)
+            .to_vec(),
+            edges: vec![
+                [5, 7],
+                [1, 5],
+                [0, 1],
+                [7, 6],
+                [2, 3],
+                [4, 5],
+                [2, 6],
+                [0, 2],
+                [7, 3],
+                [6, 4],
+                [4, 0],
+                [3, 1],
+            ],
+            face_offsets: vec![0, 4, 8, 12, 16, 20, 24],
+            face_corners: vec![
+                0, 4, 6, 2, 3, 2, 6, 7, 7, 6, 4, 5, 5, 1, 3, 7, 1, 0, 2, 3, 5, 4, 0, 1,
+            ],
+            corner_uvs: vec![
+                [0.625, 0.5],
+                [0.875, 0.5],
+                [0.875, 0.75],
+                [0.625, 0.75],
+                [0.375, 0.75],
+                [0.625, 0.75],
+                [0.625, 1.0],
+                [0.375, 1.0],
+                [0.375, 0.0],
+                [0.625, 0.0],
+                [0.625, 0.25],
+                [0.375, 0.25],
+                [0.125, 0.5],
+                [0.375, 0.5],
+                [0.375, 0.75],
+                [0.125, 0.75],
+                [0.375, 0.5],
+                [0.625, 0.5],
+                [0.625, 0.75],
+                [0.375, 0.75],
+                [0.375, 0.25],
+                [0.625, 0.25],
+                [0.625, 0.5],
+                [0.375, 0.5],
+            ],
+            face_materials: vec![0; 6],
+            face_smooth: vec![false; 6],
+            ..PointTable::default()
+        };
+        pt.normals = vec![Vec3::Z; 8];
+        GeoData {
+            points: pt,
+            ..GeoData::default()
+        }
+    }
+
+    /// Blender 5.2 Subdivision Surface (limit surface) on a 2 m plane: the smooth corner sits
+    /// where `Quality` boundary refinements put it, whatever the level
+    /// (L2 Q3 → -0.671875, L3 Q1 → -0.75, L1 Q4 → -0.66796875, L2 Q2 → -0.6875).
+    #[test]
+    fn smooth_corner_follows_quality_not_level() {
+        let plane = || {
+            let pt = PointTable {
+                positions: vec![
+                    Vec3::new(-1.0, -1.0, 0.0),
+                    Vec3::new(1.0, -1.0, 0.0),
+                    Vec3::new(-1.0, 1.0, 0.0),
+                    Vec3::new(1.0, 1.0, 0.0),
+                ],
+                normals: vec![Vec3::Z; 4],
+                edges: vec![[2, 0], [0, 1], [1, 3], [3, 2]],
+                face_offsets: vec![0, 4],
+                face_corners: vec![0, 1, 3, 2],
+                face_materials: vec![0],
+                face_smooth: vec![false],
+                ..PointTable::default()
+            };
+            GeoData {
+                points: pt,
+                ..GeoData::default()
+            }
+        };
+        for (level, quality, expected) in [
+            (2, 3, -0.671_875_1_f32),
+            (3, 1, -0.75),
+            (1, 4, -0.667_968_8),
+            (2, 2, -0.687_5),
+        ] {
+            let out = subdivision_surface(
+                plane(),
+                level,
+                Some(quality),
+                SubdivUvSmooth::KeepBoundaries,
+                SubdivBoundarySmooth::All,
+                |_, _| 0.0,
+                |_, _| 0.0,
+            );
+            let c = out.points.positions[0];
+            assert!(
+                (c.x - expected).abs() < 1e-6 && (c.y - expected).abs() < 1e-6,
+                "level {level} quality {quality}: {c}"
+            );
+        }
+    }
+
+    /// Expected corners come from Blender 5.2 (Subdivision Surface, level 1, Keep Boundaries):
+    /// each quad's children follow its ptex grid, and the cube corners sit on UV seams, so
+    /// their UVs stay put.
+    #[test]
+    fn subdivision_corners_match_blender() {
+        let out = subdivision_surface(
+            uv_cube(),
+            1,
+            None,
+            SubdivUvSmooth::KeepBoundaries,
+            SubdivBoundarySmooth::All,
+            |_, _| 0.0,
+            |_, _| 0.0,
+        );
+        assert_eq!(
+            out.points.face_corners[..24],
+            [
+                0, 18, 20, 15, 18, 4, 17, 20, 20, 17, 6, 14, 15, 20, 14, 2, 3, 12, 21, 16, 12, 2,
+                14, 21
+            ]
+        );
+        let want: [[f32; 2]; 24] = [
+            [0.625, 0.5],
+            [0.75, 0.5],
+            [0.75, 0.625],
+            [0.625, 0.625],
+            [0.75, 0.5],
+            [0.875, 0.5],
+            [0.875, 0.625],
+            [0.75, 0.625],
+            [0.75, 0.625],
+            [0.875, 0.625],
+            [0.875, 0.75],
+            [0.75, 0.75],
+            [0.625, 0.625],
+            [0.75, 0.625],
+            [0.75, 0.75],
+            [0.625, 0.75],
+            [0.375, 0.75],
+            [0.5, 0.75],
+            [0.5, 0.875],
+            [0.375, 0.875],
+            [0.5, 0.75],
+            [0.625, 0.75],
+            [0.625, 0.875],
+            [0.5, 0.875],
+        ];
+        for (c, (got, want)) in out.points.corner_uvs.iter().zip(want).enumerate() {
+            assert!(
+                (got[0] - want[0]).abs() < 1e-5 && (got[1] - want[1]).abs() < 1e-5,
+                "corner {c}: {got:?} != {want:?}"
+            );
+        }
+    }
 }

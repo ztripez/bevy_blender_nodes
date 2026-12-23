@@ -94,7 +94,19 @@ impl GeoData {
                 continue;
             }
             for (name, value) in attrs {
-                if table.attributes.keys().any(|(_, k)| k == name) {
+                if let Some(&(domain, _)) = table.attributes.keys().find(|(_, k)| k == name) {
+                    // The instance attribute lands on the point domain, which outranks the
+                    // edge and face domains (`attribute_domain_highest_priority`); the mesh's
+                    // own values still win, read on the point domain.
+                    if matches!(domain, AttrDomainIr::Edge | AttrDomainIr::Face)
+                        && let Some((_, col)) =
+                            table.attributes_adapted_to_points(|k| k == name).pop()
+                    {
+                        table.attributes.remove(&(domain, name.clone()));
+                        table
+                            .attributes
+                            .insert((AttrDomainIr::Point, name.clone()), col);
+                    }
                     continue;
                 }
                 let col = match *value {

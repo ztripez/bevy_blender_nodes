@@ -502,7 +502,8 @@ def grid_fixture(directory):
     (directory / "grid-reference.json").write_text(json.dumps(snapshots))
     ir = extractor.extract_project(obj, directory / "grid.bbn.json")
     assert ir["inputs"][0]["default_value"] == 3
-    assert [m["name"] for m in ir["materials"]] == ["Enamel"]
+    # Index zero is always the "no material" entry; the panel has no slot to copy.
+    assert [m["name"] for m in ir["materials"]] == ["", "Enamel"]
     return obj
 
 
@@ -676,7 +677,8 @@ def collection_fixture(directory):
     part = ir["collections"]["Tile Library"]["entries"][0]["parts"][0]
     assert part["shape_key_drivers"][0]["expr"] == "v * 2"
     assert (directory / "prototypes.pack").read_bytes()[:8] == b"BBNDPK02"
-    assert (directory / ir["materials"][0]["textures"][0]["relative_path"]).is_file()
+    assert [m["name"] for m in ir["materials"]] == ["", "Tile Coating"]
+    assert (directory / ir["materials"][1]["textures"][0]["relative_path"]).is_file()
 
 
 def rack_fixture(directory):
@@ -881,6 +883,89 @@ def points_fixture(directory):
     extractor.extract_project(obj, directory / "sites.bbn.json")
 
 
+def check_object_info_modifiers(directory):
+    """A curve target's Geometry Nodes modifier is compiled with its input values; a mesh
+    target's modifiers are evaluated at export instead, so it adds no modifier record."""
+    curve_data = bpy.data.curves.new("Lifted", "CURVE")
+    spline = curve_data.splines.new("POLY")
+    spline.points.add(1)
+    spline.points[1].co = (1.0, 0.0, 0.0, 1.0)
+    source = bpy.data.objects.new("Lifted", curve_data)
+    bpy.context.scene.collection.objects.link(source)
+    lift = bpy.data.node_groups.new("Lift", "GeometryNodeTree")
+    lift.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    offset = lift.interface.new_socket(name="Offset", in_out="INPUT", socket_type="NodeSocketVector")
+    lift.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    group_in, group_out = lift.nodes.new("NodeGroupInput"), lift.nodes.new("NodeGroupOutput")
+    move = lift.nodes.new("GeometryNodeSetPosition")
+    lift.links.new(group_in.outputs[0], move.inputs["Geometry"])
+    lift.links.new(group_in.outputs[1], move.inputs["Offset"])
+    lift.links.new(move.outputs["Geometry"], group_out.inputs[0])
+
+    def add_lift(target):
+        target_mod = target.modifiers.new("Lift", "NODES")
+        target_mod.node_group = lift
+        getattr(target_mod.properties.inputs, offset.identifier).value = (0.0, 0.0, 2.0)
+        return target_mod
+
+    add_lift(source)
+    obj, _mod, tree, output = make_graph("Reader")
+    info = tree.nodes.new("GeometryNodeObjectInfo")
+    info.inputs["Object"].default_value = source
+    tree.links.new(info.outputs["Geometry"], output.inputs[0])
+    project = extractor.extract_project(obj, directory / "reader.bbn.json", export_pack=False)
+    assert project["referenced_modifiers"]["Lifted"]["tree"] == "Lift"
+    [lift_input] = project["referenced_modifiers"]["Lifted"]["inputs"]
+    assert lift_input["default_value"] == [0.0, 0.0, 2.0], lift_input
+    assert "Lift" in project["geo_trees"] and "Lifted" in project["referenced_curves"]
+
+    second = add_lift(source)
+    try:
+        extractor.extract_project(obj, directory / "reader.bbn.json", export_pack=False)
+    except ValueError as error:
+        assert "one enabled Geometry Nodes modifier" in str(error), error
+    else:
+        raise AssertionError("a curve target with two modifiers must not export")
+    source.modifiers.remove(second)
+
+    flat = bpy.data.objects.new("Flat", bpy.data.meshes.new("Flat"))
+    flat.data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    bpy.context.scene.collection.objects.link(flat)
+    add_lift(flat)
+    info.inputs["Object"].default_value = flat
+    project = extractor.extract_project(obj, directory / "reader.bbn.json", export_pack=False)
+    assert "Flat" not in project.get("referenced_modifiers", {}), project.get("referenced_modifiers")
+    assert "Flat" in project["referenced_meshes"]
+    for item in (obj, source, flat):
+        bpy.data.objects.remove(item)
+
+
+def check_no_first_material(directory):
+    """Material index zero is the unnamed "no material" entry of generated geometry.
+
+    It has Blender's default surface, or the object's first material's when there is one.
+    """
+    red = bpy.data.materials.new("Smoke Red")
+    red.use_nodes = True
+    obj, _mod, tree, output = make_graph("Unpainted")
+    grid = tree.nodes.new("GeometryNodeMeshGrid")
+    paint = tree.nodes.new("GeometryNodeSetMaterial")
+    paint.inputs["Material"].default_value = red
+    tree.links.new(grid.outputs["Mesh"], paint.inputs["Geometry"])
+    tree.links.new(paint.outputs["Geometry"], output.inputs[0])
+    project = extractor.extract_project(obj, directory / "unpainted.bbn.json", export_pack=False)
+    names = [record["name"] for record in project["materials"]]
+    assert names == ["", "Smoke Red"], names
+    assert project["materials"][0]["raw_blender_tree"] is None
+    obj.data.materials.append(red)
+    project = extractor.extract_project(obj, directory / "unpainted.bbn.json", export_pack=False)
+    none, painted = project["materials"]
+    assert (none["name"], painted["name"]) == ("", "Smoke Red")
+    assert none["raw_blender_tree"] == painted["raw_blender_tree"] is not None
+    bpy.data.objects.remove(obj)
+    bpy.data.materials.remove(red)
+
+
 def main():
     out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
     out.mkdir(exist_ok=True, parents=True)
@@ -901,6 +986,8 @@ def main():
     collection_fixture(out)
     rack_fixture(out / "racks")
     points_fixture(out / "sites")
+    check_object_info_modifiers(out)
+    check_no_first_material(out)
     print(f"Blender export fixtures written to {out}")
 
 

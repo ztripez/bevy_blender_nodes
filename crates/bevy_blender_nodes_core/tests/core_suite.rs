@@ -3,9 +3,10 @@
 // The expected values are exactly representable, so bit equality is intended.
 #![allow(clippy::float_cmp)]
 
+use bevy_blender_nodes_core::domain::mesh_ops;
 use bevy_blender_nodes_core::{
-    AttrColumn, CoordSpace, EvaluatedCurve, blender_mat4_to_bevy_trs,
-    blender_matrix_to_bevy_transform, blender_pos_to_bevy, curve_to_mesh,
+    AttrColumn, CoordSpace, DistributeMode, DistributeOptions, EvaluatedCurve,
+    blender_mat4_to_bevy_trs, blender_matrix_to_bevy_transform, blender_pos_to_bevy, curve_to_mesh,
     distribute_points_on_faces, extrude_faces, mesh_cube, mesh_grid, random_value_float,
     scale_elements_faces, set_material_index, subdivide_mesh, zup_trs_to_mat4,
 };
@@ -89,10 +90,15 @@ fn procedural_tangents_follow_rotated_and_mirrored_uvs() {
         (CoordSpace::BevyYUp, Vec3::NEG_Z, Vec3::Z),
     ] {
         for (v_scale, sign) in [(-1.0, 1.0), (1.0, -1.0)] {
-            let mut plane = mesh_grid(2.0, 2.0, 2, 2);
-            for [u, v] in &mut plane.points.corner_uvs {
-                (*u, *v) = (*v, *u * v_scale);
-            }
+            let mut plane = mesh_ops::mesh_grid_with_attrs(2.0, 2.0, 2, 2, Some("uv"));
+            let Some(AttrColumn::Vec3(uvs)) = plane
+                .points
+                .attributes
+                .get(&(AttrDomainIr::Corner, "uv".into()))
+            else {
+                panic!("the grid's UV Map output");
+            };
+            plane.points.corner_uvs = uvs.iter().map(|uv| [uv.y, uv.x * v_scale]).collect();
             let parts = plane.triangulate_by_material(space);
             for [x, y, z, w] in &parts[0].tangents {
                 assert!(Vec3::new(*x, *y, *z).distance(expected_t) < 1e-6);
@@ -111,8 +117,19 @@ fn procedural_tangents_follow_rotated_and_mirrored_uvs() {
 #[test]
 fn poisson_disk_and_random_scatter_respect_minimum_distance_and_determinism() {
     let grid = mesh_grid(2.0, 2.0, 5, 5);
-    let scatter_a = distribute_points_on_faces(&grid, |_| true, 25.0, 0.25, 42, true);
-    let scatter_b = distribute_points_on_faces(&grid, |_| true, 25.0, 0.25, 42, true);
+    let options = DistributeOptions {
+        mode: DistributeMode::Poisson {
+            distance_min: 0.25,
+            density_max: 25.0,
+        },
+        seed: 42,
+        legacy_normal: false,
+        normal_attr: None,
+        rotation_attr: None,
+    };
+    let weights = vec![1.0; grid.points.face_corners.len()];
+    let scatter_a = distribute_points_on_faces(&grid, &weights, &options);
+    let scatter_b = distribute_points_on_faces(&grid, &weights, &options);
     assert!(!scatter_a.points.is_empty());
     assert_eq!(scatter_a.points.positions, scatter_b.points.positions);
 

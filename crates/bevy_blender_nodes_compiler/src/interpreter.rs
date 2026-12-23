@@ -12,10 +12,10 @@ use crate::{
     },
 };
 use bevy_blender_nodes_core::{
-    AccumulateMode, AttrColumn, EvaluatedCurve, FieldStatOp, FieldValueType, GeoData, PointTable,
-    TransferDomainIds, TransferPatternMode, align_euler_to_vector, align_rotation_to_vector,
-    axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix, combine_transform,
-    curve_to_mesh,
+    AccumulateMode, AttrColumn, AttrValue, DistributeMode, DistributeOptions, EvaluatedCurve,
+    FieldStatOp, FieldValueType, GeoData, PointTable, TransferDomainIds, TransferPatternMode,
+    align_euler_to_vector, align_rotation_to_vector, axes_to_rotation,
+    blackbody_temperature_to_rgb, combine_matrix, combine_transform, curve_to_mesh,
     curves::ops as curve_ops,
     distribute_points_on_faces, euler_xyz_to_quat, eval_blender_math, eval_blender_vec_math,
     eval_boolean_math, eval_compare_f32, eval_integer_math, flip_faces, hash_value_color,
@@ -63,8 +63,9 @@ impl FieldVal {
                     0.0
                 }
             }
-            Self::Vec3(v) => v.x,
-            Self::Color(c) => c.x,
+            // Blender's implicit conversions: a vector's mean and a color's luminance.
+            Self::Vec3(v) => AttrValue::Vec3(v).as_f32(),
+            Self::Color(c) => AttrValue::Color(c.to_array()).as_f32(),
             Self::Quat(q) => q.x,
             Self::Mat4(m) => m.x_axis.x,
         }
@@ -75,8 +76,8 @@ impl FieldVal {
             Self::Float(v) => v as i32,
             Self::Int(i) => i,
             Self::Bool(b) => i32::from(b),
-            Self::Vec3(v) => v.x as i32,
-            Self::Color(c) => c.x as i32,
+            Self::Vec3(v) => AttrValue::Vec3(v).as_i32(),
+            Self::Color(c) => AttrValue::Color(c.to_array()).as_i32(),
             Self::Quat(q) => q.x as i32,
             Self::Mat4(m) => m.x_axis.x as i32,
         }
@@ -88,7 +89,7 @@ impl FieldVal {
             Self::Int(i) => i != 0,
             Self::Bool(b) => b,
             Self::Vec3(v) => v.length_squared() > 0.0,
-            Self::Color(c) => c.truncate().length_squared() > 0.0,
+            Self::Color(c) => AttrValue::Color(c.to_array()).as_bool(),
             Self::Quat(_) | Self::Mat4(_) => true,
         }
     }
@@ -1098,31 +1099,23 @@ fn eval_geo_face_shading_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> O
             }
             prewarm_geo_deps(state, *material_index);
             let base = (*eval_geo_reg(state, *mesh)).clone();
-            let fc = base.points.face_count();
-            let mask: Vec<bool> = (0..fc)
-                .map(|f| {
-                    selection.is_none_or(|sr| {
-                        eval_field(state, sr, EvalContext::on(&base, AttrDomainIr::Face, f))
-                            .as_bool()
-                    })
-                })
-                .collect();
-            let mats: Vec<u16> = (0..fc)
-                .map(|f| {
-                    eval_field(
-                        state,
-                        *material_index,
-                        EvalContext::on(&base, AttrDomainIr::Face, f),
-                    )
-                    .as_i32()
-                    .max(0) as u16
-                })
-                .collect();
-            Some(set_material_index(
-                base,
-                |f| mask.get(f).copied().unwrap_or(false),
-                |f| mats.get(f).copied().unwrap_or(0),
-            ))
+            // Blender's `foreach_real_geometry`: each mesh, nested instances included, takes the
+            // material from fields evaluated on its own faces.
+            Some(base.map_real_geometry(|real| {
+                let fc = real.points.face_count();
+                let on = |f| EvalContext::on(real, AttrDomainIr::Face, f);
+                let mask: Vec<bool> = (0..fc)
+                    .map(|f| selection.is_none_or(|sr| eval_field(state, sr, on(f)).as_bool()))
+                    .collect();
+                let mats: Vec<u16> = (0..fc)
+                    .map(|f| eval_field(state, *material_index, on(f)).as_i32().max(0) as u16)
+                    .collect();
+                set_material_index(
+                    real.clone(),
+                    |f| mask.get(f).copied().unwrap_or(false),
+                    |f| mats.get(f).copied().unwrap_or(0),
+                )
+            }))
         }
         _ => None,
     }
@@ -1240,34 +1233,48 @@ fn eval_geo_point_generation_ops(state: &mut InterpState<'_>, instr: &GeoInstr) 
         GeoInstr::DistributePointsOnFaces {
             mesh,
             selection,
-            density,
+            weight,
+            density_max,
             distance_min,
             seed,
             poisson_disk,
+            legacy_normal,
+            normal_attr,
+            rotation_attr,
         } => {
-            if let Some(s) = selection {
-                prewarm_geo_deps(state, *s);
+            for reg in selection.iter().chain([weight]) {
+                prewarm_geo_deps(state, *reg);
             }
-            let dens = eval_scalar(state, *density).as_f32();
-            let dmin = eval_scalar(state, *distance_min).as_f32();
-            let sd = eval_scalar(state, *seed).as_i32();
             let base = eval_geo_reg(state, *mesh);
-            let fc = base.points.face_count();
-            let mask: Vec<bool> = (0..fc)
-                .map(|f| {
-                    selection.is_none_or(|sr| {
-                        eval_field(state, sr, EvalContext::on(&base, AttrDomainIr::Face, f))
-                            .as_bool()
-                    })
+            // Blender evaluates the selection and density on the face corners.
+            let weights: Vec<f32> = (0..base.points.face_corners.len())
+                .map(|c| {
+                    let ectx = EvalContext::on(&base, AttrDomainIr::Corner, c);
+                    if selection.is_none_or(|sr| eval_field(state, sr, ectx).as_bool()) {
+                        eval_field(state, *weight, ectx).as_f32()
+                    } else {
+                        0.0
+                    }
                 })
                 .collect();
+            let mode = if *poisson_disk {
+                DistributeMode::Poisson {
+                    distance_min: eval_scalar(state, *distance_min).as_f32(),
+                    density_max: eval_scalar(state, *density_max).as_f32(),
+                }
+            } else {
+                DistributeMode::Random
+            };
             Some(distribute_points_on_faces(
                 &base,
-                |f| mask.get(f).copied().unwrap_or(false),
-                dens,
-                dmin,
-                sd,
-                *poisson_disk,
+                &weights,
+                &DistributeOptions {
+                    mode,
+                    seed: eval_scalar(state, *seed).as_i32(),
+                    legacy_normal: *legacy_normal,
+                    normal_attr: Some(normal_attr),
+                    rotation_attr: Some(rotation_attr),
+                },
             ))
         }
         _ => eval_geo_instance_ops(state, instr),
@@ -1293,16 +1300,20 @@ fn eval_geo_instance_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Optio
             }
             let inst_geo = instance.map(|ir| eval_geo_reg(state, ir));
             let base = eval_geo_reg(state, *points);
-            Some(base.map_point_components_ref(|g| {
-                let field = |r, i| eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, i));
-                g.instance_on_points(
-                    inst_geo.as_deref(),
-                    |_, i| selection.is_none_or(|r| field(r, i).as_bool()),
-                    *pick_instance,
-                    |_, i| instance_index.map_or(0, |r| field(r, i).as_i32()),
-                    |_, i| rotation.map_or(Vec3::ZERO, |r| field(r, i).as_vec3()),
-                    |_, i| scale.map_or(Vec3::ONE, |r| field(r, i).as_vec3()),
-                )
+            // Blender instances on the points of every nested instance as well.
+            Some((*base).clone().map_real_geometry(|real| {
+                real.map_point_and_curve_components_ref(|g| {
+                    let field =
+                        |r, i| eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, i));
+                    g.instance_on_points(
+                        inst_geo.as_deref(),
+                        |_, i| selection.is_none_or(|r| field(r, i).as_bool()),
+                        *pick_instance,
+                        |_, i| instance_index.map_or(0, |r| field(r, i).as_i32()),
+                        |_, i| rotation.map_or(Vec3::ZERO, |r| field(r, i).as_vec3()),
+                        |_, i| scale.map_or(Vec3::ONE, |r| field(r, i).as_vec3()),
+                    )
+                })
             }))
         }
         _ => eval_geo_instance_transform_ops(state, instr),
@@ -2206,9 +2217,10 @@ fn eval_field_attr_or_spatial_queries(
     ectx: EvalContext<'_>,
 ) -> Option<FieldVal> {
     match instr {
-        GeoInstr::FieldNamedAttribute { name, domain, ty } => {
-            let dom = domain.unwrap_or(ectx.domain);
-            let av = ectx.geo.attr_on_domain_full(dom, name, ectx.idx);
+        GeoInstr::FieldNamedAttribute { name, ty, .. } => {
+            // As Blender's attribute field inputs, the read adapts the stored attribute to the
+            // evaluation domain; the instruction's domain only records where it is stored.
+            let av = ectx.geo.attr_on_domain_full(ectx.domain, name, ectx.idx);
             Some(match ty {
                 AttrStorageType::Float => FieldVal::Float(av.as_f32()),
                 AttrStorageType::Int => FieldVal::Int(av.as_i32()),
@@ -3180,6 +3192,33 @@ fn eval_field_texture(
 }
 
 /// A vector switch converts a color branch to a vector, which drops its alpha.
+/// Blender's default value for an Index Switch of type `ty` (`CPPType::default_value`): zero,
+/// false, black with zero alpha, or the identity rotation and matrix. A color stays RGB, like the
+/// generated code, unless a branch carries alpha.
+fn index_switch_default(
+    state: &InterpState<'_>,
+    branches: &[GeoReg],
+    ty: crate::geo_lower::SwitchValueType,
+    ectx: EvalContext<'_>,
+) -> FieldVal {
+    use crate::geo_lower::SwitchValueType as T;
+    match ty {
+        T::Int => FieldVal::Int(0),
+        T::Bool => FieldVal::Bool(false),
+        T::Color
+            if branches
+                .iter()
+                .any(|&b| matches!(eval_field(state, b, ectx), FieldVal::Color(_))) =>
+        {
+            FieldVal::Color(Vec4::ZERO)
+        }
+        T::Vec3 | T::Color => FieldVal::Vec3(Vec3::ZERO),
+        T::Quat => FieldVal::Quat(Quat::IDENTITY),
+        T::Mat4 => FieldVal::Mat4(Mat4::IDENTITY),
+        T::Float | T::Collection | T::Object => FieldVal::Float(0.0),
+    }
+}
+
 fn without_vector_alpha(value: FieldVal, ty: crate::geo_lower::SwitchValueType) -> FieldVal {
     match value {
         FieldVal::Color(c) if ty == crate::geo_lower::SwitchValueType::Vec3 => {
@@ -3249,13 +3288,10 @@ fn eval_field_wave_or_switch(
             ty,
         } => {
             let idx = eval_field(state, *index, ectx).as_i32();
-            if let Some(&b) = branches
-                .get(idx.max(0) as usize)
-                .or_else(|| branches.last())
-            {
-                without_vector_alpha(eval_field(state, b, ectx), *ty)
-            } else {
-                FieldVal::Float(0.0)
+            match usize::try_from(idx).ok().and_then(|i| branches.get(i)) {
+                Some(&b) => without_vector_alpha(eval_field(state, b, ectx), *ty),
+                // Blender fills an out-of-range index with the type's default value.
+                None => index_switch_default(state, branches, *ty, ectx),
             }
         }
         _ => eval_field_matrices_and_utils(state, instr, ectx),

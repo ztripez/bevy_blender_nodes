@@ -28,11 +28,14 @@ pub use mesh_fields::MeshField;
 pub mod mesh_normals;
 pub mod mesh_ops;
 pub mod mesh_topology;
+pub(crate) mod point_adaptation;
 mod point_fields;
+pub(crate) mod polyfill;
 mod realize;
 mod sort;
 pub mod spatial;
 mod splines;
+mod subdiv_order;
 pub mod uv_ops;
 
 pub use components::GeometryComponent;
@@ -69,8 +72,19 @@ pub enum AttrValue {
     Mat4(Mat4),
 }
 
+/// Blender's implicit vector to float conversion: the mean of the components.
+fn vec3_to_float(v: Vec3) -> f32 {
+    (v.x + v.y + v.z) / 3.0
+}
+
+/// Blender's implicit color to float conversion: the luminance with the default color
+/// configuration's Rec. 709 coefficients.
+fn color_luminance(c: [f32; 4]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
 impl AttrValue {
-    /// Coerces this value to a scalar `f32`.
+    /// Coerces this value to a scalar `f32` like Blender's implicit socket conversions.
     pub fn as_f32(self) -> f32 {
         match self {
             Self::Float(v) => v,
@@ -82,8 +96,8 @@ impl AttrValue {
                     0.0
                 }
             }
-            Self::Vec3(v) => v.x,
-            Self::Color(c) => c[0],
+            Self::Vec3(v) => vec3_to_float(v),
+            Self::Color(c) => color_luminance(c),
             Self::Quat(q) => q.x,
             Self::Mat4(m) => m.x_axis.x,
         }
@@ -95,8 +109,8 @@ impl AttrValue {
             Self::Float(v) => v as i32,
             Self::Int(i) => i,
             Self::Bool(b) => i32::from(b),
-            Self::Vec3(v) => v.x as i32,
-            Self::Color(c) => c[0] as i32,
+            Self::Vec3(v) => vec3_to_float(v) as i32,
+            Self::Color(c) => color_luminance(c) as i32,
             Self::Quat(q) => q.x as i32,
             Self::Mat4(m) => m.x_axis.x as i32,
         }
@@ -109,7 +123,7 @@ impl AttrValue {
             Self::Int(i) => i != 0,
             Self::Bool(b) => b,
             Self::Vec3(v) => v.length_squared() > 0.0,
-            Self::Color(c) => c[0] != 0.0 || c[1] != 0.0 || c[2] != 0.0,
+            Self::Color(c) => color_luminance(c) > 0.0,
             Self::Quat(_) | Self::Mat4(_) => true,
         }
     }
@@ -1071,6 +1085,15 @@ impl GeoData {
             || (domain == AttrDomainIr::Point && self.points.is_empty() && self.curves.is_some())
         {
             self.store_spline_attribute(domain, &name_s, &col);
+        } else if name_s == "position" {
+            // A builtin attribute is written only on its own domain and type
+            // (`try_capture_fields_on_geometry`): point positions move, anything else is skipped.
+            if let (AttrDomainIr::Point, AttrColumn::Vec3(values)) = (domain, col)
+                && values.len() == self.points.positions.len()
+            {
+                self.points.positions = values;
+                crate::primitives::recompute_vertex_normals(&mut self.points);
+            }
         } else {
             self.points.attributes.insert((domain, name_s), col);
         }
@@ -1199,7 +1222,20 @@ impl GeoData {
             )))
         };
         let mut instances = Vec::new();
-        for points in self.point_tables() {
+        // A curve's points are its control points.
+        let controls = if self.points.is_empty() {
+            self.curve_control_table()
+        } else {
+            None
+        };
+        for points in self.point_tables().chain(controls.as_ref()) {
+            // Blender carries every non-builtin attribute over, read on the point domain.
+            let adapted = points.attributes_adapted_to_points(|name| {
+                !point_adaptation::is_mesh_builtin(name)
+                    && !points
+                        .attributes
+                        .contains_key(&(AttrDomainIr::Point, name.to_owned()))
+            });
             for i in 0..points.len() {
                 if !selection(points, i) {
                     continue;
@@ -1219,9 +1255,12 @@ impl GeoData {
                     scale(points, i),
                 );
                 for ((dom, name), col) in &points.attributes {
-                    if *dom == AttrDomainIr::Point {
+                    if *dom == AttrDomainIr::Point && !point_adaptation::is_mesh_builtin(name) {
                         placed.attributes.insert(name.clone(), col.get(i));
                     }
+                }
+                for (name, col) in &adapted {
+                    placed.attributes.insert(name.clone(), col.get(i));
                 }
                 instances.push(placed);
             }
@@ -1458,7 +1497,8 @@ impl GeoData {
                 return Self::default();
             };
             let size = hi - lo;
-            crate::primitives::mesh_cube(size, 2, 2, 2).transform_geometry(
+            // Blender's `create_cuboid_mesh(scale, 2, 2, 2, "uv_map")`.
+            mesh_ops::mesh_cube_with_attrs(size, 2, 2, 2, Some("uv_map")).transform_geometry(
                 lo + size * 0.5,
                 Vec3::ZERO,
                 Vec3::ONE,

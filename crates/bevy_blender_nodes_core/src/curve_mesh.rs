@@ -1,15 +1,18 @@
-//! Curve-to-mesh profile sweeping (`GeometryNodeCurveToMesh`), curve/mesh point conversion,
-//! and deterministic surface point scatter (`GeometryNodeDistributePointsOnFaces`).
+//! Curve-to-mesh profile sweeping (`GeometryNodeCurveToMesh`) and curve/mesh point conversion
+//! (Distribute Points on Faces lives in [`crate::distribute`]).
 
 use crate::{
     EvaluatedCurve,
-    blender_hash::random_value_float,
-    curves::{EvaluatedSpline, ops::curve_to_points_with_fields},
+    curves::{
+        EvaluatedSpline,
+        ops::{CurveType, HandleType, curve_to_points_with_fields},
+    },
     domain::{AttrColumn, GeoData, PointTable},
     primitives::{polygon_normal, recompute_vertex_normals},
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
+use std::collections::BTreeSet;
 
 /// Sweeps `profile` along `path` using Parallel Transport frames and per-point curve radius
 /// (`GeometryNodeCurveToMesh`).
@@ -28,6 +31,7 @@ pub fn curve_to_mesh(
         face_offsets: vec![0],
         ..PointTable::default()
     };
+    let mut marks = SweepMarks::default();
 
     for path_sp in &path.splines {
         if path_sp.polyline.len() < 2 {
@@ -38,7 +42,7 @@ pub fn curve_to_mesh(
                 continue;
             }
             let start = pt.len();
-            sweep_single_spline_pair(&mut pt, path_sp, prof_sp, scale_mul, fill_caps);
+            sweep_single_spline_pair(&mut pt, &mut marks, path_sp, prof_sp, scale_mul, fill_caps);
             path_sp.append_attributes(&mut pt, start);
         }
     }
@@ -49,7 +53,27 @@ pub fn curve_to_mesh(
     let fc = pt.face_count();
     pt.face_materials.resize(fc, 0);
     pt.face_smooth.resize(fc, true);
+    for &f in &marks.cap_faces {
+        pt.face_smooth[f] = false;
+    }
     crate::primitives::complete_edges(&mut pt);
+    // Blender writes `sharp_edge` with filled caps or a profile with a vector handle.
+    let vector_profile = prof_curve.splines.iter().any(|sp| {
+        sp.bezier_handle_types
+            .as_ref()
+            .is_some_and(|types| types.iter().flatten().any(|&h| h == HandleType::Vector))
+    });
+    if fill_caps || vector_profile {
+        let sharp = pt
+            .edges
+            .iter()
+            .map(|&[a, b]| marks.sharp_edges.contains(&(a.min(b), a.max(b))))
+            .collect();
+        pt.attributes.insert(
+            (AttrDomainIr::Edge, "sharp_edge".to_owned()),
+            AttrColumn::Bool(sharp),
+        );
+    }
     recompute_vertex_normals(&mut pt);
     GeoData {
         points: pt,
@@ -80,8 +104,24 @@ fn curve_to_wire_mesh(path: &EvaluatedCurve) -> GeoData {
     }
 }
 
+/// Faces and edges Blender's `curve_to_mesh_sweep` marks sharp.
+#[derive(Default)]
+struct SweepMarks {
+    /// Cap faces (`sharp_face`).
+    cap_faces: Vec<usize>,
+    /// Vertex pairs of sharp edges (`sharp_edge`), smaller index first.
+    sharp_edges: BTreeSet<(u32, u32)>,
+}
+
+impl SweepMarks {
+    fn edge(&mut self, a: u32, b: u32) {
+        self.sharp_edges.insert((a.min(b), a.max(b)));
+    }
+}
+
 fn sweep_single_spline_pair(
     pt: &mut PointTable,
+    marks: &mut SweepMarks,
     path_sp: &EvaluatedSpline,
     prof_sp: &EvaluatedSpline,
     scale_mul: f32,
@@ -104,11 +144,15 @@ fn sweep_single_spline_pair(
         let center = path_sp.polyline[i];
         let t = path_sp.tangents[i];
         let n = path_sp.normals[i];
-        let b = t.cross(n).normalize_or_zero();
         let r = path_sp.radii[i] * scale_mul;
+        // Blender's `build_point_matrix` and `math::scale`, applied by `transform_point`:
+        // the axes are scaled first and summed column by column before the location.
+        let x_axis = n * r;
+        let y_axis = crate::curves::normalize_div(t.cross(n)) * r;
+        let z_axis = t * r;
         for &pp in prof_sp.polyline.iter().take(n_prof) {
             pt.positions
-                .push(center + (n * pp.x + b * pp.y + t * pp.z) * r);
+                .push(x_axis * pp.x + y_axis * pp.y + z_axis * pp.z + center);
         }
     }
 
@@ -133,7 +177,20 @@ fn sweep_single_spline_pair(
         }
     }
 
+    mark_sharp_sweep_edges(
+        marks,
+        base_v,
+        path_sp,
+        prof_sp,
+        n_prof,
+        prof_closed,
+        fill_caps,
+    );
+
     if fill_caps && prof_closed && !path_sp.cyclic && n_prof >= 3 {
+        marks
+            .cap_faces
+            .extend([pt.face_count(), pt.face_count() + 1]);
         // Start cap (-tangent) and end cap (+tangent)
         for j in (0..n_prof).rev() {
             pt.face_corners.push(base_v + j as u32);
@@ -147,6 +204,55 @@ fn sweep_single_spline_pair(
             pt.corner_uvs.push([0.5, 0.5]);
         }
         pt.face_offsets.push(pt.face_corners.len() as u32);
+    }
+}
+
+/// Blender's sharp edges for one path and profile pair: with filled caps the first and last
+/// profile rings of an open path around a cyclic profile (`curve_to_mesh_sweep`), and when the
+/// profile has a vector handle the path-direction edges at each Bézier profile point with a
+/// vector or free handle (`mark_bezier_vector_edges_sharp`).
+fn mark_sharp_sweep_edges(
+    marks: &mut SweepMarks,
+    base_v: u32,
+    path_sp: &EvaluatedSpline,
+    prof_sp: &EvaluatedSpline,
+    n_prof: usize,
+    prof_closed: bool,
+    fill_caps: bool,
+) {
+    let n_path = path_sp.evaluated_point_count();
+    let ring = |i: usize, j: usize| base_v + (i * n_prof + j % n_prof) as u32;
+    if fill_caps && !path_sp.cyclic && prof_closed {
+        for i in [0, n_path - 1] {
+            for j in 0..n_prof {
+                marks.edge(ring(i, j), ring(i, j + 1));
+            }
+        }
+    }
+    let Some(types) = &prof_sp.bezier_handle_types else {
+        return;
+    };
+    if prof_sp.curve_type != CurveType::Bezier
+        || !types.iter().flatten().any(|&h| h == HandleType::Vector)
+    {
+        return;
+    }
+    let segments = n_path - usize::from(!path_sp.cyclic);
+    for (k, pair) in types.iter().enumerate() {
+        if !pair
+            .iter()
+            .any(|&h| matches!(h, HandleType::Vector | HandleType::Free))
+        {
+            continue;
+        }
+        let j = if k == 0 {
+            0
+        } else {
+            prof_sp.eval_offsets.get(k).copied().unwrap_or(0)
+        };
+        for i in 0..segments {
+            marks.edge(ring(i, j), ring((i + 1) % n_path, j));
+        }
     }
 }
 
@@ -226,8 +332,15 @@ impl GeoData {
         let mut face_neighbors = None;
         let mut edge_neighbors = None;
         let mut endpoints = None;
+        let mut vertex_corners = None;
         for ((source, name), col) in &pt.attributes {
-            if name == "radius" {
+            // Blender skips the mesh's builtin attributes, its radius and its edge and face
+            // selection (`node_geo_mesh_to_points.cc`).
+            if name == "radius"
+                || name == ".select_edge"
+                || name == ".select_poly"
+                || crate::domain::point_adaptation::is_mesh_builtin(name)
+            {
                 continue;
             }
             let values = if *source == domain {
@@ -257,6 +370,15 @@ impl GeoData {
                     edges
                 });
                 col.adapted_column(domain, adjacent, &indices)
+            } else if *source == AttrDomainIr::Corner && domain == AttrDomainIr::Point {
+                let corners = vertex_corners.get_or_insert_with(|| {
+                    let mut corners = vec![Vec::new(); pt.len()];
+                    for (corner, &vertex) in pt.face_corners.iter().enumerate() {
+                        corners[vertex as usize].push(corner);
+                    }
+                    corners
+                });
+                col.adapted_column(domain, corners, &indices)
             } else if matches!(
                 (*source, domain),
                 (AttrDomainIr::Point, AttrDomainIr::Face)
@@ -268,9 +390,15 @@ impl GeoData {
             } else {
                 continue;
             };
+            // A point cloud's selection is `.selection`.
+            let name = if name == ".select_vert" {
+                ".selection"
+            } else {
+                name
+            };
             points
                 .attributes
-                .insert((AttrDomainIr::Point, name.clone()), values);
+                .insert((AttrDomainIr::Point, name.to_owned()), values);
         }
         Self {
             points,
@@ -294,91 +422,210 @@ fn point_face_neighbors(pt: &PointTable, target: AttrDomainIr) -> Vec<Vec<usize>
     neighbors
 }
 
-/// Deterministically scatters points across selected polygon faces (`GeometryNodeDistributePointsOnFaces`),
-/// supporting both `RANDOM` and `POISSON` minimum-distance modes and populating `normal` and `rotation`
-/// point attributes.
-pub fn distribute_points_on_faces<FSel>(
-    geo: &GeoData,
-    select_face: FSel,
-    density: f32,
-    distance_min: f32,
-    seed: i32,
-    poisson_disk: bool,
-) -> GeoData
-where
-    FSel: Fn(usize) -> bool,
-{
-    let pt = &geo.points;
-    let fc = pt.face_count();
-    if fc == 0 || density <= 0.0 {
-        return GeoData::default();
+#[cfg(test)]
+mod sweep_tests {
+    use super::{EvaluatedCurve, EvaluatedSpline, Vec3, curve_to_mesh};
+
+    // Blender 5.2 output of Mesh to Curve -> Trim Curve (factor 0.2866666913032532..0.71) ->
+    // Curve to Mesh with a 12-point Curve Circle, for the edge (0.1, 0.2, 0.3)-(1.7, -2.3, 0.9).
+    const A: [[f32; 3]; 24] = [
+        [-0.283_604_68, -1.055_720_3, 0.472],
+        [-0.117_358_33, -1.066_943_6, -0.018_087_119],
+        [0.230_028_39, -0.930_720_57, -0.376_855_85],
+        [0.665_473_46, -0.683_552_15, -0.508_174_24],
+        [1.072_299_7, -0.391_666_9, -0.376_855_8],
+        [1.341_498_5, -0.133_275_27, -0.018_087_178],
+        [1.400_938, 0.022_387_028, 0.472_000_1],
+        [1.234_691_6, 0.033_610_225, 0.962_087_3],
+        [0.887_304_96, -0.102_612_79, 1.320_855_9],
+        [0.451_859_98, -0.349_781_16, 1.452_174_2],
+        [0.045_033_753, -0.641_666_35, 1.320_855_9],
+        [-0.224_165_14, -0.900_058_2, 0.962_086_9],
+        [0.393_728_55, -2.114_053_5, 0.725_999_95],
+        [0.559_974_9, -2.125_276_8, 0.235_912_83],
+        [0.907_361_6, -1.989_053_7, -0.122_855_9],
+        [1.342_806_7, -1.741_885_3, -0.254_174_3],
+        [1.749_633_1, -1.45, -0.122_855_84],
+        [2.018_831_7, -1.191_608_4, 0.235_912_77],
+        [2.078_271_4, -1.035_946_1, 0.726],
+        [1.912_024_9, -1.024_722_9, 1.216_087_2],
+        [1.564_638_1, -1.160_945_9, 1.574_855_8],
+        [1.129_193_2, -1.408_114_3, 1.706_174_1],
+        [0.722_367, -1.699_999_5, 1.574_855_8],
+        [0.453_168_1, -1.958_391_4, 1.216_086_9],
+    ];
+
+    // Blender 5.2 output for the cyclic loop below with Set Curve Tilt 0.25 and a 4-point
+    // Curve Circle profile (minimum twist with the cyclic closure correction).
+    const B1: [[f32; 3]; 24] = [
+        [1.968_912_4, 0.0, 0.052_596_048],
+        [0.752_596, 0.0, -0.668_912_4],
+        [0.031_087_577, 0.0, 0.547_404_05],
+        [1.247_404, 0.0, 1.268_912_4],
+        [0.984_450_3, 1.705_105_3, -0.547_407_1],
+        [0.376_302_84, 0.651_735_5, -1.268_911_6],
+        [0.015_549_719, 0.026_894_689, -0.052_592_86],
+        [0.623_697_16, 1.080_264_4, 0.668_911_64],
+        [-0.984_447_1, 1.705_105_3, 0.052_586_704],
+        [-0.376_290_38, 0.651_735_5, -0.668_91],
+        [-0.015_552_878, 0.026_894_689, 0.547_413_4],
+        [-0.623_709_6, 1.080_264_6, 1.268_91],
+        [-1.968_909_3, -2.980_232_2e-08, -0.547_416_45],
+        [-0.752_583_5, 1.302_700_9e-15, -1.268_909_2],
+        [-0.031_090_736, 2.980_232_2e-08, -0.052_583_47],
+        [-1.247_416_5, -3.553_891_4e-16, 0.668_909_25],
+        [-0.984_447_06, -1.705_105_3, 0.052_586_704],
+        [-0.376_290_38, -0.651_735_5, -0.668_91],
+        [-0.015_552_938, -0.026_894_689, 0.547_413_4],
+        [-0.623_709_6, -1.080_264_6, 1.268_91],
+        [0.984_450_34, -1.705_105_3, -0.547_407_1],
+        [0.376_302_84, -0.651_735_5, -1.268_911_6],
+        [0.015_549_689_5, -0.026_894_748, -0.052_592_86],
+        [0.623_697_16, -1.080_264_6, 0.668_911_64],
+    ];
+
+    fn swept(path: &EvaluatedCurve, profile_resolution: u32) -> Vec<[f32; 3]> {
+        let profile = EvaluatedCurve::circle(profile_resolution, 1.0);
+        let mesh = curve_to_mesh(path, Some(&profile), 1.0, false);
+        // Adding zero folds -0.0 into 0.0 so the bitwise comparison ignores the sign of zero.
+        mesh.points
+            .positions
+            .iter()
+            .map(|p| (*p + Vec3::ZERO).to_array())
+            .collect()
     }
 
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut rotations = Vec::new();
-    let min_d2 = if poisson_disk && distance_min > 0.0 {
-        distance_min * distance_min
-    } else {
-        0.0
-    };
-
-    let mut sample_id = 0i32;
-    for f in 0..fc {
-        if !select_face(f) {
-            continue;
-        }
-        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
-        let corners = &pt.face_corners[s..e];
-        if corners.len() < 3 {
-            continue;
-        }
-        let fnrm = polygon_normal(&pt.positions, corners);
-        let rot_eul = crate::quat_to_euler_xyz(crate::align_rotation_to_vector_z_auto(fnrm));
-        let p0 = pt.positions[corners[0] as usize];
-
-        for k in 1..(corners.len() - 1) {
-            let p1 = pt.positions[corners[k] as usize];
-            let p2 = pt.positions[corners[k + 1] as usize];
-            let area = 0.5 * (p1 - p0).cross(p2 - p0).length();
-            let expected = area * density;
-            let base_cnt = expected.floor() as usize;
-            let frac = expected - (base_cnt as f32);
-            let extra = usize::from(random_value_float(0.0, 1.0, sample_id, seed) < frac);
-            sample_id = sample_id.wrapping_add(1);
-
-            for _ in 0..(base_cnt + extra) {
-                let mut u = random_value_float(0.0, 1.0, sample_id, seed.wrapping_add(101));
-                let mut v = random_value_float(0.0, 1.0, sample_id, seed.wrapping_add(313));
-                sample_id = sample_id.wrapping_add(1);
-                if u + v > 1.0 {
-                    u = 1.0 - u;
-                    v = 1.0 - v;
-                }
-                let cand = p0 + (p1 - p0) * u + (p2 - p0) * v;
-                if min_d2 > 0.0
-                    && positions
-                        .iter()
-                        .any(|&q: &Vec3| q.distance_squared(cand) < min_d2)
-                {
-                    continue;
-                }
-                positions.push(cand);
-                normals.push(fnrm);
-                rotations.push(rot_eul);
-            }
+    fn assert_bitwise(actual: &[[f32; 3]], expected: &[[f32; 3]]) {
+        assert_eq!(actual.len(), expected.len());
+        for (i, (a, e)) in actual.iter().zip(expected).enumerate() {
+            let same = a
+                .iter()
+                .zip(e)
+                .all(|(x, y)| x.to_bits() == (y + 0.0).to_bits());
+            assert!(same, "point {i}: {a:?} != Blender {e:?}");
         }
     }
 
-    GeoData {
-        points: PointTable {
-            is_point_cloud: true,
-            positions,
-            normals: normals.clone(),
-            ..PointTable::default()
-        },
-        ..GeoData::default()
+    #[test]
+    fn trimmed_sweep_matches_blender_bitwise() {
+        let edge = vec![Vec3::new(0.1, 0.2, 0.3), Vec3::new(1.7, -2.3, 0.9)];
+        let path = EvaluatedCurve {
+            splines: vec![EvaluatedSpline::from_polyline(
+                edge,
+                vec![1.0; 2],
+                vec![0.0; 2],
+                false,
+            )],
+        }
+        .trim_factor(0.286_666_7, 0.71);
+        assert_bitwise(&swept(&path, 12), &A);
     }
-    .store_attribute("normal", AttrColumn::Vec3(normals))
-    .store_attribute("rotation", AttrColumn::Vec3(rotations))
+
+    #[test]
+    fn cyclic_tilted_sweep_matches_blender_bitwise() {
+        let z = [0.3, -0.3, 0.3, -0.3, 0.3, -0.3];
+        let xy = [
+            (1.0, 0.0),
+            (0.5, 0.866),
+            (-0.5, 0.866),
+            (-1.0, 0.0),
+            (-0.5, -0.866),
+            (0.5, -0.866),
+        ];
+        let loop_points = xy
+            .iter()
+            .zip(z)
+            .map(|(&(x, y), z)| Vec3::new(x, y, z))
+            .collect();
+        let path = EvaluatedCurve {
+            splines: vec![EvaluatedSpline::from_polyline(
+                loop_points,
+                vec![1.0; 6],
+                vec![0.25; 6],
+                true,
+            )],
+        };
+        assert_bitwise(&swept(&path, 4), &B1);
+    }
+}
+
+#[cfg(test)]
+mod sharp_tests {
+    use super::{AttrDomainIr, EvaluatedCurve, EvaluatedSpline, Vec3, curve_to_mesh};
+    use crate::domain::{AttrColumn, PointTable};
+    use bevy_blender_nodes_ir::{BezierPointIr, BezierSplineIr};
+
+    /// The edges `mesh` stores as `sharp_edge`, as sorted vertex pairs.
+    fn sharp_edges(mesh: &PointTable) -> Vec<[u32; 2]> {
+        let Some(AttrColumn::Bool(sharp)) = mesh
+            .attributes
+            .get(&(AttrDomainIr::Edge, "sharp_edge".to_owned()))
+        else {
+            panic!("no sharp_edge attribute");
+        };
+        let mut out: Vec<[u32; 2]> = mesh
+            .edges
+            .iter()
+            .zip(sharp)
+            .filter(|(_, s)| **s)
+            .map(|(&[a, b], _)| [a.min(b), a.max(b)])
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Blender 5.2 `curve_to_mesh_sweep` with Fill Caps: the profile rings at both ends of an
+    /// open path are sharp edges and both caps are flat (`sharp_face`).
+    #[test]
+    fn filled_caps_are_flat_with_sharp_rims() {
+        let path = EvaluatedCurve::line(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0));
+        let profile = EvaluatedCurve::circle(4, 1.0);
+        let mesh = curve_to_mesh(&path, Some(&profile), 1.0, true).points;
+        assert_eq!(
+            sharp_edges(&mesh),
+            [
+                [0, 1],
+                [0, 3],
+                [1, 2],
+                [2, 3],
+                [4, 5],
+                [4, 7],
+                [5, 6],
+                [6, 7]
+            ]
+        );
+        assert_eq!(mesh.face_smooth, [true, true, true, true, false, false]);
+    }
+
+    /// Blender 5.2 `mark_bezier_vector_edges_sharp`: when the profile has a vector handle, the
+    /// path-direction edges at each Bézier profile point with a vector or free handle are sharp.
+    #[test]
+    fn vector_profile_points_make_sharp_path_edges() {
+        let point = |x: f32, left: &str| BezierPointIr {
+            co: [x, 0.0, 0.0],
+            handle_left: [x - 0.3, 0.2, 0.0],
+            handle_right: [x + 0.3, 0.2, 0.0],
+            handle_left_type: Some(left.to_owned()),
+            handle_right_type: Some("ALIGN".to_owned()),
+            radius: 1.0,
+            tilt: 0.0,
+        };
+        let profile = EvaluatedCurve {
+            splines: vec![EvaluatedSpline::from_bezier_ir(&BezierSplineIr {
+                spline_type: Some("BEZIER".to_owned()),
+                resolution_u: 2,
+                cyclic: false,
+                points: vec![
+                    point(0.0, "ALIGN"),
+                    point(1.0, "VECTOR"),
+                    point(2.0, "ALIGN"),
+                ],
+                ..BezierSplineIr::default()
+            })],
+        };
+        let path = EvaluatedCurve::line(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0));
+        let mesh = curve_to_mesh(&path, Some(&profile), 1.0, false).points;
+        assert_eq!(mesh.positions.len(), 10);
+        assert_eq!(sharp_edges(&mesh), [[2, 7]]);
+    }
 }

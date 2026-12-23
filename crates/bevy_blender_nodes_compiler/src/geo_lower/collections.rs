@@ -1,6 +1,8 @@
 //! Specialize datablock sockets after group inputs have been bound at each call site.
 
-use bevy_blender_nodes_ir::{ProjectIr, PrototypePivotIr};
+use bevy_blender_nodes_ir::{
+    InputSourceIr, ObjectModifierIr, ProjectIr, PrototypePivotIr, ValueType,
+};
 
 use super::{
     BTreeMap, BTreeSet, CompilerDiagnostic, DiagnosticSeverity, GeoInstr, GeoLowerCtx, GeoReg,
@@ -171,6 +173,89 @@ fn object_info(
     })
 }
 
+/// Object Info reads an object's evaluated geometry, so an object with a Geometry Nodes
+/// modifier yields its modifier tree run on the exported object data (in the object's own
+/// space) with the modifier's input values; `RELATIVE` then transforms the result.
+fn modified_object(
+    object_name: String,
+    modifier: &ObjectModifierIr,
+    relative: bool,
+    ctx: &mut GeoLowerCtx<'_>,
+) -> Result<GeoReg, String> {
+    let project = ctx.project;
+    let tree = project.geo_trees.get(&modifier.tree).ok_or_else(|| {
+        format!(
+            "the Geometry Nodes modifier of {object_name:?} uses tree {:?}, which was not exported",
+            modifier.tree
+        )
+    })?;
+    let matrix = match object_info(project, object_name.clone(), relative)? {
+        GeoInstr::ObjectInfoGeometry {
+            relative_transform, ..
+        } => relative_transform,
+        _ => None,
+    };
+    let raw = ctx.prog.push(object_info(project, object_name, false)?);
+    let mut bindings = BTreeMap::new();
+    for node in tree
+        .nodes
+        .iter()
+        .filter(|n| n.bl_idname == "NodeGroupInput")
+    {
+        for socket in node
+            .outputs
+            .iter()
+            .filter(|s| s.bl_idname == "NodeSocketGeometry")
+        {
+            bindings.insert(socket.identifier.clone(), raw);
+        }
+    }
+    for input in &modifier.inputs {
+        let InputSourceIr::ModifierSocket { identifier } = &input.source else {
+            continue;
+        };
+        let reg = super::literal_to_reg(
+            &input.default_value,
+            socket_idname(input.value_type),
+            ctx.prog,
+        );
+        bindings.insert(identifier.clone(), reg);
+    }
+    super::closures_bundles::enter_group(ctx);
+    let out = super::lower_tree_output(tree, &bindings, None, ctx, 1);
+    super::closures_bundles::exit_group(ctx);
+    Ok(match matrix {
+        Some(matrix) => {
+            let transform = ctx.prog.push(GeoInstr::ConstMat4(matrix));
+            ctx.prog.push(GeoInstr::TransformGeometryMatrix {
+                mesh: out,
+                transform,
+            })
+        }
+        None => out,
+    })
+}
+
+/// The socket type a modifier input of `value_type` has, for literal lowering.
+fn socket_idname(value_type: ValueType) -> &'static str {
+    match value_type {
+        ValueType::Float => "NodeSocketFloat",
+        ValueType::Int => "NodeSocketInt",
+        ValueType::Bool => "NodeSocketBool",
+        ValueType::Vec3 => "NodeSocketVector",
+        ValueType::Color => "NodeSocketColor",
+        ValueType::Rotation => "NodeSocketRotation",
+        ValueType::Matrix => "NodeSocketMatrix",
+        ValueType::Geometry => "NodeSocketGeometry",
+        ValueType::Object => "NodeSocketObject",
+        ValueType::Collection => "NodeSocketCollection",
+        ValueType::Material => "NodeSocketMaterial",
+        ValueType::Image => "NodeSocketImage",
+        ValueType::String => "NodeSocketString",
+        ValueType::Menu => "NodeSocketMenu",
+    }
+}
+
 // A switch selects among exported datablocks. Keep its selector in the runtime graph
 // and replace only the resource-valued branches. Memoize shared subgraphs per Info node.
 fn specialize(
@@ -193,6 +278,11 @@ fn specialize(
             GeoInstr::JoinGeometry { inputs: vec![] }
         }
         (Info::Object { relative }, GeoInstr::ConstObject(Some(object_name))) => {
+            if let Some(modifier) = ctx.project.referenced_modifiers.get(&object_name) {
+                let reg = modified_object(object_name, modifier, relative, ctx)?;
+                memo.insert(source, reg);
+                return Ok(reg);
+            }
             object_info(ctx.project, object_name, relative)?
         }
         (Info::Collection { separate }, GeoInstr::ConstCollection(Some(name))) => {

@@ -13,9 +13,17 @@ use bevy_blender_nodes_core::{
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
 
+/// A cube whose `UV Map` output is also its UV map, so both kinds of corner UVs are carried.
 fn cube(size: f32, offset: Vec3) -> GeoData {
-    mesh_cube_with_attrs(Vec3::splat(size), 2, 2, 2, Some("uv"))
-        .transform_geometry_mat4(bevy_math::Mat4::from_translation(offset))
+    let mut cube = mesh_cube_with_attrs(Vec3::splat(size), 2, 2, 2, Some("uv"));
+    if let Some(AttrColumn::Vec3(uvs)) = cube
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Corner, "uv".into()))
+    {
+        cube.points.corner_uvs = uvs.iter().map(|uv| [uv.x, uv.y]).collect();
+    }
+    cube.transform_geometry_mat4(bevy_math::Mat4::from_translation(offset))
 }
 
 fn params(

@@ -108,6 +108,22 @@ impl GeoData {
         self.domain_len(domain)
     }
 
+    /// The curve's control points as a point table: their positions, and every spline
+    /// attribute read on the point domain (a curve value repeats on its points).
+    pub(crate) fn curve_control_table(&self) -> Option<PointTable> {
+        let curve = self.curves.as_ref()?;
+        let mut table = PointTable {
+            is_point_cloud: true,
+            ..PointTable::default()
+        };
+        for spline in &curve.splines {
+            let start = table.positions.len();
+            table.positions.extend_from_slice(&spline.control_positions);
+            spline.append_attributes(&mut table, start);
+        }
+        Some(table)
+    }
+
     pub(crate) fn control_at(&self, i: usize) -> Option<(&EvaluatedSpline, usize)> {
         self.indexed_control(i)
             .map(|(_, spline, point)| (spline, point))
@@ -406,7 +422,19 @@ impl EvaluatedSpline {
                 col.clone()
             } else {
                 let per_sample = (count / self.evaluated_point_count().max(1)).max(1);
-                col.interpolate_controls(count, |i| self.control_location((i / per_sample) as f32))
+                self.evaluated_column(col).map_or_else(
+                    || {
+                        col.interpolate_controls(count, |i| {
+                            self.control_location((i / per_sample) as f32)
+                        })
+                    },
+                    |evaluated| {
+                        let last = evaluated.len().saturating_sub(1);
+                        let rows: Vec<usize> =
+                            (0..count).map(|i| (i / per_sample).min(last)).collect();
+                        evaluated.gather(&rows)
+                    },
+                )
             };
             column.extend_from(&values, count);
         }
@@ -416,6 +444,44 @@ impl EvaluatedSpline {
                 col.extend_from(&col.zeros_like(missing), missing);
             }
         }
+    }
+}
+
+impl EvaluatedSpline {
+    /// Blender's `interpolate_to_evaluated` for Catmull-Rom and NURBS splines: control-point
+    /// values on the evaluated points with the spline's own basis, which can overshoot. Integers
+    /// round and booleans need half the weight, like Blender's `mix4`. Other spline types and
+    /// value types mix linearly between control points.
+    fn evaluated_column(&self, col: &AttrColumn) -> Option<AttrColumn> {
+        use crate::curves::ops::{
+            interpolate_point_f32_to_evaluated, interpolate_point_vec3_to_evaluated,
+        };
+        if !matches!(self.curve_type, CurveType::CatmullRom | CurveType::Nurbs) {
+            return None;
+        }
+        let numbers = |values: Vec<f32>| interpolate_point_f32_to_evaluated(self, &values);
+        Some(match col {
+            AttrColumn::Float(v) => AttrColumn::Float(numbers(v.clone())),
+            AttrColumn::Int(v) => AttrColumn::Int(
+                numbers(v.iter().map(|&x| x as f32).collect())
+                    .into_iter()
+                    .map(|x| x.round() as i32)
+                    .collect(),
+            ),
+            AttrColumn::Bool(v) => AttrColumn::Bool(
+                numbers(v.iter().map(|&b| f32::from(u8::from(b))).collect())
+                    .into_iter()
+                    .map(|x| x >= 0.5)
+                    .collect(),
+            ),
+            AttrColumn::Vec3(v) => AttrColumn::Vec3(interpolate_point_vec3_to_evaluated(self, v)),
+            AttrColumn::Color(v) => {
+                let channel = |k: usize| numbers(v.iter().map(|c| c[k]).collect());
+                let [r, g, b, a] = [channel(0), channel(1), channel(2), channel(3)];
+                AttrColumn::Color((0..r.len()).map(|i| [r[i], g[i], b[i], a[i]]).collect())
+            }
+            _ => return None,
+        })
     }
 }
 
@@ -437,7 +503,10 @@ impl AttrColumn {
                 rows.map(|(a, b, t)| if t < 0.5 { v[a] } else { v[b] })
                     .collect(),
             ),
-            Self::Vec3(v) => Self::Vec3(rows.map(|(a, b, t)| v[a].lerp(v[b], t)).collect()),
+            Self::Vec3(v) => Self::Vec3(
+                rows.map(|(a, b, t)| crate::curves::mix_vec3(v[a], v[b], t))
+                    .collect(),
+            ),
             Self::Color(v) => Self::Color(
                 rows.map(|(a, b, t)| std::array::from_fn(|j| mix(v[a][j], v[b][j], t)))
                     .collect(),

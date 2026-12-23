@@ -145,9 +145,6 @@ impl Options<'_> {
             | "GeometryNodeMeshIcoSphere" => output(out, &["Mesh", "UV Map"])?,
             "GeometryNodeDistributePointsOnFaces" => {
                 self.property("distribute_method", "RANDOM", &["RANDOM", "POISSON"])?;
-                if node_prop_str(self.node, "distribute_method", "RANDOM") == "POISSON" {
-                    self.fixed("Density Factor", &SocketValue::Float(1.0))?;
-                }
             }
             _ => self.instances()?,
         }

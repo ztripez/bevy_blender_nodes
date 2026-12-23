@@ -213,16 +213,24 @@ impl MeshField {
                     return AttrValue::Float(0.);
                 };
                 let n = crate::polygon_normal(&m.positions, m.face_vertices(a));
-                let second = m.face_vertices(b);
-                let other = crate::polygon_normal(&m.positions, second);
-                let angle = n.dot(other).clamp(-1., 1.).acos();
+                let other = crate::polygon_normal(&m.positions, m.face_vertices(b));
+                let angle = crate::curves::ops::angle_normalized_v3v3(n, other);
+                if !signed || angle == 0. {
+                    return AttrValue::Float(angle);
+                }
+                // Blender tests concavity with the third vertex of the triangle of the second
+                // face that holds the edge.
                 let midpoint = (pos(e[0]) + pos(e[1])) * 0.5;
-                let concave = signed
-                    && second
-                        .iter()
-                        .find(|v| !e.contains(v))
-                        .is_some_and(|&v| n.dot(pos(v) - midpoint) >= 0.);
-                AttrValue::Float(if concave { -angle } else { angle })
+                let tangent = m.edge_triangle_apex(b, e).map_or(Vec3::ZERO, |v| {
+                    let d = pos(v) - midpoint;
+                    let len = d.length();
+                    if len * len > 1.0e-35 {
+                        d / len
+                    } else {
+                        Vec3::ZERO
+                    }
+                });
+                AttrValue::Float(if n.dot(tangent) < 0. { angle } else { -angle })
             }
         }
     }
@@ -240,6 +248,19 @@ fn has_edge(vertices: &[u32], edge: [u32; 2]) -> bool {
 impl PointTable {
     fn face_vertices(&self, index: usize) -> &[u32] {
         &self.face_corners[self.face_offsets[index] as usize..self.face_offsets[index + 1] as usize]
+    }
+    /// The vertex opposite `edge` in the first triangle of `face` that holds it.
+    fn edge_triangle_apex(&self, face: usize, edge: [u32; 2]) -> Option<u32> {
+        let verts = self.face_vertices(face);
+        crate::distribute::face_corner_tris(self, face)
+            .into_iter()
+            .find_map(|tri| {
+                let v = tri.map(|k| verts[k]);
+                (0..3).find_map(|j| {
+                    let side = [v[j], v[(j + 1) % 3]];
+                    (side == edge || side == [edge[1], edge[0]]).then_some(v[(j + 2) % 3])
+                })
+            })
     }
     fn edge_faces(&self, edge: [u32; 2]) -> impl Iterator<Item = usize> + '_ {
         (0..self.face_count()).filter(move |&i| has_edge(self.face_vertices(i), edge))

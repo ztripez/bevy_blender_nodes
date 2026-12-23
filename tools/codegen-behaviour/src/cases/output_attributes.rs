@@ -1,10 +1,14 @@
 //! Modifier output attributes: root group output fields stored by name on the result.
 
-use super::{Case, attribute, case, node, read, sock, two_quads};
-use bevy_blender_nodes_ir::{AttrDomainIr, AttributeValuesIr, OutputAttributeIr};
+use super::{Case, attribute, case, node, read, sock, store, two_quads};
+use bevy_blender_nodes_ir::{AttrDomainIr, AttributeValuesIr, DynamicItemIr, OutputAttributeIr};
 
 pub(super) fn all() -> Vec<Case> {
-    vec![output_attribute_corner(), output_attributes_staged()]
+    vec![
+        output_attribute_corner(),
+        output_attributes_staged(),
+        capture_read_on_other_domains(),
+    ]
 }
 
 /// Adds field outputs `(identifier, socket type, attribute name, domain)` to the group output
@@ -94,5 +98,58 @@ fn output_attributes_staged() -> Case {
             ("Output_2", "Int", "a", AttrDomainIr::Point),
             ("Output_3", "Int", "b", AttrDomainIr::Point),
         ],
+    )
+}
+
+/// Position x captured on the point domain, then read on the face domain (Store Named
+/// Attribute `face_x`) and on the corner domain (output attribute `corner_x`). Blender's
+/// anonymous attribute field input adapts the point values to the domain it is read on.
+fn capture_read_on_other_domains() -> Case {
+    let mut capture = node(
+        "Capture",
+        "GeometryNodeCaptureAttribute",
+        &[("domain", "POINT")],
+        vec![sock("Geometry", "Geometry"), sock("Value", "Float")],
+        vec![sock("Geometry", "Geometry"), sock("Value", "Float")],
+    );
+    capture.dynamic_items = vec![DynamicItemIr {
+        identifier: "Value".to_string(),
+        name: "Value".to_string(),
+        data_type: "FLOAT".to_string(),
+    }];
+    let base = case(
+        "capture_read_on_other_domains",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Position",
+                "GeometryNodeInputPosition",
+                &[],
+                vec![],
+                vec![sock("Position", "Vector")],
+            ),
+            node(
+                "Separate",
+                "ShaderNodeSeparateXYZ",
+                &[],
+                vec![sock("Vector", "Vector")],
+                vec![sock("X", "Float"), sock("Y", "Float"), sock("Z", "Float")],
+            ),
+            capture,
+            store("face_x", "FACE", "FLOAT", "Float"),
+        ],
+        &[
+            ("In.Geometry", "Capture.Geometry"),
+            ("Position.Position", "Separate.Vector"),
+            ("Separate.X", "Capture.Value"),
+            ("Capture.Geometry", "face_x.Geometry"),
+            ("Capture.Value", "face_x.Value"),
+            ("face_x.Geometry", "Out.Geometry"),
+            ("Capture.Value", "Out.Output_2"),
+        ],
+    );
+    with_outputs(
+        base,
+        &[("Output_2", "Float", "corner_x", AttrDomainIr::Corner)],
     )
 }

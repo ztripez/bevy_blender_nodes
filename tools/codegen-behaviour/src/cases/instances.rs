@@ -11,6 +11,11 @@ pub(super) fn all() -> Vec<Case> {
         components(),
         set_instance_position(),
         instance_pivots(),
+        pick_instance_by_index(),
+        instance_on_nested_points(),
+        index_switch_out_of_range(),
+        instance_on_curve_points(),
+        material_index_on_instances(),
     ]
 }
 
@@ -392,6 +397,204 @@ fn instance_pivots() -> Case {
             ("LocalTurn.Instances", "GlobalTurn.Instances"),
             ("GlobalTurn.Instances", "GlobalScale.Instances"),
             ("GlobalScale.Instances", "Out.Geometry"),
+        ],
+    )
+}
+
+fn cube(name: &str) -> GraphNodeIr {
+    node(
+        name,
+        "GeometryNodeMeshCube",
+        &[],
+        vec![vector("Size", [0.25; 3])],
+        vec![sock("Mesh", "Geometry")],
+    )
+}
+
+fn place(name: &str, pick_instance: bool) -> GraphNodeIr {
+    node(
+        name,
+        "GeometryNodeInstanceOnPoints",
+        &[],
+        vec![
+            sock("Points", "Geometry"),
+            sock("Instance", "Geometry"),
+            value("Pick Instance", SocketValue::Bool(pick_instance)),
+            sock("Instance Index", "Int"),
+        ],
+        vec![sock("Instances", "Geometry")],
+    )
+}
+
+fn realize() -> GraphNodeIr {
+    node(
+        "Realize",
+        "GeometryNodeRealizeInstances",
+        &[],
+        vec![sock("Geometry", "Geometry")],
+        vec![sock("Geometry", "Geometry")],
+    )
+}
+
+/// Picks from a cube and the two quads by the unlinked `Instance Index`, which is the point
+/// index, so the six points alternate between the two pieces.
+fn pick_instance_by_index() -> Case {
+    case(
+        "pick_instance_by_index",
+        two_quads(vec![]),
+        vec![
+            cube("Cube"),
+            node(
+                "Pieces",
+                "GeometryNodeGeometryToInstance",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Instances", "Geometry")],
+            ),
+            place("Place", true),
+            realize(),
+        ],
+        &[
+            ("Cube.Mesh", "Pieces.Geometry"),
+            ("In.Geometry", "Pieces.Geometry"),
+            ("In.Geometry", "Place.Points"),
+            ("Pieces.Instances", "Place.Instance"),
+            ("Place.Instances", "Realize.Geometry"),
+            ("Realize.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// Cubes on the quads joined after the quads, then cubes again on every point: the points of
+/// the nested cubes get instances too, and the quads' new instances follow the old ones.
+fn instance_on_nested_points() -> Case {
+    case(
+        "instance_on_nested_points",
+        two_quads(vec![]),
+        vec![
+            cube("Cube"),
+            place("First", false),
+            node(
+                "Join",
+                "GeometryNodeJoinGeometry",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            place("Second", false),
+            realize(),
+        ],
+        &[
+            ("In.Geometry", "First.Points"),
+            ("Cube.Mesh", "First.Instance"),
+            ("In.Geometry", "Join.Geometry"),
+            ("First.Instances", "Join.Geometry"),
+            ("Join.Geometry", "Second.Points"),
+            ("Cube.Mesh", "Second.Instance"),
+            ("Second.Instances", "Realize.Geometry"),
+            ("Realize.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// An Index Switch whose index is past its two items outputs the type's default, 0.
+fn index_switch_out_of_range() -> Case {
+    case(
+        "index_switch_out_of_range",
+        two_quads(vec![]),
+        vec![
+            source("Index", "GeometryNodeInputIndex", "Index", "Int"),
+            node(
+                "Pick",
+                "GeometryNodeIndexSwitch",
+                &[("data_type", "INT")],
+                vec![
+                    sock("Index", "Int"),
+                    value("Item_0", SocketValue::Int(7)),
+                    value("Item_1", SocketValue::Int(9)),
+                ],
+                vec![sock("Output", "Int")],
+            ),
+            store("picked", "POINT", "INT", "Int"),
+        ],
+        &[
+            ("In.Geometry", "picked.Geometry"),
+            ("Index.Index", "Pick.Index"),
+            ("Pick.Output", "picked.Value"),
+            ("picked.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// Cubes on a curve line's two control points, joined after the quads: each component's points
+/// get their own instances, the mesh's first.
+fn instance_on_curve_points() -> Case {
+    case(
+        "instance_on_curve_points",
+        two_quads(vec![]),
+        vec![
+            node(
+                "Line",
+                "GeometryNodeCurvePrimitiveLine",
+                &[("mode", "POINTS")],
+                vec![
+                    vector("Start", [0.0, 0.0, 5.0]),
+                    vector("End", [1.0, 0.0, 5.0]),
+                ],
+                vec![sock("Curve", "Geometry")],
+            ),
+            node(
+                "Join",
+                "GeometryNodeJoinGeometry",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            cube("Cube"),
+            place("Place", false),
+            realize(),
+        ],
+        &[
+            ("In.Geometry", "Join.Geometry"),
+            ("Line.Curve", "Join.Geometry"),
+            ("Join.Geometry", "Place.Points"),
+            ("Cube.Mesh", "Place.Instance"),
+            ("Place.Instances", "Realize.Geometry"),
+            ("Realize.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// Set Material Index after Instance on Points: each instanced cube takes its own face index,
+/// as Blender's `foreach_real_geometry` evaluates the field on every real mesh.
+fn material_index_on_instances() -> Case {
+    case(
+        "material_index_on_instances",
+        two_quads(vec![]),
+        vec![
+            cube("Cube"),
+            place("Place", false),
+            source("Index", "GeometryNodeInputIndex", "Index", "Int"),
+            node(
+                "Material",
+                "GeometryNodeSetMaterialIndex",
+                &[],
+                vec![
+                    sock("Geometry", "Geometry"),
+                    value("Selection", SocketValue::Bool(true)),
+                    sock("Material Index", "Int"),
+                ],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            realize(),
+        ],
+        &[
+            ("In.Geometry", "Place.Points"),
+            ("Cube.Mesh", "Place.Instance"),
+            ("Place.Instances", "Material.Geometry"),
+            ("Index.Index", "Material.Material Index"),
+            ("Material.Geometry", "Realize.Geometry"),
+            ("Realize.Geometry", "Out.Geometry"),
         ],
     )
 }

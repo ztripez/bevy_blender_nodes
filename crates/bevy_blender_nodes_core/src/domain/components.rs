@@ -117,6 +117,26 @@ impl GeoData {
         self.clone().map_point_components(|g| f(&g))
     }
 
+    /// Evaluates `f` on the mesh, the point cloud and the curve separately, each in its own
+    /// field context, and joins the results in that order (Instance on Points).
+    #[must_use]
+    pub fn map_point_and_curve_components_ref(&self, mut f: impl FnMut(&Self) -> Self) -> Self {
+        let Some(curves) = &self.curves else {
+            return self.map_point_components_ref(f);
+        };
+        if self.points.is_empty() && self.point_cloud.is_none() {
+            return f(self);
+        }
+        let mut points = self.clone();
+        points.curves = None;
+        let from_points = points.map_point_components_ref(&mut f);
+        let from_curves = f(&Self {
+            curves: Some(Arc::clone(curves)),
+            ..Self::default()
+        });
+        Self::join(&[from_points, from_curves])
+    }
+
     /// Splits point fields into per-component evaluations, keeping other domains intact.
     #[must_use]
     pub fn map_components_on(self, domain: AttrDomainIr, mut f: impl FnMut(Self) -> Self) -> Self {
@@ -182,6 +202,15 @@ impl GeoData {
                 cloud
                     .attributes
                     .retain(|(domain, name), _| *domain == AttrDomainIr::Point && name != "radius");
+                // A mesh's vertex selection is `.select_vert` (`node_geo_points_to_vertices.cc`).
+                if let Some(selection) = cloud
+                    .attributes
+                    .remove(&(AttrDomainIr::Point, ".selection".to_owned()))
+                {
+                    cloud
+                        .attributes
+                        .insert((AttrDomainIr::Point, ".select_vert".to_owned()), selection);
+                }
                 Self {
                     points: cloud,
                     ..Self::default()
@@ -198,6 +227,42 @@ impl GeoData {
     #[must_use]
     pub fn map_inline_geometry(self, mut f: impl FnMut(Self) -> Self) -> Self {
         self.map_references(&mut f, &mut BTreeMap::new(), None)
+    }
+
+    /// Blender's `foreach_real_geometry`: applies `f` to the real (non-instance) geometry at
+    /// every level of inline instance nesting, and joins each result after the instances of its
+    /// level, which keeps the existing instances first. Packed collection entries stay opaque.
+    #[must_use]
+    pub fn map_real_geometry(self, mut f: impl FnMut(&Self) -> Self) -> Self {
+        self.map_real_levels(&mut f, &mut BTreeMap::new())
+    }
+
+    fn map_real_levels(
+        mut self,
+        f: &mut impl FnMut(&Self) -> Self,
+        converted: &mut BTreeMap<*const Self, Arc<Self>>,
+    ) -> Self {
+        let mut instances = std::mem::take(&mut self.instances);
+        for instance in &mut instances {
+            if let InstanceSource::InlineGeometry(child) = &mut instance.source {
+                let key = Arc::as_ptr(child);
+                if let Some(cached) = converted.get(&key) {
+                    Arc::clone_from(child, cached);
+                } else {
+                    *child = Arc::new((**child).clone().map_real_levels(f, converted));
+                    converted.insert(key, Arc::clone(child));
+                }
+            }
+        }
+        let real = f(&self);
+        if instances.is_empty() {
+            return real;
+        }
+        let existing = Self {
+            instances,
+            ..Self::default()
+        };
+        Self::join(&[existing, real])
     }
 
     fn map_references(
@@ -338,10 +403,14 @@ fn join_tables(tables: &[&PointTable]) -> PointTable {
             joined
                 .face_corners
                 .extend(table.face_corners.iter().map(|v| v + base));
-            joined.corner_uvs.extend_from_slice(&table.corner_uvs);
-            joined
-                .corner_uvs
-                .resize(joined.face_corners.len(), [0.0; 2]);
+            // A mesh without UVs joins with zeros, wherever it comes in the join.
+            if !table.corner_uvs.is_empty() || !joined.corner_uvs.is_empty() {
+                joined.corner_uvs.resize(corner_base as usize, [0.0; 2]);
+                joined.corner_uvs.extend_from_slice(&table.corner_uvs);
+                joined
+                    .corner_uvs
+                    .resize(joined.face_corners.len(), [0.0; 2]);
+            }
             joined
                 .face_materials
                 .extend_from_slice(&table.face_materials);
@@ -351,4 +420,53 @@ fn join_tables(tables: &[&PointTable]) -> PointTable {
         }
     }
     joined
+}
+
+#[cfg(test)]
+mod real_geometry_tests {
+    use super::super::PlacedInstance;
+    use super::*;
+
+    fn points(xs: &[f32]) -> GeoData {
+        let mut geo = GeoData::default();
+        geo.points.positions = xs.iter().map(|&x| Vec3::new(x, 0., 0.)).collect();
+        geo
+    }
+
+    fn inline(child: GeoData) -> PlacedInstance {
+        PlacedInstance {
+            position_zup: Vec3::ZERO,
+            rotation_euler_zup: Vec3::ZERO,
+            scale_zup: Vec3::ONE,
+            source: InstanceSource::InlineGeometry(Arc::new(child)),
+            attributes: BTreeMap::new(),
+        }
+    }
+
+    /// Blender's `foreach_real_geometry` runs on every level and joins each result after the
+    /// instances already on that level.
+    #[test]
+    fn real_geometry_is_mapped_at_every_level_after_the_instances() {
+        let mut nested = points(&[2.]);
+        nested.instances.push(inline(points(&[3., 4.])));
+        let mut top = points(&[1.]);
+        top.instances.push(inline(nested));
+        let mut calls = Vec::new();
+        let mapped = top.map_real_geometry(|real| {
+            calls.push(real.points.positions.len());
+            assert!(real.instances.is_empty());
+            let mut out = GeoData::default();
+            out.instances.push(inline(real.clone()));
+            out
+        });
+        // Innermost first, then outwards; every call sees only its own real points.
+        assert_eq!(calls, [2, 1, 1]);
+        assert!(mapped.points.positions.is_empty());
+        assert_eq!(mapped.instances.len(), 2);
+        let InstanceSource::InlineGeometry(first) = &mapped.instances[0].source else {
+            panic!("the old instance stays first");
+        };
+        // The nested level keeps its old instance, then its new one.
+        assert_eq!(first.instances.len(), 2);
+    }
 }

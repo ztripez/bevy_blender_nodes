@@ -241,3 +241,204 @@ fn mesh_to_points_transfers_vertex_values_to_edges_and_corners() {
         }
     }
 }
+
+/// Storing the builtin `position` writes the points only as a point vector, as Blender's
+/// `try_capture_fields_on_geometry` does; on another domain or type nothing is written.
+#[test]
+fn storing_position_moves_the_points_only_as_a_point_vector() {
+    let line = mesh_line(3, Vec3::ZERO, Vec3::X);
+    let lifted: Vec<Vec3> = line.points.positions.iter().map(|p| *p + Vec3::Z).collect();
+    let moved = line.clone().store_attribute_on(
+        AttrDomainIr::Point,
+        "position",
+        AttrColumn::Vec3(lifted.clone()),
+    );
+    assert_eq!(moved.points.positions, lifted);
+    assert!(moved.points.attributes.is_empty());
+    let floats = line.clone().store_attribute_on(
+        AttrDomainIr::Point,
+        "position",
+        AttrColumn::Float(vec![1.0; 3]),
+    );
+    assert_eq!(floats.points.positions, line.points.positions);
+    assert!(floats.points.attributes.is_empty());
+    let edges = line.clone().store_attribute_on(
+        AttrDomainIr::Edge,
+        "position",
+        AttrColumn::Vec3(vec![Vec3::ONE; 2]),
+    );
+    assert_eq!(edges.points.positions, line.points.positions);
+    assert!(edges.points.attributes.is_empty());
+}
+
+/// Duplicated faces are separate faces, so a cube face copy's vertex normals are the face's
+/// normal, not the cube corner's averaged one.
+#[test]
+fn duplicated_faces_take_their_own_vertex_normals() {
+    let cube = bevy_blender_nodes_core::mesh_cube(Vec3::ONE, 2, 2, 2);
+    let copies = cube.duplicate_elements(AttrDomainIr::Face, None, |_, f| (f == 0).then_some(1));
+    let face = copies.domain_normal(AttrDomainIr::Face, 0);
+    assert_eq!(copies.points.positions.len(), 4);
+    for normal in &copies.points.normals {
+        assert!(normal.distance(face) < 1e-6, "{normal} vs {face}");
+    }
+}
+
+fn bezier_point(
+    co: [f32; 3],
+    left: [f32; 3],
+    right: [f32; 3],
+) -> bevy_blender_nodes_ir::BezierPointIr {
+    bevy_blender_nodes_ir::BezierPointIr {
+        co,
+        handle_left: left,
+        handle_right: right,
+        handle_left_type: Some("AUTO".to_owned()),
+        handle_right_type: Some("AUTO".to_owned()),
+        radius: 1.0,
+        tilt: 0.0,
+    }
+}
+
+/// Blender converts a legacy curve object with the handle positions it stores, even AUTO ones
+/// that its own recalculation would move (`curve_legacy_convert.cc`).
+#[test]
+fn imported_bezier_curves_keep_their_stored_handles() {
+    let stored = [
+        bezier_point([0.0; 3], [-0.5, 0.2, 0.0], [0.5, -0.2, 0.0]),
+        bezier_point([2.0, 0.0, 0.0], [1.5, 0.3, 0.0], [2.5, -0.3, 0.0]),
+    ];
+    let spline = bevy_blender_nodes_core::EvaluatedSpline::from_bezier_ir(
+        &bevy_blender_nodes_ir::BezierSplineIr {
+            spline_type: Some("BEZIER".to_owned()),
+            resolution_u: 4,
+            points: stored.to_vec(),
+            ..bevy_blender_nodes_ir::BezierSplineIr::default()
+        },
+    );
+    let handles = spline.bezier_handles.unwrap_or_default();
+    for (point, [left, right]) in stored.iter().zip(handles) {
+        assert_eq!(left, Vec3::from_array(point.handle_left));
+        assert_eq!(right, Vec3::from_array(point.handle_right));
+    }
+}
+
+/// Instance on Points places one instance on each control point of a curve, carrying its
+/// point attributes, as Blender's node does for the curve component.
+#[test]
+fn instances_go_on_curve_control_points() {
+    let curve = GeoData::from_curves(Arc::new(EvaluatedCurve::line(Vec3::ZERO, Vec3::X)))
+        .store_attribute_on(
+            AttrDomainIr::Point,
+            "w",
+            AttrColumn::Float(vec![0.25, 0.75]),
+        );
+    let cube = bevy_blender_nodes_core::mesh_cube(Vec3::ONE, 2, 2, 2);
+    let placed = curve.map_point_and_curve_components_ref(|g| {
+        g.instance_on_points(
+            Some(&cube),
+            |_, _| true,
+            false,
+            |_, _| 0,
+            |_, _| Vec3::ZERO,
+            |_, _| Vec3::ONE,
+        )
+    });
+    let origins: Vec<Vec3> = placed.instances.iter().map(|i| i.position_zup).collect();
+    assert_eq!(origins, [Vec3::ZERO, Vec3::X]);
+    let weights: Vec<AttrValue> = placed.instances.iter().map(|i| i.attributes["w"]).collect();
+    assert_eq!(weights, [AttrValue::Float(0.25), AttrValue::Float(0.75)]);
+}
+
+/// Blender's Mesh to Points averages corner attributes onto each vertex, drops the mesh's
+/// builtins and its edge and face selection, and renames `.select_vert` to `.selection`, which
+/// Points to Vertices renames back.
+#[test]
+fn mesh_to_points_carries_corner_attributes_and_the_vertex_selection() {
+    let mut grid = mesh_grid(2., 1., 3, 2);
+    let pt = &mut grid.points;
+    let corners = pt.face_corners.clone();
+    let attr = |domain, name: &str| (domain, name.to_owned());
+    pt.attributes.insert(
+        attr(AttrDomainIr::Corner, "w"),
+        AttrColumn::Float((0..corners.len()).map(|c| c as f32).collect()),
+    );
+    let select = AttrColumn::Bool(vec![true; pt.len()]);
+    pt.attributes
+        .insert(attr(AttrDomainIr::Point, ".select_vert"), select);
+    let edges = AttrColumn::Bool(vec![true; pt.edges.len()]);
+    pt.attributes
+        .insert(attr(AttrDomainIr::Edge, ".select_edge"), edges);
+    let faces = AttrColumn::Bool(vec![true; pt.face_count()]);
+    pt.attributes
+        .insert(attr(AttrDomainIr::Face, "sharp_face"), faces);
+    let cloud = mesh_to_points(&grid, AttrDomainIr::Point, 0.5);
+    let names: Vec<_> = cloud
+        .points
+        .attributes
+        .keys()
+        .map(|(_, n)| n.as_str())
+        .collect();
+    assert_eq!(names, [".selection", "w"]);
+    let mean = |v: u32| {
+        let own: Vec<f32> = (0..corners.len())
+            .filter(|&c| corners[c] == v)
+            .map(|c| c as f32)
+            .collect();
+        own.iter().sum::<f32>() / own.len() as f32
+    };
+    let expected: Vec<f32> = (0..6).map(mean).collect();
+    assert_eq!(
+        cloud.points.attributes[&attr(AttrDomainIr::Point, "w")],
+        AttrColumn::Float(expected)
+    );
+    let back = cloud.points_to_vertices(|_, _| true);
+    assert!(
+        back.points
+            .attributes
+            .contains_key(&attr(AttrDomainIr::Point, ".select_vert"))
+    );
+}
+
+/// Blender's implicit conversions: a vector becomes the mean of its components and a color its
+/// luminance with the Rec. 709 coefficients of Blender's default color configuration.
+#[test]
+fn vectors_and_colors_convert_to_numbers_like_blender() {
+    let vector = AttrValue::Vec3(Vec3::new(1., 2., 6.));
+    assert_eq!(vector.as_f32(), 3.);
+    assert_eq!(AttrValue::Vec3(Vec3::new(1., 2., 5.)).as_i32(), 2);
+    let red = AttrValue::Color([1., 0., 0., 1.]);
+    assert_eq!(red.as_f32(), 0.2126);
+    assert!(red.as_bool());
+    assert!(!AttrValue::Color([0., 0., 0., 1.]).as_bool());
+}
+
+/// Blender's `interpolate_to_evaluated` gives a cyclic Catmull-Rom spline's point attributes the
+/// spline's own basis: just after control point 0 the value dips below its 0, pulled by the
+/// previous control point's 3, where a linear mix would rise towards 1.
+#[test]
+fn catmull_rom_point_attributes_follow_the_spline_basis() {
+    let mut circle = bevy_blender_nodes_core::EvaluatedCurve::circle(4, 1.);
+    circle.splines[0].attributes.insert(
+        (AttrDomainIr::Point, "f".into()),
+        AttrColumn::Float(vec![0., 1., 2., 3.]),
+    );
+    let geo = bevy_blender_nodes_core::curves::ops::set_spline_type_with_selection(
+        GeoData::from_curves(Arc::new(circle)),
+        bevy_blender_nodes_core::CurveType::CatmullRom,
+        &|_, _| true,
+    );
+    let Some(curves) = &geo.curves else {
+        panic!("curves")
+    };
+    let wire = bevy_blender_nodes_core::curve_to_mesh(curves, None, 1., false);
+    let Some(AttrColumn::Float(f)) = wire
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Point, "f".into()))
+    else {
+        panic!("the interpolated attribute")
+    };
+    assert_eq!(f[0], 0.);
+    assert!(f[1] < 0., "{f:?}");
+}

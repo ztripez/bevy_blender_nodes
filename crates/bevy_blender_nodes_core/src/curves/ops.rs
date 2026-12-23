@@ -1,6 +1,6 @@
 //! Core Blender v5.2.0 curve spline evaluators, frame computations, and curve editing ops.
 
-use super::{EvaluatedCurve, EvaluatedSpline};
+use super::{EvaluatedCurve, EvaluatedSpline, normalize_div};
 use crate::domain::{AttrColumn, GeoData, PointTable};
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
@@ -207,8 +207,60 @@ fn fallback_z_up_normal(tangent: Vec3) -> Vec3 {
     if tangent.x.abs() + tangent.y.abs() < 1.0e-4 {
         Vec3::X
     } else {
-        Vec3::new(tangent.y, -tangent.x, 0.0).normalize_or(Vec3::X)
+        normalize_div(Vec3::new(tangent.y, -tangent.x, 0.0))
     }
+}
+
+/// Blender's `safe_asinf`.
+fn safe_asinf(a: f32) -> f32 {
+    if a <= -1.0 {
+        -std::f32::consts::FRAC_PI_2
+    } else if a >= 1.0 {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        a.asin()
+    }
+}
+
+/// Blender's `angle_normalized_v3v3`: the angle between two unit vectors via the chord length.
+pub(crate) fn angle_normalized_v3v3(v1: Vec3, v2: Vec3) -> f32 {
+    if v1.dot(v2) >= 0.0 {
+        return 2.0 * safe_asinf(v1.distance(v2) / 2.0);
+    }
+    std::f32::consts::PI - 2.0 * safe_asinf(v1.distance(-v2) / 2.0)
+}
+
+/// Blender's `normalize_v3_v3`: multiplies by the reciprocal length (unlike `math::normalize`).
+fn normalize_v3_mul(v: Vec3) -> Vec3 {
+    let d = v.length_squared();
+    if d > 1.0e-35 {
+        v * (1.0 / d.sqrt())
+    } else {
+        Vec3::ZERO
+    }
+}
+
+/// Blender's `angle_signed_on_axis_v3v3_v3`, in `[0, 2 * PI)`.
+fn angle_signed_on_axis_v3v3_v3(v1: Vec3, v2: Vec3, axis: Vec3) -> f32 {
+    let v1_proj = v1 + axis * -v1.dot(axis);
+    let v2_proj = v2 + axis * -v2.dot(axis);
+    let angle = angle_normalized_v3v3(normalize_v3_mul(v1_proj), normalize_v3_mul(v2_proj));
+    if v2_proj.cross(v1_proj).dot(axis) < 0.0 {
+        std::f32::consts::TAU - angle
+    } else {
+        angle
+    }
+}
+
+/// Blender's `math::rotate_direction_around_axis` for a unit `axis`.
+pub(crate) fn rotate_direction_around_axis(direction: Vec3, axis: Vec3, angle: f32) -> Vec3 {
+    if angle == 0.0 || direction.abs().max_element() <= f32::EPSILON {
+        return direction;
+    }
+    let axis_scaled = axis * direction.dot(axis);
+    let diff = direction - axis_scaled;
+    let cross = axis.cross(diff);
+    axis_scaled + diff * angle.cos() + cross * angle.sin()
 }
 
 fn delta_dir(pos: Vec3, next: Vec3) -> Option<Vec3> {
@@ -238,7 +290,7 @@ fn direction_bisect(pos: Vec3, next: Vec3, other_dir: &mut Vec3, is_equal: &mut 
         }
         let binormal = other_dir.cross(prev_dir);
         let normal = *other_dir - prev_dir;
-        return binormal.cross(normal).normalize_or(*other_dir);
+        return normalize_div(binormal.cross(normal));
     }
     tangent / norm
 }
@@ -296,20 +348,21 @@ pub fn calculate_normals_z_up(tangents: &[Vec3]) -> Vec<Vec3> {
 }
 
 fn calculate_next_normal(last_normal: Vec3, last_tangent: Vec3, current_tangent: Vec3) -> Vec3 {
-    if last_tangent.length_squared() < 1.0e-12 || current_tangent.length_squared() < 1.0e-12 {
+    if last_tangent == Vec3::ZERO || current_tangent == Vec3::ZERO {
         return last_normal;
     }
-    let rot = Quat::from_rotation_arc(last_tangent, current_tangent);
-    let n = rot * last_normal;
-    let ortho = (n - current_tangent * n.dot(current_tangent)).normalize_or_zero();
-    if ortho.length_squared() > 1.0e-8 {
-        ortho
-    } else {
-        n.normalize_or(last_normal)
+    let angle = angle_normalized_v3v3(last_tangent, current_tangent);
+    if angle != 0.0 {
+        let axis = normalize_div(last_tangent.cross(current_tangent));
+        if axis != Vec3::ZERO {
+            return normalize_div(rotate_direction_around_axis(last_normal, axis, angle));
+        }
     }
+    last_normal
 }
 
-/// Computes minimum-twist parallel-transport normals with cyclic closure compensation.
+/// Computes minimum-twist normals matching Blender `bke::curves::poly::calculate_normals_minimum`,
+/// spreading the cyclic closure correction evenly over the points.
 pub fn calculate_normals_minimum(tangents: &[Vec3], cyclic: bool) -> Vec<Vec3> {
     let n = tangents.len();
     if n == 0 {
@@ -321,23 +374,19 @@ pub fn calculate_normals_minimum(tangents: &[Vec3], cyclic: bool) -> Vec<Vec3> {
         let next = calculate_next_normal(normals[i - 1], tangents[i - 1], tangents[i]);
         normals.push(next);
     }
-    if !cyclic || n < 2 {
+    if !cyclic {
         return normals;
     }
 
     let uncorrected_last = calculate_next_normal(normals[n - 1], tangents[n - 1], tangents[0]);
-    let t0 = tangents[0];
-    if t0.length_squared() > 1.0e-12 {
-        let sin_a = t0.dot(uncorrected_last.cross(normals[0]));
-        let cos_a = uncorrected_last.dot(normals[0]);
-        let correction = sin_a.atan2(cos_a);
-        let step = correction / (n as f32);
-        for (i, norm) in normals.iter_mut().enumerate() {
-            let axis = tangents[i];
-            if axis.length_squared() > 1.0e-12 {
-                *norm = (Quat::from_axis_angle(axis.normalize(), step * (i as f32)) * *norm)
-                    .normalize_or(*norm);
-            }
+    let mut correction = angle_signed_on_axis_v3v3_v3(normals[0], uncorrected_last, tangents[0]);
+    if f64::from(correction) > std::f64::consts::PI {
+        correction = (f64::from(correction) - std::f64::consts::TAU) as f32;
+    }
+    let step = correction / n as f32;
+    for (i, (norm, &axis)) in normals.iter_mut().zip(tangents).enumerate() {
+        if axis != Vec3::ZERO {
+            *norm = rotate_direction_around_axis(*norm, axis, step * i as f32);
         }
     }
     normals
@@ -966,21 +1015,18 @@ pub fn compute_tangents_and_normals(
             if let Some(custom) = eval_custom_normals
                 && custom.len() == unique
             {
-                custom
-                    .iter()
-                    .map(|&n| n.try_normalize().unwrap_or(Vec3::Z))
-                    .collect()
+                custom.iter().map(|&n| normalize_div(n)).collect()
             } else {
                 calculate_normals_z_up(&tangents)
             }
         }
     };
 
+    // Blender's `rotate_directions_around_axes` with the evaluated tilts.
     for (i, norm) in base_normals.iter_mut().enumerate() {
         let tilt = tilts.get(i).copied().unwrap_or(0.0);
-        if tilt.abs() > 1.0e-7 && tangents[i].length_squared() > 1.0e-12 {
-            *norm =
-                (Quat::from_axis_angle(tangents[i].normalize(), tilt) * *norm).normalize_or(*norm);
+        if tangents[i] != Vec3::ZERO {
+            *norm = rotate_direction_around_axis(*norm, tangents[i], tilt);
         }
     }
 
@@ -1087,6 +1133,16 @@ fn eval_nurbs_spline(sp: &EvaluatedSpline) -> (Vec<Vec3>, Vec<f32>, Vec<f32>, Ve
 /// `control_tilts`, Bézier handles/types, or NURBS order/knots/weights) into `polyline`,
 /// `tangents`, `normals`, `cumulative_lengths`, and `eval_offsets`.
 pub fn evaluate_spline(sp: &mut EvaluatedSpline) {
+    evaluate_spline_handles(sp, true);
+}
+
+/// [`evaluate_spline`] without recalculating automatic and aligned Bézier handles. Blender
+/// keeps the handle positions of a legacy curve object as stored (`curve_legacy_convert.cc`).
+pub fn evaluate_spline_keeping_handles(sp: &mut EvaluatedSpline) {
+    evaluate_spline_handles(sp, false);
+}
+
+fn evaluate_spline_handles(sp: &mut EvaluatedSpline, recalculate_handles: bool) {
     let n = sp.control_positions.len();
     sp.control_point_count = n;
     if n == 0 {
@@ -1114,7 +1170,8 @@ pub fn evaluate_spline(sp: &mut EvaluatedSpline) {
         if sp.bezier_handles.as_ref().is_none_or(|h| h.len() != n) {
             sp.bezier_handles = Some(sp.control_positions.iter().map(|&p| [p, p]).collect());
         }
-        if let (Some(types), Some(handles)) = (
+        if let (true, Some(types), Some(handles)) = (
+            recalculate_handles,
             sp.bezier_handle_types.as_deref(),
             sp.bezier_handles.as_deref_mut(),
         ) {
@@ -1543,11 +1600,16 @@ pub fn circle_from_points(resolution: i32, p1: Vec3, p2: Vec3, p3: Vec3) -> (Vec
     let center = center_d.as_vec3();
     let v1_f = v1.as_vec3();
     let v4_f = v4.as_vec3();
-    let step = std::f32::consts::TAU / (res as f32);
+    // Blender: `center + r * sin(theta) * v1 + r * cos(theta) * v4`, with a double step
+    // rounded to float and the C trigonometry evaluated in double.
+    let step = (std::f64::consts::TAU / res as f64) as f32;
+    let r = f64::from(r as f32);
     let mut pts = Vec::with_capacity(res);
     for i in 0..res {
-        let theta = step * (i as f32);
-        pts.push(center + (r as f32) * (theta.sin() * v1_f + theta.cos() * v4_f));
+        let theta = f64::from(step * (i as f32));
+        let s = (r * theta.sin()) as f32;
+        let c = (r * theta.cos()) as f32;
+        pts.push(center + s * v1_f + c * v4_f);
     }
     (
         center,
