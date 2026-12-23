@@ -6,6 +6,8 @@ The 0.2.0 workspace targets Bevy 0.20.x and is tested with 0.20.1. Every Blender
 
 The exporter and compiler use version 3 of the project format and the `BBNDPK02` prototype pack.
 
+**For artists.** The [artist guide](docs/ARTIST_GUIDE.md) covers what to expose on the modifier, what stays adjustable in the game, how to export and check an asset, and the common export errors.
+
 **Upgrading from 0.1.x.** Re-export every asset from Blender with the 0.2.0 extension, then regenerate its plugin with the 0.2.0 CLI and update the runtime with it. The compiler rejects schema 2 exports, because they lack data the new compiler needs to match Blender: modifier-evaluated meshes for Object Info, the "no material" slot, collection hierarchies, fonts, VDB grids and Blender's reading of invalid list links. Generated plugins require the runtime of the same release.
 
 ## Try the full path
