@@ -157,7 +157,7 @@ fn string_to_curves_rejects_a_linked_menu_and_warns_for_runtime_strings() {
 }
 
 #[test]
-fn value_to_string_rejects_a_list() {
+fn string_to_curves_rejects_a_list_of_strings() {
     let list = node(
         "List",
         "GeometryNodeFieldToList",
@@ -187,7 +187,7 @@ fn value_to_string_rejects_a_list() {
         ],
     );
     assert!(
-        found.contains("Number: list operands of string nodes are unsupported"),
+        found.contains("Text: list operands of string nodes are unsupported"),
         "{found}"
     );
 }

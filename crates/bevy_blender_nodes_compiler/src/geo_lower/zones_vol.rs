@@ -649,6 +649,47 @@ fn intercept_query_or_dyn_name(
     }
 }
 
+/// Lowers `FunctionNodeValueToString`.
+fn lower_value_to_string(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> GeoReg {
+    let is_int = node_prop_str(node, "data_type", "FLOAT") == "INT"
+        || node
+            .inputs
+            .first()
+            .is_some_and(|s| s.bl_idname == "NodeSocketInt");
+    let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
+    let a = if is_int {
+        eval_geo_socket_in(node, "Base", 2, scope, ctx, depth + 1)
+    } else {
+        eval_geo_socket_in(node, "Decimals", 1, scope, ctx, depth + 1)
+    };
+    let b = if is_int {
+        eval_geo_socket_in(node, "Padding", 3, scope, ctx, depth + 1)
+    } else {
+        ctx.prog.push(GeoInstr::ConstInt(0))
+    };
+    // A list operand formats each of its items, giving a list of strings.
+    let value_ty = if is_int { DynType::Int } else { DynType::Float };
+    let mut operands = [(value, value_ty), (a, DynType::Int), (b, DynType::Int)];
+    let count = super::list_broadcast::per_item_operands(ctx.prog, &mut operands);
+    let [(value, _), (a, _), (b, _)] = operands;
+    let text = ctx
+        .prog
+        .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ValueToString {
+            is_int,
+            value,
+            a,
+            b,
+        })));
+    count.map_or(text, |count| {
+        super::list_broadcast::per_item_list(ctx.prog, count, text, DynType::String)
+    })
+}
+
 fn intercept_string_or_switch(
     node: &GraphNodeIr,
     scope: &mut TreeScope<'_>,
@@ -659,36 +700,7 @@ fn intercept_string_or_switch(
         "FunctionNodeInputString" => Some(ctx.prog.push(GeoInstr::ZonesVol(Box::new(
             ZonesVolInstr::ConstString(node_prop_str(node, "string", "").to_string()),
         )))),
-        "FunctionNodeValueToString" => {
-            let is_int = node_prop_str(node, "data_type", "FLOAT") == "INT"
-                || node
-                    .inputs
-                    .first()
-                    .is_some_and(|s| s.bl_idname == "NodeSocketInt");
-            let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
-            let a = if is_int {
-                eval_geo_socket_in(node, "Base", 2, scope, ctx, depth + 1)
-            } else {
-                eval_geo_socket_in(node, "Decimals", 1, scope, ctx, depth + 1)
-            };
-            let b = if is_int {
-                eval_geo_socket_in(node, "Padding", 3, scope, ctx, depth + 1)
-            } else {
-                ctx.prog.push(GeoInstr::ConstInt(0))
-            };
-            if string_ops::reject_lists(node, &[value, a, b], scope, ctx) {
-                return Some(ctx.prog.push(GeoInstr::ConstFloat(0.0)));
-            }
-            Some(
-                ctx.prog
-                    .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ValueToString {
-                        is_int,
-                        value,
-                        a,
-                        b,
-                    }))),
-            )
-        }
+        "FunctionNodeValueToString" => Some(lower_value_to_string(node, scope, ctx, depth)),
         "GeometryNodeStringJoin" => {
             let delimiter = eval_geo_socket_in(node, "Delimiter", 0, scope, ctx, depth + 1);
             let mut joined = Vec::new();
@@ -718,6 +730,11 @@ fn intercept_string_or_switch(
                     }
                 }
             }
+            joined.push(delimiter);
+            if string_ops::reject_lists(node, &joined, scope, ctx) {
+                return Some(ctx.prog.push(GeoInstr::ConstFloat(0.0)));
+            }
+            joined.pop();
             Some(
                 ctx.prog
                     .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::StringJoin {

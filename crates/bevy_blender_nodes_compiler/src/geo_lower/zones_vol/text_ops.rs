@@ -365,6 +365,7 @@ impl Lowering<'_, '_, '_> {
     fn instr(&mut self, font: String, curves: bool) -> TextInstr {
         let modes = self.modes();
         let (text, _) = string_input(self.node, "String", 0, self.scope, self.ctx, self.depth);
+        super::string_ops::reject_lists(self.node, &[text], self.scope, self.ctx);
         let values = VALUE_INPUTS.map(|id| {
             if sockets::input(self.node, id).is_some() {
                 eval_geo_socket_in(self.node, id, 0, self.scope, self.ctx, self.depth + 1)

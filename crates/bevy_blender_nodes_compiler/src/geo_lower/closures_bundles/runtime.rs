@@ -93,16 +93,19 @@ fn field_to_list(
     let n = eval_count(state, count);
     crate::interpreter::prewarm_geo_deps(state, field);
     let geo = volume::index_context_geo(n);
+    // Strings are dynamic values, not fields.
+    let dynamic = *ty == DynType::String;
     let items = (0..n)
         .map(|i| {
-            zones_vol::coerce_field_to_dyn(
-                crate::interpreter::eval_field(
-                    state,
-                    field,
-                    EvalContext::on(&geo, AttrDomainIr::Point, i),
-                ),
-                ty,
-            )
+            let ectx = EvalContext::on(&geo, AttrDomainIr::Point, i);
+            if dynamic {
+                zones_vol::eval_dyn_reg_readonly(state, field, ectx)
+            } else {
+                zones_vol::coerce_field_to_dyn(
+                    crate::interpreter::eval_field(state, field, ectx),
+                    ty,
+                )
+            }
         })
         .collect();
     DynamicVal::List(Arc::new(GeoList {

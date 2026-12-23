@@ -4,7 +4,7 @@ use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::{DynamicItemIr, GraphNodeIr, NodeSocketIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
-    vec![list_math(), list_gather(), list_repeat()]
+    vec![list_math(), list_gather(), list_repeat(), list_text()]
 }
 
 fn index(name: &str) -> GraphNodeIr {
@@ -213,6 +213,64 @@ fn list_repeat() -> Case {
             ("IndexB.Index", "Get.Index"),
             ("Get.Value", "picked.Value"),
             ("picked.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// `[Index * 3; 3]` as text, read back per point and parsed as an integer.
+fn list_text() -> Case {
+    case(
+        "list_text",
+        two_quads(vec![]),
+        vec![
+            index("Index"),
+            index("IndexB"),
+            to_list("Items", 3, SocketValue::Int(0)),
+            node(
+                "Triple",
+                "FunctionNodeIntegerMath",
+                &[("operation", "MULTIPLY")],
+                vec![
+                    value("Value", SocketValue::Int(0)),
+                    value("Value_001", SocketValue::Int(3)),
+                ],
+                vec![sock("Value", "Int")],
+            ),
+            node(
+                "Text",
+                "FunctionNodeValueToString",
+                &[("data_type", "INT")],
+                vec![
+                    value("Value", SocketValue::Int(0)),
+                    value("Decimals", SocketValue::Int(0)),
+                    value("Base", SocketValue::Int(10)),
+                    value("Padding", SocketValue::Int(0)),
+                ],
+                vec![sock("String", "String")],
+            ),
+            get_item("Get", "STRING", "String"),
+            node(
+                "Parse",
+                "FunctionNodeStringToValue",
+                &[("data_type", "INT")],
+                vec![
+                    value("String", SocketValue::Str(String::new())),
+                    value("Base", SocketValue::Int(10)),
+                ],
+                vec![sock("Value", "Int"), sock("Length", "Int")],
+            ),
+            store("parsed", "POINT", "INT", "Int"),
+        ],
+        &[
+            ("In.Geometry", "parsed.Geometry"),
+            ("Index.Index", "Items.Field_0"),
+            ("Items.List_0", "Triple.Value"),
+            ("Triple.Value", "Text.Value"),
+            ("Text.String", "Get.List"),
+            ("IndexB.Index", "Get.Index"),
+            ("Get.Value", "Parse.String"),
+            ("Parse.Value", "parsed.Value"),
+            ("parsed.Geometry", "Out.Geometry"),
         ],
     )
 }

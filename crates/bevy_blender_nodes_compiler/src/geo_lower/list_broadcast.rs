@@ -84,6 +84,60 @@ fn int_math(prog: &mut GeoSsaProgram, op: IntegerMathOp, a: GeoReg, b: GeoReg) -
     prog.push(GeoInstr::IntegerMath { op, a, b, c: a })
 }
 
+/// Replaces each list among `operands` with its item at the element index, reading a list
+/// shorter than the longest one from its start again. Returns the number of items, or `None`
+/// when no operand is a list.
+pub(super) fn per_item_operands(
+    prog: &mut GeoSsaProgram,
+    operands: &mut [(GeoReg, DynType)],
+) -> Option<GeoReg> {
+    let mut lists = Vec::new();
+    for (operand, _) in operands.iter() {
+        if is_list(prog, *operand) && !lists.contains(operand) {
+            lists.push(*operand);
+        }
+    }
+    let (&first, rest) = lists.split_first()?;
+    let first_len = push_cb(prog, CbInstr::ListLength { list: first });
+    let mut lens = vec![first_len];
+    let mut count = first_len;
+    for &list in rest {
+        let len = push_cb(prog, CbInstr::ListLength { list });
+        count = int_math(prog, IntegerMathOp::Maximum, count, len);
+        lens.push(len);
+    }
+    let index = prog.push(GeoInstr::FieldIndex);
+    for (operand, ty) in operands.iter_mut() {
+        let Some(k) = lists.iter().position(|l| l == operand) else {
+            continue;
+        };
+        let at = if lists.len() > 1 {
+            int_math(prog, IntegerMathOp::Modulo, index, lens[k])
+        } else {
+            index
+        };
+        *operand = push_cb(
+            prog,
+            CbInstr::ListGetItem {
+                list: lists[k],
+                index: at,
+                ty: ty.clone(),
+            },
+        );
+    }
+    Some(count)
+}
+
+/// The list of `field` evaluated once per item, `count` items long.
+pub(super) fn per_item_list(
+    prog: &mut GeoSsaProgram,
+    count: GeoReg,
+    field: GeoReg,
+    ty: DynType,
+) -> GeoReg {
+    push_cb(prog, CbInstr::FieldToList { count, field, ty })
+}
+
 /// The register a node output's consumers read: `reg`, or the list it gives when one of its
 /// operands is a list. Reports a list operand the node cannot take.
 pub(super) fn broadcast_lists(
@@ -106,54 +160,21 @@ pub(super) fn broadcast_lists(
     }
     let mut field = instr.clone();
     if let Some((value_type, operands)) = volume_ops::signature(&mut field) {
-        let mut lists = Vec::new();
-        for (operand, _) in &operands {
-            if is_list(ctx.prog, **operand) && !lists.contains(&**operand) {
-                lists.push(**operand);
-            }
-        }
-        if lists.is_empty() {
-            return reg;
-        }
-        let prog = &mut *ctx.prog;
-        let lens: Vec<GeoReg> = lists
+        let mut typed: Vec<(GeoReg, DynType)> = operands
             .iter()
-            .map(|&list| push_cb(prog, CbInstr::ListLength { list }))
+            .map(|(operand, ty)| (**operand, dyn_type(*ty)))
             .collect();
-        let mut count = lens[0];
-        for &len in &lens[1..] {
-            count = int_math(prog, IntegerMathOp::Maximum, count, len);
+        let prog = &mut *ctx.prog;
+        let count = per_item_operands(prog, &mut typed);
+        for ((operand, _), (item, _)) in operands.into_iter().zip(typed) {
+            *operand = item;
         }
-        let index = prog.push(GeoInstr::FieldIndex);
-        for (operand, ty) in operands {
-            let Some(k) = lists.iter().position(|l| l == operand) else {
-                continue;
-            };
-            // A list shorter than the longest one repeats from its start.
-            let at = if lists.len() > 1 {
-                int_math(prog, IntegerMathOp::Modulo, index, lens[k])
-            } else {
-                index
-            };
-            *operand = push_cb(
-                prog,
-                CbInstr::ListGetItem {
-                    list: lists[k],
-                    index: at,
-                    ty: dyn_type(ty),
-                },
-            );
-        }
+        let Some(count) = count else {
+            return reg;
+        };
         let field = prog.push(field);
         volume_ops::retire(prog, reg);
-        return push_cb(
-            prog,
-            CbInstr::FieldToList {
-                count,
-                field,
-                ty: grid_dyn_type(value_type),
-            },
-        );
+        return per_item_list(prog, count, field, grid_dyn_type(value_type));
     }
     if instr.operand_regs().iter().any(|r| is_list(ctx.prog, *r)) {
         node_error(

@@ -1050,3 +1050,9 @@ fn a_list_travels_through_a_repeat_zone_in_both_backends() {
         [2.0, 3.0, 4.0, 0.0, 0.0, 0.0]
     );
 }
+
+#[test]
+fn value_to_string_formats_each_list_item_in_both_backends() {
+    let geo = both("list_text");
+    assert_eq!(ints(&geo, Domain::Point, "parsed"), [0, 3, 6, 0, 0, 0]);
+}

@@ -111,7 +111,7 @@ SHADER_MISSING_NOTES: dict[str, str] = {
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
 GEO_PARTIAL: dict[str, str] = {
-    "GeometryNodeStringToCurves": "Port of Blender's text layout (`vfont_curve.cc`): wrapping, spacing, alignment, overflow modes and pivots. Glyph outlines and widths are measured with Blender's own node at export time (no font is bundled); only printable ASCII and the characters of the exported string literals are exported, so a runtime string with other characters is warned about and lays them out as missing glyphs. Combining marks are rejected. Menus and the `Font` must be literal or come from a Font node.",
+    "GeometryNodeStringToCurves": "Port of Blender's text layout (`vfont_curve.cc`): wrapping, spacing, alignment, overflow modes and pivots. Glyph outlines and widths are measured with Blender's own node at export time (no font is bundled); only printable ASCII and the characters of the exported string literals are exported, so a runtime string with other characters is warned about and lays them out as missing glyphs. Combining marks are rejected, and so is a list of strings. Menus and the `Font` must be literal or come from a Font node.",
     "GeometryNodeCollectionChildren": "The `Collection` and `Recursive` must be known at compile time; the exporter writes the hierarchy and exports the child collections and their mesh and curve objects. Items read with Get List Item can feed Collection Info and Object Info (any index, including a runtime one).",
     "GeometryNodeInputFont": "Only as the `Font` of String to Curves, which exports its glyphs.",
     "GeometryNodeMeshBevel": "Port of Blender 5.2.0's mesh-native bevel (`geometry/intern/mesh_bevel.cc`): vertex and edge modes, per-edge offsets, miters, spread, segments and the superellipse shape. A custom `Profile` curve is not ported and is rejected at lowering. Byte colors on new corners mix like float colors.",
@@ -128,7 +128,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeVolumeCube": "Volume data only feeds other volume nodes (a volume reaching the output is an error); `OpenVDB` tiles larger than 8³ are stored as 8³ blocks.",
     "GeometryNodeVolumeToMesh": "`Resolution Mode` must not be linked; several grids are meshed in name order.",
     "GeometryNodeGridToMesh": "Grid values connect to grid inputs, reroutes, groups, Switch, Index Switch and Repeat zone items. Math, Vector Math, Integer Math, Boolean Math, Compare, Map Range, Clamp, float Mix, Combine XYZ, Separate XYZ and Float to Integer run on every voxel of their grid inputs' union; other nodes, closures and lists reject grids.",
-    "GeometryNodeFieldToList": "Math, Vector Math, Integer Math, Boolean Math, Compare, Map Range, Clamp, float Mix, Combine XYZ, Separate XYZ and Float to Integer run once per item when an input is a list, repeating shorter lists as Blender does; other nodes reject a list input. A list linked into an input that takes no lists reads the type's default, as in Blender.",
+    "GeometryNodeFieldToList": "Math, Vector Math, Integer Math, Boolean Math, Compare, Map Range, Clamp, float Mix, Combine XYZ, Separate XYZ, Float to Integer and Value to String run once per item when an input is a list, repeating shorter lists as Blender does; other nodes reject a list input. A list linked into an input that takes no lists reads the type's default, as in Blender.",
     "GeometryNodeListGetItem": "A list `Index` gathers the items of number, vector and boolean lists; for other item types it is rejected.",
     "GeometryNodeStoreNamedGrid": "`Name` must be constant.",
     "GeometryNodeGetNamedGrid": "`Name` must be constant; vector grids convert to scalar grids by component average.",
@@ -221,7 +221,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeSimulationOutput": "No baking or cache: re-simulates from the start frame on each evaluation, up to 1024 steps.",
     "GeometryNodeSortElements": "Point, edge, face, curve and instance domains only.",
     "GeometryNodeStoreNamedAttribute": "`BYTE_COLOR` is stored as a float color; `FLOAT2` is stored as Vec3, `INT8`/2D integer types as Float; Grease Pencil `LAYER` domain rejected.",
-    "GeometryNodeStringJoin": "Runtime joins cannot feed constant-string sinks.",
+    "GeometryNodeStringJoin": "Runtime joins cannot feed constant-string sinks. A list input is rejected.",
     "GeometryNodeSwitch": "`MATERIAL`, `IMAGE` and `FONT` values are unsupported. Grids switch only when both inputs are grids.",
     "GeometryNodeTransferAttributes": "`Transferred Names` output unsupported; menus and filters must be literal; `Attribute Names` must come from a constant string, single-item Field to List or Get Attribute Names.",
     "GeometryNodeTranslateInstances": "`Local Space` must be literal (unlinked).",
@@ -234,7 +234,7 @@ GEO_PARTIAL: dict[str, str] = {
     "FunctionNodeSeparateColor": "`RGB` mode only (`HSV`/`HSL` rejected).",
     "FunctionNodeSplitString": "Use the list through list nodes or a string Compare: other string nodes reject a list operand (no per-item broadcasting), and items cannot feed constant-string sinks (attribute names, string queries).",
     "FunctionNodeStringToValue": "Parsing reimplements the `fast_float` and `std::from_chars` rules rather than calling them.",
-    "FunctionNodeValueToString": "Runtime strings only; a list value is rejected (no per-item broadcasting); cannot feed constant-string sinks (read/remove attribute names, Compare, string queries).",
+    "FunctionNodeValueToString": "Runtime strings only; a list value gives a list of strings, one per item; cannot feed constant-string sinks (read/remove attribute names, Compare, string queries).",
     "NodeEvaluateClosure": "The closure must resolve at compile time (not picked by Switch or read from a bundle, list or zone item), else it is rejected; recursion stops after 3 levels.",
     "NodeGetNestedBundlePaths": "`Bundle Type` mode is rejected.",
     "ShaderNodeTexBrick": "Geometry colors carry no alpha.",

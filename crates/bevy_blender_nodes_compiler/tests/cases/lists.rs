@@ -300,3 +300,77 @@ fn a_node_that_cannot_run_per_item_rejects_a_list() {
         "{found:?}"
     );
 }
+
+#[test]
+fn value_to_string_formats_each_list_item() {
+    // Index * 3 as text, ["0", "3", "6"], read back per point: [0, 3, 6, 0]; the last point
+    // is past the end of the list and reads the empty string.
+    let project = project(
+        4,
+        "INT",
+        "NodeSocketInt",
+        vec![
+            index("Index"),
+            index("Index.001"),
+            to_list("Items", 3, "NodeSocketFloat", SocketValue::Float(0.0)),
+            math("Scale", "MULTIPLY"),
+            node(
+                "Round",
+                "FunctionNodeFloatToInt",
+                &[("rounding_mode", text("ROUND"))],
+                vec![sock(
+                    "Float",
+                    "NodeSocketFloat",
+                    Some(SocketValue::Float(0.0)),
+                )],
+                vec![sock("Integer", "NodeSocketInt", None)],
+            ),
+            node(
+                "Text",
+                "FunctionNodeValueToString",
+                &[("data_type", text("INT"))],
+                vec![
+                    sock("Value", "NodeSocketInt", Some(SocketValue::Int(0))),
+                    sock("Decimals", "NodeSocketInt", Some(SocketValue::Int(0))),
+                    sock("Base", "NodeSocketInt", Some(SocketValue::Int(10))),
+                    sock("Padding", "NodeSocketInt", Some(SocketValue::Int(0))),
+                ],
+                vec![sock("String", "NodeSocketString", None)],
+            ),
+            get_item("Get", "STRING", "NodeSocketString"),
+            node(
+                "Parse",
+                "FunctionNodeStringToValue",
+                &[("data_type", text("INT"))],
+                vec![
+                    sock("String", "NodeSocketString", Some(text(""))),
+                    sock("Base", "NodeSocketInt", Some(SocketValue::Int(10))),
+                ],
+                vec![
+                    sock("Value", "NodeSocketInt", None),
+                    sock("Length", "NodeSocketInt", None),
+                ],
+            ),
+        ],
+        vec![
+            link("Index", "Index", "Items", "Field_0", 0),
+            link("Items", "List_0", "Scale", "Value", 0),
+            link("Round", "Integer", "Text", "Value", 0),
+            link("Scale", "Value", "Round", "Float", 0),
+            link("Text", "String", "Get", "List", 0),
+            link("Index.001", "Index", "Get", "Index", 0),
+            link("Get", "Value", "Parse", "String", 0),
+            link("Parse", "Value", "Store", "Value", 0),
+        ],
+    );
+    let mut project = project;
+    if let Some(tree) = project.geo_trees.get_mut("Main")
+        && let Some(scale) = tree.nodes.iter_mut().find(|n| n.name == "Scale")
+    {
+        scale.inputs[1].default_value = Some(SocketValue::Float(3.0));
+    }
+    let AttrColumn::Int(values) = stored(&project) else {
+        panic!("expected an int column")
+    };
+    assert_eq!(values, [0, 3, 6, 0]);
+}
