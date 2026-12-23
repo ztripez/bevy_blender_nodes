@@ -280,7 +280,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeSubsurfaceScattering": "Approximated as diffuse transmission with the authored color; `Scale`, `Radius`, `Anisotropy`, `IOR` and method have no Bevy equivalent (warned).",
     "ShaderNodeTangent": "Named UV maps are not exported; the primary one is used (warned).",
     "ShaderNodeTexChecker": "An unlinked `Vector` uses object position, not Generated coordinates.",
-    "ShaderNodeTexCoord": "`Object` reference ignored; `Camera` follows Cycles; `Window` reads zero (warned); `Normal` is world space.",
+    "ShaderNodeTexCoord": "`Object` reference reads the world matrix exported with the node; `Camera` follows Cycles; `Window` reads zero (warned); `Normal` is world space.",
     "ShaderNodeTexGradient": "An unlinked `Vector` uses object position, not Generated coordinates.",
     "ShaderNodeTexImage": "Samples the mesh UV. A linked `Mapping` must be a constant `POINT` mapping without rotation (else an error); other vector expressions, `projection` and `interpolation` are ignored.",
     "ShaderNodeTexNoise": "Differs from Cycles by up to about 0.02 at very high `Detail` with high `Distortion` (likely float precision, unconfirmed).",

@@ -405,3 +405,101 @@ fn specular_ior_level_is_diagnosed() {
         lowered.diagnostics
     );
 }
+
+fn texture_coordinate(
+    properties: &[(&str, bevy_blender_nodes_ir::SocketValue)],
+) -> bevy_blender_nodes_ir::GraphNodeIr {
+    node(
+        "TexCo",
+        "ShaderNodeTexCoord",
+        properties,
+        vec![],
+        vec![out("Object", "NodeSocketVector")],
+    )
+}
+
+#[test]
+fn texture_coordinate_object_is_relative_to_the_reference_object() {
+    use bevy_blender_nodes_ir::SocketValue;
+    use bevy_math::{Mat4, Quat};
+    // A rotated, non-uniformly scaled and moved reference, as in Blender's
+    // `texture_coordinate_object_with_reference` test.
+    let reference = Mat4::from_scale_rotation_translation(
+        Vec3::new(2.0, 0.5, 1.5),
+        Quat::from_euler(bevy_math::EulerRot::XYZ, 0.3, -0.7, 1.1),
+        Vec3::new(0.4, -1.2, 0.8),
+    );
+    let lowered = emission(
+        vec![texture_coordinate(&[
+            ("object", text("Reference")),
+            (
+                "object_matrix_world",
+                SocketValue::Mat4(reference.to_cols_array()),
+            ),
+        ])],
+        vec![],
+        ("TexCo", "Object"),
+    );
+    let mut ctx = SurfaceSampleCtx::standard_test();
+    ctx.world_position = Vec3::new(0.31, 0.81, -0.2);
+    ctx.object_position = Vec3::new(9.0, 9.0, 9.0);
+    close(
+        sample(&lowered, &ctx),
+        reference.inverse().transform_point3(ctx.world_position),
+    );
+
+    // Without its matrix the output cannot be computed, so lowering reports an error.
+    let missing = lower(
+        vec![
+            texture_coordinate(&[("object", text("Reference"))]),
+            node(
+                "Emit",
+                "ShaderNodeEmission",
+                &[],
+                vec![color("Color", [0.0; 3]), float("Strength", 1.0)],
+                vec![shader_out()],
+            ),
+        ],
+        vec![
+            super::link("TexCo", "Object", "Emit", "Color", 0),
+            super::link("Emit", "BSDF", "Output", "Surface", 0),
+        ],
+    );
+    assert!(
+        errors(&missing).iter().any(|e| e.contains("re-export")),
+        "{:?}",
+        missing.diagnostics
+    );
+}
+
+#[test]
+fn texture_coordinate_object_reference_reaches_the_shader() {
+    use bevy_blender_nodes_ir::SocketValue;
+    let emit = node(
+        "Emit",
+        "ShaderNodeEmission",
+        &[],
+        vec![color("Color", [0.0; 3]), float("Strength", 1.0)],
+        vec![shader_out()],
+    );
+    let matrix = bevy_math::Mat4::from_translation(Vec3::new(0.0, 0.0, 2.0));
+    let surface = tree(
+        vec![
+            texture_coordinate(&[
+                ("object", text("Reference")),
+                (
+                    "object_matrix_world",
+                    SocketValue::Mat4(matrix.to_cols_array()),
+                ),
+            ]),
+            emit,
+        ],
+        vec![
+            super::link("TexCo", "Object", "Emit", "Color", 0),
+            super::link("Emit", "BSDF", "Output", "Surface", 0),
+        ],
+    );
+    // `shaders` parses the WGSL with naga; the fragment shader reads the world position.
+    let (_, fragment) = shaders(surface);
+    assert!(fragment.contains("in.world_position"), "{fragment}");
+}

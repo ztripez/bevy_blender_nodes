@@ -223,6 +223,9 @@ def node_record(node):
     if node.bl_idname == "FunctionNodeInputIntVector":
         vec = list(getattr(node, "vector", (0, 0, 0)))
         props["vector"] = [float(vec[0]), float(vec[1]), float(vec[2]) if len(vec) > 2 else 0.0]
+    if node.bl_idname == "ShaderNodeTexCoord" and node.object is not None:
+        # Cycles maps the Object output through the inverse of this world matrix.
+        props["object_matrix_world"] = [v for column in node.object.matrix_world.col for v in column]
     if getattr(node, "image", None):
         props["image_name"] = node.image.name
         props["colorspace"] = node.image.colorspace_settings.name

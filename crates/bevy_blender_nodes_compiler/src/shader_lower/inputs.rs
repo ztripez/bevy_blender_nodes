@@ -7,8 +7,10 @@ use super::{
     shader_warning,
 };
 use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
+use bevy_math::Mat4;
 use openpbr_core::expr::{
     CoordinateSpace, ExprGraph, ExprId, ExprNode, GeometryInput, ScalarBinaryOp, TransformKind,
+    VecToScalarOp,
 };
 
 fn geometry_input(graph: &mut ExprGraph, input: GeometryInput) -> ExprId {
@@ -409,6 +411,64 @@ pub(super) fn texture_coordinate(
             );
             ctx.graph.push(ExprNode::TexCoordWindow)
         }
-        _ => geometry_input(ctx.graph, GeometryInput::ObjectPosition),
+        _ => match reference_object(node) {
+            Some(name) => reference_object_position(node, &name, env, ctx),
+            None => geometry_input(ctx.graph, GeometryInput::ObjectPosition),
+        },
     }
+}
+
+/// The object a Texture Coordinate node's `Object` output is relative to, if one is set.
+fn reference_object(node: &GraphNodeIr) -> Option<String> {
+    match node.properties.get("object") {
+        Some(SocketValue::Str(name)) if !name.is_empty() => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// Cycles' `NODE_TEXCO_OBJECT_WITH_TRANSFORM`: the world position in the space of the
+/// referenced object, `inverse(object_to_world) * P`. The exporter stores the object's world
+/// matrix, column-major, in the node's `object_matrix_world` property.
+fn reference_object_position(
+    node: &GraphNodeIr,
+    name: &str,
+    env: &ScopeEnv<'_>,
+    ctx: &mut LowerCtx<'_>,
+) -> ExprId {
+    let Some(SocketValue::Mat4(columns)) = node.properties.get("object_matrix_world") else {
+        return reject(
+            node,
+            env,
+            ctx,
+            &format!(
+                "Texture Coordinate `Object` needs the exported transform of {name:?}; re-export the Blender asset with the current exporter"
+            ),
+        );
+    };
+    let matrix = Mat4::from_cols_array(columns);
+    let inverse = matrix.inverse();
+    if matrix.determinant().abs() <= f32::EPSILON || !inverse.is_finite() {
+        return reject(
+            node,
+            env,
+            ctx,
+            &format!("Texture Coordinate reference object {name:?} has a singular transform"),
+        );
+    }
+    let position = geometry_input(ctx.graph, GeometryInput::WorldPosition);
+    let rows = inverse.transpose();
+    let mut axes = [ExprId(0); 3];
+    for (axis, slot) in axes.iter_mut().enumerate() {
+        let row = rows.col(axis);
+        let weights = ctx.graph.const_vec3([row.x, row.y, row.z]);
+        let dot = ctx.graph.push(ExprNode::VecToScalar {
+            op: VecToScalarOp::Dot,
+            lhs: weights,
+            rhs: position,
+        });
+        let offset = ctx.graph.const_f32(row.w);
+        *slot = ctx.graph.binary(ScalarBinaryOp::Add, dot, offset, false);
+    }
+    let [x, y, z] = axes;
+    ctx.graph.push(ExprNode::CombineVec3 { x, y, z })
 }

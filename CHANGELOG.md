@@ -31,6 +31,7 @@
 - Added linked Object Info geometry in Original and Relative space, Spline Length and spline-domain Sample Index. Corrected sampled curve tangents and radius values.
 - Added independent RGB and XYZ channel drivers on shader inputs. Undriven components keep their authored values.
 - Fixed the Position output of a 2D Smooth F1 Voronoi texture, whose Z was slightly nonzero. Blender keeps it at zero.
+- Texture Coordinate's `Object` output now follows the node's reference object, mapping the world position through the inverse of that object's world matrix like Cycles. Before, the reference was ignored. The exporter stores the matrix on the node, so re-export materials that use a reference object; an older export reports an error.
 - Shader parity now accepts a channel within 1e-6 of its value as well as within 1e-3, so values in the thousands are compared at float32 precision. `shader/mix_color` divides by near-zero colors and differed from Cycles by 2 float32 steps at 4727.
 
 - Added linked Collection Info inputs through group calls, reroutes, modifier bindings and collection switches. Unassigned slots produce no geometry. Separate Children can follow a linked value.
