@@ -740,6 +740,13 @@ fn openpbr_voronoi_oct_fx(
         var sp = vec4<f32>(0.0);
         var sc = vec3<f32>(0.0);
         var started = false;
+        // The smoothed position keeps only `dims` components, like Blender's float2/float3.
+        let mask = vec4<f32>(
+            select(0.0, 1.0, dims >= 2u),
+            select(0.0, 1.0, dims >= 2u),
+            select(0.0, 1.0, dims >= 3u),
+            select(0.0, 1.0, dims == 1u || dims == 4u),
+        );
         for (var w: i32 = -rw; w <= rw; w = w + 1) {
             for (var z: i32 = -rz; z <= rz; z = z + 1) {
                 for (var y: i32 = -ry; y <= ry; y = y + 1) {
@@ -759,7 +766,7 @@ fn openpbr_voronoi_oct_fx(
                         sd = mix(sd, d, h) - corr;
                         let corr_cp = corr / (1.0 + 3.0 * sm_val);
                         sc = mix(sc, c.col, h) - vec3<f32>(corr_cp);
-                        sp = mix(sp, pt, h) - vec4<f32>(corr_cp);
+                        sp = mix(sp, pt, h) - mask * corr_cp;
                     }
                 }
             }

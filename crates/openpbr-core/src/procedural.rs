@@ -777,6 +777,15 @@ fn voronoi_loop<F: FnMut([i32; 4], Vec4)>(dims: u8, r: i32, mut f: F) {
     }
 }
 
+fn voronoi_dim_mask(dims: u8) -> Vec4 {
+    match dims {
+        1 => Vec4::new(0.0, 0.0, 0.0, 1.0),
+        2 => Vec4::new(1.0, 1.0, 0.0, 0.0),
+        3 => Vec4::new(1.0, 1.0, 1.0, 0.0),
+        _ => Vec4::ONE,
+    }
+}
+
 fn voronoi_cell_base(coord: Vec4, dims: u8) -> (Vec4, Vec4, [i32; 4]) {
     let masked = match dims {
         1 => Vec4::new(0.0, 0.0, 0.0, coord.w),
@@ -797,6 +806,9 @@ fn voronoi_octave_fx(cfg: &VoronoiCfg, coord: Vec4) -> VoronoiOut {
         let mut s_pos = Vec4::ZERO;
         let mut s_col = Vec3::ZERO;
         let mut started = false;
+        // Blender keeps the smoothed position in `dims` components, so the correction must not
+        // leak into the unused ones (a 2D position's Z stays zero).
+        let mask = voronoi_dim_mask(cfg.dims);
         voronoi_loop(cfg.dims, 2, |off, off_f| {
             let (jit, col) = cell_jitter_and_color(cfg.dims, cf, ci, off);
             let pt = off_f + jit * cfg.randomness;
@@ -812,7 +824,7 @@ fn voronoi_octave_fx(cfg: &VoronoiCfg, coord: Vec4) -> VoronoiOut {
             s_dist = lerp_f(s_dist, d, h) - corr;
             let corr_cp = corr / (1.0 + 3.0 * cfg.smoothness);
             s_col = s_col.lerp(col, h) - Vec3::splat(corr_cp);
-            s_pos = s_pos.lerp(pt, h) - Vec4::splat(corr_cp);
+            s_pos = s_pos.lerp(pt, h) - mask * corr_cp;
         });
         return VoronoiOut {
             distance: s_dist,

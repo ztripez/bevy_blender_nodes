@@ -301,3 +301,42 @@ fn voronoi_1d_distance_to_edge_matches_blender() {
         }
     }
 }
+
+#[test]
+fn voronoi_2d_smooth_f1_position_keeps_z_zero() {
+    // Blender smooths a 2D position as a float2, so its Z output is exactly zero; the
+    // smoothing correction used to leak into Z (`texture/voronoi_smooth_f1` parity).
+    for p in POINTS {
+        let mut graph = ExprGraph::default();
+        let vector = graph.const_vec3(p);
+        let w = graph.const_f32(0.0);
+        let [
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            smoothness,
+            exponent,
+            randomness,
+        ] = [5.0, 2.0, 0.5, 2.0, 1.0, 0.5, 1.0].map(|v| graph.const_f32(v));
+        let node = graph.push(ExprNode::BlenderVoronoi {
+            vector,
+            w,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            smoothness,
+            exponent,
+            randomness,
+            dimensions: 2,
+            feature: VoronoiFeature::SmoothF1,
+            metric: VoronoiMetric::Euclidean,
+            normalize: false,
+            output: VoronoiOutput::Position,
+        });
+        let got = eval_expr_vec3(node, &graph, &SurfaceSampleCtx::standard_test());
+        assert!(got.x.is_finite() && got.y.is_finite());
+        assert_eq!(got.z, 0.0, "2D smooth F1 position {got} at {p:?}");
+    }
+}

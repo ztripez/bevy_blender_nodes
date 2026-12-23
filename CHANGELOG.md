@@ -30,6 +30,7 @@
 - Added Sort Elements and a per-asset Scene Time input with subframe precision and exported frame rate.
 - Added linked Object Info geometry in Original and Relative space, Spline Length and spline-domain Sample Index. Corrected sampled curve tangents and radius values.
 - Added independent RGB and XYZ channel drivers on shader inputs. Undriven components keep their authored values.
+- Fixed the Position output of a 2D Smooth F1 Voronoi texture, whose Z was slightly nonzero. Blender keeps it at zero.
 
 - Added linked Collection Info inputs through group calls, reroutes, modifier bindings and collection switches. Unassigned slots produce no geometry. Separate Children can follow a linked value.
 - Added per-instance Selection, Realize All and Depth. Opening a placement preserves child pivots, attributes and live drivers. Deeper realization can convert static packed objects to indexed meshes.
