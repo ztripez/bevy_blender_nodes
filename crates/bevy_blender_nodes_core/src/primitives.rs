@@ -506,13 +506,22 @@ where
     FSel: Fn(usize) -> bool,
 {
     let pt = &mut geo.points;
+    // Blender `mesh_flip_faces`: each selected face keeps its first corner and reverses the
+    // rest, and every corner attribute follows its corner.
+    let mut src: Vec<usize> = (0..pt.face_corners.len()).collect();
     for f in 0..pt.face_count() {
         if select_face(f) {
             let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
-            pt.face_corners[s..e].reverse();
-            if pt.corner_uvs.len() >= e {
-                pt.corner_uvs[s..e].reverse();
-            }
+            src[(s + 1).min(e)..e].reverse();
+        }
+    }
+    pt.face_corners = src.iter().map(|&c| pt.face_corners[c]).collect();
+    if pt.corner_uvs.len() == src.len() {
+        pt.corner_uvs = src.iter().map(|&c| pt.corner_uvs[c]).collect();
+    }
+    for ((dom, _), col) in &mut pt.attributes {
+        if *dom == AttrDomainIr::Corner && col.len() == src.len() {
+            *col = crate::domain::mesh_topology::gather_column(col, &src);
         }
     }
     recompute_vertex_normals(pt);
@@ -826,5 +835,49 @@ impl GeoData {
                 part
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod flip_tests {
+    use super::*;
+
+    /// Blender 5.2 `mesh_flip_faces`: a flipped face keeps its first corner and reverses the
+    /// rest, and corner attributes and UVs move with their corners; unselected faces are kept.
+    #[test]
+    fn flip_keeps_the_first_corner_and_moves_corner_data() {
+        let mut pt = PointTable {
+            positions: vec![
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::Y,
+                Vec3::new(2.0, 0.0, 0.0),
+            ],
+            normals: vec![Vec3::Z; 5],
+            edges: vec![[0, 1], [1, 2], [2, 3], [3, 0], [1, 4], [4, 2]],
+            face_offsets: vec![0, 4, 7],
+            face_corners: vec![0, 1, 2, 3, 1, 4, 2],
+            corner_uvs: (0..7).map(|c| [c as f32, 0.0]).collect(),
+            face_materials: vec![0; 2],
+            face_smooth: vec![false; 2],
+            ..PointTable::default()
+        };
+        pt.attributes.insert(
+            (AttrDomainIr::Corner, "c".to_string()),
+            AttrColumn::Int((10..17).collect()),
+        );
+        let geo = GeoData {
+            points: pt,
+            ..GeoData::default()
+        };
+        let out = flip_faces(geo, |f| f == 0).points;
+        assert_eq!(out.face_corners, [0, 3, 2, 1, 1, 4, 2]);
+        let us: Vec<f32> = out.corner_uvs.iter().map(|uv| uv[0]).collect();
+        assert_eq!(us, [0.0, 3.0, 2.0, 1.0, 4.0, 5.0, 6.0]);
+        assert!(matches!(
+            out.attributes.get(&(AttrDomainIr::Corner, "c".to_string())),
+            Some(AttrColumn::Int(v)) if v == &[10, 13, 12, 11, 14, 15, 16]
+        ));
     }
 }
