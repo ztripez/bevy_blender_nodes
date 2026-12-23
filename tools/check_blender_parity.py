@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tools/blender_parity"))
 
 from fetch_blends import assert_outside_repo, fetch_fixtures  # noqa: E402
 from geo_diff import cluster_key  # noqa: E402
+from render_pass import report_lines as render_report_lines, run_render_pass  # noqa: E402
 
 GEO_WORKER = ROOT / "tools/blender_parity/blender_geo_worker.py"
 SHADER_WORKER = ROOT / "tools/blender_parity/blender_shader_worker.py"
@@ -31,6 +32,9 @@ DEFAULT_BASELINE = ROOT / "tools/blender_parity/baseline.json"
 DEFAULT_REPORT = ROOT / "docs/PARITY_REPORT.md"
 
 SHADER_TOLERANCE = 1e-3
+# Relative floor for large channel values: about 8 float32 ulps. Cycles and geo-bevy both
+# compute in float32, so a value near 4727 cannot agree to better than a few ulps (0.0005).
+SHADER_REL_TOLERANCE = 1e-6
 
 
 def blender_cmd(args: argparse.Namespace, extra_mounts: list[Path]) -> list[str]:
@@ -218,6 +222,7 @@ def compare_shader_samples(got: dict, ref: dict) -> tuple[bool, str]:
     got_by_name = {m["name"]: m["samples"] for m in got.get("materials", [])}
     max_diff = 0.0
     worst = ""
+    worst_excess = 0.0
     for mat_name, ref_samples in ref_mats.items():
         got_samples = got_by_name.get(mat_name)
         if not got_samples or len(got_samples) != len(ref_samples):
@@ -235,11 +240,14 @@ def compare_shader_samples(got: dict, ref: dict) -> tuple[bool, str]:
                     if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (a, b)):
                         return False, f"missing or nonfinite channel for {mat_name}[{i}].{field}"
                     d = abs(a - b)
-                    if d > max_diff:
+                    # How far past its tolerance this channel is; > 1 fails.
+                    excess = d / max(SHADER_TOLERANCE, SHADER_REL_TOLERANCE * abs(b))
+                    if excess > worst_excess:
+                        worst_excess = excess
                         max_diff = d
                         suffix = "." + "RGB"[channel] if len(values) == 3 else ""
                         worst = f"{mat_name}[{i}].{field}{suffix} (got={a:.5f}, cycles={b:.5f})"
-    if max_diff <= SHADER_TOLERANCE:
+    if worst_excess <= 1.0:
         return True, f"Same (max_diff={max_diff:.2e})"
     return False, f"Shader channel mismatch (max_diff={max_diff:.5f} at {worst})"
 
@@ -327,6 +335,10 @@ def run_shader_suite(
                 "status": status,
                 "detail": rec.get("detail", ""),
                 "nodes": rec.get("nodes", []),
+                # For the render pass.
+                "ir_path": rec.get("ir_path"),
+                "blend_path": rec.get("blend_path"),
+                "materials": rec.get("materials", []),
             }
         )
     return final_records
@@ -500,6 +512,8 @@ def write_report(blender_src: Path, records: list[dict], out_path: Path) -> None
         detail = r["detail"].splitlines()[0].replace("|", "\\|")[:140]
         lines.append(f"| {r['suite']} | `{r['test_id']}` | {detail} |")
 
+    lines.extend(render_report_lines(records))
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines).rstrip() + "\n")
 
@@ -515,6 +529,11 @@ def main() -> int:
     parser.add_argument("--suite", choices=("geo", "shader", "all"), default="all")
     parser.add_argument("--filter", dest="pattern", default=None)
     parser.add_argument("--verify-codegen", action="store_true")
+    parser.add_argument(
+        "--render",
+        action="store_true",
+        help="also render evaluated shader fixtures with Bevy and EEVEE and report CIEDE2000 (needs a GPU)",
+    )
     parser.add_argument("--baseline", default=DEFAULT_BASELINE, type=Path)
     parser.add_argument("--report", default=DEFAULT_REPORT, type=Path)
     parser.add_argument("--update-baseline", action="store_true")
@@ -541,7 +560,10 @@ def main() -> int:
         if args.verify_codegen:
             verify_codegen_batch(cli, target_dir, geo_records, work_dir)
     if sh_entries:
-        records.extend(run_shader_suite(args, cli, sh_entries, work_dir, cache_dir))
+        sh_records = run_shader_suite(args, cli, sh_entries, work_dir, cache_dir)
+        records.extend(sh_records)
+        if args.render:
+            run_render_pass(blender_cmd(args, [cache_dir, work_dir]), cli, target_dir, sh_records, work_dir, cache_dir)
 
     # Full per-fixture results, including each compare failure's structured `diff`, and a
     # report preview, both in the work dir so a run without --update-baseline can be read.

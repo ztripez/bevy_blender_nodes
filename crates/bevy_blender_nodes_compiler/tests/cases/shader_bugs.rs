@@ -125,6 +125,37 @@ fn subsurface_albedo_follows_the_authored_color() {
     }
 }
 
+/// Bevy's diffuse transmission lights the back face. Blender's subsurface on a solid object
+/// exits near where it entered, so only translucency and thin walls may transmit.
+#[test]
+fn only_thin_surfaces_transmit_diffuse_light() {
+    let ctx = SurfaceSampleCtx::standard_test();
+    for (bl_idname, inputs, transmits) in [
+        ("ShaderNodeSubsurfaceScattering", vec![], false),
+        ("ShaderNodeBsdfTranslucent", vec![], true),
+        (
+            "ShaderNodeBsdfPrincipled",
+            vec![float("Subsurface Weight", 1.0)],
+            false,
+        ),
+    ] {
+        let lowered = surface_node(bl_idname, inputs.clone());
+        assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+        let evaluated = evaluate_openpbr(&lowered.surface, &lowered.expressions, &ctx);
+        let transmission = map_openpbr_to_bevy_pbr(&evaluated, ctx.ndotv).diffuse_transmission;
+        assert!(
+            (transmission - if transmits { 1.0 } else { 0.0 }).abs() < 1e-6,
+            "{bl_idname}: {transmission}"
+        );
+        let (_, fragment) = shaders(tree(
+            vec![node("BSDF", bl_idname, &[], inputs, vec![shader_out()])],
+            vec![super::link("BSDF", "BSDF", "Output", "Surface", 0)],
+        ));
+        let expected = format!("select(0.0, opbr_sss_w, {transmits})");
+        assert!(fragment.contains(&expected), "{bl_idname}: no {expected}");
+    }
+}
+
 fn bevy_base_color(
     lowered: &bevy_blender_nodes_compiler::shader_lower::LoweredBlenderMaterial,
 ) -> Vec3 {
@@ -403,5 +434,245 @@ fn specular_ior_level_is_diagnosed() {
         warnings(&lowered).contains("Specular IOR Level"),
         "{:?}",
         lowered.diagnostics
+    );
+}
+
+fn texture_coordinate(
+    properties: &[(&str, bevy_blender_nodes_ir::SocketValue)],
+) -> bevy_blender_nodes_ir::GraphNodeIr {
+    node(
+        "TexCo",
+        "ShaderNodeTexCoord",
+        properties,
+        vec![],
+        vec![out("Object", "NodeSocketVector")],
+    )
+}
+
+#[test]
+fn texture_coordinate_object_is_relative_to_the_reference_object() {
+    use bevy_blender_nodes_ir::SocketValue;
+    use bevy_math::{Mat4, Quat};
+    // A rotated, non-uniformly scaled and moved reference, as in Blender's
+    // `texture_coordinate_object_with_reference` test.
+    let reference = Mat4::from_scale_rotation_translation(
+        Vec3::new(2.0, 0.5, 1.5),
+        Quat::from_euler(bevy_math::EulerRot::XYZ, 0.3, -0.7, 1.1),
+        Vec3::new(0.4, -1.2, 0.8),
+    );
+    let lowered = emission(
+        vec![texture_coordinate(&[
+            ("object", text("Reference")),
+            (
+                "object_matrix_world",
+                SocketValue::Mat4(reference.to_cols_array()),
+            ),
+        ])],
+        vec![],
+        ("TexCo", "Object"),
+    );
+    let mut ctx = SurfaceSampleCtx::standard_test();
+    ctx.world_position = Vec3::new(0.31, 0.81, -0.2);
+    ctx.object_position = Vec3::new(9.0, 9.0, 9.0);
+    close(
+        sample(&lowered, &ctx),
+        reference.inverse().transform_point3(ctx.world_position),
+    );
+
+    // Without its matrix the output cannot be computed, so lowering reports an error.
+    let missing = lower(
+        vec![
+            texture_coordinate(&[("object", text("Reference"))]),
+            node(
+                "Emit",
+                "ShaderNodeEmission",
+                &[],
+                vec![color("Color", [0.0; 3]), float("Strength", 1.0)],
+                vec![shader_out()],
+            ),
+        ],
+        vec![
+            super::link("TexCo", "Object", "Emit", "Color", 0),
+            super::link("Emit", "BSDF", "Output", "Surface", 0),
+        ],
+    );
+    assert!(
+        errors(&missing).iter().any(|e| e.contains("re-export")),
+        "{:?}",
+        missing.diagnostics
+    );
+}
+
+#[test]
+fn texture_coordinate_object_reference_reaches_the_shader() {
+    use bevy_blender_nodes_ir::SocketValue;
+    let emit = node(
+        "Emit",
+        "ShaderNodeEmission",
+        &[],
+        vec![color("Color", [0.0; 3]), float("Strength", 1.0)],
+        vec![shader_out()],
+    );
+    let matrix = bevy_math::Mat4::from_translation(Vec3::new(0.0, 0.0, 2.0));
+    let surface = tree(
+        vec![
+            texture_coordinate(&[
+                ("object", text("Reference")),
+                (
+                    "object_matrix_world",
+                    SocketValue::Mat4(matrix.to_cols_array()),
+                ),
+            ]),
+            emit,
+        ],
+        vec![
+            super::link("TexCo", "Object", "Emit", "Color", 0),
+            super::link("Emit", "BSDF", "Output", "Surface", 0),
+        ],
+    );
+    // `shaders` parses the WGSL with naga; the fragment shader reads the world position.
+    let (_, fragment) = shaders(surface);
+    assert!(fragment.contains("in.world_position"), "{fragment}");
+}
+
+/// The Normal Map output for a constant `color`, on the `+Z` normal with tangent `+X`.
+fn normal_map(color_value: [f32; 3], strength: f32, convention: &str) -> Vec3 {
+    let map = node(
+        "Normal Map",
+        "ShaderNodeNormalMap",
+        &[("space", text("TANGENT")), ("convention", text(convention))],
+        vec![float("Strength", strength), color("Color", color_value)],
+        vec![out("Normal", "NodeSocketVector")],
+    );
+    let lowered = emission(vec![map], vec![], ("Normal Map", "Normal"));
+    sample(&lowered, &SurfaceSampleCtx::standard_test())
+}
+
+#[test]
+fn normal_map_strength_scales_the_tangent_xy() {
+    // Blender's `node_normal_map`: `(2c - 1).xy *= Strength`, then normalize; Cycles agrees.
+    let got = normal_map([0.75, 0.5, 1.0], 2.0, "OPENGL");
+    close(got, Vec3::new(1.0, 0.0, 1.0).normalize());
+    close(normal_map([0.75, 0.5, 1.0], 0.0, "OPENGL"), Vec3::Z);
+}
+
+#[test]
+fn directx_normal_maps_invert_green() {
+    let directx = normal_map([0.5, 0.25, 1.0], 1.0, "DIRECTX");
+    close(directx, Vec3::new(0.0, 0.5, 1.0).normalize());
+    let opengl = normal_map([0.5, 0.25, 1.0], 1.0, "OPENGL");
+    close(opengl, Vec3::new(0.0, -0.5, 1.0).normalize());
+}
+
+#[test]
+fn generated_coordinates_read_their_vertex_attribute() {
+    let emit = node(
+        "Emit",
+        "ShaderNodeEmission",
+        &[],
+        vec![color("Color", [0.0; 3]), float("Strength", 1.0)],
+        vec![shader_out()],
+    );
+    let surface = tree(
+        vec![
+            node(
+                "TexCo",
+                "ShaderNodeTexCoord",
+                &[],
+                vec![],
+                vec![out("Generated", "NodeSocketVector")],
+            ),
+            emit,
+        ],
+        vec![
+            super::link("TexCo", "Generated", "Emit", "Color", 0),
+            super::link("Emit", "BSDF", "Output", "Surface", 0),
+        ],
+    );
+    let bundle = bundle(surface.clone());
+    assert!(
+        bundle
+            .gpu_layout
+            .custom_attributes
+            .iter()
+            .any(|a| a == openpbr_core::expr::GENERATED_ATTRIBUTE)
+    );
+    // Not the raw object position: Blender maps it through the texture space.
+    let (_, fragment) = shaders(surface);
+    assert!(fragment.contains("bbn_attr_0.xyz"), "{fragment}");
+}
+
+fn displaced_diffuse() -> bevy_blender_nodes_ir::RawShaderTreeIr {
+    let displacement = node(
+        "Disp",
+        "ShaderNodeDisplacement",
+        &[("space", text("OBJECT"))],
+        vec![
+            float("Height", 0.5),
+            float("Midlevel", 0.0),
+            float("Scale", 0.1),
+        ],
+        vec![out("Displacement", "NodeSocketVector")],
+    );
+    let diffuse = node(
+        "BSDF",
+        "ShaderNodeBsdfDiffuse",
+        &[],
+        vec![color("Color", [0.8; 3])],
+        vec![shader_out()],
+    );
+    tree(
+        vec![displacement, diffuse],
+        vec![
+            super::link("BSDF", "BSDF", "Output", "Surface", 0),
+            super::link("Disp", "Displacement", "Output", "Displacement", 0),
+        ],
+    )
+}
+
+/// Blender's default `Bump Only` keeps the vertices and bumps the shading normal.
+#[test]
+fn displacement_method_chooses_vertices_or_bump() {
+    use bevy_blender_nodes_ir::{DiagnosticSeverity, DisplacementMethodIr as Method};
+    use openpbr_core::{Input, expr::ExprNode};
+    for (method, displaces, warns) in [
+        (None, true, true),
+        (Some(Method::Displacement), true, true),
+        (Some(Method::Both), true, true),
+        (Some(Method::Bump), false, false),
+    ] {
+        let mut mat = material(displaced_diffuse());
+        mat.displacement_method = method;
+        let lowered = bevy_blender_nodes_compiler::shader_lower::lower_blender_material(
+            &mat,
+            &std::collections::BTreeMap::new(),
+        );
+        assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+        let bumped = matches!(
+            lowered.surface.geometry_normal,
+            Input::Expression(id)
+                if matches!(lowered.expressions.get(id), Some(ExprNode::BumpNormal { .. }))
+        );
+        let warned = lowered
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Warning && d.node == "Disp");
+        assert_eq!(
+            (
+                lowered.surface.base_height != Input::Constant(0.0),
+                bumped,
+                warned
+            ),
+            (displaces, !displaces, warns),
+            "{method:?}: {:?}",
+            lowered.diagnostics
+        );
+    }
+    let mut mat = material(displaced_diffuse());
+    mat.displacement_method = Some(Method::Bump);
+    let (_, fragment) = material_shaders(mat);
+    assert!(
+        fragment.contains("openpbr_bump_world_normal("),
+        "{fragment}"
     );
 }

@@ -1,0 +1,26 @@
+[package]
+name = "render-parity"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+bevy = { workspace = true, features = [
+    "std",
+    "bevy_core_pipeline",
+    "bevy_light",
+    "bevy_log",
+    "bevy_pbr",
+    "bevy_render",
+] }
+bevy_blender_nodes.workspace = true
+clap.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -26,17 +26,18 @@ use crate::sockets::{self, ShaderDriver, ShaderDrivers};
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
 use bevy_blender_nodes_ir::{
     AlphaModeIr, AssetInputIr, ColorRampIr, CompilerDiagnostic, DiagnosticSeverity,
-    DirectionalOcclusion, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc, GraphNodeIr,
-    MaterialIr, MaterialTextureSlotIr, NodeSocketIr, RawShaderTreeIr, SocketValue,
+    DirectionalOcclusion, DisplacementMethodIr, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc,
+    GraphNodeIr, MaterialIr, MaterialTextureSlotIr, NodeSocketIr, RawShaderTreeIr, SocketValue,
 };
 use openpbr_core::{
     AttributeBinding, BakedRgba8Image, Input, OpenPbrSurface, TextureBinding, TextureEncoding,
     TextureSwizzle, WrapMode,
     cycles::{cycles_principled_socket_to_openpbr, cycles_thin_film_nm_to_openpbr_um},
     expr::{
-        ColorBlendMode, ColorRampStop, ColorSpaceMode, ExprGraph, ExprId, ExprNode, GeometryInput,
-        GradientKind, RampInterp, ScalarBinaryOp, ScalarTernaryOp, ScalarUnaryOp, VecBinaryOp,
-        VecTernaryOp, VecToScalarOp, VecUnaryOp,
+        ColorBlendMode, ColorRampStop, ColorSpaceMode, CoordinateSpace, ExprGraph, ExprId,
+        ExprNode, GeometryInput, GradientKind, RampInterp, ScalarBinaryOp, ScalarTernaryOp,
+        ScalarUnaryOp, TexProjectionKind, TransformKind, VecBinaryOp, VecTernaryOp, VecToScalarOp,
+        VecUnaryOp,
     },
     math::{bake_uv_expression_rgba8, bake_uv_height_to_normal_rgba8},
 };
@@ -150,7 +151,13 @@ pub(crate) fn lower_material_with_clock(
         diagnostics: &mut diagnostics,
     };
 
-    lower_material_output(tree, out_node, &mut ctx, &mut surface);
+    lower_material_output(
+        tree,
+        out_node,
+        mat.displacement_method,
+        &mut ctx,
+        &mut surface,
+    );
     lobes::diagnose_unsupported(&tree.name, &surface, ctx.diagnostics);
     let directional_ao = ctx.directional_ao;
     let displacement_space = ctx.displacement_space.unwrap_or_default();
@@ -280,6 +287,7 @@ fn active_output<'a>(tree: &'a RawShaderTreeIr, kind: &str) -> Option<&'a GraphN
 fn lower_material_output(
     tree: &RawShaderTreeIr,
     output: &GraphNodeIr,
+    method: Option<DisplacementMethodIr>,
     ctx: &mut LowerCtx<'_>,
     surface: &mut OpenPbrSurface,
 ) {
@@ -307,7 +315,8 @@ fn lower_material_output(
         );
     }
     if let Some(disp) = source("Displacement") {
-        lower_material_displacement_socket(disp, &mut env, ctx, surface);
+        let height = lower_material_displacement_socket(disp, &mut env, ctx, surface);
+        apply_displacement_method(disp, method, height, tree, ctx, surface);
     }
 }
 
@@ -1137,12 +1146,14 @@ fn eval_node_output(
     result
 }
 
+/// Lowers the displacement and returns its height in meters along the normal, for a
+/// Displacement node.
 fn lower_material_displacement_socket(
     disp: &GraphNodeIr,
     env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
     surface: &mut OpenPbrSurface,
-) {
+) -> Option<ExprId> {
     // Cycles evaluates true displacement before the scene is available for ray
     // queries. A branch shared with the surface must be lowered again in this mode.
     if ctx
@@ -1155,6 +1166,7 @@ fn lower_material_displacement_socket(
     if disp.bl_idname == "ShaderNodeVectorDisplacement" {
         let offset = inputs::vector_displacement(disp, env, ctx);
         ctx.displacement_space = Some(DisplacementSpace::Vector { offset });
+        None
     } else if disp.bl_idname == "ShaderNodeDisplacement" {
         ctx.displacement_space = Some(
             match disp.properties.get("space").and_then(SocketValue::as_str) {
@@ -1168,6 +1180,7 @@ fn lower_material_displacement_socket(
         let diff = ctx.graph.binary(ScalarBinaryOp::Subtract, h, mid, false);
         let meters = ctx.graph.binary(ScalarBinaryOp::Multiply, diff, sc, false);
         surface.base_height = simplify_scalar_input(meters, ctx.graph);
+        Some(meters)
     } else {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
@@ -1179,7 +1192,93 @@ fn lower_material_displacement_socket(
                 disp.bl_idname
             ),
         });
+        None
     }
+}
+
+/// The vertex shader moves displaced vertices but keeps their normals.
+const KEPT_NORMALS: &str =
+    "displaced vertices keep their undisplaced normals, so only the outline shows the displacement";
+
+/// Applies the material's Displacement Method. `Bump Only`, Blender's default, keeps the
+/// vertices and bumps the shading normal instead: Cycles' bump from displacement feeds the
+/// height along the normal to a Bump with Distance and Strength 1, on every unlinked normal.
+fn apply_displacement_method(
+    disp: &GraphNodeIr,
+    method: Option<DisplacementMethodIr>,
+    height: Option<ExprId>,
+    tree: &RawShaderTreeIr,
+    ctx: &mut LowerCtx<'_>,
+    surface: &mut OpenPbrSurface,
+) {
+    let mut warn = |message: &str| {
+        ctx.diagnostics.push(CompilerDiagnostic {
+            severity: DiagnosticSeverity::Warning,
+            tree: tree.name.clone(),
+            node: disp.name.clone(),
+            bl_idname: disp.bl_idname.clone(),
+            message: message.to_string(),
+        });
+    };
+    match (method, height) {
+        (Some(DisplacementMethodIr::Displacement), _) => warn(KEPT_NORMALS),
+        (None, _) => warn(&format!(
+            "the export does not record the material's Displacement Method, so the vertices are displaced (re-export to use Blender's setting); {KEPT_NORMALS}"
+        )),
+        (Some(DisplacementMethodIr::Both), _) => warn(&format!(
+            "Displacement and Bump only displaces the vertices, without the bump; {KEPT_NORMALS}"
+        )),
+        (Some(DisplacementMethodIr::Bump), None) => warn(&format!(
+            "Bump Only is not supported for Vector Displacement, so the vertices are displaced; {KEPT_NORMALS}"
+        )),
+        (Some(DisplacementMethodIr::Bump), Some(height)) => {
+            surface.base_height = Input::Constant(0.0);
+            ctx.displacement_space = None;
+            if !bump_unlinked_normals(height, ctx.graph, surface) {
+                warn(
+                    "Bump Only does not reach a closure Normal that is linked: only unlinked normals are bumped",
+                );
+            }
+        }
+    }
+}
+
+/// Bumps each surface normal that no link sets by `height`. Returns whether every normal was.
+fn bump_unlinked_normals(
+    height: ExprId,
+    graph: &mut ExprGraph,
+    surface: &mut OpenPbrSurface,
+) -> bool {
+    let base_normal = graph.push(ExprNode::Geometry(GeometryInput::WorldNormal));
+    let one = graph.const_f32(1.0);
+    let bumped = graph.push(ExprNode::BumpNormal {
+        base_normal,
+        height,
+        strength: one,
+        distance: one,
+        invert: false,
+    });
+    let mut all = true;
+    for (normal, space) in [
+        (
+            &mut surface.geometry_normal,
+            &mut surface.geometry_normal_space,
+        ),
+        (
+            &mut surface.geometry_coat_normal,
+            &mut surface.geometry_coat_normal_space,
+        ),
+    ] {
+        if *space == openpbr_core::NormalSpace::Tangent
+            && *normal == Input::Constant([0.0, 0.0, 1.0])
+        {
+            *space = openpbr_core::NormalSpace::BlenderWorld;
+            *normal = Input::Expression(bumped);
+        } else {
+            all = false;
+        }
+    }
+    all
 }
 
 fn lower_scene_time_node(
@@ -1544,36 +1643,6 @@ fn lower_tex_image_node(
         )
     };
 
-    let mut uv_scale = [1.0_f32, 1.0];
-    let mut uv_offset = [0.0_f32, 0.0];
-    if let Some(v_sock) = sockets::input(node, "Vector")
-        && env
-            .tree
-            .links
-            .iter()
-            .any(|l| l.to_node == node.name && l.to_socket == v_sock.identifier)
-    {
-        let vec_id = eval_socket(node, v_sock, env, ctx, depth + 1);
-        match ctx.graph.get(vec_id) {
-            Some(&ExprNode::UvMapping {
-                location,
-                rotation,
-                scale,
-                ..
-            }) if rotation.iter().all(|angle| angle.abs() <= f32::EPSILON) => {
-                uv_scale = [scale[0], scale[1]];
-                uv_offset = [location[0], location[1]];
-            }
-            Some(ExprNode::UvMapping { .. } | ExprNode::VectorMapping { .. }) => shader_error(
-                ctx,
-                env.tree,
-                node,
-                "Image Texture supports only a constant Point mapping without rotation",
-            ),
-            _ => {}
-        }
-    }
-
     let swizzle = if out_sock_name == "Alpha" {
         TextureSwizzle::A
     } else {
@@ -1584,16 +1653,136 @@ fn lower_tex_image_node(
     } else {
         TextureEncoding::Linear
     };
-
-    ctx.graph.push(ExprNode::Texture(TextureBinding {
+    let tex = TextureBinding {
         slot_name,
         relative_path,
         encoding,
         wrap,
         swizzle,
-        uv_scale,
-        uv_offset,
-    }))
+        uv_scale: [1.0, 1.0],
+        uv_offset: [0.0, 0.0],
+    };
+    let image = ImageSampling::read(node, env, ctx);
+    let vector = sockets::input(node, "Vector")
+        .filter(|v_sock| {
+            env.tree
+                .links
+                .iter()
+                .any(|l| l.to_node == node.name && l.to_socket == v_sock.identifier)
+        })
+        .map(|v_sock| eval_socket(node, v_sock, env, ctx, depth + 1));
+    // The mesh UV, or a constant Point mapping of it without rotation, samples like Bevy's
+    // own texture lookup; anything else samples at the computed coordinate.
+    let uv_transform = match vector.and_then(|id| ctx.graph.get(id)) {
+        None => Some(([1.0, 1.0], [0.0, 0.0])),
+        Some(&ExprNode::UvMapping {
+            location,
+            rotation,
+            scale,
+            ..
+        }) if rotation.iter().all(|angle| angle.abs() <= f32::EPSILON) => {
+            Some(([scale[0], scale[1]], [location[0], location[1]]))
+        }
+        Some(_) => None,
+    };
+    if let (Some((uv_scale, uv_offset)), ImageProjection::Flat, false) =
+        (uv_transform, image.projection, image.closest)
+    {
+        return ctx.graph.push(ExprNode::Texture(TextureBinding {
+            uv_scale,
+            uv_offset,
+            ..tex
+        }));
+    }
+    let co = vector.unwrap_or_else(|| ctx.graph.push(ExprNode::Geometry(GeometryInput::Uv0)));
+    project_image(tex, &image, co, ctx)
+}
+
+/// Samples `tex` at the coordinate `co` through the node's projection.
+fn project_image(
+    tex: TextureBinding,
+    image: &ImageSampling,
+    co: ExprId,
+    ctx: &mut LowerCtx<'_>,
+) -> ExprId {
+    let closest = image.closest;
+    let uv = match image.projection {
+        ImageProjection::Flat => co,
+        ImageProjection::Sphere => ctx.graph.push(ExprNode::TexProjection {
+            coord: co,
+            kind: TexProjectionKind::Sphere,
+        }),
+        ImageProjection::Tube => ctx.graph.push(ExprNode::TexProjection {
+            coord: co,
+            kind: TexProjectionKind::Tube,
+        }),
+        ImageProjection::Box { blend } => {
+            // Cycles weights the projections by the shading normal in object space.
+            let world = ctx
+                .graph
+                .push(ExprNode::Geometry(GeometryInput::WorldNormal));
+            let normal = ctx.graph.push(ExprNode::SpaceTransform {
+                vector: world,
+                from: CoordinateSpace::World,
+                to: CoordinateSpace::Object,
+                kind: TransformKind::Normal,
+            });
+            return ctx.graph.push(ExprNode::ImageBox {
+                tex,
+                position: co,
+                normal,
+                blend,
+                closest,
+            });
+        }
+    };
+    ctx.graph.push(ExprNode::ImageTexture { tex, uv, closest })
+}
+
+/// `ShaderNodeTexImage` projection.
+#[derive(Clone, Copy)]
+enum ImageProjection {
+    Flat,
+    Box { blend: f32 },
+    Sphere,
+    Tube,
+}
+
+/// The projection and interpolation of an Image Texture node.
+struct ImageSampling {
+    projection: ImageProjection,
+    closest: bool,
+}
+
+impl ImageSampling {
+    fn read(node: &GraphNodeIr, env: &ScopeEnv<'_>, ctx: &mut LowerCtx<'_>) -> Self {
+        let prop = |name: &str| node.properties.get(name).and_then(SocketValue::as_str);
+        let projection = match prop("projection").unwrap_or("FLAT") {
+            "BOX" => ImageProjection::Box {
+                blend: node
+                    .properties
+                    .get("projection_blend")
+                    .map_or(0.0, SocketValue::as_f32)
+                    .clamp(0.0, 1.0),
+            },
+            "SPHERE" => ImageProjection::Sphere,
+            "TUBE" => ImageProjection::Tube,
+            _ => ImageProjection::Flat,
+        };
+        let interpolation = prop("interpolation").unwrap_or("Linear");
+        if matches!(interpolation, "Cubic" | "Smart") {
+            shader_warning(
+                ctx,
+                env.tree,
+                node,
+                format!("Image Texture `{interpolation}` interpolation is sampled as Linear"),
+            );
+        }
+        Self {
+            projection,
+            closest: interpolation == "Closest",
+        }
+    }
 }
 
 fn lower_shader_math_or_color_node(
@@ -1951,7 +2140,27 @@ fn lower_shader_normal_or_ao_node(
                     "Normal Map supports tangent space on the active UV map",
                 );
             }
-            let color = eval_socket_in(node, "Color", 1, env, ctx, depth + 1);
+            let mut color = eval_socket_in(node, "Color", 1, env, ctx, depth + 1);
+            if node
+                .properties
+                .get("convention")
+                .and_then(SocketValue::as_str)
+                == Some("DIRECTX")
+            {
+                // DirectX maps store green inverted: decoding `1 - g` negates the tangent Y.
+                let flip = ctx.graph.const_vec3([1.0, -1.0, 1.0]);
+                let shift = ctx.graph.const_vec3([0.0, 1.0, 0.0]);
+                let flipped = ctx.graph.push(ExprNode::VecBinary {
+                    op: VecBinaryOp::Multiply,
+                    lhs: color,
+                    rhs: flip,
+                });
+                color = ctx.graph.push(ExprNode::VecBinary {
+                    op: VecBinaryOp::Add,
+                    lhs: flipped,
+                    rhs: shift,
+                });
+            }
             let strength = eval_socket_in(node, "Strength", 0, env, ctx, depth + 1);
             Some(
                 ctx.graph

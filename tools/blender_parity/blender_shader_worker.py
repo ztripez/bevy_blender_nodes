@@ -20,30 +20,51 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "blender"))
 
 from bevy_blender_nodes_exporter.graphs import shader_tree, walk_trees  # noqa: E402
+from bevy_blender_nodes_exporter.extractor import displacement_method, material_record  # noqa: E402
 
 TILE = 8
 PROBES_UV = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
+
+
+def material_with_textures(mat, out_dir: Path, assets: str, image_paths: dict) -> tuple[dict, dict]:
+    """Export `mat` like the add-on does, writing its images under `out_dir / assets`.
+
+    Returns the raw tree and texture slots, and the material's shader groups.
+    """
+    groups: dict[str, dict] = {}
+    rec = material_record(mat, None, {}, out_dir / assets, True, groups, image_paths)
+    for slot in rec["textures"]:
+        slot["relative_path"] = f"{assets}/{slot['relative_path']}"
+    return {"textures": rec["textures"], "raw_blender_tree": rec["raw_blender_tree"]}, groups
 
 
 def minimal_shader_project(asset_name: str, materials: list, out_dir: Path) -> dict:
     """Wrap one or more Blender materials in a valid schema-2 ProjectIr bundle."""
     shader_groups: dict[str, dict] = {}
     mat_records: list[dict] = []
+    # Each fixture's images go in their own directory next to its IR.
+    image_paths: dict = {}
     for mat in materials:
         tree = mat.node_tree
-        for sub in walk_trees(tree):
-            if sub != tree and sub.name not in shader_groups:
-                shader_groups[sub.name] = shader_tree(sub, None, {})
+        try:
+            graph, groups = material_with_textures(mat, out_dir, f"{asset_name}.assets", image_paths)
+            shader_groups.update(groups)
+        except Exception as exc:  # An image the add-on cannot export: keep the bare tree.
+            print(f"[shader worker] {mat.name}: textures not exported: {exc}", flush=True)
+            for sub in walk_trees(tree):
+                if sub != tree and sub.name not in shader_groups:
+                    shader_groups[sub.name] = shader_tree(sub, None, {})
+            graph = {"textures": [], "raw_blender_tree": shader_tree(tree, None, {})}
         mat_records.append(
             {
                 "name": mat.name,
                 "alpha_mode": "Opaque",
                 "double_sided": True,
+                "displacement_method": displacement_method(mat),
                 "base_color": [0.8, 0.8, 0.8, 1.0],
                 "roughness": 0.5,
                 "metallic": 0.0,
-                "textures": [],
-                "raw_blender_tree": shader_tree(tree, None, {}),
+                **graph,
             }
         )
 
@@ -790,6 +811,8 @@ def run(jobs: list[dict], out_path: Path) -> None:
                 for n in t.nodes:
                     node_ids.add(n.bl_idname)
         record["nodes"] = sorted(node_ids)
+        # Material index order of the exported project, for the render pass.
+        record["materials"] = [m.name for m in mats]
 
         try:
             proj = minimal_shader_project(test_id.replace("/", "_"), mats, ir_path.parent)

@@ -12,10 +12,11 @@ use bevy_math::{Vec2, Vec3};
 use openpbr_core::{
     Input, SurfaceSampleCtx,
     expr::ExprId,
+    images::SampledImage,
     math::{eval_expr_vec3, eval_input_f32, eval_input_vec3},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
 #[derive(Serialize)]
 struct EvalGeoOutput {
@@ -302,6 +303,76 @@ struct EvalShaderSample {
     base_height: f32,
 }
 
+type SlotImages = BTreeMap<String, Arc<SampledImage>>;
+
+fn probe_context(
+    probe: &ShaderProbePoint,
+    params: &BTreeMap<String, f32>,
+    images: &SlotImages,
+) -> SurfaceSampleCtx {
+    let mut ctx = SurfaceSampleCtx {
+        uv: Vec2::from_array(probe.uv),
+        object_position: Vec3::from_array(probe.object_position),
+        generated_position: probe.generated_position.map(Vec3::from_array),
+        world_position: Vec3::from_array(probe.world_position),
+        world_normal: Vec3::from_array(probe.world_normal),
+        up_vector: Vec3::Z,
+        ndotv: probe.ndotv.unwrap_or(1.0),
+        backfacing: probe.backfacing,
+        baked_ao: probe.baked_ao.unwrap_or(1.0),
+        object_random: probe.object_random,
+        params: params.clone(),
+        images: images.clone(),
+        ..SurfaceSampleCtx::default()
+    };
+    for (k, v) in &probe.vec_attributes {
+        ctx.vec_attributes.insert(k.clone(), Vec3::from_array(*v));
+    }
+    ctx
+}
+
+/// Reads every material's exported texture images, keyed by material name and slot.
+fn load_material_images(
+    proj: &ProjectIr,
+    ir_dir: &Path,
+) -> anyhow::Result<BTreeMap<String, SlotImages>> {
+    let mut by_path: BTreeMap<String, Arc<SampledImage>> = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for mat in &proj.materials {
+        let mut slots = SlotImages::new();
+        for slot in &mat.textures {
+            let image = if let Some(image) = by_path.get(&slot.relative_path) {
+                image.clone()
+            } else {
+                let image = Arc::new(read_slot_image(&ir_dir.join(&slot.relative_path))?);
+                by_path.insert(slot.relative_path.clone(), image.clone());
+                image
+            };
+            slots.insert(slot.node_name.clone(), image);
+        }
+        out.insert(mat.name.clone(), slots);
+    }
+    Ok(out)
+}
+
+/// Decodes an exported texture PNG into float texels, bottom row first as Blender stores them.
+fn read_slot_image(path: &Path) -> anyhow::Result<SampledImage> {
+    let decoded = image::open(path)
+        .with_context(|| format!("reading texture {}", path.display()))?
+        .into_rgba32f();
+    let (width, height) = decoded.dimensions();
+    let texels = decoded
+        .rows()
+        .rev()
+        .flat_map(|row| row.map(|p| p.0))
+        .collect();
+    Ok(SampledImage {
+        width,
+        height,
+        texels,
+    })
+}
+
 pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> anyhow::Result<()> {
     let proj = ProjectIr::load_json(ir_path)?;
     let bundle = analyze_project(&proj);
@@ -324,6 +395,7 @@ pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> a
         .with_context(|| format!("reading probes file {}", probes_path.display()))?;
     let req: ShaderProbeRequest = serde_json::from_slice(&req_bytes)?;
     let params = default_param_map(&proj);
+    let images = load_material_images(&proj, ir_path.parent().unwrap_or(Path::new(".")))?;
     let vertex_wesl = emit_vertex_wesl(&bundle, "ParityAsset");
     let fragment_wesl = emit_fragment_wesl(&bundle, "ParityAsset");
 
@@ -351,25 +423,10 @@ pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> a
             eval_input_f32(port, &mat.expressions, ctx)
         };
 
+        let mat_images = images.get(&mat.name).cloned().unwrap_or_default();
         let mut samples = Vec::with_capacity(req.probes.len());
         for probe in &req.probes {
-            let mut ctx = SurfaceSampleCtx {
-                uv: Vec2::from_array(probe.uv),
-                object_position: Vec3::from_array(probe.object_position),
-                generated_position: probe.generated_position.map(Vec3::from_array),
-                world_position: Vec3::from_array(probe.world_position),
-                world_normal: Vec3::from_array(probe.world_normal),
-                up_vector: Vec3::Z,
-                ndotv: probe.ndotv.unwrap_or(1.0),
-                backfacing: probe.backfacing,
-                baked_ao: probe.baked_ao.unwrap_or(1.0),
-                object_random: probe.object_random,
-                params: params.clone(),
-                ..SurfaceSampleCtx::default()
-            };
-            for (k, v) in &probe.vec_attributes {
-                ctx.vec_attributes.insert(k.clone(), Vec3::from_array(*v));
-            }
+            let ctx = probe_context(probe, &params, &mat_images);
             let surf = &mat.surface;
             samples.push(EvalShaderSample {
                 base_color: eval_vec3(&surf.base_color, &ctx),

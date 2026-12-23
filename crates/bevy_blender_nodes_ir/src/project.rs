@@ -265,6 +265,18 @@ pub enum AlphaModeIr {
     Blend,
 }
 
+/// How a material's `Material Output.Displacement` moves the surface (`Material.displacement_method`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DisplacementMethodIr {
+    /// `Bump Only`: the displacement only perturbs the shading normal. Blender's default.
+    Bump,
+    /// `Displacement Only`: the vertices move.
+    Displacement,
+    /// `Displacement and Bump`: the vertices move, and finer detail bumps the normal.
+    Both,
+}
+
 /// One 2D image texture extracted from a `ShaderNodeTexImage` inside a [`MaterialIr`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MaterialTextureSlotIr {
@@ -304,6 +316,9 @@ pub struct MaterialIr {
     /// Surface transparency mode.
     #[serde(default)]
     pub alpha_mode: AlphaModeIr,
+    /// Displacement method; `None` in exports made before it was recorded.
+    #[serde(default)]
+    pub displacement_method: Option<DisplacementMethodIr>,
     /// All image textures referenced by `ShaderNodeTexImage` nodes in this material.
     #[serde(default)]
     pub textures: Vec<MaterialTextureSlotIr>,

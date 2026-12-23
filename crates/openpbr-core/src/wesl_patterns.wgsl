@@ -284,3 +284,62 @@ fn openpbr_gabor(
     }
     return vec3<f32>(result);
 }
+
+// Cycles' Box projection weights (`svm_node_tex_image_box`) from the object-space normal.
+fn openpbr_box_weights(normal: vec3<f32>, blend: f32) -> vec3<f32> {
+    var n = abs(normal);
+    n = n / (n.x + n.y + n.z);
+    let limit = 0.5 * (1.0 + blend);
+    var w = vec3<f32>(0.0);
+    if n.x > limit * (n.x + n.y) && n.x > limit * (n.x + n.z) {
+        w.x = 1.0;
+    } else if n.y > limit * (n.x + n.y) && n.y > limit * (n.y + n.z) {
+        w.y = 1.0;
+    } else if n.z > limit * (n.x + n.z) && n.z > limit * (n.y + n.z) {
+        w.z = 1.0;
+    } else if blend > 0.0 {
+        if n.z < (1.0 - limit) * (n.y + n.x) {
+            w.x = clamp((n.x / (n.x + n.y) - 0.5 * (1.0 - blend)) / blend, 0.0, 1.0);
+            w.y = 1.0 - w.x;
+        } else if n.x < (1.0 - limit) * (n.y + n.z) {
+            w.y = clamp((n.y / (n.y + n.z) - 0.5 * (1.0 - blend)) / blend, 0.0, 1.0);
+            w.z = 1.0 - w.y;
+        } else if n.y < (1.0 - limit) * (n.x + n.z) {
+            w.x = clamp((n.x / (n.x + n.z) - 0.5 * (1.0 - blend)) / blend, 0.0, 1.0);
+            w.z = 1.0 - w.x;
+        } else {
+            w = ((2.0 - limit) * n + vec3<f32>(limit - 1.0)) / (2.0 * limit - 1.0);
+        }
+    } else {
+        w.x = 1.0;
+    }
+    return w;
+}
+
+// Wraps texel index `c` into `[0, size)`: 0 repeat, 1 extend, 2 mirror (Cycles' wrap modes).
+fn openpbr_wrap_texel(c: i32, size: i32, mode: u32) -> i32 {
+    if mode == 1u {
+        return clamp(c, 0, size - 1);
+    }
+    if mode == 2u {
+        let m = abs(c + select(0, 1, c < 0)) % (2 * size);
+        return select(m, 2 * size - m - 1, m >= size);
+    }
+    return ((c % size) + size) % size;
+}
+
+// `Closest` image interpolation at a top-down texture coordinate.
+fn openpbr_texel_closest(t: texture_2d<f32>, uv: vec2<f32>, mode: u32) -> vec4<f32> {
+    let size = vec2<i32>(textureDimensions(t));
+    let c = vec2<i32>(floor(uv * vec2<f32>(size)));
+    return textureLoad(
+        t,
+        vec2<i32>(openpbr_wrap_texel(c.x, size.x, mode), openpbr_wrap_texel(c.y, size.y, mode)),
+        0,
+    );
+}
+
+// Decodes a tangent-space normal map sample, keeping its alpha.
+fn openpbr_tangent_rgba(s: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(openpbr_unit_or_z(s.xyz * 2.0 - vec3<f32>(1.0)), s.w);
+}

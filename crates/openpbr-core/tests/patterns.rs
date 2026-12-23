@@ -3,7 +3,9 @@
 
 use bevy_math::{Vec3, Vec4};
 use openpbr_core::SurfaceSampleCtx;
-use openpbr_core::expr::{ExprGraph, ExprNode, VoronoiFeature, VoronoiMetric, VoronoiOutput};
+use openpbr_core::expr::{
+    BlenderNoiseType, ExprGraph, ExprNode, VoronoiFeature, VoronoiMetric, VoronoiOutput,
+};
 use openpbr_core::math::eval_expr_vec3;
 use openpbr_core::patterns::{
     BrickLayout, BrickParams, GaborParams, brick, gabor_2d, gabor_3d, magic, white_noise,
@@ -298,6 +300,104 @@ fn voronoi_1d_distance_to_edge_matches_blender() {
             });
             let got = eval_expr_vec3(node, &graph, &SurfaceSampleCtx::standard_test()).x;
             close("voronoi 1D distance to edge", got, e);
+        }
+    }
+}
+
+#[test]
+fn voronoi_2d_smooth_f1_position_keeps_z_zero() {
+    // Blender smooths a 2D position as a float2, so its Z output is exactly zero; the
+    // smoothing correction used to leak into Z (`texture/voronoi_smooth_f1` parity).
+    for p in POINTS {
+        let mut graph = ExprGraph::default();
+        let vector = graph.const_vec3(p);
+        let w = graph.const_f32(0.0);
+        let [
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            smoothness,
+            exponent,
+            randomness,
+        ] = [5.0, 2.0, 0.5, 2.0, 1.0, 0.5, 1.0].map(|v| graph.const_f32(v));
+        let node = graph.push(ExprNode::BlenderVoronoi {
+            vector,
+            w,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            smoothness,
+            exponent,
+            randomness,
+            dimensions: 2,
+            feature: VoronoiFeature::SmoothF1,
+            metric: VoronoiMetric::Euclidean,
+            normalize: false,
+            output: VoronoiOutput::Position,
+        });
+        let got = eval_expr_vec3(node, &graph, &SurfaceSampleCtx::standard_test());
+        assert!(got.x.is_finite() && got.y.is_finite());
+        assert_eq!(
+            got.z.abs().to_bits(),
+            0,
+            "2D smooth F1 position {got} at {p:?}"
+        );
+    }
+}
+
+#[test]
+fn high_detail_distorted_noise_matches_cycles_bit_for_bit() {
+    // Cycles CPU renders of Blender's `texture/noise` and `texture/noise_lacunarity` tests:
+    // 3D fBM, Detail 15, Roughness 0.75, Distortion 5, normalized Color, at Generated
+    // coordinates (the exact float32 probe positions). Octaves reach coordinates near 1e5, so
+    // this needs Cycles' rounding, and one ulp of input changes the result.
+    let cases = [
+        (
+            [0.812_625, 0.812_75, 0.5],
+            1.0,
+            2.0,
+            [0.548_229_16, 0.420_487_3, 0.468_057_8],
+        ),
+        (
+            [0.312_625, 0.312_749_98, 0.5],
+            0.5,
+            5.0,
+            [0.440_639_08, 0.508_870_84, 0.450_817_94],
+        ),
+    ];
+    for (point, scale, lacunarity, expected) in cases {
+        let mut graph = ExprGraph::default();
+        let vector = graph.const_vec3(point);
+        let [
+            w,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            offset,
+            gain,
+            distortion,
+        ] = [0.0, scale, 15.0, 0.75, lacunarity, 0.0, 1.0, 5.0].map(|v| graph.const_f32(v));
+        let node = graph.push(ExprNode::BlenderNoise {
+            vector,
+            w,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            offset,
+            gain,
+            distortion,
+            dimensions: 3,
+            noise_type: BlenderNoiseType::Fbm,
+            normalize: true,
+            output_color: true,
+        });
+        let got = eval_expr_vec3(node, &graph, &SurfaceSampleCtx::standard_test());
+        for (axis, (g, e)) in got.to_array().into_iter().zip(expected).enumerate() {
+            assert!((g - e).abs() < 1e-6, "noise[{axis}]: got {g}, Cycles {e}");
         }
     }
 }

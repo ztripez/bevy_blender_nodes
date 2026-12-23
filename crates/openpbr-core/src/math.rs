@@ -555,7 +555,13 @@ pub fn map_openpbr_to_bevy_pbr(s: &EvaluatedOpenPbr, ndotv: f32) -> BevyPbrMappe
         ior: s.specular_ior,
         clearcoat: s.coat_weight,
         clearcoat_perceptual_roughness: s.coat_roughness.clamp(0.045, 1.0),
-        diffuse_transmission: s.subsurface_weight,
+        // Bevy's diffuse transmission leaves through the back. Blender's subsurface does on
+        // thin walls only; on a solid object it exits near where it entered, like diffuse.
+        diffuse_transmission: if s.geometry_thin_walled {
+            s.subsurface_weight
+        } else {
+            0.0
+        },
         specular_transmission: s.transmission_weight,
         attenuation_color: s.transmission_color.to_array(),
         attenuation_distance: if s.transmission_depth > 0.0 {
@@ -676,6 +682,13 @@ pub fn bake_uv_height_to_normal_rgba8(
 }
 
 fn sample_tex(tex: &TextureBinding, ctx: &SurfaceSampleCtx) -> (Vec3, f32) {
+    if let Some(img) = ctx.images.get(&tex.slot_name) {
+        // The mesh UV through the binding's constant Point mapping, as the GPU samples it.
+        let uv =
+            ctx.uv * bevy_math::Vec2::from(tex.uv_scale) + bevy_math::Vec2::from(tex.uv_offset);
+        let rgba = decode_image_sample(tex, img.sample(uv, tex.wrap, false));
+        return (rgba.truncate(), rgba.w);
+    }
     let raw = ctx
         .textures_rgb
         .get(&tex.slot_name)
@@ -692,6 +705,39 @@ fn sample_tex(tex: &TextureBinding, ctx: &SurfaceSampleCtx) -> (Vec3, f32) {
         TextureEncoding::TangentNormal => unit_or_z(raw * 2.0 - Vec3::ONE),
     };
     (decoded, alpha)
+}
+
+/// Cycles' `svm_image_texture` color decoding of one interpolated sample: byte sRGB images
+/// interpolate the stored values and convert to linear afterwards.
+fn decode_image_sample(tex: &TextureBinding, raw: bevy_math::Vec4) -> bevy_math::Vec4 {
+    let rgb = raw.truncate();
+    let decoded = match tex.encoding {
+        TextureEncoding::Linear => rgb,
+        TextureEncoding::Srgb => srgb_to_linear(rgb),
+        TextureEncoding::TangentNormal => unit_or_z(rgb * 2.0 - Vec3::ONE),
+    };
+    decoded.extend(raw.w)
+}
+
+/// Reads an image node's channel from its decoded RGBA `sample`, or from the constant
+/// [`SurfaceSampleCtx::textures_rgb`] value when the context holds no image for the slot.
+fn sample_image_node(
+    tex: &TextureBinding,
+    ctx: &SurfaceSampleCtx,
+    sample: impl FnOnce(&crate::images::SampledImage) -> bevy_math::Vec4,
+) -> Vec3 {
+    let (rgb, alpha) = match ctx.images.get(&tex.slot_name) {
+        Some(img) => {
+            let rgba = sample(img);
+            (rgba.truncate(), rgba.w)
+        }
+        None => sample_tex(tex, ctx),
+    };
+    if tex.swizzle == TextureSwizzle::Rgb {
+        rgb
+    } else {
+        Vec3::splat(swizzle_scalar(rgb, alpha, tex.swizzle))
+    }
 }
 
 fn swizzle_scalar(rgb: Vec3, alpha: f32, sw: TextureSwizzle) -> f32 {
@@ -777,11 +823,12 @@ pub fn eval_expr_vec3(id: ExprId, graph: &ExprGraph, ctx: &SurfaceSampleCtx) -> 
             }
         }
         ExprNode::TangentNormalMap { color, strength } => {
+            // Blender's `node_normal_map` scales the tangent-space XY by Strength, then
+            // normalizes in the tangent frame.
             let frame = sample_tangent_frame(ctx);
+            let weight = eval_expr_vec3(*strength, graph, ctx).x;
             let tangent = eval_expr_vec3(*color, graph, ctx) * 2.0 - Vec3::ONE;
-            let mapped = unit_or_z(frame * tangent);
-            let weight = eval_expr_vec3(*strength, graph, ctx).x.max(0.0);
-            unit_or_z(frame.z_axis.lerp(mapped, weight))
+            unit_or_z(frame * (tangent * Vec3::new(weight, weight, 1.0)))
         }
         ExprNode::Geometry(g) => match g {
             GeometryInput::Uv0 => Vec3::new(ctx.uv.x, ctx.uv.y, 0.0),
@@ -1410,7 +1457,7 @@ fn eval_blender_texture_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
             noise_type,
             normalize,
             output_color,
-        } => crate::procedural::eval_blender_noise(
+        } => crate::procedural::eval_blender_noise::<crate::procedural::CyclesCpu>(
             eval_expr_vec3(*vector, graph, ctx),
             eval_expr_vec3(*w, graph, ctx).x,
             eval_expr_vec3(*scale, graph, ctx).x,
@@ -1498,6 +1545,33 @@ fn eval_blender_voronoi_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
         }
         ExprNode::TexProjection { coord, kind } => {
             crate::procedural::eval_tex_projection(eval_expr_vec3(*coord, graph, ctx), *kind)
+        }
+        ExprNode::ImageTexture { tex, uv, closest } => {
+            let uv = eval_expr_vec3(*uv, graph, ctx).truncate();
+            sample_image_node(tex, ctx, |img| {
+                decode_image_sample(tex, img.sample(uv, tex.wrap, *closest))
+            })
+        }
+        ExprNode::ImageBox {
+            tex,
+            position,
+            normal,
+            blend,
+            closest,
+        } => {
+            let co = eval_expr_vec3(*position, graph, ctx);
+            let n = eval_expr_vec3(*normal, graph, ctx);
+            let weights = crate::images::box_projection_weights(n, *blend);
+            let uvs = crate::images::box_projection_uvs(co, n);
+            sample_image_node(tex, ctx, |img| {
+                (0..3)
+                    .filter(|&i| weights[i] > 0.0)
+                    .map(|i| {
+                        weights[i]
+                            * decode_image_sample(tex, img.sample(uvs[i], tex.wrap, *closest))
+                    })
+                    .sum()
+            })
         }
         other => eval_pattern_vec3(other, graph, ctx),
     }

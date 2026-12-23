@@ -80,6 +80,9 @@ impl WeslBindingResolver for MockWeslResolver {
     fn resolve_texture_scalar(&self, tex: &TextureBinding) -> String {
         format!("tex_{}_s", tex.slot_name)
     }
+    fn resolve_texture_at(&self, _tex: &TextureBinding, _uv: &str, _closest: bool) -> String {
+        "vec4<f32>(0.0)".into()
+    }
 
     fn resolve_geometry(&self, input: GeometryInput) -> String {
         match input {

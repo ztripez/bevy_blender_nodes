@@ -15,6 +15,7 @@ fn make_mat(name: &str) -> MaterialIr {
         name: name.into(),
         double_sided: false,
         alpha_mode: AlphaModeIr::Opaque,
+        displacement_method: None,
         textures: Vec::new(),
         raw_blender_tree: None,
         openpbr: None,

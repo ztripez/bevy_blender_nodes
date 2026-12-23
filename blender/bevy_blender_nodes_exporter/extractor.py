@@ -435,8 +435,16 @@ def material_record(mat, root, targets, out_dir, export_pack, shader_groups, ima
         raise ValueError(f"{mat.name}: a node-based surface material is required")
     alpha_mode = "Blend" if getattr(mat, "surface_render_method", None) == "BLENDED" else "Opaque"
     return {"name": mat.name, "double_sided": not mat.use_backface_culling,
-            "alpha_mode": alpha_mode, "textures": textures, "raw_blender_tree": raw,
-            "openpbr": None, "expressions": None}
+            "alpha_mode": alpha_mode, "displacement_method": displacement_method(mat),
+            "textures": textures, "raw_blender_tree": raw, "openpbr": None, "expressions": None}
+
+
+def displacement_method(mat):
+    """`Material.displacement_method`: BUMP, DISPLACEMENT or BOTH."""
+    method = getattr(mat, "displacement_method", None)
+    if method is None:  # Before Blender 4.1 the setting lived in the Cycles add-on.
+        method = getattr(getattr(mat, "cycles", None), "displacement_method", "BUMP")
+    return method
 
 
 # Meshes evaluated through an object's modifiers for this export, removed afterwards.

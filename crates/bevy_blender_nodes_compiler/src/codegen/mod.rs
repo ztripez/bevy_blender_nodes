@@ -420,7 +420,14 @@ fn build_static_payload_and_pngs(
             // The generated fragment supplies the actual surface weight for each pixel.
             clearcoat_factor: lobe_factor(&mat.surface.coat_weight),
             specular_transmission_factor: lobe_factor(&mat.surface.transmission_weight),
-            diffuse_transmission_factor: lobe_factor(&mat.surface.subsurface_weight),
+            diffuse_transmission_factor: if matches!(
+                mat.surface.geometry_thin_walled,
+                Input::Constant(false)
+            ) {
+                0.0
+            } else {
+                lobe_factor(&mat.surface.subsurface_weight)
+            },
             anisotropy_factor: lobe_factor(&mat.surface.specular_roughness_anisotropy),
             base_color_texture: mat
                 .tex_bindings

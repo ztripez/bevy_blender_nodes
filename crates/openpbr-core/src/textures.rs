@@ -6,7 +6,7 @@ pub use crate::expr::{
 };
 pub use crate::patterns::BrickLayout;
 use crate::patterns::{BrickParams, GaborParams, brick, gabor_2d, gabor_3d, magic, white_noise};
-use crate::procedural::{eval_blender_noise, eval_blender_voronoi, eval_blender_wave};
+use crate::procedural::{Bli, eval_blender_noise, eval_blender_voronoi, eval_blender_wave};
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_4, SQRT_2};
@@ -183,7 +183,7 @@ impl TextureKernel {
                 dimensions,
                 noise_type,
                 normalize,
-            } => eval_blender_noise(
+            } => eval_blender_noise::<Bli>(
                 vector,
                 f(0),
                 f(1),

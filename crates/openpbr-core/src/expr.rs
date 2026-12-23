@@ -520,6 +520,10 @@ pub enum GradientKind {
     Radial,
 }
 
+/// Vertex attribute holding Blender's Generated coordinates: the object-space position mapped
+/// through the mesh's texture space, `(P - location) / (2 * size) + 0.5`.
+pub const GENERATED_ATTRIBUTE: &str = "_bbn_generated";
+
 /// Procedural surface expression node in topological SSA DAG order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ExprNode {
@@ -712,6 +716,7 @@ pub enum ExprNode {
         blend: ExprId,
     },
     /// Normalized local bounding-box surface coordinates (`ShaderNodeTexCoord.Generated`).
+    /// Generated shaders read them from the [`GENERATED_ATTRIBUTE`] vertex attribute.
     GeneratedPosition,
     /// Incoming view reflection vector around the world shading normal (`ShaderNodeTexCoord.Reflection`).
     TexCoordReflection,
@@ -815,7 +820,7 @@ pub enum ExprNode {
     TangentNormalMap {
         /// Encoded RGB vector in [0, 1].
         color: ExprId,
-        /// Weight for blending the decoded normal with the geometric normal.
+        /// Scale of the decoded tangent-space X and Y before normalizing.
         strength: ExprId,
     },
     /// Perturbs a normal from a scalar height field (`ShaderNodeBump`).
@@ -1088,6 +1093,30 @@ pub enum ExprNode {
         /// Selected output socket.
         output: GaborOutput,
     },
+    /// `ShaderNodeTexImage` sampled at a computed coordinate, like Cycles' `svm_node_tex_image`.
+    /// [`ExprNode::Texture`] samples at the mesh UV instead.
+    ImageTexture {
+        /// Image slot, encoding, wrap mode and the channel read (UV scale and offset unused).
+        tex: TextureBinding,
+        /// Texture coordinate; `x` and `y` are Blender UV, with `v` up.
+        uv: ExprId,
+        /// `Closest` interpolation instead of `Linear`.
+        closest: bool,
+    },
+    /// `ShaderNodeTexImage` with `Box` projection: three axis-facing samples blended by the
+    /// object-space normal, like Cycles' `svm_node_tex_image_box`.
+    ImageBox {
+        /// Image slot, encoding, wrap mode and the channel read (UV scale and offset unused).
+        tex: TextureBinding,
+        /// Texture coordinate, projected along X, Y and Z.
+        position: ExprId,
+        /// Object-space normal that weights the projections.
+        normal: ExprId,
+        /// `projection_blend` in `[0, 1]`.
+        blend: f32,
+        /// `Closest` interpolation instead of `Linear`.
+        closest: bool,
+    },
 }
 
 /// Dependency footprint of an [`ExprGraph`] subgraph, used by compilers to classify
@@ -1310,6 +1339,20 @@ impl ExprGraph {
                 deps.textures.insert(tex.slot_name.clone());
                 deps.uses_uv = true;
             }
+            ExprNode::ImageTexture { tex, uv, .. } => {
+                deps.textures.insert(tex.slot_name.clone());
+                self.collect_deps(*uv, deps, visited);
+            }
+            ExprNode::ImageBox {
+                tex,
+                position,
+                normal,
+                ..
+            } => {
+                deps.textures.insert(tex.slot_name.clone());
+                self.collect_deps(*position, deps, visited);
+                self.collect_deps(*normal, deps, visited);
+            }
             ExprNode::Geometry(g) => match g {
                 GeometryInput::Uv0 => deps.uses_uv = true,
                 GeometryInput::ObjectPosition
@@ -1386,6 +1429,7 @@ impl ExprNode {
             | Self::Gradient3d { vector: input, .. }
             | Self::SeparateColor { color: input, .. }
             | Self::TexProjection { coord: input, .. }
+            | Self::ImageTexture { uv: input, .. }
             | Self::Blackbody { temperature: input }
             | Self::SpaceTransform { vector: input, .. }
             | Self::ExtractComponent { vec: input, .. } => vec![*input],
@@ -1396,6 +1440,11 @@ impl ExprNode {
                 scale: rhs,
             }
             | Self::VecToScalar { lhs, rhs, .. }
+            | Self::ImageBox {
+                position: lhs,
+                normal: rhs,
+                ..
+            }
             | Self::TangentNormalMap {
                 color: lhs,
                 strength: rhs,

@@ -71,6 +71,7 @@ pub fn material(tree: RawShaderTreeIr) -> MaterialIr {
         name: "Probe".into(),
         double_sided: false,
         alpha_mode: AlphaModeIr::Opaque,
+        displacement_method: None,
         textures: vec![],
         raw_blender_tree: Some(tree),
         openpbr: None,
@@ -135,11 +136,21 @@ pub fn close(actual: Vec3, expected: Vec3) {
 
 /// Analyze one material inside an otherwise empty project.
 pub fn bundle(tree: RawShaderTreeIr) -> CompiledAssetBundle {
-    analyze_project(&project(tree))
+    bundle_material(material(tree))
+}
+
+/// Analyze `mat` inside an otherwise empty project.
+pub fn bundle_material(mat: MaterialIr) -> CompiledAssetBundle {
+    analyze_project(&material_project(mat))
 }
 
 /// A pass-through geometry tree with one material whose surface is `tree`.
 pub fn project(tree: RawShaderTreeIr) -> ProjectIr {
+    material_project(material(tree))
+}
+
+/// A pass-through geometry tree with the one material `mat`.
+fn material_project(mat: MaterialIr) -> ProjectIr {
     let mut geo_link = link("Group Input", "Geometry", "Group Output", "Geometry", 0);
     geo_link.from_socket_name = "Geometry".into();
     let geo = GeoTreeIr {
@@ -171,7 +182,7 @@ pub fn project(tree: RawShaderTreeIr) -> ProjectIr {
         inputs: vec![],
         geo_trees: BTreeMap::from([("Root".into(), geo)]),
         shader_groups: BTreeMap::new(),
-        materials: vec![material(tree)],
+        materials: vec![mat],
         collections: BTreeMap::new(),
         geo_images: BTreeMap::new(),
         fonts: BTreeMap::new(),
@@ -192,7 +203,12 @@ pub fn project(tree: RawShaderTreeIr) -> ProjectIr {
 
 /// Generated `(vertex, fragment)` shaders for a material, after checking WESL syntax.
 pub fn shaders(tree: RawShaderTreeIr) -> (String, String) {
-    let bundle = bundle(tree);
+    material_shaders(material(tree))
+}
+
+/// Generated `(vertex, fragment)` shaders for `mat`, after checking WESL syntax.
+pub fn material_shaders(mat: MaterialIr) -> (String, String) {
+    let bundle = bundle_material(mat);
     assert!(
         !bundle.report.has_errors(),
         "{:?}",

@@ -1,0 +1,25 @@
+{
+  "resolution": [256, 256],
+  "camera": {
+    "location": [0.0, -4.8, 1.7],
+    "target": [0.0, 0.0, -0.3],
+    "fov_y_degrees": 40.0,
+    "clip_start": 0.1,
+    "clip_end": 100.0
+  },
+  "sun": {
+    "direction_to_light": [-0.45, -0.8, 1.0],
+    "strength": 3.0
+  },
+  "sphere": {
+    "center": [0.0, 0.0, 0.0],
+    "radius": 1.0,
+    "segments": 64,
+    "rings": 32
+  },
+  "plane": {
+    "center": [0.0, 0.0, -1.0],
+    "size": 5.0,
+    "subdivisions": 16
+  }
+}

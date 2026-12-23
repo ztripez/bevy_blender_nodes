@@ -44,6 +44,9 @@ pub trait WeslBindingResolver {
     fn resolve_texture_vec3(&self, tex: &TextureBinding) -> String;
     /// Resolves a single-channel texture read to a WGSL `f32` expression.
     fn resolve_texture_scalar(&self, tex: &TextureBinding) -> String;
+    /// Resolves an image sample at the Blender-convention (`v` up) WGSL `vec2<f32>` coordinate
+    /// `uv` to a decoded `vec4<f32>` RGBA expression, with `Closest` or `Linear` interpolation.
+    fn resolve_texture_at(&self, tex: &TextureBinding, uv: &str, closest: bool) -> String;
     /// Resolves a built-in [`GeometryInput`] to a WGSL `vec3<f32>` expression.
     fn resolve_geometry(&self, input: GeometryInput) -> String;
     /// Object-to-world `mat4x4<f32>` in Bevy axes.
@@ -59,6 +62,12 @@ pub trait WeslBindingResolver {
     /// Whether Bevy has already applied this exact texture to the substrate normal.
     fn standard_normal_applied(&self, _tex: &TextureBinding) -> bool {
         false
+    }
+
+    /// Resolves Blender's Generated coordinates to a WGSL `vec3<f32>` expression; the default
+    /// is the object position.
+    fn resolve_generated(&self) -> String {
+        self.resolve_geometry(GeometryInput::ObjectPosition)
     }
 
     /// Resolves clamped `dot(N, V)` for view-dependent Fresnel/fuzz/thin-film expressions.
@@ -168,7 +177,7 @@ pub fn emit_expr_ssa_bindings(
                 let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
             }
             ExprNode::GeneratedPosition => {
-                let expr = resolver.resolve_geometry(GeometryInput::ObjectPosition);
+                let expr = resolver.resolve_generated();
                 let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
             }
             ExprNode::TexCoordReflection => {
@@ -203,16 +212,16 @@ pub fn emit_expr_ssa_bindings(
                 );
             }
             ExprNode::TangentNormalMap { color, strength } => {
+                // Blender scales the tangent-space XY by Strength before normalizing.
                 let rgb = vref(*color);
                 let weight = sref(*strength);
-                let n = resolver.resolve_geometry(GeometryInput::WorldNormal);
                 let _ = writeln!(
                     out,
-                    "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, {rgb} * 2.0 - vec3<f32>(1.0));"
+                    "    let {var}_mapped = bbn_tangent_to_world(in, pbr_in, is_front, ({rgb} * 2.0 - vec3<f32>(1.0)) * vec3<f32>({weight}, {weight}, 1.0));"
                 );
                 let _ = writeln!(
                     out,
-                    "    let {var} = normalize(mix({n}, vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y), max({weight}, 0.0)));"
+                    "    let {var} = normalize(vec3<f32>({var}_mapped.x, -{var}_mapped.z, {var}_mapped.y));"
                 );
             }
             other => emit_expr_node_wgsl(&mut out, &var, other, var_prefix, resolver),
@@ -891,6 +900,9 @@ fn emit_blender_tex_wgsl(
                 *kind as u32
             );
         }
+        ExprNode::ImageTexture { .. } | ExprNode::ImageBox { .. } => {
+            emit_image_wgsl(out, var, node, var_prefix, resolver);
+        }
         ExprNode::BlenderNoise {
             vector,
             w,
@@ -1300,7 +1312,17 @@ fn emit_pbr_lobe_assignments(
     );
     let _ = writeln!(
         out,
-        "    pbr_input.material.clearcoat = opbr_coat_w;\n    pbr_input.material.clearcoat_perceptual_roughness = opbr_coat_r;\n    pbr_input.material.diffuse_transmission = opbr_sss_w;"
+        "    pbr_input.material.clearcoat = opbr_coat_w;\n    pbr_input.material.clearcoat_perceptual_roughness = opbr_coat_r;"
+    );
+    // Bevy's diffuse transmission leaves through the back: only thin-walled subsurface does.
+    let thin = match &surface.geometry_thin_walled {
+        Input::Constant(thin) => thin.to_string(),
+        Input::Expression(ExprId(i)) => format!("e{i}.x > 0.5"),
+        Input::Texture(_) | Input::Attribute(_) => "false".to_owned(),
+    };
+    let _ = writeln!(
+        out,
+        "    pbr_input.material.diffuse_transmission = select(0.0, opbr_sss_w, {thin});"
     );
     let _ = writeln!(
         out,
@@ -1649,4 +1671,61 @@ pub fn emit_blend_rgb_wesl(
     } else {
         raw
     }
+}
+
+/// Image Texture sampled at a computed coordinate, or with Box projection.
+fn emit_image_wgsl(
+    out: &mut String,
+    var: &str,
+    node: &ExprNode,
+    var_prefix: &str,
+    resolver: &dyn WeslBindingResolver,
+) {
+    let vref = |id: ExprId| format!("{var_prefix}{}", id.0);
+    let tex = match node {
+        ExprNode::ImageTexture { tex, uv, closest } => {
+            let sample = resolver.resolve_texture_at(tex, &format!("{}.xy", vref(*uv)), *closest);
+            let _ = writeln!(out, "    let {var}_s: vec4<f32> = {sample};");
+            tex
+        }
+        ExprNode::ImageBox {
+            tex,
+            position,
+            normal,
+            blend,
+            closest,
+        } => {
+            let (p, n) = (vref(*position), vref(*normal));
+            let _ = writeln!(
+                out,
+                "    let {var}_w = openpbr_box_weights({n}, {blend:?});"
+            );
+            let uvs = [
+                format!("vec2<f32>(select({p}.y, 1.0 - {p}.y, {n}.x < 0.0), {p}.z)"),
+                format!("vec2<f32>(select({p}.x, 1.0 - {p}.x, {n}.y > 0.0), {p}.z)"),
+                format!("vec2<f32>(select({p}.y, 1.0 - {p}.y, {n}.z > 0.0), {p}.x)"),
+            ];
+            let samples: Vec<String> = uvs
+                .iter()
+                .zip(["x", "y", "z"])
+                .map(|(uv, axis)| {
+                    format!(
+                        "{var}_w.{axis} * {}",
+                        resolver.resolve_texture_at(tex, uv, *closest)
+                    )
+                })
+                .collect();
+            let _ = writeln!(out, "    let {var}_s: vec4<f32> = {};", samples.join(" + "));
+            tex
+        }
+        _ => return,
+    };
+    let channel = match tex.swizzle {
+        TextureSwizzle::Rgb => format!("{var}_s.xyz"),
+        TextureSwizzle::R => format!("vec3<f32>({var}_s.x)"),
+        TextureSwizzle::G => format!("vec3<f32>({var}_s.y)"),
+        TextureSwizzle::B => format!("vec3<f32>({var}_s.z)"),
+        TextureSwizzle::A => format!("vec3<f32>({var}_s.w)"),
+    };
+    let _ = writeln!(out, "    let {var}: vec3<f32> = {channel};");
 }
