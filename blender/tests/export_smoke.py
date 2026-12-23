@@ -159,6 +159,19 @@ def check_curves_targets(directory):
         raise AssertionError("a CURVES target with a mesh and curves must be rejected")
 
 
+def check_repeated_input_names(directory):
+    """Two exposed inputs with one name stop the export, and the error names them."""
+    obj, _, tree, _ = make_graph("Repeated")
+    for _ in range(2):
+        tree.interface.new_socket(name="Mode", in_out="INPUT", socket_type="NodeSocketFloat")
+    try:
+        extractor.extract_project(obj, directory / "Repeated.bbn.json", export_pack=False)
+    except ValueError as error:
+        assert "'Mode'" in str(error), error
+    else:
+        raise AssertionError("repeated input names must be rejected")
+
+
 def check_attribute_inputs():
     """A modifier input set to an attribute becomes a Named Attribute read and leaves the parameter table."""
     tree = bpy.data.node_groups.new("Attribute offset", "GeometryNodeTree")
@@ -788,6 +801,7 @@ def main():
     check_attribute_inputs()
     check_evaluated_meshes()
     check_curves_targets(out / "curves")
+    check_repeated_input_names(out / "repeated")
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")
