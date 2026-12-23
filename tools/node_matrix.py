@@ -85,6 +85,7 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 
 GEO_MISSING_NOTES: dict[str, str] = {
     "GeometryNodeDeformCurvesOnSurface": "Needs a curves host object attached to a surface; neither the attachment nor the surface is exported.",
+    "GeometryNodeStringToCurves": "Needs glyph outlines from Blender's built-in font plus a port of its text layout (kerning, text box, overflow, alignment) and outline-to-Bezier conversion; a different font would silently change the curves.",
     "GeometryNodeCollectionChildren": "Fits the plugin model (static data), but needs the exported collection hierarchy and list-driven Collection/Object Info inputs.",
 }
 
