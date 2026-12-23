@@ -155,7 +155,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeMeshToDensityGrid": "Densities are computed directly from triangle distances, not with `OpenVDB`'s mesh converter; values near the surface can differ.",
     "GeometryNodeMeshToVolume": "`Resolution Mode` must not be linked; densities are computed directly, not with `OpenVDB`, so values near the surface can differ.",
     "GeometryNodeSetMeshNormal": "`Tangent Space` stores plain corner vectors like `Free`: they are not averaged per smooth fan, do not follow later deformation, and also change the face and point `Normal`.",
-    "GeometryNodeConvexHull": "Built with Quickhull rather than Bullet; vertex and face order can differ from Blender.",
+    "GeometryNodeConvexHull": "Built with Quickhull on Bullet's integer lattice, so the vertices and faces match Blender's, but their order can differ.",
     "GeometryNodeSubdivisionSurface": "`UV Smooth` modes that smooth island boundaries (`Keep Corners` variants, `All`) keep them linear like `Keep Boundaries`; with `Level` above `Quality`, points inside `OpenSubdiv`'s Gregory end-cap regions use exact limit masks, so they can differ slightly.",
     **dict.fromkeys((
         "FunctionNodeInputSpecialCharacters", "FunctionNodeReverseString", "FunctionNodeReplaceString",

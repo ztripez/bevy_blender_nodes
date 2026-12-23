@@ -3,7 +3,7 @@
 use super::{GeoData, PointTable};
 use crate::primitives::{complete_edges, recompute_vertex_normals};
 use bevy_math::{DVec3, Vec3};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 /// Computes the convex hull mesh of realized components and recurses into inline instances.
 #[must_use]
@@ -21,11 +21,30 @@ pub fn convex_hull(geo: GeoData) -> GeoData {
         if pts.is_empty() {
             return GeoData::default();
         }
+        let mut hull = convex_hull_points(&pts);
+        if let Some(mesh) = g.mesh_points() {
+            carry_mesh_layout(mesh, &mut hull);
+        }
         GeoData {
-            points: convex_hull_points(&pts),
+            points: hull,
             ..GeoData::default()
         }
     })
+}
+
+/// Blender builds the hull from the input mesh as a template
+/// (`BKE_mesh_new_nomain_from_template`): it has every attribute of the mesh, and its UV map,
+/// on the same domains with default values.
+fn carry_mesh_layout(mesh: &PointTable, hull: &mut PointTable) {
+    for ((domain, name), column) in &mesh.attributes {
+        let len = hull.domain_len(*domain);
+        hull.attributes
+            .entry((*domain, name.clone()))
+            .or_insert_with(|| column.zeros_like(len));
+    }
+    if !mesh.corner_uvs.is_empty() {
+        hull.corner_uvs = vec![[0.0; 2]; hull.face_corners.len()];
+    }
 }
 
 /// Builds a convex-hull [`PointTable`] from an arbitrary set of 3D positions.
@@ -63,16 +82,53 @@ pub fn convex_hull_points(raw: &[Vec3]) -> PointTable {
     }
 
     let normal = (pts[b] - pts[a]).cross(pts[c] - pts[a]).normalize_or_zero();
-    let Some((d, plane_dist)) = furthest_from_plane(&pts, pts[a], normal) else {
+    let Some((_, plane_dist)) = furthest_from_plane(&pts, pts[a], normal) else {
         return planar_hull(&pts, pts[a], dir, normal);
     };
     if plane_dist <= 1e-6 || normal.length_squared() <= 1e-12 {
         return planar_hull(&pts, pts[a], dir, normal);
     }
 
-    let scale = max_d2.sqrt().max(1.0);
-    let faces = run_quickhull(&pts, [a, b, c, d], scale * 1e-6);
-    build_hull_mesh(&pts, &faces, scale)
+    lattice_hull(raw).unwrap_or_else(|| planar_hull(&pts, pts[a], dir, normal))
+}
+
+/// Blender's hull (Bullet's `btConvexHullComputer`) is exact on an integer lattice: each axis
+/// spans 10216 steps of its range about the bounds' centre, truncated towards zero. Points in
+/// one cell are one point, and faces are the exactly coplanar triangles merged. The output keeps
+/// the original positions. `None` when the lattice points are coplanar.
+fn lattice_hull(raw: &[Vec3]) -> Option<PointTable> {
+    let finite: Vec<Vec3> = raw.iter().copied().filter(|p| p.is_finite()).collect();
+    let (min, max) = finite
+        .iter()
+        .fold((Vec3::splat(1e30), Vec3::splat(-1e30)), |(lo, hi), &p| {
+            (lo.min(p), hi.max(p))
+        });
+    let step = (max - min) * (1.0 / 10216.0);
+    let inv = Vec3::select(step.cmpne(Vec3::ZERO), step.recip(), Vec3::ZERO);
+    let center = (min + max) * 0.5;
+    let mut cells = HashMap::new();
+    let (mut lattice, mut original) = (Vec::new(), Vec::new());
+    for &p in &finite {
+        let q = ((p - center) * inv).trunc().as_dvec3();
+        let key = [q.x as i64, q.y as i64, q.z as i64];
+        if cells.insert(key, lattice.len()).is_none() {
+            lattice.push(q);
+            original.push(p.as_dvec3());
+        }
+    }
+    let (a, b, _) = initial_extreme_pair(&lattice)?;
+    let dir = (lattice[b] - lattice[a]).normalize();
+    let (c, _) = furthest_from_line(&lattice, lattice[a], dir)?;
+    let normal = (lattice[b] - lattice[a]).cross(lattice[c] - lattice[a]);
+    let d = (0..lattice.len()).max_by(|&i, &j| {
+        let side = |k: usize| normal.dot(lattice[k] - lattice[a]).abs();
+        side(i).total_cmp(&side(j))
+    })?;
+    if normal.dot(lattice[d] - lattice[a]) == 0.0 {
+        return None;
+    }
+    let faces = run_quickhull(&lattice, [a, b, c, d]);
+    Some(build_hull_mesh(&lattice, &original, &faces))
 }
 
 fn dedup_positions(raw: &[Vec3]) -> Vec<DVec3> {
@@ -258,8 +314,12 @@ fn planar_hull(pts: &[DVec3], origin: DVec3, u: DVec3, normal: DVec3) -> PointTa
 struct HullFace {
     verts: [usize; 3],
     neighbors: [usize; 3],
+    /// Unit normal, for ranking distances between faces.
     normal: DVec3,
     offset: f64,
+    /// Unnormalised normal: exact on lattice points, for the side tests.
+    exact: DVec3,
+    origin: DVec3,
     outside: Vec<usize>,
     alive: bool,
 }
@@ -269,13 +329,16 @@ impl HullFace {
         let a = pts[verts[0]];
         let b = pts[verts[1]];
         let c = pts[verts[2]];
-        let normal = (b - a).cross(c - a).normalize_or_zero();
+        let exact = (b - a).cross(c - a);
+        let normal = exact.normalize_or_zero();
         let offset = normal.dot(a);
         Self {
             verts,
             neighbors: [usize::MAX; 3],
             normal,
             offset,
+            exact,
+            origin: a,
             outside: Vec::new(),
             alive: true,
         }
@@ -284,9 +347,14 @@ impl HullFace {
     fn signed_dist(&self, p: DVec3) -> f64 {
         self.normal.dot(p) - self.offset
     }
+
+    /// Whether `p` is strictly in front of the face's plane, exactly for lattice points.
+    fn sees(&self, p: DVec3) -> bool {
+        self.exact.dot(p - self.origin) > 0.0
+    }
 }
 
-fn run_quickhull(pts: &[DVec3], seed: [usize; 4], eps: f64) -> Vec<[usize; 3]> {
+fn run_quickhull(pts: &[DVec3], seed: [usize; 4]) -> Vec<[usize; 3]> {
     let [a, mut b, mut c, d] = seed;
     let n0 = (pts[b] - pts[a]).cross(pts[c] - pts[a]);
     if n0.dot(pts[d] - pts[a]) > 0.0 {
@@ -305,11 +373,11 @@ fn run_quickhull(pts: &[DVec3], seed: [usize; 4], eps: f64) -> Vec<[usize; 3]> {
         if seed_set.contains(&i) {
             continue;
         }
-        assign_point_to_faces(pts, &mut faces, i, 0..4, eps);
+        assign_point_to_faces(pts, &mut faces, i, 0..4);
     }
 
     while let Some((face_idx, eye)) = pick_furthest_outside(pts, &faces) {
-        let visible = collect_visible_faces(&faces, face_idx, pts[eye], eps);
+        let visible = collect_visible_faces(&faces, face_idx, pts[eye]);
         let Some(horizon) = build_horizon_loop(&faces, &visible) else {
             break;
         };
@@ -336,7 +404,7 @@ fn run_quickhull(pts: &[DVec3], seed: [usize; 4], eps: f64) -> Vec<[usize; 3]> {
         let total_faces = faces.len();
         for p_idx in orphans {
             if p_idx != eye {
-                assign_point_to_faces(pts, &mut faces, p_idx, first_new..total_faces, eps);
+                assign_point_to_faces(pts, &mut faces, p_idx, first_new..total_faces);
             }
         }
     }
@@ -370,17 +438,16 @@ fn assign_point_to_faces(
     faces: &mut [HullFace],
     p_idx: usize,
     range: std::ops::Range<usize>,
-    eps: f64,
 ) {
     let p = pts[p_idx];
     let mut best_f = None;
-    let mut best_d = eps;
+    let mut best_d = 0.0;
     for fi in range {
-        if !faces[fi].alive {
+        if !faces[fi].alive || !faces[fi].sees(p) {
             continue;
         }
         let d = faces[fi].signed_dist(p);
-        if d > best_d {
+        if best_f.is_none() || d > best_d {
             best_d = d;
             best_f = Some(fi);
         }
@@ -406,17 +473,15 @@ fn pick_furthest_outside(pts: &[DVec3], faces: &[HullFace]) -> Option<(usize, us
     best.map(|(fi, p, _)| (fi, p))
 }
 
-fn collect_visible_faces(faces: &[HullFace], start: usize, eye: DVec3, eps: f64) -> HashSet<usize> {
-    let mut visible = HashSet::new();
+/// Faces seen from `eye`, ordered so that the orphaned points are reassigned in a fixed order.
+fn collect_visible_faces(faces: &[HullFace], start: usize, eye: DVec3) -> BTreeSet<usize> {
+    let mut visible = BTreeSet::new();
     let mut queue = VecDeque::new();
     visible.insert(start);
     queue.push_back(start);
     while let Some(fi) = queue.pop_front() {
         for &ni in &faces[fi].neighbors {
-            if ni < faces.len()
-                && faces[ni].alive
-                && !visible.contains(&ni)
-                && faces[ni].signed_dist(eye) > eps
+            if ni < faces.len() && faces[ni].alive && !visible.contains(&ni) && faces[ni].sees(eye)
             {
                 visible.insert(ni);
                 queue.push_back(ni);
@@ -428,7 +493,7 @@ fn collect_visible_faces(faces: &[HullFace], start: usize, eye: DVec3, eps: f64)
 
 fn build_horizon_loop(
     faces: &[HullFace],
-    visible: &HashSet<usize>,
+    visible: &BTreeSet<usize>,
 ) -> Option<Vec<(usize, usize, usize, usize)>> {
     let mut next_edge: HashMap<usize, (usize, usize, usize)> = HashMap::new();
     for &fi in visible {
@@ -458,11 +523,12 @@ fn build_horizon_loop(
     (ordered.len() == next_edge.len() && cur == start).then_some(ordered)
 }
 
-fn build_hull_mesh(pts: &[DVec3], tris: &[[usize; 3]], scale: f64) -> PointTable {
+/// Hull faces over lattice points `pts`, placed at `original` positions.
+fn build_hull_mesh(pts: &[DVec3], original: &[DVec3], tris: &[[usize; 3]]) -> PointTable {
     if tris.is_empty() {
         return PointTable::default();
     }
-    let polys = merge_coplanar_tris(pts, tris, scale);
+    let polys = merge_coplanar_tris(pts, tris);
     let mut remap: HashMap<usize, u32> = HashMap::new();
     let mut positions = Vec::new();
     let mut face_offsets = vec![0_u32];
@@ -474,7 +540,7 @@ fn build_hull_mesh(pts: &[DVec3], tris: &[[usize; 3]], scale: f64) -> PointTable
         for v in poly {
             let next_id = positions.len() as u32;
             let mapped = *remap.entry(v).or_insert_with(|| {
-                positions.push(pts[v].as_vec3());
+                positions.push(original[v].as_vec3());
                 next_id
             });
             face_corners.push(mapped);
@@ -495,16 +561,12 @@ fn build_hull_mesh(pts: &[DVec3], tris: &[[usize; 3]], scale: f64) -> PointTable
     pt
 }
 
-fn merge_coplanar_tris(pts: &[DVec3], tris: &[[usize; 3]], scale: f64) -> Vec<Vec<usize>> {
+/// Merges triangles that are exactly coplanar on the lattice into polygons.
+fn merge_coplanar_tris(pts: &[DVec3], tris: &[[usize; 3]]) -> Vec<Vec<usize>> {
     let mut edge_to_tri: HashMap<(usize, usize), usize> = HashMap::new();
     let mut normals = Vec::with_capacity(tris.len());
-    let mut offsets = Vec::with_capacity(tris.len());
     for (ti, t) in tris.iter().enumerate() {
-        let n = (pts[t[1]] - pts[t[0]])
-            .cross(pts[t[2]] - pts[t[0]])
-            .normalize_or_zero();
-        normals.push(n);
-        offsets.push(n.dot(pts[t[0]]));
+        normals.push((pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]));
         for e in 0..3 {
             edge_to_tri.insert((t[e], t[(e + 1) % 3]), ti);
         }
@@ -519,14 +581,16 @@ fn merge_coplanar_tris(pts: &[DVec3], tris: &[[usize; 3]], scale: f64) -> Vec<Ve
         let mut group = vec![start];
         let mut queue = VecDeque::from([start]);
         let n0 = normals[start];
-        let off0 = offsets[start];
+        let origin = pts[tris[start][0]];
+        // Exact for lattice points: the products stay below 2^53.
+        let on_plane = |t: &[usize; 3]| t.iter().all(|&v| n0.dot(pts[v] - origin) == 0.0);
         while let Some(ti) = queue.pop_front() {
             for e in 0..3 {
                 let rev = (tris[ti][(e + 1) % 3], tris[ti][e]);
                 if let Some(&ni) = edge_to_tri.get(&rev)
                     && !visited[ni]
-                    && n0.dot(normals[ni]) > 1.0 - 1e-6
-                    && (off0 - offsets[ni]).abs() < 1e-5 * scale
+                    && n0.dot(normals[ni]) > 0.0
+                    && on_plane(&tris[ni])
                 {
                     visited[ni] = true;
                     group.push(ni);
@@ -575,4 +639,63 @@ fn merge_coplanar_tris(pts: &[DVec3], tris: &[[usize; 3]], scale: f64) -> Vec<Ve
         }
     }
     polys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{AttrColumn, AttrDomainIr};
+    use super::*;
+
+    /// Blender's hull of a mesh keeps the mesh's attributes and UV map, set to their defaults.
+    #[test]
+    fn hull_of_a_mesh_keeps_its_attribute_layout_at_defaults() {
+        let cube = crate::primitives::mesh_cube(Vec3::ONE, 2, 2, 2);
+        let mut mesh = cube.points.clone();
+        let corners = mesh.face_corners.len();
+        mesh.corner_uvs = vec![[0.5; 2]; corners];
+        mesh.attributes.insert(
+            (AttrDomainIr::Point, "weight".to_string()),
+            AttrColumn::Float(vec![1.0; mesh.positions.len()]),
+        );
+        let hull = convex_hull(GeoData {
+            points: mesh,
+            ..GeoData::default()
+        })
+        .points;
+        assert_eq!(hull.positions.len(), 8);
+        assert_eq!(hull.corner_uvs, vec![[0.0; 2]; 24]);
+        let weight = hull
+            .attributes
+            .get(&(AttrDomainIr::Point, "weight".to_string()));
+        assert_eq!(weight, Some(&AttrColumn::Float(vec![0.0; 8])));
+    }
+
+    /// Points mirrored in X on a 1/64 lattice, like Suzanne's: many hull distances tie.
+    fn mirrored_lattice(count: usize) -> Vec<Vec3> {
+        let mut state = 0x2545_f491_u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f32::from(u8::try_from(state >> 25).unwrap_or_default()) / 64.0 - 1.0
+        };
+        let mut points = Vec::with_capacity(count * 2);
+        for _ in 0..count {
+            let p = Vec3::new(next(), next(), next());
+            points.extend([p, p * Vec3::new(-1.0, 1.0, 1.0)]);
+        }
+        points
+    }
+
+    /// The hull is a function of its input, so the two-stage evaluation that rebuilds it
+    /// matches the full evaluation.
+    #[test]
+    fn hull_topology_is_deterministic() {
+        let points = mirrored_lattice(250);
+        let first = convex_hull_points(&points);
+        for _ in 0..8 {
+            let again = convex_hull_points(&points);
+            assert_eq!(again.positions, first.positions);
+            assert_eq!(again.face_offsets, first.face_offsets);
+            assert_eq!(again.face_corners, first.face_corners);
+        }
+    }
 }
