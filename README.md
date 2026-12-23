@@ -2,7 +2,7 @@
 
 Compile Blender Geometry Nodes and Shader Nodes into native Bevy plugins. An artist exposes inputs on a Blender object. The compiler generates a Rust crate with a Bevy plugin and components for those inputs. A game can change the components to regenerate geometry or update materials without launching Blender.
 
-The 0.2.0 workspace targets Bevy 0.20.x and is tested with 0.20.1. Every Blender 5.2 Geometry and Shader node is either supported, partly supported or out of scope, and the [node matrix](docs/NODE_MATRIX.md) lists each node's limits. On Blender's own test files, 305 of the 355 geometry tests that compile and 101 of the 109 shader tests match Blender's output; the [parity report](docs/PARITY_REPORT.md) lists each result. A graph that uses something outside the supported profile is rejected with an error that names the node, rather than compiled to different output. Start with a small graph and check its evaluated output before bringing it into a game.
+The 0.2.0 workspace targets Bevy 0.20.x and is tested with 0.20.1. Every Blender 5.2 Geometry and Shader node is either supported, partly supported or out of scope, and the [node matrix](docs/NODE_MATRIX.md) lists each node's limits. On Blender's own test files, 305 of the 355 geometry tests that compile and all 109 shader tests that compile match Blender's output. Rendered in Bevy, 78 of those 109 shader fixtures stay within a CIEDE2000 tolerance of Blender's EEVEE render; [`tools/render-parity/README.md`](tools/render-parity/README.md) explains the rest, which are mostly renderer differences. The [parity report](docs/PARITY_REPORT.md) lists each result. A graph that uses something outside the supported profile is rejected with an error that names the node, rather than compiled to different output. Start with a small graph and check its evaluated output before bringing it into a game.
 
 The exporter and compiler use version 3 of the project format and the `BBNDPK02` prototype pack.
 
@@ -32,7 +32,7 @@ Give it a fresh empty work directory. Use `--blender /path/to/blender` for a sta
 The Linux archive contains a static CLI. Extract it to a location Blender can read. Install the matching exporter ZIP with **Edit → Preferences → Get Extensions → Install from Disk**. The following example starts Blender with the CLI on its search path for this session. Replace `$RELEASE` with the directory containing the release files.
 
 ```sh
-tar -xzf "$RELEASE/bevy-blender-nodes-0.1.1-linux-x86_64.tar.gz" -C "$WORK"
+tar -xzf "$RELEASE/bevy-blender-nodes-0.2.0-linux-x86_64.tar.gz" -C "$WORK"
 CLI_DIR="$WORK/bevy-blender-nodes-linux-x86_64"
 "$CLI_DIR/bevy-blender-nodes" --version
 flatpak run --filesystem="${CLI_DIR}:ro" --env=PATH="${CLI_DIR}:/app/bin:/usr/bin" org.blender.Blender
@@ -60,7 +60,7 @@ bevy-blender-nodes compile "$WORK/cable/cable.bbn.json" \
 cargo check --manifest-path "$WORK/cable-plugin/Cargo.toml"
 ```
 
-`--workspace-root` points the generated crate at the local runtime source during development. The source checkout works before registry publication. Omitting `--workspace-root` generates a dependency on `bevy_blender_nodes = "0.1.1"` and requires that crate to be available in the consumer’s Cargo registry. To install the extension in Blender, build its archive from this checkout.
+`--workspace-root` points the generated crate at the local runtime source during development. The source checkout works before registry publication. Omitting `--workspace-root` generates a dependency on `bevy_blender_nodes = "0.2.0"` and requires that crate to be available in the consumer’s Cargo registry. To install the extension in Blender, build its archive from this checkout.
 
 ```sh
 blender --command extension build \
@@ -73,7 +73,7 @@ For a plugin shared between artists and game developers before registry publicat
 
 ```toml
 [patch.crates-io]
-bevy_blender_nodes = { path = "../bevy_blender_nodes-0.1.1/crates/bevy_blender_nodes" }
+bevy_blender_nodes = { path = "../bevy_blender_nodes-0.2.0/crates/bevy_blender_nodes" }
 ```
 
 Add the output directory as a path dependency of your game. For `Cable` the default crate name is `bevy_cable_plugin`. The plugin registers the generated component types and Bevy systems. An application can create the asset like this.
