@@ -81,6 +81,16 @@ pub const fn supports_vertex_instruction(instr: &GeoInstr) -> bool {
     )
 }
 
+/// `openpbr_unit_or_z` from the OpenPBR library, for vertex shaders that include no other part
+/// of it.
+const VERTEX_UNIT_OR_Z_WGSL: &str = r"fn openpbr_unit_or_z(v: vec3<f32>) -> vec3<f32> {
+    if dot(v, v) < 1e-8 {
+        return vec3<f32>(0.0, 0.0, 1.0);
+    }
+    return normalize(v);
+}
+";
+
 /// Z-up world tangent; meshes without tangents get Blender's radial default.
 const VERTEX_TANGENT_WGSL: &str = r"    var bbn_world_tangent = openpbr_unit_or_z(vec3<f32>(-rest_zup.y, rest_zup.x, 0.0));
     @if(VERTEX_TANGENTS) {
@@ -103,10 +113,12 @@ pub fn emit_vertex_wesl(bundle: &CompiledAssetBundle, pascal: &str) -> String {
     };
 
     let displacement_wgsl = emit_material_base_height_block(bundle);
+    // The tangent default always needs `openpbr_unit_or_z`; the rest of the library only
+    // when vertex code uses it.
     let lib_owned = if !hoisted_wgsl.is_empty() || !displacement_wgsl.is_empty() {
         vertex_safe_openpbr_lib()
     } else {
-        String::new()
+        VERTEX_UNIT_OR_Z_WGSL.to_string()
     };
     let io_structs = emit_vertex_io_structs(&extra_in_fields, &extra_out_fields);
 

@@ -99,7 +99,34 @@ fn assert_valid_shader_syntax(bundle: &bevy_blender_nodes_compiler::analysis::Co
         source
             .parse::<wgsl_parse::syntax::TranslationUnit>()
             .unwrap_or_else(|err| panic!("{} {stage} shader: {err}", bundle.project.asset_name));
+        for called in called_helpers(&source) {
+            assert!(
+                source.contains(&format!("fn {called}(")),
+                "{} {stage} shader calls `{called}` without declaring it",
+                bundle.project.asset_name
+            );
+        }
     }
+}
+
+/// Names of the `openpbr_*` and `bbn_*` functions a generated shader calls. These come from the
+/// generated code or its OpenPBR library, never from Bevy's imports, so each needs a declaration.
+fn called_helpers(source: &str) -> std::collections::BTreeSet<&str> {
+    let mut names = std::collections::BTreeSet::new();
+    for prefix in ["openpbr_", "bbn_"] {
+        for (at, _) in source.match_indices(prefix) {
+            let rest = &source[at..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            let before = source[..at].chars().next_back();
+            let is_start = !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            if is_start && rest[end..].starts_with('(') && !source[..at].ends_with("fn ") {
+                names.insert(&rest[..end]);
+            }
+        }
+    }
+    names
 }
 
 fn sock(name: &str, bl_idname: &str, default_value: Option<SocketValue>) -> NodeSocketIr {
