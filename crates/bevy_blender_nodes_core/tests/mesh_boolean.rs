@@ -46,7 +46,11 @@ fn volume(geo: &GeoData) -> f32 {
 }
 
 fn isect_count(geo: &GeoData) -> usize {
-    match geo.points.attributes.get(&(AttrDomainIr::Edge, "isect".into())) {
+    match geo
+        .points
+        .attributes
+        .get(&(AttrDomainIr::Edge, "isect".into()))
+    {
         Some(AttrColumn::Bool(v)) => v.iter().filter(|&&b| b).count(),
         _ => usize::MAX,
     }
@@ -123,7 +127,8 @@ fn manifold_solver_rejects_open_meshes() {
     let mut open = cube(2.0, Vec3::splat(0.5));
     let pt = &mut open.points;
     pt.face_offsets.pop();
-    pt.face_corners.truncate(*pt.face_offsets.last().unwrap_or(&0) as usize);
+    pt.face_corners
+        .truncate(*pt.face_offsets.last().unwrap_or(&0) as usize);
     pt.corner_uvs.truncate(pt.face_corners.len());
     pt.face_materials.truncate(5);
     pt.face_smooth.truncate(5);
@@ -131,7 +136,10 @@ fn manifold_solver_rejects_open_meshes() {
     let err = try_mesh_boolean(
         Some(&a),
         &[&open],
-        &params(MeshBooleanOperation::Difference, MeshBooleanSolver::Manifold),
+        &params(
+            MeshBooleanOperation::Difference,
+            MeshBooleanSolver::Manifold,
+        ),
     );
     assert_eq!(err.err(), Some(MeshBooleanError::NonManifold(vec![1])));
     let empty = mesh_boolean(

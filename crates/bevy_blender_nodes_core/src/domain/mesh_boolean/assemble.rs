@@ -32,7 +32,8 @@ pub(super) fn assemble(mgl: &MeshGL, offsets: &MeshOffsets) -> MeshAssembly {
         .chunks_exact(mgl.num_prop.max(3) as usize)
         .map(|p| Vec3::new(p[0], p[1], p[2]))
         .collect();
-    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); offsets.face_start.last().copied().unwrap_or(0)];
+    let mut groups: Vec<Vec<usize>> =
+        vec![Vec::new(); offsets.face_start.last().copied().unwrap_or(0)];
     for t in 0..mgl.tri_verts.len() / 3 {
         let id = offsets.clamp_face_id(mgl.face_id.get(t).copied().unwrap_or(0));
         if let Some(group) = groups.get_mut(id) {

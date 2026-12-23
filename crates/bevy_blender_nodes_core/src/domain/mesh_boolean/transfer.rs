@@ -83,13 +83,22 @@ pub(super) fn meshgl_to_table(
     };
     maps.vert = vertex_map(&out, joined, &maps.face);
     maps.corner = corner_map(&out, joined, &maps);
-    maps.edge = edge_map(&out, joined, offsets, &maps, &in_corner_edges, &out_corner_edges);
+    maps.edge = edge_map(
+        &out,
+        joined,
+        offsets,
+        &maps,
+        &in_corner_edges,
+        &out_corner_edges,
+    );
     copy_domain_attributes(&mut out, joined, &maps);
     interpolate_corner_attributes(&mut out, joined, &maps);
     if let Some(name) = intersecting_edges {
         let flags = intersecting_edge_flags(&out, &out_corner_edges, &maps.face, offsets);
-        out.attributes
-            .insert((AttrDomainIr::Edge, name.to_owned()), AttrColumn::Bool(flags));
+        out.attributes.insert(
+            (AttrDomainIr::Edge, name.to_owned()),
+            AttrColumn::Bool(flags),
+        );
     }
     crate::primitives::recompute_vertex_normals(&mut out);
     out
@@ -430,11 +439,19 @@ fn interpolate_corner_attributes(out: &mut PointTable, joined: &PointTable, maps
                 &weights[k]
             };
             for (_, src, dst) in &mut columns {
-                let value = if w.len() == 1 { src.get(w[0].0) } else { mix_value(src, w) };
+                let value = if w.len() == 1 {
+                    src.get(w[0].0)
+                } else {
+                    mix_value(src, w)
+                };
                 set_value(dst, out_c, value);
             }
             if let (Some(src), Some(dst)) = (&uvs, &mut uv_out) {
-                let value = if w.len() == 1 { src.get(w[0].0) } else { mix_value(src, w) };
+                let value = if w.len() == 1 {
+                    src.get(w[0].0)
+                } else {
+                    mix_value(src, w)
+                };
                 set_value(dst, out_c, value);
             }
         }

@@ -89,7 +89,9 @@ impl MeshOffsets {
             face_start: vec![0],
         };
         for table in tables {
-            offsets.vert_start.push(offsets.vert_start[offsets.vert_start.len() - 1] + table.len());
+            offsets
+                .vert_start
+                .push(offsets.vert_start[offsets.vert_start.len() - 1] + table.len());
             offsets
                 .face_start
                 .push(offsets.face_start[offsets.face_start.len() - 1] + table.face_count());
@@ -258,7 +260,12 @@ fn face_triangles(positions: &[Vec3], verts: &[u32]) -> Vec<[usize; 3]> {
         0..=2 => Vec::new(),
         3 => vec![[0, 1, 2]],
         4 => {
-            let p = |i: usize| positions.get(verts[i] as usize).copied().unwrap_or_default();
+            let p = |i: usize| {
+                positions
+                    .get(verts[i] as usize)
+                    .copied()
+                    .unwrap_or_default()
+            };
             let (a, b, c, d) = (p(0), p(1), p(2), p(3));
             let n1 = (b - a).cross(c - a);
             let n2 = (c - a).cross(d - a);
@@ -306,7 +313,10 @@ fn run_kernel(
                 }
             })
             .collect();
-        if manifolds.iter().any(|m| m.status() != ManifoldError::NoError) {
+        if manifolds
+            .iter()
+            .any(|m| m.status() != ManifoldError::NoError)
+        {
             return trim_or_input_error(&manifolds, operands, offsets, params, manifold_solver);
         }
         let engine = if manifold_solver {
