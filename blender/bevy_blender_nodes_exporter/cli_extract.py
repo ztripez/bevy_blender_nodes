@@ -19,7 +19,7 @@ from bevy_blender_nodes_exporter import extractor
 def main():
     """Export the selected object using the arguments after Blender’s double dash."""
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    parser = argparse.ArgumentParser(description="Export a Blender asset to a schema 2 IR bundle")
+    parser = argparse.ArgumentParser(description="Export a Blender asset to a schema 3 IR bundle")
     parser.add_argument("--object", required=True, help="Name of the object carrying the Geometry Nodes modifier")
     parser.add_argument("--out", required=True, type=Path, help="Output .bbn.json filename")
     parser.add_argument("--no-pack", action="store_true", help="Export metadata only, for inspection")

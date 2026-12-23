@@ -1,4 +1,4 @@
-"""Convert Blender mesh and curve datablocks to schema 2 geometry and mesh packs."""
+"""Convert Blender mesh and curve datablocks to schema 3 geometry and mesh packs."""
 
 import struct
 import numpy as np

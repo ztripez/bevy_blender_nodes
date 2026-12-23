@@ -164,7 +164,7 @@ pub fn project(tree: RawShaderTreeIr) -> ProjectIr {
         links: vec![geo_link],
     };
     ProjectIr {
-        schema_version: 2,
+        schema_version: bevy_blender_nodes_ir::BLENDER_NODES_IR_VERSION,
         asset_name: "Probe".into(),
         blender_version: Some("5.2.0".into()),
         root_geo_tree: "Root".into(),

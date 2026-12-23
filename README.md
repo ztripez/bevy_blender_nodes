@@ -2,11 +2,11 @@
 
 Compile Blender Geometry Nodes and Shader Nodes into native Bevy plugins. An artist exposes inputs on a Blender object. The compiler generates a Rust crate with a Bevy plugin and components for those inputs. A game can change the components to regenerate geometry or update materials without launching Blender.
 
-The 0.1.1 workspace targets Bevy 0.20.x and is tested with 0.20.1. Graph support is partial. Start with a small graph and check its evaluated output before bringing it into a game. The generic exporter and compiler use version 2 of the project format. Re-export assets created with the earlier prototype from their original Blender files.
+The 0.2.0 workspace targets Bevy 0.20.x and is tested with 0.20.1. Every Blender 5.2 Geometry and Shader node is either supported, partly supported or out of scope, and the [node matrix](docs/NODE_MATRIX.md) lists each node's limits. On Blender's own test files, 305 of the 355 geometry tests that compile and 101 of the 109 shader tests match Blender's output; the [parity report](docs/PARITY_REPORT.md) lists each result. A graph that uses something outside the supported profile is rejected with an error that names the node, rather than compiled to different output. Start with a small graph and check its evaluated output before bringing it into a game.
 
-**Upgrading from 0.1.0.** Recompile your schema 2 exports with the new CLI. Regeneration fixes drivers on nodes with repeated socket labels and enables per-material tangent generation. Updating the runtime alone leaves the old generated expressions in place. Re-export the Blender file if an existing bundle contains ambiguous driver names or missing socket identifiers.
+The exporter and compiler use version 3 of the project format and the `BBNDPK02` prototype pack.
 
-**Using this checkout with an existing asset.** Recompile a schema 2 export for linked collection inputs, Domain Size, duplication, component conversion or sorting. Re-export from Blender for relative guide transforms, the saved frame and frame rate, per-channel colour drivers, nonzero collection offsets, local edits on separated children or access to packed polygons. Use the exporter, CLI and runtime from the same checkout.
+**Upgrading from 0.1.x.** Re-export every asset from Blender with the 0.2.0 extension, then regenerate its plugin with the 0.2.0 CLI and update the runtime with it. The compiler rejects schema 2 exports, because they lack data the new compiler needs to match Blender: modifier-evaluated meshes for Object Info, the "no material" slot, collection hierarchies, fonts, VDB grids and Blender's reading of invalid list links. Generated plugins require the runtime of the same release.
 
 ## Try the full path
 

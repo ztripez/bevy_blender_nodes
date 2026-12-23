@@ -1,4 +1,4 @@
-"""Export a Geometry Nodes modifier, referenced datablocks and shader graphs to schema 2 IR."""
+"""Export a Geometry Nodes modifier, referenced datablocks and shader graphs to schema 3 IR."""
 
 import copy
 import json
@@ -542,7 +542,7 @@ def curves_target(obj, read_mesh):
 
 
 def extract_project(root_obj, out_json_path, export_pack=True):
-    """Write the selected modifier and its referenced geometry and materials as a schema 2 project."""
+    """Write the selected modifier and its referenced geometry and materials as a schema 3 project."""
     try:
         return write_project(root_obj, out_json_path, export_pack)
     finally:
@@ -627,7 +627,7 @@ def write_project(root_obj, out_json_path, export_pack):
                 stream.write(blob)
     transforms, modifier_drivers = drivers.object_drivers(root_obj, root_obj, targets)
     project = {
-        "schema_version": 2, "asset_name": root_obj.name, "blender_version": bpy.app.version_string,
+        "schema_version": 3, "asset_name": root_obj.name, "blender_version": bpy.app.version_string,
         "inputs": inputs, "root_geo_tree": root_tree.name, "geo_trees": geo_trees,
         "shader_groups": shader_groups, "materials": material_records,
         # The modifier's input is the original mesh; other enabled modifiers are rejected.

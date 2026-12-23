@@ -10,8 +10,8 @@ use openpbr_core::{OpenPbrSurface, WrapMode, expr::ExprGraph};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
-/// Current `.bbn.json` schema version (`2`).
-pub const BLENDER_NODES_IR_VERSION: u32 = 2;
+/// Current `.bbn.json` schema version (`3`).
+pub const BLENDER_NODES_IR_VERSION: u32 = 3;
 
 /// Control point of a 3D cubic Bézier spline in authoring Z-up meters.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
