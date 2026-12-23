@@ -18,7 +18,7 @@ Coverage describes compiler handling. Supported means a handler exists with no r
 
 | Node Tree | Total Built-in | Applicable (excl. N/A) | ✅ Supported | 🟡 Partial | ❌ Missing | ⚪ N/A | Handled / Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Geometry Nodes** (`GeometryNodeTree`) | 360 | 334 | 186 | 116 | 32 | 26 | **302/334 (90.4%)** |
+| **Geometry Nodes** (`GeometryNodeTree`) | 360 | 334 | 198 | 127 | 9 | 26 | **325/334 (97.3%)** |
 | **Shader Nodes** (`ShaderNodeTree`) | 118 | 98 | 44 | 46 | 8 | 20 | **90/98 (91.8%)** |
 
 ### Compiler Legacy Aliases (Not Registered in Blender)
@@ -58,8 +58,8 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Simulation | 3 | 0 | 2 | 1 | 0 | 66.7% |
 | Texture | 10 | 7 | 3 | 0 | 0 | 100.0% |
 | Utilities | 90 | 59 | 28 | 2 | 1 | 97.8% |
-| Volume | 32 | 0 | 9 | 23 | 0 | 28.1% |
-| **Total** | **360** | **186** | **116** | **32** | **26** | **90.4%** |
+| Volume | 32 | 12 | 20 | 0 | 0 | 100.0% |
+| **Total** | **360** | **198** | **127** | **9** | **26** | **97.3%** |
 
 ### Shader Nodes Rollup by Top-Level Category
 
@@ -115,7 +115,6 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 - **Mesh (2)** — Mesh Bevel, Mesh Boolean
 - **Simulation (1)** — XPBD Solver
 - **Utilities (2)** — Sample Sound Frequencies, String to Curves
-- **Volume (23)** — Advect Grid, Clip Grid, Grid Curl, Grid Dilate & Erode, Grid Divergence, Grid Gradient, Grid Info, Grid Laplacian, Grid Mean, Grid Median, Prune Grid, SDF Grid Boolean, SDF Grid Fillet, SDF Grid Laplacian, SDF Grid Mean, SDF Grid Mean Curvature, SDF Grid Median, SDF Grid Offset, Sample Grid, Sample Grid Index, Set Grid Background, Set Grid Transform, Voxelize Grid
 
 ### Shader Nodes
 
@@ -704,27 +703,27 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Vector Math | `ShaderNodeVectorMath` | ✅ Supported | 7/31 | [`node_shader_vector_math.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_math.cc) |  |
 | Vector Rotate | `ShaderNodeVectorRotate` | ✅ Supported | 0/1 | [`node_shader_vector_rotate.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/shader/nodes/node_shader_vector_rotate.cc) |  |
 
-### Volume/Operations (4/17 applicable: 0 supported, 4 partial, 13 missing)
+### Volume/Operations (17/17 applicable: 4 supported, 13 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Clip Grid | `GeometryNodeGridClip` | ❌ Missing | 0/1 | [`node_geo_grid_clip.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_clip.cc) |  |
+| Clip Grid | `GeometryNodeGridClip` | ✅ Supported | 0/1 | [`node_geo_grid_clip.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_clip.cc) |  |
 | Field to Grid | `GeometryNodeFieldToGrid` | 🟡 Partial | 0/4 | [`node_geo_field_to_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_field_to_grid.cc) | Tiles are at most 8³; the background value is evaluated at the index-space origin, not `OpenVDB`'s infinite box centre. |
-| Grid Dilate & Erode | `GeometryNodeGridDilateAndErode` | ❌ Missing | 0/1 | [`node_geo_grid_dilate_erode.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_dilate_erode.cc) |  |
-| Grid Mean | `GeometryNodeGridMean` | ❌ Missing | — | [`node_geo_grid_mean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_mean.cc) |  |
-| Grid Median | `GeometryNodeGridMedian` | ❌ Missing | — | [`node_geo_grid_median.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_median.cc) |  |
+| Grid Dilate & Erode | `GeometryNodeGridDilateAndErode` | 🟡 Partial | 0/1 | [`node_geo_grid_dilate_erode.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_dilate_erode.cc) | `Connectivity` and `Tiles` must not be linked; with `Preserve`, merged blocks are 8³ tiles, never `OpenVDB`'s larger tiles. |
+| Grid Mean | `GeometryNodeGridMean` | ✅ Supported | — | [`node_geo_grid_mean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_mean.cc) |  |
+| Grid Median | `GeometryNodeGridMedian` | ✅ Supported | — | [`node_geo_grid_median.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_median.cc) |  |
 | Grid to Mesh | `GeometryNodeGridToMesh` | 🟡 Partial | 0/7 | [`node_geo_grid_to_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_to_mesh.cc) | Grid values only connect to grid inputs, reroutes, groups and geometry switches. |
 | Grid to Points | `GeometryNodeGridToPoints` | 🟡 Partial | 0/1 | [`node_geo_grid_to_points.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_to_points.cc) | Tiles are at most 8³, so large constant regions give more tile points than Blender. |
-| Prune Grid | `GeometryNodeGridPrune` | ❌ Missing | 0/1 | [`node_geo_grid_prune.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_prune.cc) |  |
-| SDF Grid Boolean | `GeometryNodeSDFGridBoolean` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_boolean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_boolean.cc) |  |
-| SDF Grid Fillet | `GeometryNodeSDFGridFillet` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_fillet.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_fillet.cc) |  |
-| SDF Grid Laplacian | `GeometryNodeSDFGridLaplacian` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_laplacian.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_laplacian.cc) |  |
-| SDF Grid Mean | `GeometryNodeSDFGridMean` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_mean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_mean.cc) |  |
-| SDF Grid Mean Curvature | `GeometryNodeSDFGridMeanCurvature` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_mean_curvature.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_mean_curvature.cc) |  |
-| SDF Grid Median | `GeometryNodeSDFGridMedian` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_median.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_median.cc) |  |
-| SDF Grid Offset | `GeometryNodeSDFGridOffset` | ❌ Missing | 0/1 | [`node_geo_sdf_grid_offset.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_offset.cc) |  |
+| Prune Grid | `GeometryNodeGridPrune` | 🟡 Partial | 0/1 | [`node_geo_grid_prune.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_prune.cc) | `Mode` must not be linked; merged regions are stored as 8³ tiles, and whole 4096³ nodes are not merged by `Threshold` or filled with inside tiles by `SDF`. |
+| SDF Grid Boolean | `GeometryNodeSDFGridBoolean` | 🟡 Partial | 0/1 | [`node_geo_sdf_grid_boolean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_boolean.cc) | Follows `OpenVDB`'s CSG merge, with lower and upper nodes inferred from the 8³ blocks present. An operand in another transform is rebuilt through Grid to Mesh and Mesh to SDF Grid (level sets) or box-sampled (other grids), so its band values can differ. |
+| SDF Grid Fillet | `GeometryNodeSDFGridFillet` | 🟡 Partial | 0/1 | [`node_geo_sdf_grid_fillet.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_fillet.cc) | Follows `LevelSetFilter` and `LevelSetTracker` (`HJWENO5`, `TVD_RK1`); pruned regions are stored as 8³ tiles, and a grid that is not a level set gives a null grid without Blender's warning. |
+| SDF Grid Laplacian | `GeometryNodeSDFGridLaplacian` | 🟡 Partial | 0/1 | [`node_geo_sdf_grid_laplacian.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_laplacian.cc) | Follows `LevelSetFilter` and `LevelSetTracker` (`HJWENO5`, `TVD_RK1`); pruned regions are stored as 8³ tiles, and a grid that is not a level set gives a null grid without Blender's warning. |
+| SDF Grid Mean | `GeometryNodeSDFGridMean` | 🟡 Partial | 0/1 | [`node_geo_sdf_grid_mean.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_mean.cc) | Follows `LevelSetFilter` and `LevelSetTracker` (`HJWENO5`, `TVD_RK1`); pruned regions are stored as 8³ tiles, and a grid that is not a level set gives a null grid without Blender's warning. |
+| SDF Grid Mean Curvature | `GeometryNodeSDFGridMeanCurvature` | 🟡 Partial | 0/1 | [`node_geo_sdf_grid_mean_curvature.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_mean_curvature.cc) | Follows `LevelSetFilter` and `LevelSetTracker` (`HJWENO5`, `TVD_RK1`); pruned regions are stored as 8³ tiles, and a grid that is not a level set gives a null grid without Blender's warning. |
+| SDF Grid Median | `GeometryNodeSDFGridMedian` | 🟡 Partial | 0/1 | [`node_geo_sdf_grid_median.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_median.cc) | Follows `LevelSetFilter` and `LevelSetTracker` (`HJWENO5`, `TVD_RK1`); pruned regions are stored as 8³ tiles, and a grid that is not a level set gives a null grid without Blender's warning. |
+| SDF Grid Offset | `GeometryNodeSDFGridOffset` | 🟡 Partial | 0/1 | [`node_geo_sdf_grid_offset.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sdf_grid_offset.cc) | Follows `LevelSetFilter` and `LevelSetTracker` (`HJWENO5`, `TVD_RK1`); pruned regions are stored as 8³ tiles, and a grid that is not a level set gives a null grid without Blender's warning. |
 | Volume to Mesh | `GeometryNodeVolumeToMesh` | 🟡 Partial | 1/2 | [`node_geo_volume_to_mesh.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_volume_to_mesh.cc) | `Resolution Mode` must not be linked; several grids are meshed in name order. |
-| Voxelize Grid | `GeometryNodeGridVoxelize` | ❌ Missing | — | [`node_geo_grid_voxelize.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_voxelize.cc) |  |
+| Voxelize Grid | `GeometryNodeGridVoxelize` | ✅ Supported | — | [`node_geo_grid_voxelize.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_voxelize.cc) |  |
 
 ### Volume/Primitives (2/2 applicable: 0 supported, 2 partial, 0 missing)
 
@@ -733,32 +732,32 @@ Blender registers **45** node types usable in both `GeometryNodeTree` and `Shade
 | Cube Grid Topology | `GeometryNodeCubeGridTopology` | 🟡 Partial | 0/3 | [`node_geo_cube_grid_topology.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_cube_grid_topology.cc) | Filled regions are stored as 8³ tiles, never `OpenVDB`'s larger tiles, so tile counts seen by `Voxel Index` and `Grid to Points` can differ. |
 | Volume Cube | `GeometryNodeVolumeCube` | 🟡 Partial | 1/3 | [`node_geo_volume_cube.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_volume_cube.cc) | Volume data only feeds other volume nodes (a volume reaching the output is an error); `OpenVDB` tiles larger than 8³ are stored as 8³ blocks. |
 
-### Volume/Read (2/3 applicable: 0 supported, 2 partial, 1 missing)
+### Volume/Read (3/3 applicable: 1 supported, 2 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
 | Get Named Grid | `GeometryNodeGetNamedGrid` | 🟡 Partial | 0/1 | [`node_geo_get_named_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_get_named_grid.cc) | `Name` must be constant; vector grids convert to scalar grids by component average. |
-| Grid Info | `GeometryNodeGridInfo` | ❌ Missing | 0/4 | [`node_geo_grid_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_info.cc) |  |
+| Grid Info | `GeometryNodeGridInfo` | ✅ Supported | 0/4 | [`node_geo_grid_info.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_info.cc) |  |
 | Voxel Index | `GeometryNodeInputVoxelIndex` | 🟡 Partial | — | [`node_geo_input_voxel_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_input_voxel_index.cc) | Tiles are at most 8³ (`Extent` 8), and the background sample reports index 0 instead of `OpenVDB`'s infinite box. |
 
-### Volume/Sample (0/7 applicable: 0 supported, 0 partial, 7 missing)
+### Volume/Sample (7/7 applicable: 5 supported, 2 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Advect Grid | `GeometryNodeGridAdvect` | ❌ Missing | 0/1 | [`node_geo_grid_advect.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_advect.cc) |  |
-| Grid Curl | `GeometryNodeGridCurl` | ❌ Missing | 0/1 | [`node_geo_grid_curl.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_curl.cc) |  |
-| Grid Divergence | `GeometryNodeGridDivergence` | ❌ Missing | 0/1 | [`node_geo_grid_divergence.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_divergence.cc) |  |
-| Grid Gradient | `GeometryNodeGridGradient` | ❌ Missing | 0/1 | [`node_geo_grid_gradient.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_gradient.cc) |  |
-| Grid Laplacian | `GeometryNodeGridLaplacian` | ❌ Missing | 0/1 | [`node_geo_grid_laplacian.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_laplacian.cc) |  |
-| Sample Grid | `GeometryNodeSampleGrid` | ❌ Missing | 0/1 | [`node_geo_sample_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sample_grid.cc) |  |
-| Sample Grid Index | `GeometryNodeSampleGridIndex` | ❌ Missing | — | [`node_geo_sample_grid_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sample_grid_index.cc) |  |
+| Advect Grid | `GeometryNodeGridAdvect` | 🟡 Partial | 0/1 | [`node_geo_grid_advect.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_advect.cc) | `Integration Scheme` and `Limiter` must not be linked; a grid without uniform voxels passes through without Blender's error. |
+| Grid Curl | `GeometryNodeGridCurl` | ✅ Supported | 0/1 | [`node_geo_grid_curl.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_curl.cc) |  |
+| Grid Divergence | `GeometryNodeGridDivergence` | ✅ Supported | 0/1 | [`node_geo_grid_divergence.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_divergence.cc) |  |
+| Grid Gradient | `GeometryNodeGridGradient` | ✅ Supported | 0/1 | [`node_geo_grid_gradient.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_gradient.cc) |  |
+| Grid Laplacian | `GeometryNodeGridLaplacian` | ✅ Supported | 0/1 | [`node_geo_grid_laplacian.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_grid_laplacian.cc) |  |
+| Sample Grid | `GeometryNodeSampleGrid` | 🟡 Partial | 0/1 | [`node_geo_sample_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sample_grid.cc) | `Interpolation` must not be linked. |
+| Sample Grid Index | `GeometryNodeSampleGridIndex` | ✅ Supported | — | [`node_geo_sample_grid_index.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_sample_grid_index.cc) |  |
 
-### Volume/Write (1/3 applicable: 0 supported, 1 partial, 2 missing)
+### Volume/Write (3/3 applicable: 2 supported, 1 partial, 0 missing)
 
 | Blender UI Name | `bl_idname` | Status | Fixtures passed / present | Blender Source | Limitations / Notes |
 | --- | --- | --- | ---: | --- | --- |
-| Set Grid Background | `GeometryNodeSetGridBackground` | ❌ Missing | 0/1 | [`node_geo_set_grid_background.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grid_background.cc) |  |
-| Set Grid Transform | `GeometryNodeSetGridTransform` | ❌ Missing | 0/3 | [`node_geo_set_grid_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grid_transform.cc) |  |
+| Set Grid Background | `GeometryNodeSetGridBackground` | ✅ Supported | 0/1 | [`node_geo_set_grid_background.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grid_background.cc) |  |
+| Set Grid Transform | `GeometryNodeSetGridTransform` | ✅ Supported | 0/3 | [`node_geo_set_grid_transform.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_set_grid_transform.cc) |  |
 | Store Named Grid | `GeometryNodeStoreNamedGrid` | 🟡 Partial | — | [`node_geo_store_named_grid.cc`](https://projects.blender.org/blender/blender/src/tag/v5.2.0/source/blender/nodes/geometry/nodes/node_geo_store_named_grid.cc) | `Name` must be constant. |
 
 ---
