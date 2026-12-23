@@ -291,7 +291,13 @@ fn lower_material_output(
             .find(|l| l.to_node == output.name && l.to_socket == socket.identifier)
             .and_then(|l| find_node(tree, &l.from_node))
     };
-    lower_surface(output, "Surface", &mut env, ctx, surface, 0);
+    if source("Surface").is_some() {
+        lower_surface(output, "Surface", &mut env, ctx, surface, 0);
+    } else {
+        // Without a surface closure Cycles and EEVEE shade the object black.
+        emission_surface(surface);
+        surface.emission_color = Input::Constant([0.; 3]);
+    }
     if let Some(volume) = source("Volume") {
         shader_error(
             ctx,

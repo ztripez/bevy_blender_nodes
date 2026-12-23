@@ -304,3 +304,13 @@ fn shader_library_declares_each_function_once() {
         .collect();
     assert!(duplicates.is_empty(), "{duplicates:?}");
 }
+
+#[test]
+fn an_unconnected_surface_shades_black() {
+    let lowered = lower(vec![], vec![]);
+    assert!(errors(&lowered).is_empty(), "{:?}", errors(&lowered));
+    let ctx = SurfaceSampleCtx::standard_test();
+    let base = eval_input_vec3(&lowered.surface.base_color, &lowered.expressions, &ctx);
+    let emission = eval_input_vec3(&lowered.surface.emission_color, &lowered.expressions, &ctx);
+    assert_eq!((base, emission), (Vec3::ZERO, Vec3::ZERO));
+}
