@@ -35,10 +35,13 @@ fn font(widths: &[(char, f32)]) -> FontIr {
                 } else {
                     square(w)
                 };
-                (u32::from(c), GlyphIr {
-                    width: Some(w),
-                    outline,
-                })
+                (
+                    u32::from(c),
+                    GlyphIr {
+                        width: Some(w),
+                        outline,
+                    },
+                )
             })
             .collect(),
     }
@@ -54,10 +57,22 @@ fn params() -> TextParams {
     }
 }
 
+/// Lays out a non-empty string.
+fn lay(text: &str, font: &FontIr, params: &TextParams) -> TextLayout {
+    let Some(layout) = layout_text(text, font, params) else {
+        panic!("layout of `{text}` failed");
+    };
+    layout
+}
+
+fn assert_close(a: f32, b: f32) {
+    assert!((a - b).abs() < 1e-5, "{a} != {b}");
+}
+
 #[test]
 fn advances_by_glyph_width_and_spacing() {
     let f = font(&[('a', 0.5), ('b', 0.25), (' ', 0.3)]);
-    let l = layout_text("ab a", &f, &params()).expect("layout");
+    let l = lay("ab a", &f, &params());
     let xs: Vec<f32> = l.positions.iter().map(|p| p.x).collect();
     assert_eq!(xs, [0.0, 0.5, 0.75, 1.05]);
     assert_eq!(l.words, [0, 0, 1, 1]);
@@ -66,8 +81,8 @@ fn advances_by_glyph_width_and_spacing() {
         char_spacing: 2.0,
         ..params()
     };
-    let l = layout_text("ab", &f, &wide).expect("layout");
-    assert_eq!(l.positions[1].x, 1.0);
+    let l = lay("ab", &f, &wide);
+    assert_close(l.positions[1].x, 1.0);
 }
 
 #[test]
@@ -80,9 +95,9 @@ fn wraps_at_spaces_and_truncates_to_the_box() {
         ..params()
     }
     .normalized();
-    let l = layout_text("aa aa aa", &f, &boxed).expect("layout");
+    let l = lay("aa aa aa", &f, &boxed);
     assert_eq!(&l.lines[..6], &[0, 0, 0, 1, 1, 1]);
-    assert_eq!(l.positions[3].y, -1.0);
+    assert_close(l.positions[3].y, -1.0);
     assert_eq!(l.remainder, "aa");
     assert_eq!(l.chars.len(), 6);
 }
@@ -95,7 +110,7 @@ fn aligns_lines_and_rows() {
         align_y: AlignY::Top,
         ..params()
     };
-    let l = layout_text("aa\na", &f, &centered).expect("layout");
+    let l = lay("aa\na", &f, &centered);
     assert_eq!(l.positions[0], Vec3::new(-0.5, -0.8, 0.0));
     assert_eq!(l.positions[3], Vec3::new(-0.25, -1.8, 0.0));
 }
@@ -109,9 +124,9 @@ fn scale_to_fit_shrinks_a_long_line() {
         ..params()
     }
     .normalized();
-    let l = layout_text("aaaa", &f, &fit).expect("layout");
-    assert_eq!(l.font_size, 0.5);
-    assert_eq!(l.positions[3].x, 0.75);
+    let l = lay("aaaa", &f, &fit);
+    assert_close(l.font_size, 0.5);
+    assert_close(l.positions[3].x, 0.75);
 }
 
 #[test]
@@ -133,8 +148,10 @@ fn builds_shared_scaled_references_with_attributes() {
     assert_eq!(pivot, Some(AttrValue::Vec3(Vec3::new(1.0, 1.4, 0.0))));
     let space = geo.instances[1].attributes.get("\0pivot").copied();
     assert_eq!(space, Some(AttrValue::Vec3(Vec3::ZERO)));
-    assert!(string_to_curves("", &f, &sized, PivotMode::Midpoint, &outputs)
-        .instances
-        .is_empty());
+    assert!(
+        string_to_curves("", &f, &sized, PivotMode::Midpoint, &outputs)
+            .instances
+            .is_empty()
+    );
     assert_eq!(unsupported_chars("a\nb", &f), ['b']);
 }

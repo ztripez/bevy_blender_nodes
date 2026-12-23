@@ -77,6 +77,8 @@ mod shader_zones;
 mod socket_identity;
 #[path = "cases/spatial_queries.rs"]
 mod spatial_queries;
+#[path = "cases/text.rs"]
+mod text;
 #[path = "cases/time_sort.rs"]
 mod time_sort;
 #[path = "cases/unsupported_inputs.rs"]

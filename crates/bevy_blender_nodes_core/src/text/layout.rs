@@ -39,7 +39,7 @@ enum Status {
 
 /// Scale-to-fit iteration state (Blender's `VFontToCurveIter`).
 struct Iteration {
-    iteration: i32,
+    remaining: i32,
     scale_to_fit: f32,
     bisect: (f32, f32),
     word_wrap: bool,
@@ -63,7 +63,7 @@ pub(super) fn char_width(font: &FontIr, code: u32) -> f32 {
 /// Lays out `text` like `BKE_vfont_to_curve_ex` with mode `FO_DUPLI`.
 pub(super) fn layout(text: &[u32], font: &FontIr, params: &TextParams) -> Layout {
     let mut iter = Iteration {
-        iteration: SCALE_ITERATIONS,
+        remaining: SCALE_ITERATIONS,
         scale_to_fit: 1.0,
         bisect: (0.0, 0.0),
         word_wrap: true,
@@ -191,7 +191,9 @@ impl<'a> Pass<'a> {
         while i <= slen {
             let code = self.mem[i];
             let is_line_end = code == u32::from('\n') || code == 0;
-            let is_space = [' ', '\n', '\r', '\t'].iter().any(|c| u32::from(*c) == code);
+            let is_space = [' ', '\n', '\r', '\t']
+                .iter()
+                .any(|c| u32::from(*c) == code);
             if is_space && !in_space {
                 wnr += 1;
             }
@@ -271,7 +273,6 @@ impl<'a> Pass<'a> {
     fn align_x(&mut self, use_textbox: bool) {
         let lnr = self.lnr as usize;
         match self.params.align_x {
-            AlignX::Left => {}
             AlignX::Right | AlignX::Center => {
                 let half = self.params.align_x == AlignX::Center;
                 for li in &mut self.lines[..lnr] {
@@ -296,7 +297,7 @@ impl<'a> Pass<'a> {
                 }
             }
             AlignX::Justify if use_textbox => self.justify(),
-            AlignX::Flush | AlignX::Justify => {}
+            AlignX::Left | AlignX::Flush | AlignX::Justify => {}
         }
     }
 
@@ -395,8 +396,8 @@ impl<'a> Pass<'a> {
                 valid = true;
             }
             iter.scale_to_fit = (iter.bisect.1 + iter.bisect.0) * 0.5;
-            let exhausted = iter.iteration == 0;
-            iter.iteration -= 1;
+            let exhausted = iter.remaining == 0;
+            iter.remaining -= 1;
             if exhausted || iter.bisect.1 - iter.bisect.0 < params.size * SCALE_THRESHOLD {
                 if valid {
                     iter.status = Status::Done;

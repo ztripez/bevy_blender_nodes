@@ -178,9 +178,122 @@ pub fn set_string_case(text: &str, upper: bool) -> String {
         .collect()
 }
 
+/// Blender `FunctionNodeTrimString`: trims the bytes of `characters` (and `" \t\n\r"` with
+/// `whitespace`) from the enabled ends. Like Blender, a string made only of trimmed bytes is
+/// left unchanged, and the bytes of multi-byte characters are trimmed on their own.
+#[must_use]
+pub fn trim_string(
+    text: &str,
+    characters: &str,
+    whitespace: bool,
+    start: bool,
+    end: bool,
+) -> String {
+    let mut set = characters.as_bytes().to_vec();
+    if whitespace {
+        set.extend_from_slice(b" \t\n\r");
+    }
+    let bytes = text.as_bytes();
+    let keep = |b: &u8| !set.contains(b);
+    let from = if start {
+        bytes.iter().position(keep).unwrap_or(0)
+    } else {
+        0
+    };
+    let to = if end {
+        bytes.iter().rposition(keep).map_or(bytes.len(), |i| i + 1)
+    } else {
+        bytes.len()
+    };
+    String::from_utf8_lossy(bytes.get(from..to).unwrap_or_default()).into_owned()
+}
+
+/// Applies `f` item by item like Blender's list evaluation of a function node
+/// (`execute_multi_function_on_value_variant__list`). The result has the length of the longest
+/// list operand; shorter lists repeat from their start, and an empty list (or a single value)
+/// gives every item the same value.
+pub fn map_lists(
+    operands: &[&DynamicVal],
+    elem_type: DynType,
+    mut f: impl FnMut(&[&DynamicVal]) -> DynamicVal,
+) -> DynamicVal {
+    let len = operands
+        .iter()
+        .filter_map(|v| match v {
+            DynamicVal::List(l) => Some(l.items.len()),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let empty = DynamicVal::Empty;
+    let items = (0..len)
+        .map(|i| {
+            let args: Vec<&DynamicVal> = operands
+                .iter()
+                .map(|v| match v {
+                    DynamicVal::List(l) if l.items.is_empty() => &empty,
+                    DynamicVal::List(l) => &l.items[i % l.items.len()],
+                    other => other,
+                })
+                .collect();
+            f(&args)
+        })
+        .collect();
+    DynamicVal::List(Arc::new(GeoList { elem_type, items }))
+}
+
+/// `Compare` of strings where `a` or `b` may be a list: a list of booleans (see [`map_lists`]).
+#[must_use]
+pub fn compare_string_lists(a: &DynamicVal, b: &DynamicVal, not_equal: bool) -> DynamicVal {
+    map_lists(&[a, b], DynType::Bool, |args| {
+        DynamicVal::Bool((args[0].as_string() == args[1].as_string()) != not_equal)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_compare_repeats_the_shorter_list() {
+        let list = |items: &[&str]| {
+            DynamicVal::List(Arc::new(GeoList {
+                elem_type: DynType::String,
+                items: items
+                    .iter()
+                    .map(|s| DynamicVal::String((*s).into()))
+                    .collect(),
+            }))
+        };
+        let bools = |v: DynamicVal| -> Vec<bool> {
+            v.as_list().items.iter().map(DynamicVal::as_bool).collect()
+        };
+        let single = DynamicVal::String("b".into());
+        assert_eq!(
+            bools(compare_string_lists(&list(&["a", "b", ""]), &single, false)),
+            [false, true, false]
+        );
+        assert_eq!(
+            bools(compare_string_lists(
+                &list(&["a", "b", "a"]),
+                &list(&["a"]),
+                true
+            )),
+            [false, true, false]
+        );
+        assert_eq!(
+            bools(compare_string_lists(&list(&["", "x"]), &list(&[]), false)),
+            [true, false]
+        );
+    }
+
+    #[test]
+    fn trim_keeps_a_fully_trimmed_string() {
+        assert_eq!(trim_string("  ab \n", "", true, true, true), "ab");
+        assert_eq!(trim_string("xxaxx", "x", false, false, true), "xxa");
+        assert_eq!(trim_string("   ", "", true, true, true), "   ");
+        assert_eq!(trim_string("--a-b--", "-", true, true, true), "a-b");
+    }
 
     #[test]
     fn slice_clamps_both_bounds() {

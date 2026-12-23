@@ -808,3 +808,37 @@ fn math_switches_and_repeat_zones_run_on_grids() {
         other => panic!("grid_val: expected a float column, got {other:?}"),
     }
 }
+
+#[test]
+fn set_string_case_and_slice_string_run_on_runtime_strings() {
+    let geo = both("runtime_string_case");
+    for name in ["upper", "lower"] {
+        let column = geo
+            .points
+            .attributes
+            .get(&(Domain::Point, name.to_string()));
+        assert_eq!(column, Some(&AttrColumn::Bool(vec![true; 6])), "{name}");
+    }
+}
+
+#[test]
+fn string_to_curves_places_glyph_instances() {
+    let geo = both("string_to_curves");
+    assert_eq!(geo.instances.len(), 6);
+    let read = |name, i| geo.attr_on_domain(Domain::Instance, name, i);
+    let lines: Vec<i32> = (0..6).map(|i| read("line", i).as_i32()).collect();
+    assert_eq!(lines, [0, 0, 0, 0, 0, 1]);
+    let pivots: Vec<Vec3> = (0..6).map(|i| read("pivot", i).as_vec3()).collect();
+    assert_eq!(pivots[0], Vec3::new(1.0, 1.0, 0.0));
+    assert_eq!(pivots[1], Vec3::new(0.5, 1.4, 0.0));
+    assert_eq!(pivots[2], Vec3::ZERO);
+    assert!(
+        (0..6).all(|i| read("rest", i).as_bool()),
+        "truncated remainder is `ab`"
+    );
+    // Both `a` glyphs share one reference.
+    assert_eq!(
+        format!("{:?}", geo.instances[0].source),
+        format!("{:?}", geo.instances[3].source)
+    );
+}

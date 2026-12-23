@@ -21,6 +21,7 @@ use std::sync::Arc;
 mod foreach_emit;
 mod image_ops;
 pub(super) mod string_ops;
+mod text_ops;
 
 pub use image_ops::ImageSampler;
 
@@ -208,6 +209,8 @@ pub enum ZonesVolInstr {
     IndexOfNearestHasNeighbor { position: GeoReg, group_id: GeoReg },
     /// Closure, list, bundle, and importer instructions (see [`super::closures_bundles`]).
     Cb(Box<super::closures_bundles::CbInstr>),
+    /// Runtime string and text instructions (see [`string_ops::StrInstr`]).
+    Str(Box<string_ops::StrInstr>),
 }
 
 impl ZonesVolInstr {
@@ -221,6 +224,7 @@ impl ZonesVolInstr {
                 | Self::StoreNamedAttributeDynName { .. }
                 | Self::ForeachInputElementGeo { .. }
         ) || matches!(self, Self::Cb(c) if c.produces_geometry())
+            || matches!(self, Self::Str(s) if s.produces_geometry())
     }
 
     /// Returns `true` when this instruction is a CPU creation stage anchor.
@@ -234,6 +238,7 @@ impl ZonesVolInstr {
                 | Self::IndexOfNearestIndex { .. }
                 | Self::IndexOfNearestHasNeighbor { .. }
         ) || matches!(self, Self::Cb(c) if c.is_creation_anchor())
+            || matches!(self, Self::Str(s) if s.produces_geometry())
     }
 
     /// Returns all upstream SSA registers read by this instruction.
@@ -319,6 +324,7 @@ impl ZonesVolInstr {
             Self::IndexOfNearestIndex { position, group_id }
             | Self::IndexOfNearestHasNeighbor { position, group_id } => vec![*position, *group_id],
             Self::Cb(c) => c.operand_regs(),
+            Self::Str(s) => s.operand_regs(),
         }
     }
 
@@ -530,6 +536,7 @@ fn is_dyn_instr(prog: &GeoSsaProgram, r: GeoReg) -> bool {
                 | ZonesVolInstr::SwitchDyn { .. }
                 | ZonesVolInstr::IndexSwitchDyn { .. }
         ) || matches!(zv.as_ref(), ZonesVolInstr::Cb(cb) if cb.is_cached_dyn())
+            || matches!(zv.as_ref(), ZonesVolInstr::Str(s) if !s.produces_geometry())
     )
 }
 
@@ -631,6 +638,8 @@ fn intercept_query_or_dyn_name(
         }
         _ => intercept_string_or_switch(node, scope, ctx, depth)
             .or_else(|| string_ops::lower(node, out_ident, scope, ctx, depth))
+            .or_else(|| string_ops::lower_str(node, scope, ctx, depth))
+            .or_else(|| text_ops::lower(node, out_ident, scope, ctx, depth))
             .or_else(|| image_ops::lower(node, out_ident, scope, ctx, depth))
             .or_else(|| {
                 super::closures_bundles::intercept_node(node, out_ident, scope, ctx, depth)
@@ -665,6 +674,9 @@ fn intercept_string_or_switch(
             } else {
                 ctx.prog.push(GeoInstr::ConstInt(0))
             };
+            if string_ops::reject_lists(node, &[value, a, b], scope, ctx) {
+                return Some(ctx.prog.push(GeoInstr::ConstFloat(0.0)));
+            }
             Some(
                 ctx.prog
                     .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::ValueToString {
@@ -722,6 +734,9 @@ fn intercept_string_or_switch(
                 }
                 item_names.push(sock.name.clone());
                 item_regs.push(eval_geo_socket(node, sock, scope, ctx, depth + 1));
+            }
+            if string_ops::reject_lists(node, &item_regs, scope, ctx) {
+                return Some(ctx.prog.push(GeoInstr::ConstFloat(0.0)));
             }
             Some(
                 ctx.prog
@@ -1711,6 +1726,12 @@ pub(crate) fn eval_geo(state: &mut InterpState<'_>, instr: &ZonesVolInstr) -> Op
             state, *geo, *domain, *selection, *name, *value, *ty,
         )),
         ZonesVolInstr::Cb(cb) => super::closures_bundles::eval_geo(state, cb),
+        ZonesVolInstr::Str(s) => match s.as_ref() {
+            string_ops::StrInstr::Text(t) if t.produces_geometry() => {
+                Some(text_ops::eval_curves(state, t))
+            }
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1918,6 +1939,7 @@ pub(crate) fn eval_field_val(
         ZonesVolInstr::StringOp { op, text, arg } => {
             Some(string_ops::eval_field(state, *op, *text, *arg, ectx))
         }
+        ZonesVolInstr::Str(s) => Some(string_ops::eval_str_field(state, s, ectx)),
         ZonesVolInstr::ImageTexture { sampler, vector } => {
             Some(image_ops::eval_field(state, sampler, *vector, ectx))
         }
@@ -2050,6 +2072,7 @@ fn eval_dyn_readonly(
         ZonesVolInstr::StringOp { op, text, arg } => {
             string_ops::eval_readonly(state, *op, *text, *arg, ectx)
         }
+        ZonesVolInstr::Str(s) => string_ops::eval_str_readonly(state, s, ectx),
         _ => DynamicVal::Empty,
     }
 }
@@ -2069,6 +2092,25 @@ pub(super) fn eval_dyn_reg_readonly(
             | ZonesVolInstr::StringJoin { .. }
             | ZonesVolInstr::FormatString { .. }
             | ZonesVolInstr::StringOp { .. } => return eval_dyn_readonly(state, zv, ectx),
+            ZonesVolInstr::Str(s) if !s.produces_geometry() => {
+                return eval_dyn_readonly(state, zv, ectx);
+            }
+            // A switch passes a string (or list) through unchanged, so it must not become a field.
+            ZonesVolInstr::SwitchDyn {
+                cond,
+                if_false,
+                if_true,
+            } => {
+                let b = crate::interpreter::eval_field(state, *cond, ectx).as_bool();
+                return eval_dyn_reg_readonly(state, if b { *if_true } else { *if_false }, ectx);
+            }
+            ZonesVolInstr::IndexSwitchDyn { index, branches } if !branches.is_empty() => {
+                let idx = (crate::interpreter::eval_field(state, *index, ectx)
+                    .as_i32()
+                    .max(0) as usize)
+                    .min(branches.len() - 1);
+                return eval_dyn_reg_readonly(state, branches[idx], ectx);
+            }
             ZonesVolInstr::Cb(cb) => {
                 if let Some(v) = super::closures_bundles::eval_dyn_readonly(state, reg, cb, ectx) {
                     return v;
@@ -2253,6 +2295,7 @@ pub(super) fn eval_dyn_mut(
             ZonesVolInstr::StringOp { op, text, arg } => {
                 return string_ops::eval_mut(state, *op, *text, *arg, ectx);
             }
+            ZonesVolInstr::Str(s) => return string_ops::eval_str_mut(state, s, ectx),
             ZonesVolInstr::SwitchDyn {
                 cond,
                 if_false,
@@ -2661,6 +2704,7 @@ pub(crate) fn infer_rust_kind(zv: &ZonesVolInstr, kinds: &[RustValKind]) -> Rust
         | ZonesVolInstr::IndexOfNearestIndex { .. } => RustValKind::Int,
         ZonesVolInstr::IndexOfNearestHasNeighbor { .. } => RustValKind::Bool,
         ZonesVolInstr::StringOp { op, .. } => op.rust_kind(),
+        ZonesVolInstr::Str(s) => s.rust_kind(),
         ZonesVolInstr::ImageTexture { sampler, .. } => image_ops::rust_kind(sampler),
         ZonesVolInstr::SimDeltaTime { .. } | ZonesVolInstr::SimSceneFrame { .. } => {
             RustValKind::Float
@@ -2732,6 +2776,7 @@ pub(crate) fn emit_rust_geo_instr(
             );
         }
         ZonesVolInstr::Cb(cb) => super::closures_bundles::emit_rust_geo_instr(out, kinds, r, cb),
+        ZonesVolInstr::Str(s) => string_ops::emit_rust_geo(out, kinds, id, s),
         _ => {
             let _ = has_dynamic;
             let _ = bundle;
@@ -3221,6 +3266,7 @@ pub(crate) fn rust_field_expr(
         ZonesVolInstr::StringOp { op, text, arg } => {
             string_ops::rust_expr(kinds, out_kind, *op, *text, *arg)
         }
+        ZonesVolInstr::Str(s) => string_ops::rust_str_expr(kinds, out_kind, s),
         ZonesVolInstr::ImageTexture { sampler, vector } => {
             image_ops::rust_expr(kinds, out_kind, sampler, *vector)
         }

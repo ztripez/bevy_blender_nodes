@@ -72,41 +72,30 @@ impl<'a> Folder<'a> {
                 let s = self.input(n, "String", depth)?;
                 let start = self.literal(n, "Position")?.map_or(0, SocketValue::as_i32);
                 let length = self.literal(n, "Length")?.map_or(10, SocketValue::as_i32);
-                let end = start.saturating_add(length).max(0);
-                s.chars()
-                    .skip(start.max(0) as usize)
-                    .take((end - start.max(0)).max(0) as usize)
-                    .collect()
+                bevy_blender_nodes_core::strings::slice_string(&s, start, length)
             }
             "FunctionNodeSetStringCase" => {
                 let s = self.input(n, "String", depth)?;
-                match self.menu(n, "Case", "UPPERCASE")?.as_str() {
-                    "UPPERCASE" => s.to_uppercase(),
-                    "LOWERCASE" => s.to_lowercase(),
+                match self.menu(n, "Case", "UPPERCASE")?.replace('_', "").as_str() {
+                    "UPPERCASE" => bevy_blender_nodes_core::strings::set_string_case(&s, true),
+                    "LOWERCASE" => bevy_blender_nodes_core::strings::set_string_case(&s, false),
                     mode => return Err(format!("unsupported case {mode}")),
                 }
             }
             "FunctionNodeTrimString" => {
                 let s = self.input(n, "String", depth)?;
-                let mut chars = self.input(n, "Characters", depth)?;
+                let chars = self.input(n, "Characters", depth)?;
                 let enabled = |id| {
                     self.literal(n, id)
                         .map(|v| v.is_none_or(SocketValue::as_bool))
                 };
-                if enabled("Whitespace")? {
-                    chars.push_str(" \t\n\r");
-                }
-                let trim = |c| chars.contains(c);
-                let s = if enabled("Start")? {
-                    s.trim_start_matches(trim)
-                } else {
-                    &s
-                };
-                if enabled("End")? {
-                    s.trim_end_matches(trim).into()
-                } else {
-                    s.into()
-                }
+                bevy_blender_nodes_core::strings::trim_string(
+                    &s,
+                    &chars,
+                    enabled("Whitespace")?,
+                    enabled("Start")?,
+                    enabled("End")?,
+                )
             }
             "FunctionNodeReplaceString" => {
                 let s = self.input(n, "String", depth)?;

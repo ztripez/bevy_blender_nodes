@@ -267,10 +267,10 @@ impl EvaluatedSpline {
             nurbs_order,
             nurbs_knots_mode,
             nurbs_weights,
-            normal_mode: ir
-                .normal_mode
-                .as_deref()
-                .map_or(CurveNormalMode::MinimumTwist, CurveNormalMode::from_blender_str),
+            normal_mode: ir.normal_mode.as_deref().map_or(
+                CurveNormalMode::MinimumTwist,
+                CurveNormalMode::from_blender_str,
+            ),
             custom_normals: None,
             eval_offsets: Vec::new(),
             polyline: Vec::new(),

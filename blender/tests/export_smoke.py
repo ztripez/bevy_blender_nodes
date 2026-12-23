@@ -172,6 +172,29 @@ def check_repeated_input_names(directory):
         raise AssertionError("repeated input names must be rejected")
 
 
+def check_fonts(directory):
+    """`String to Curves` exports the glyphs Blender lays out, with the font metrics."""
+    obj, _, tree, output = make_graph("Lettering")
+    text = tree.nodes.new("GeometryNodeStringToCurves")
+    text.inputs["String"].default_value = "Café"
+    tree.links.new(text.outputs["Curve Instances"], output.inputs[0])
+    project = extractor.extract_project(obj, directory / "Lettering.bbn.json", export_pack=False)
+    (name, font), = project["fonts"].items()
+    assert font["builtin"] and name == text.inputs["Font"].default_value.name, (name, font["builtin"])
+    assert abs(font["ascent"] - 0.8) < 1e-4 and abs(font["descent"] - 0.2) < 1e-4, font
+    glyphs = font["glyphs"]
+    assert str(ord("é")) in glyphs and str(ord("~")) in glyphs and str(ord("\n")) not in glyphs
+    assert not glyphs[str(ord(" "))]["outline"]["splines"] and glyphs[str(ord(" "))]["width"] > 0
+    splines = glyphs[str(ord("A"))]["outline"]["splines"]
+    assert splines and all(s["normal_mode"] == "Z_UP" and s["cyclic"] for s in splines), splines[:1]
+    assert ".bbn_glyph_probe" not in bpy.data.objects and ".bbn_glyph_probe" not in bpy.data.node_groups
+
+    # Graphs without the node export no fonts.
+    plain, _, tree, output = make_graph("Unlettered")
+    tree.links.new(tree.nodes.new("GeometryNodeMeshCube").outputs[0], output.inputs[0])
+    assert not extractor.extract_project(plain, directory / "Unlettered.bbn.json", export_pack=False)["fonts"]
+
+
 def check_attribute_inputs():
     """A modifier input set to an attribute becomes a Named Attribute read and leaves the parameter table."""
     tree = bpy.data.node_groups.new("Attribute offset", "GeometryNodeTree")
@@ -802,6 +825,7 @@ def main():
     check_evaluated_meshes()
     check_curves_targets(out / "curves")
     check_repeated_input_names(out / "repeated")
+    check_fonts(out / "fonts")
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")

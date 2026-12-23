@@ -18,6 +18,7 @@ mod params;
 mod spatial;
 mod statistics;
 mod strings;
+mod text;
 mod textures;
 mod volumes;
 mod zones;
@@ -46,6 +47,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(output_attributes::all());
     cases.extend(params::all());
     cases.extend(object_info::all());
+    cases.extend(text::all());
     cases
 }
 

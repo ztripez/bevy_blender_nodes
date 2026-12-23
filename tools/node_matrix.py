@@ -104,7 +104,6 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 }
 
 GEO_MISSING_NOTES: dict[str, str] = {
-    "GeometryNodeStringToCurves": "Needs glyph outlines from Blender's built-in font plus a port of its text layout (kerning, text box, overflow, alignment) and outline-to-Bezier conversion; a different font would silently change the curves.",
     "GeometryNodeCollectionChildren": "Fits the plugin model (static data), but needs the exported collection hierarchy and list-driven Collection/Object Info inputs.",
 }
 
@@ -113,6 +112,8 @@ SHADER_MISSING_NOTES: dict[str, str] = {
 
 # Audited partial support notes for Geometry Nodes (geo_lower.rs + geo_lower/options.rs)
 GEO_PARTIAL: dict[str, str] = {
+    "GeometryNodeStringToCurves": "Port of Blender's text layout (`vfont_curve.cc`): wrapping, spacing, alignment, overflow modes and pivots. Glyph outlines and widths are measured with Blender's own node at export time (no font is bundled); only printable ASCII and the characters of the exported string literals are exported, so a runtime string with other characters is warned about and lays them out as missing glyphs. Combining marks are rejected. Menus and the `Font` must be literal or come from a Font node.",
+    "GeometryNodeInputFont": "Only as the `Font` of String to Curves, which exports its glyphs.",
     "GeometryNodeMeshBevel": "Port of Blender 5.2.0's mesh-native bevel (`geometry/intern/mesh_bevel.cc`): vertex and edge modes, per-edge offsets, miters, spread, segments and the superellipse shape. A custom `Profile` curve is not ported and is rejected at lowering. Byte colors on new corners mix like float colors.",
     "GeometryNodeMeshBoolean": "Uses the pure-Rust `manifold-rust` crate (Apache-2.0); Blender's triangle-to-polygon reassembly is ported. `Manifold` matches Blender's solver; `Exact` and `Float` use its exact-rational robust engine: on the Blender test files the polygons and positions match, but vertex and face order differ from Blender's mesh arrangement, and topology can differ on coplanar cases. Open operands give an empty mesh (with a warning when `Hole Tolerant` is on). Instance meshes in `Mesh 2` must be inline. Per-operand material slots are not remapped.",
     "GeometryNodeInterpolateCurves": "Rotation and matrix guide attributes take the closest guide's value; guide materials are not copied.",
@@ -158,9 +159,12 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeConvexHull": "Built with Quickhull rather than Bullet; vertex and face order can differ from Blender.",
     **dict.fromkeys((
         "FunctionNodeInputSpecialCharacters", "FunctionNodeReverseString", "FunctionNodeReplaceString",
-        "FunctionNodeSetStringCase", "FunctionNodeSliceString", "FunctionNodeTrimString",
-        "FunctionNodeFindInString", "FunctionNodeStringLength", "FunctionNodeMatchString",
+        "FunctionNodeFindInString", "FunctionNodeMatchString",
     ), "Constant folding only (attribute names, comparisons, string queries); not usable as a runtime string value."),
+    **dict.fromkeys((
+        "FunctionNodeSetStringCase", "FunctionNodeSliceString", "FunctionNodeTrimString",
+        "FunctionNodeStringLength",
+    ), "Runtime strings are supported, but a list operand is rejected (no per-item broadcasting); the `Case` of Set String Case must be literal."),
     "GeometryNodeAttributeDomainSize": "Supports `MESH`, `POINTCLOUD`, `CURVE`, `INSTANCES`; no `GREASEPENCIL` (`Layer Count`) or `VOLUME`.",
     "GeometryNodeBlurAttribute": "Face corner domain passes through unblurred; curves blur points only.",
     "GeometryNodeBoundBox": "Realized geometry and editable instances. Driven packed meshes cannot be converted to boxes.",
@@ -218,14 +222,14 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeTranslateInstances": "`Local Space` must be literal (unlinked).",
     "GeometryNodeTriangulate": "`Quad Method` and `N-gon Method` must be literal (unlinked).",
     "FunctionNodeCombineColor": "`RGB` mode only (`HSV`/`HSL` rejected).",
-    "FunctionNodeCompare": "Runtime strings support `Equal`/`Not Equal` only and reject list operands; data-block operands must be literal (materials and images may come from their input nodes).",
-    "FunctionNodeFormatString": "Runtime strings only; cannot feed constant-string sinks (read/remove attribute names, Compare, string queries).",
+    "FunctionNodeCompare": "Runtime strings support `Equal`/`Not Equal` only, with Blender's list broadcasting for string lists; data-block operands must be literal (materials and images may come from their input nodes).",
+    "FunctionNodeFormatString": "Runtime strings only; list items are rejected (no per-item broadcasting); cannot feed constant-string sinks (read/remove attribute names, Compare, string queries).",
     "FunctionNodeHashValue": "`STRING` input must be constant.",
     "FunctionNodeRandomValue": "`FLOAT`, `INT`, `BOOLEAN`, `FLOAT_VECTOR` only.",
     "FunctionNodeSeparateColor": "`RGB` mode only (`HSV`/`HSL` rejected).",
-    "FunctionNodeSplitString": "Use the list through list nodes: string nodes reject a list operand (no per-item broadcasting), and items cannot feed constant-string sinks (attribute names, string queries).",
+    "FunctionNodeSplitString": "Use the list through list nodes or a string Compare: other string nodes reject a list operand (no per-item broadcasting), and items cannot feed constant-string sinks (attribute names, string queries).",
     "FunctionNodeStringToValue": "Parsing reimplements the `fast_float` and `std::from_chars` rules rather than calling them.",
-    "FunctionNodeValueToString": "Runtime strings only; cannot feed constant-string sinks (read/remove attribute names, Compare, string queries).",
+    "FunctionNodeValueToString": "Runtime strings only; a list value is rejected (no per-item broadcasting); cannot feed constant-string sinks (read/remove attribute names, Compare, string queries).",
     "NodeEvaluateClosure": "The closure must resolve at compile time (not picked by Switch or read from a bundle, list or zone item), else it is rejected; recursion stops after 3 levels.",
     "NodeGetNestedBundlePaths": "`Bundle Type` mode is rejected.",
     "ShaderNodeTexBrick": "Geometry colors carry no alpha.",

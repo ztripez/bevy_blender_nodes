@@ -196,7 +196,11 @@ fn glyph_curve(font: &FontIr, code: u32, size: f32) -> Option<EvaluatedCurve> {
     }
     let mut scaled: CurveObjectIr = outline.clone();
     for point in scaled.splines.iter_mut().flat_map(|s| s.points.iter_mut()) {
-        for v in [&mut point.co, &mut point.handle_left, &mut point.handle_right] {
+        for v in [
+            &mut point.co,
+            &mut point.handle_left,
+            &mut point.handle_right,
+        ] {
             *v = v.map(|c| c * size);
         }
     }
@@ -208,12 +212,15 @@ fn pivot_point(curve: Option<&EvaluatedCurve>, mode: PivotMode) -> Vec3 {
     let Some(curve) = curve else {
         return Vec3::ZERO;
     };
-    let mut points = curve.splines.iter().flat_map(|s| s.control_positions.iter());
+    let mut points = curve
+        .splines
+        .iter()
+        .flat_map(|s| s.control_positions.iter());
     let Some(first) = points.next() else {
         return Vec3::ZERO;
     };
     let (min, max) = points.fold((*first, *first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
-    let mid_x = (min.x + max.x) / 2.0;
+    let mid_x = f32::midpoint(min.x, max.x);
     match mode {
         PivotMode::Midpoint => (min + max) / 2.0,
         PivotMode::BottomLeft => Vec3::new(min.x, min.y, 0.0),
@@ -245,7 +252,8 @@ pub fn string_to_curves(
             .or_insert_with(|| {
                 let curve = glyph_curve(font, code, layout.font_size);
                 let pivot_value = pivot_point(curve.as_ref(), pivot);
-                let geo = curve.map_or_else(GeoData::default, |c| GeoData::from_curves(Arc::new(c)));
+                let geo =
+                    curve.map_or_else(GeoData::default, |c| GeoData::from_curves(Arc::new(c)));
                 (Arc::new(geo), pivot_value)
             })
             .clone();

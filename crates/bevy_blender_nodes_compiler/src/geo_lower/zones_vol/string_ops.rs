@@ -3,12 +3,14 @@
 use super::{ZonesVolInstr, eval_dyn_mut, eval_dyn_reg_readonly};
 use crate::codegen::rust_ssa::{self, RustValKind};
 use crate::geo_lower::{
-    GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, TreeScope, eval_geo_socket_in, node_prop_str,
-    sockets, strings,
+    GeoInstr, GeoLowerCtx, GeoReg, GraphNodeIr, SocketValue, TreeScope, eval_geo_socket_in,
+    has_incoming_link, node_prop_str, sockets, strings,
 };
 use crate::interpreter::{EvalContext, FieldVal, InterpState};
+use bevy_blender_nodes_core::strings::{set_string_case, slice_string, trim_string};
 use bevy_blender_nodes_core::volume::{self, DynamicVal};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Operation of a [`ZonesVolInstr::StringOp`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +27,11 @@ pub enum StringOpKind {
         /// `true` for the `Length` output.
         length: bool,
     },
+    /// `Compare` where `A` or `B` is a list of strings: a list of booleans.
+    CompareList {
+        /// `true` for `Not Equal`.
+        not_equal: bool,
+    },
     /// `Compare` of two strings (`Equal` or `Not Equal`); `arg` is `B`.
     Compare {
         /// `true` for `Not Equal`.
@@ -36,7 +43,7 @@ impl StringOpKind {
     /// Kind of the produced value in generated Rust.
     pub(super) const fn rust_kind(self) -> RustValKind {
         match self {
-            Self::Split => RustValKind::Dyn,
+            Self::Split | Self::CompareList { .. } => RustValKind::Dyn,
             Self::Float { length: false } => RustValKind::Float,
             Self::Float { length: true } | Self::Int { .. } => RustValKind::Int,
             Self::Compare { .. } => RustValKind::Bool,
@@ -52,7 +59,7 @@ fn is_list(ctx: &GeoLowerCtx<'_>, reg: GeoReg) -> bool {
     };
     match zv.as_ref() {
         ZonesVolInstr::StringOp {
-            op: StringOpKind::Split,
+            op: StringOpKind::Split | StringOpKind::CompareList { .. },
             ..
         } => true,
         ZonesVolInstr::Cb(cb) => matches!(
@@ -68,7 +75,7 @@ fn is_list(ctx: &GeoLowerCtx<'_>, reg: GeoReg) -> bool {
 }
 
 /// Reports a list operand of `node`; Blender would broadcast over its items.
-fn reject_lists(
+pub(super) fn reject_lists(
     node: &GraphNodeIr,
     regs: &[GeoReg],
     scope: &TreeScope<'_>,
@@ -87,7 +94,7 @@ fn reject_lists(
 }
 
 /// A constant-folded string input, or the runtime string value of that socket.
-fn string_input(
+pub(super) fn string_input(
     node: &GraphNodeIr,
     id: &str,
     idx: usize,
@@ -166,20 +173,20 @@ pub(in crate::geo_lower) fn lower_compare(
     scope: &mut TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
-) -> Option<GeoReg> {
+) -> GeoReg {
     let (text, _) = string_input(node, "A", 0, scope, ctx, depth);
     let (arg, _) = string_input(node, "B", 1, scope, ctx, depth);
-    if reject_lists(node, &[text, arg], scope, ctx) {
-        return None;
-    }
-    Some(
-        ctx.prog
-            .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::StringOp {
-                op: StringOpKind::Compare { not_equal },
-                text,
-                arg,
-            }))),
-    )
+    let op = if is_list(ctx, text) || is_list(ctx, arg) {
+        StringOpKind::CompareList { not_equal }
+    } else {
+        StringOpKind::Compare { not_equal }
+    };
+    ctx.prog
+        .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::StringOp {
+            op,
+            text,
+            arg,
+        })))
 }
 
 /// Applies `op` to evaluated operands.
@@ -198,6 +205,9 @@ fn apply(op: StringOpKind, text: &DynamicVal, arg: &DynamicVal) -> DynamicVal {
         StringOpKind::Int { length } => {
             let (v, l) = volume::string_to_int(&s, arg.as_i32());
             DynamicVal::Int(if length { l } else { v })
+        }
+        StringOpKind::CompareList { not_equal } => {
+            volume::compare_string_lists(text, arg, not_equal)
         }
         StringOpKind::Compare { not_equal } => {
             DynamicVal::Bool((s == arg.as_string()) != not_equal)
@@ -274,6 +284,301 @@ pub(super) fn rust_expr(
             let b = rust_ssa::call_field_as(arg, kinds, RustValKind::Dyn, "g", "dom", "i");
             format!("((({t}).as_string() == ({b}).as_string()) != {not_equal})")
         }
+        StringOpKind::CompareList { not_equal } => {
+            let b = rust_ssa::call_field_as(arg, kinds, RustValKind::Dyn, "g", "dom", "i");
+            format!("volume::compare_string_lists(&({t}), &({b}), {not_equal})")
+        }
     };
     rust_ssa::coerce_expr(&raw, op.rust_kind(), out_kind)
+}
+
+/// Runtime string operations with more operands than [`ZonesVolInstr::StringOp`], and the
+/// text nodes (see [`super::text_ops`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum StrInstr {
+    /// `FunctionNodeSliceString`.
+    Slice {
+        /// `String`.
+        text: GeoReg,
+        /// `Position`.
+        position: GeoReg,
+        /// `Length`.
+        length: GeoReg,
+    },
+    /// `FunctionNodeSetStringCase`.
+    SetCase {
+        /// `String`.
+        text: GeoReg,
+        /// `true` for `Upper Case`.
+        upper: bool,
+    },
+    /// `FunctionNodeStringLength`: the number of characters, as an integer.
+    Length {
+        /// `String`.
+        text: GeoReg,
+    },
+    /// `FunctionNodeTrimString`.
+    Trim {
+        /// `String`.
+        text: GeoReg,
+        /// `Characters`.
+        characters: GeoReg,
+        /// `Whitespace`, `Start` and `End`.
+        flags: [GeoReg; 3],
+    },
+    /// `Curve Instances` or `Remainder` of `GeometryNodeStringToCurves`.
+    Text(Box<super::text_ops::TextInstr>),
+}
+
+impl StrInstr {
+    /// `true` for the `Curve Instances` output.
+    pub(super) const fn produces_geometry(&self) -> bool {
+        matches!(self, Self::Text(t) if t.produces_geometry())
+    }
+
+    /// Operand registers.
+    pub(super) fn operand_regs(&self) -> Vec<GeoReg> {
+        match self {
+            Self::Slice {
+                text,
+                position,
+                length,
+            } => vec![*text, *position, *length],
+            Self::SetCase { text, .. } | Self::Length { text } => vec![*text],
+            Self::Trim {
+                text,
+                characters,
+                flags,
+            } => [*text, *characters].into_iter().chain(*flags).collect(),
+            Self::Text(t) => t.operand_regs(),
+        }
+    }
+
+    /// Kind of the produced value in generated Rust.
+    pub(super) const fn rust_kind(&self) -> RustValKind {
+        if self.produces_geometry() {
+            RustValKind::Geo
+        } else {
+            RustValKind::Dyn
+        }
+    }
+
+    /// String value, reading operands with `dyn_at` and `field_at`.
+    fn eval_with(
+        &self,
+        dyn_at: &mut dyn FnMut(GeoReg) -> DynamicVal,
+        field_at: &mut dyn FnMut(GeoReg) -> FieldVal,
+        fonts: &BTreeMap<String, bevy_blender_nodes_ir::FontIr>,
+    ) -> DynamicVal {
+        match self {
+            Self::Slice {
+                text,
+                position,
+                length,
+            } => {
+                let s = dyn_at(*text).as_string();
+                let position = field_at(*position).as_i32();
+                DynamicVal::String(slice_string(&s, position, field_at(*length).as_i32()))
+            }
+            Self::SetCase { text, upper } => {
+                DynamicVal::String(set_string_case(&dyn_at(*text).as_string(), *upper))
+            }
+            Self::Length { text } => {
+                let count = dyn_at(*text).as_string().chars().count();
+                DynamicVal::Int(i32::try_from(count).unwrap_or(i32::MAX))
+            }
+            Self::Trim {
+                text,
+                characters,
+                flags,
+            } => {
+                let s = dyn_at(*text).as_string();
+                let chars = dyn_at(*characters).as_string();
+                let [whitespace, start, end] = flags.map(|f| field_at(f).as_bool());
+                DynamicVal::String(trim_string(&s, &chars, whitespace, start, end))
+            }
+            Self::Text(t) => t.eval_remainder(dyn_at, field_at, fonts),
+        }
+    }
+}
+
+/// Read-only interpreter evaluation of a string-valued [`StrInstr`].
+pub(super) fn eval_str_readonly(
+    state: &InterpState<'_>,
+    instr: &StrInstr,
+    ectx: EvalContext<'_>,
+) -> DynamicVal {
+    instr.eval_with(
+        &mut |r| eval_dyn_reg_readonly(state, r, ectx),
+        &mut |r| crate::interpreter::eval_field(state, r, ectx),
+        &state.project.fonts,
+    )
+}
+
+/// Mutable interpreter evaluation of a string-valued [`StrInstr`] (operands may run zones).
+pub(super) fn eval_str_mut(
+    state: &mut InterpState<'_>,
+    instr: &StrInstr,
+    ectx: EvalContext<'_>,
+) -> DynamicVal {
+    let mut operands = BTreeMap::new();
+    for reg in instr.operand_regs() {
+        operands.insert(reg, eval_dyn_mut(state, reg, ectx));
+    }
+    let state = &*state;
+    instr.eval_with(
+        &mut |r| operands.get(&r).cloned().unwrap_or(DynamicVal::Empty),
+        &mut |r| crate::interpreter::eval_field(state, r, ectx),
+        &state.project.fonts,
+    )
+}
+
+/// Field value of a non-geometry [`StrInstr`]: a string reads as whether it is non-empty.
+pub(super) fn eval_str_field(
+    state: &InterpState<'_>,
+    instr: &StrInstr,
+    ectx: EvalContext<'_>,
+) -> FieldVal {
+    match eval_str_readonly(state, instr, ectx) {
+        DynamicVal::String(s) => FieldVal::Bool(!s.is_empty()),
+        other => super::dyn_to_field(&other),
+    }
+}
+
+/// Generated Rust expression of a string-valued [`StrInstr`], coerced to `out_kind`.
+pub(super) fn rust_str_expr(
+    kinds: &[RustValKind],
+    out_kind: RustValKind,
+    instr: &StrInstr,
+) -> String {
+    let dyn_at = |r: GeoReg| rust_ssa::call_field_as(r, kinds, RustValKind::Dyn, "g", "dom", "i");
+    let int_at = |r: GeoReg| rust_ssa::call_field_as(r, kinds, RustValKind::Int, "g", "dom", "i");
+    let raw = match instr {
+        StrInstr::Slice {
+            text,
+            position,
+            length,
+        } => format!(
+            "DynamicVal::String(bevy_blender_nodes::core::strings::slice_string(&({}).as_string(), {}, {}))",
+            dyn_at(*text),
+            int_at(*position),
+            int_at(*length)
+        ),
+        StrInstr::SetCase { text, upper } => format!(
+            "DynamicVal::String(bevy_blender_nodes::core::strings::set_string_case(&({}).as_string(), {upper}))",
+            dyn_at(*text)
+        ),
+        StrInstr::Length { text } => format!(
+            "DynamicVal::Int(i32::try_from(({}).as_string().chars().count()).unwrap_or(i32::MAX))",
+            dyn_at(*text)
+        ),
+        StrInstr::Trim {
+            text,
+            characters,
+            flags,
+        } => {
+            let [whitespace, start, end] = flags
+                .map(|f| rust_ssa::call_field_as(f, kinds, RustValKind::Bool, "g", "dom", "i"));
+            format!(
+                "DynamicVal::String(bevy_blender_nodes::core::strings::trim_string(&({}).as_string(), &({}).as_string(), {whitespace}, {start}, {end}))",
+                dyn_at(*text),
+                dyn_at(*characters),
+            )
+        }
+        StrInstr::Text(t) => t.rust_remainder_expr(kinds),
+    };
+    rust_ssa::coerce_expr(&raw, RustValKind::Dyn, out_kind)
+}
+
+/// Lowers `FunctionNodeSliceString`, `FunctionNodeSetStringCase`, `FunctionNodeStringLength` and
+/// `FunctionNodeTrimString` on runtime strings.
+pub(super) fn lower_str(
+    node: &GraphNodeIr,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    let instr = match node.bl_idname.as_str() {
+        "FunctionNodeSliceString" => {
+            let (text, _) = string_input(node, "String", 0, scope, ctx, depth);
+            let position = eval_geo_socket_in(node, "Position", 1, scope, ctx, depth + 1);
+            let length = eval_geo_socket_in(node, "Length", 2, scope, ctx, depth + 1);
+            if reject_lists(node, &[text, position, length], scope, ctx) {
+                return Some(ctx.prog.push(GeoInstr::ConstFloat(0.0)));
+            }
+            StrInstr::Slice {
+                text,
+                position,
+                length,
+            }
+        }
+        "FunctionNodeSetStringCase" => {
+            let (text, _) = string_input(node, "String", 0, scope, ctx, depth);
+            let case = sockets::input(node, "Case");
+            if case.is_some_and(|s| has_incoming_link(scope.tree, &node.name, &s.identifier)) {
+                crate::geo_lower::node_error(
+                    "linked `Case` input is unsupported".into(),
+                    node,
+                    scope,
+                    ctx,
+                );
+                return None;
+            }
+            let mode = case
+                .and_then(|s| s.default_value.as_ref())
+                .and_then(SocketValue::as_str)
+                .unwrap_or("UPPERCASE")
+                .to_ascii_uppercase()
+                .replace(' ', "");
+            if reject_lists(node, &[text], scope, ctx) {
+                return Some(ctx.prog.push(GeoInstr::ConstFloat(0.0)));
+            }
+            StrInstr::SetCase {
+                text,
+                upper: mode != "LOWERCASE",
+            }
+        }
+        "FunctionNodeStringLength" => {
+            let (text, constant) = string_input(node, "String", 0, scope, ctx, depth);
+            if let Some(constant) = constant {
+                let count = i32::try_from(constant.chars().count()).unwrap_or(i32::MAX);
+                return Some(ctx.prog.push(GeoInstr::ConstInt(count)));
+            }
+            if reject_lists(node, &[text], scope, ctx) {
+                return Some(ctx.prog.push(GeoInstr::ConstFloat(0.0)));
+            }
+            StrInstr::Length { text }
+        }
+        "FunctionNodeTrimString" => {
+            let (text, _) = string_input(node, "String", 0, scope, ctx, depth);
+            let (characters, _) = string_input(node, "Characters", 1, scope, ctx, depth);
+            let flags = [("Whitespace", 2), ("Start", 3), ("End", 4)]
+                .map(|(id, idx)| eval_geo_socket_in(node, id, idx, scope, ctx, depth + 1));
+            if reject_lists(node, &[text, characters], scope, ctx) {
+                return Some(ctx.prog.push(GeoInstr::ConstFloat(0.0)));
+            }
+            StrInstr::Trim {
+                text,
+                characters,
+                flags,
+            }
+        }
+        _ => return None,
+    };
+    Some(
+        ctx.prog
+            .push(GeoInstr::ZonesVol(Box::new(ZonesVolInstr::Str(Box::new(
+                instr,
+            ))))),
+    )
+}
+
+/// Emits the `Curve Instances` statement of a geometry-valued [`StrInstr`].
+pub(super) fn emit_rust_geo(out: &mut String, kinds: &[RustValKind], id: u32, instr: &StrInstr) {
+    use std::fmt::Write as _;
+    let expr = match instr {
+        StrInstr::Text(t) if t.produces_geometry() => t.rust_curves_expr(kinds),
+        _ => "Arc::new(GeoData::default())".to_owned(),
+    };
+    let _ = writeln!(out, "        let reg_{id}: Arc<GeoData> = {expr};");
 }

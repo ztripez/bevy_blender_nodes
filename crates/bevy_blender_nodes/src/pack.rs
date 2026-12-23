@@ -161,6 +161,9 @@ pub struct EmbeddedStaticPayload {
     /// Images sampled by geometry `Image Texture` nodes.
     #[serde(default)]
     pub geo_images: BTreeMap<String, GeoImageIr>,
+    /// Glyph tables of the fonts read by `String to Curves`.
+    #[serde(default)]
+    pub fonts: BTreeMap<String, bevy_blender_nodes_ir::FontIr>,
 }
 
 /// Pre-parsed static geometry, prototype collection tables, material metadata, and root drivers
@@ -181,6 +184,8 @@ pub struct StaticAssetContext {
     pub root_drivers: Vec<ObjectTransformDriverIr>,
     /// Images sampled by geometry `Image Texture` nodes, keyed by image name.
     pub geo_images: BTreeMap<String, GeoImageIr>,
+    /// Glyph tables of the fonts read by `String to Curves`, keyed by font name.
+    pub fonts: BTreeMap<String, bevy_blender_nodes_ir::FontIr>,
 }
 
 impl StaticAssetContext {
@@ -204,7 +209,13 @@ impl StaticAssetContext {
             materials_meta: payload.materials_meta,
             root_drivers: payload.root_drivers,
             geo_images: payload.geo_images,
+            fonts: payload.fonts,
         })
+    }
+
+    /// The glyph table of a font read by `String to Curves`.
+    pub fn font(&self, name: &str) -> Option<&bevy_blender_nodes_ir::FontIr> {
+        self.fonts.get(name)
     }
 
     /// Returns the root object's base [`GeoData`] feeding `NodeGroupInput.Geometry`.
