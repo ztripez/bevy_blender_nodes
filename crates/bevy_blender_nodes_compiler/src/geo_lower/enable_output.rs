@@ -1,4 +1,4 @@
-//! `GeometryNodeEnableOutput`: passes `Value` through when the single `Enable` value is true,
+//! `NodeEnableOutput`: passes `Value` through when the single `Enable` value is true,
 //! else outputs the type's default value (Blender also outputs the default for a field `Enable`).
 
 use super::zones_vol::ZonesVolInstr;
@@ -60,7 +60,7 @@ fn default_socket(data_type: &str, value: &NodeSocketIr) -> Option<NodeSocketIr>
     })
 }
 
-/// Lowers `GeometryNodeEnableOutput`.
+/// Lowers `NodeEnableOutput`.
 pub(super) fn lower(
     node: &GraphNodeIr,
     scope: &mut TreeScope<'_>,

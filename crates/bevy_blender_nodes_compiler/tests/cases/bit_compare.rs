@@ -477,7 +477,7 @@ fn enable_output_passes_or_defaults_on_a_single_enable() {
     for (enable, expected) in [(true, 2.5), (false, 0.0)] {
         let gate = node(
             "Fn",
-            "GeometryNodeEnableOutput",
+            "NodeEnableOutput",
             &[("data_type", SocketValue::Str("FLOAT".into()))],
             vec![
                 sock("Enable", "NodeSocketBool", Some(SocketValue::Bool(enable))),

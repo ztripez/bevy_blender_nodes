@@ -226,7 +226,7 @@ fn nested_bundle_paths_by_bundle_type_are_diagnosed() {
 fn enable_output_rejects_a_field_enable() {
     let gate = node(
         "Gate",
-        "GeometryNodeEnableOutput",
+        "NodeEnableOutput",
         &[("data_type", text("GEOMETRY"))],
         vec![sock("Enable", "NodeSocketBool", None), geo("Value")],
         vec![geo("Value")],
@@ -249,7 +249,7 @@ fn enable_output_rejects_a_field_enable() {
     assert!(message.contains("single value"), "{message}");
     let gate = node(
         "Gate",
-        "GeometryNodeEnableOutput",
+        "NodeEnableOutput",
         &[("data_type", text("GEOMETRY"))],
         vec![
             sock("Enable", "NodeSocketBool", Some(SocketValue::Bool(true))),

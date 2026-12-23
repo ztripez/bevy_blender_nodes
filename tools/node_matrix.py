@@ -149,7 +149,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeInstanceOnPoints": "`Pick Instance` must be literal (unlinked).",
     "GeometryNodeMaterialSelection": "`Material` must be an unlinked value or a Material node.",
     "GeometryNodeInputMaterial": "Resolved at compile time: feeds Set Material, Replace Material, Material Selection and Compare only (not Switch, Index Switch, bundles or zones).",
-    "GeometryNodeEnableOutput": "`Enable` must come from constants or modifier inputs (other single values such as scene time are rejected); `MENU`, `BUNDLE`, `CLOSURE`, `MATERIAL`, `IMAGE` and `FONT` types are rejected.",
+    "NodeEnableOutput": "`Enable` must come from constants or modifier inputs (other single values such as scene time are rejected); `MENU`, `BUNDLE`, `CLOSURE`, `MATERIAL`, `IMAGE` and `FONT` types are rejected.",
     "GeometryNodeMenuSwitch": "A runtime menu selection does not support `STRING`, `MATERIAL`, `IMAGE`, `FONT`, `BUNDLE` or `CLOSURE` values.",
     "GeometryNodeMeshLine": "`OFFSET` and `END_POINTS` modes; `END_POINTS` with `count_mode=RESOLUTION` rejected.",
     "GeometryNodeMeshToPoints": "All four source domains. Some cross-domain attribute transfers are omitted.",
