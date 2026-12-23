@@ -283,7 +283,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeTexCoord": "`Object` reference reads the world matrix exported with the node; `Camera` follows Cycles; `Window` reads zero (warned); `Normal` is world space.",
     "ShaderNodeTexGradient": "An unlinked `Vector` uses object position, not Generated coordinates.",
     "ShaderNodeTexImage": "Samples the mesh UV. A linked `Mapping` must be a constant `POINT` mapping without rotation (else an error); other vector expressions, `projection` and `interpolation` are ignored.",
-    "ShaderNodeTexNoise": "Differs from Cycles by up to about 0.02 at very high `Detail` with high `Distortion` (likely float precision, unconfirmed).",
+    "ShaderNodeTexNoise": "CPU evaluation rounds like Cycles' AVX2 CPU kernel, so high `Detail` matches Cycles; the GPU shader may differ there by about 0.02.",
     "ShaderNodeUVMap": "Always reads `Uv0` (ignores `uv_map` name).",
     "ShaderNodeValToRGB": "`Color` output only (`Alpha` ignored); `B_SPLINE`/`CARDINAL` approximated as `Ease`; RGB interpolation only.",
     "ShaderNodeVectorDisplacement": "`TANGENT` space assumes non-mirrored UVs.",

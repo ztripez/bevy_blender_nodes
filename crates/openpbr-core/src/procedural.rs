@@ -8,6 +8,9 @@ use crate::expr::{
 use bevy_math::{EulerRot, Mat3, Vec3, Vec4};
 use std::f32::consts::{PI, TAU};
 
+mod rounding;
+pub(crate) use rounding::{Bli, CyclesCpu, Rounding};
+
 #[inline]
 pub(crate) fn eval_vector_mapping(
     v: Vec3,
@@ -224,20 +227,21 @@ fn hash_pcg4d(mut v: [i32; 4]) -> [i32; 4] {
 /* ==== Cycles Exact Perlin & Fractal Noise ==== */
 
 #[inline]
-fn fade(t: f32) -> f32 {
-    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
-}
-
-#[inline]
 fn floorfrac(x: f32) -> (i32, f32) {
     let xi = x.floor();
     (xi as i32, x - xi)
 }
 
+/// Cycles' `snoise` coordinate wrap: repeat every `100000` and correct precision above `1e6`.
 #[inline]
-fn wrap_noise_coord(p: f32) -> f32 {
+fn wrap_noise_coord(p: f32, fmod: fn(f32) -> f32) -> f32 {
     let corr = if p.abs() >= 1_000_000.0 { 0.5 } else { 0.0 };
-    (p % 100_000.0) + corr
+    fmod(p) + corr
+}
+
+#[inline]
+fn wrap_1d(p: f32) -> f32 {
+    wrap_noise_coord(p, |p| p % 100_000.0)
 }
 
 #[inline]
@@ -280,22 +284,22 @@ fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn snoise_1d(px: f32) -> f32 {
-    let (xi, fx) = floorfrac(wrap_noise_coord(px));
-    let u = fade(fx);
+fn snoise_1d<R: Rounding>(px: f32) -> f32 {
+    let (xi, fx) = floorfrac(wrap_1d(px));
+    let u = R::fade1(fx);
     let x0 = xi as u32;
     let x1 = xi.wrapping_add(1) as u32;
-    0.25 * lerp_f(
+    0.25 * R::mix1(
         grad1(hash_uint1(x0), fx),
         grad1(hash_uint1(x1), fx - 1.0),
         u,
     )
 }
 
-fn snoise_2d(px: f32, py: f32) -> f32 {
-    let (xi, fx) = floorfrac(wrap_noise_coord(px));
-    let (yi, fy) = floorfrac(wrap_noise_coord(py));
-    let (u, v) = (fade(fx), fade(fy));
+fn snoise_2d<R: Rounding>(px: f32, py: f32) -> f32 {
+    let (xi, fx) = floorfrac(wrap_noise_coord(px, R::fmod_n));
+    let (yi, fy) = floorfrac(wrap_noise_coord(py, R::fmod_n));
+    let (u, v) = (R::fade_n(fx), R::fade_n(fy));
     let (x0, x1) = (xi as u32, xi.wrapping_add(1) as u32);
     let (y0, y1) = (yi as u32, yi.wrapping_add(1) as u32);
     let c0 = lerp_f(
@@ -311,11 +315,11 @@ fn snoise_2d(px: f32, py: f32) -> f32 {
     0.6616 * lerp_f(c0, c1, v)
 }
 
-fn snoise_3d(px: f32, py: f32, pz: f32) -> f32 {
-    let (xi, fx) = floorfrac(wrap_noise_coord(px));
-    let (yi, fy) = floorfrac(wrap_noise_coord(py));
-    let (zi, fz) = floorfrac(wrap_noise_coord(pz));
-    let (u, v, w) = (fade(fx), fade(fy), fade(fz));
+fn snoise_3d<R: Rounding>(px: f32, py: f32, pz: f32) -> f32 {
+    let (xi, fx) = floorfrac(wrap_noise_coord(px, R::fmod_n));
+    let (yi, fy) = floorfrac(wrap_noise_coord(py, R::fmod_n));
+    let (zi, fz) = floorfrac(wrap_noise_coord(pz, R::fmod_n));
+    let (u, v, w) = (R::fade_n(fx), R::fade_n(fy), R::fade_n(fz));
     let mut c = [0.0_f32; 8];
     for dz in 0..=1_i32 {
         for dy in 0..=1_i32 {
@@ -335,15 +339,15 @@ fn snoise_3d(px: f32, py: f32, pz: f32) -> f32 {
     0.9820 * lerp_f(z0, z1, w)
 }
 
-fn snoise_4d(p: Vec4) -> f32 {
-    let (xi, fx) = floorfrac(wrap_noise_coord(p.x));
-    let (yi, fy) = floorfrac(wrap_noise_coord(p.y));
-    let (zi, fz) = floorfrac(wrap_noise_coord(p.z));
-    let (wi, fw) = floorfrac(wrap_noise_coord(p.w));
-    let (u, v, t, s) = (fade(fx), fade(fy), fade(fz), fade(fw));
-    let mut w_acc = [0.0_f32; 2];
-    for dw in 0..=1_i32 {
-        let mut c = [0.0_f32; 8];
+fn snoise_4d<R: Rounding>(p: Vec4) -> f32 {
+    let (xi, fx) = floorfrac(wrap_noise_coord(p.x, R::fmod_n));
+    let (yi, fy) = floorfrac(wrap_noise_coord(p.y, R::fmod_n));
+    let (zi, fz) = floorfrac(wrap_noise_coord(p.z, R::fmod_n));
+    let (wi, fw) = floorfrac(wrap_noise_coord(p.w, R::fmod_n));
+    let (u, v, t, s) = (R::fade_n(fx), R::fade_n(fy), R::fade_n(fz), R::fade_n(fw));
+    // c[dw][corner], corner = (dz * 2 + dy) * 2 + dx.
+    let mut c = [[0.0_f32; 8]; 2];
+    for (dw, layer) in c.iter_mut().enumerate() {
         for dz in 0..=1_i32 {
             for dy in 0..=1_i32 {
                 for dx in 0..=1_i32 {
@@ -351,9 +355,9 @@ fn snoise_4d(p: Vec4) -> f32 {
                         xi.wrapping_add(dx) as u32,
                         yi.wrapping_add(dy) as u32,
                         zi.wrapping_add(dz) as u32,
-                        wi.wrapping_add(dw) as u32,
+                        wi.wrapping_add(dw as i32) as u32,
                     );
-                    c[((dz * 2 + dy) * 2 + dx) as usize] = grad4(
+                    layer[((dz * 2 + dy) * 2 + dx) as usize] = grad4(
                         h,
                         fx - dx as f32,
                         fy - dy as f32,
@@ -363,24 +367,32 @@ fn snoise_4d(p: Vec4) -> f32 {
                 }
             }
         }
+    }
+    let tri = |c: &[f32; 8]| {
         let z0 = lerp_f(lerp_f(c[0], c[1], u), lerp_f(c[2], c[3], u), v);
         let z1 = lerp_f(lerp_f(c[4], c[5], u), lerp_f(c[6], c[7], u), v);
-        w_acc[dw as usize] = lerp_f(z0, z1, t);
-    }
-    0.8344 * lerp_f(w_acc[0], w_acc[1], s)
+        lerp_f(z0, z1, t)
+    };
+    let r = if R::CYCLES {
+        // Cycles' AVX `quad_mix` interpolates along W first.
+        tri(&std::array::from_fn(|i| lerp_f(c[0][i], c[1][i], s)))
+    } else {
+        lerp_f(tri(&c[0]), tri(&c[1]), s)
+    };
+    0.8344 * r
 }
 
 #[inline]
-fn snoise_dim(dims: u8, p: Vec4) -> f32 {
+fn snoise_dim<R: Rounding>(dims: u8, p: Vec4) -> f32 {
     match dims {
-        1 => snoise_1d(p.w),
-        2 => snoise_2d(p.x, p.y),
-        3 => snoise_3d(p.x, p.y, p.z),
-        _ => snoise_4d(p),
+        1 => snoise_1d::<R>(p.w),
+        2 => snoise_2d::<R>(p.x, p.y),
+        3 => snoise_3d::<R>(p.x, p.y, p.z),
+        _ => snoise_4d::<R>(p),
     }
 }
 
-pub(crate) fn noise_fbm(
+pub(crate) fn noise_fbm<R: Rounding>(
     dims: u8,
     p: Vec4,
     detail: f32,
@@ -394,22 +406,22 @@ pub(crate) fn noise_fbm(
     let mut sum = 0.0_f32;
     let n = detail as i32;
     for _ in 0..=n {
-        sum += snoise_dim(dims, p * fscale) * amp;
+        sum = R::madd(snoise_dim::<R>(dims, p * fscale), amp, sum);
         maxamp += amp;
         amp *= roughness;
         fscale *= lacunarity;
     }
     let rmd = detail - detail.floor();
     if rmd != 0.0 {
-        let sum2 = sum + snoise_dim(dims, p * fscale) * amp;
+        let sum2 = R::madd(snoise_dim::<R>(dims, p * fscale), amp, sum);
         if normalize {
-            lerp_f(
+            R::mix1(
                 0.5 * sum / maxamp + 0.5,
                 0.5 * sum2 / (maxamp + amp) + 0.5,
                 rmd,
             )
         } else {
-            lerp_f(sum, sum2, rmd)
+            R::mix1(sum, sum2, rmd)
         }
     } else if normalize {
         0.5 * sum / maxamp + 0.5
@@ -422,7 +434,7 @@ pub(crate) fn noise_fbm(
     clippy::too_many_arguments,
     reason = "matches Cycles noise_select parameter list"
 )]
-fn noise_select(
+fn noise_select<R: Rounding>(
     dims: u8,
     mut p: Vec4,
     detail: f32,
@@ -436,31 +448,36 @@ fn noise_select(
     let n = detail as i32;
     let rmd = detail - detail.floor();
     match noise_type {
-        BlenderNoiseType::Fbm => noise_fbm(dims, p, detail, roughness, lacunarity, normalize),
+        BlenderNoiseType::Fbm => noise_fbm::<R>(dims, p, detail, roughness, lacunarity, normalize),
         BlenderNoiseType::Multifractal => {
             let mut val = 1.0_f32;
             let mut pwr = 1.0_f32;
             for _ in 0..=n {
-                val *= pwr * snoise_dim(dims, p) + 1.0;
+                val *= R::madd(pwr, snoise_dim::<R>(dims, p), 1.0);
                 pwr *= roughness;
                 p *= lacunarity;
             }
             if rmd != 0.0 {
-                val *= rmd * pwr * snoise_dim(dims, p) + 1.0;
+                val *= R::madd(rmd * pwr, snoise_dim::<R>(dims, p), 1.0);
             }
             val
         }
         BlenderNoiseType::HeteroTerrain => {
             let mut pwr = roughness;
-            let mut val = offset + snoise_dim(dims, p);
+            let mut val = offset + snoise_dim::<R>(dims, p);
             p *= lacunarity;
             for _ in 1..=n {
-                val += (snoise_dim(dims, p) + offset) * pwr * val;
+                val = R::madd((snoise_dim::<R>(dims, p) + offset) * pwr, val, val);
                 pwr *= roughness;
                 p *= lacunarity;
             }
             if rmd != 0.0 {
-                val += rmd * (snoise_dim(dims, p) + offset) * pwr * val;
+                let signal = snoise_dim::<R>(dims, p) + offset;
+                val = if R::CYCLES {
+                    R::madd(rmd, signal * pwr * val, val)
+                } else {
+                    val + rmd * signal * pwr * val
+                };
             }
             val
         }
@@ -473,29 +490,34 @@ fn noise_select(
                     break;
                 }
                 weight = weight.min(1.0);
-                let signal = (snoise_dim(dims, p) + offset) * pwr;
+                let signal = (snoise_dim::<R>(dims, p) + offset) * pwr;
                 pwr *= roughness;
-                val += weight * signal;
+                val = R::madd(weight, signal, val);
                 weight *= gain * signal;
                 p *= lacunarity;
             }
             if rmd != 0.0 && weight > 0.001 {
                 weight = weight.min(1.0);
-                val += rmd * weight * (snoise_dim(dims, p) + offset) * pwr;
+                let noise = snoise_dim::<R>(dims, p) + offset;
+                val = if R::CYCLES {
+                    R::madd(rmd * weight, noise * pwr, val)
+                } else {
+                    val + rmd * weight * noise * pwr
+                };
             }
             val
         }
         BlenderNoiseType::RidgedMultifractal => {
             let mut pwr = roughness;
-            let mut signal = offset - snoise_dim(dims, p).abs();
+            let mut signal = offset - snoise_dim::<R>(dims, p).abs();
             signal *= signal;
             let mut val = signal;
             for _ in 1..=n {
                 p *= lacunarity;
                 let weight = (signal * gain).clamp(0.0, 1.0);
-                signal = offset - snoise_dim(dims, p).abs();
+                signal = offset - snoise_dim::<R>(dims, p).abs();
                 signal = signal * signal * weight;
-                val += signal * pwr;
+                val = R::madd(signal, pwr, val);
                 pwr *= roughness;
             }
             val
@@ -504,15 +526,16 @@ fn noise_select(
 }
 
 #[inline]
-fn random_offset(dims: u8, seed: f32) -> Vec4 {
+fn random_offset<R: Rounding>(dims: u8, seed: f32) -> Vec4 {
+    let offset = |h: f32| R::madd(h, 100.0, 100.0);
     if dims == 1 {
-        Vec4::new(0.0, 0.0, 0.0, 100.0 + hash_float_to_float(seed) * 100.0)
+        Vec4::new(0.0, 0.0, 0.0, offset(hash_float_to_float(seed)))
     } else {
         Vec4::new(
-            100.0 + hash_float2_to_float(seed, 0.0) * 100.0,
-            100.0 + hash_float2_to_float(seed, 1.0) * 100.0,
-            100.0 + hash_float2_to_float(seed, 2.0) * 100.0,
-            100.0 + hash_float2_to_float(seed, 3.0) * 100.0,
+            offset(hash_float2_to_float(seed, 0.0)),
+            offset(hash_float2_to_float(seed, 1.0)),
+            offset(hash_float2_to_float(seed, 2.0)),
+            offset(hash_float2_to_float(seed, 3.0)),
         )
     }
 }
@@ -522,7 +545,7 @@ fn random_offset(dims: u8, seed: f32) -> Vec4 {
     clippy::too_many_arguments,
     reason = "matches Cycles noise_select parameter list"
 )]
-pub(crate) fn eval_blender_noise(
+pub(crate) fn eval_blender_noise<R: Rounding>(
     vector: Vec3,
     w: f32,
     scale: f32,
@@ -543,19 +566,23 @@ pub(crate) fn eval_blender_noise(
     if distortion != 0.0 {
         let orig = p;
         if dimensions == 1 {
-            p.w += snoise_dim(1, orig + random_offset(1, 0.0)) * distortion;
+            p.w += snoise_dim::<R>(1, orig + random_offset::<R>(1, 0.0)) * distortion;
         } else {
-            p.x += snoise_dim(dimensions, orig + random_offset(dimensions, 0.0)) * distortion;
-            p.y += snoise_dim(dimensions, orig + random_offset(dimensions, 1.0)) * distortion;
+            p.x += snoise_dim::<R>(dimensions, orig + random_offset::<R>(dimensions, 0.0))
+                * distortion;
+            p.y += snoise_dim::<R>(dimensions, orig + random_offset::<R>(dimensions, 1.0))
+                * distortion;
             if dimensions >= 3 {
-                p.z += snoise_dim(dimensions, orig + random_offset(dimensions, 2.0)) * distortion;
+                p.z += snoise_dim::<R>(dimensions, orig + random_offset::<R>(dimensions, 2.0))
+                    * distortion;
             }
             if dimensions >= 4 {
-                p.w += snoise_dim(dimensions, orig + random_offset(dimensions, 3.0)) * distortion;
+                p.w += snoise_dim::<R>(dimensions, orig + random_offset::<R>(dimensions, 3.0))
+                    * distortion;
             }
         }
     }
-    let val = noise_select(
+    let val = noise_select::<R>(
         dimensions, p, detail, roughness, lacunarity, offset, gain, noise_type, normalize,
     );
     if !output_color {
@@ -565,9 +592,9 @@ pub(crate) fn eval_blender_noise(
     let s2 = s1 + 1.0;
     Vec3::new(
         val,
-        noise_select(
+        noise_select::<R>(
             dimensions,
-            p + random_offset(dimensions, s1),
+            p + random_offset::<R>(dimensions, s1),
             detail,
             roughness,
             lacunarity,
@@ -576,9 +603,9 @@ pub(crate) fn eval_blender_noise(
             noise_type,
             normalize,
         ),
-        noise_select(
+        noise_select::<R>(
             dimensions,
-            p + random_offset(dimensions, s2),
+            p + random_offset::<R>(dimensions, s2),
             detail,
             roughness,
             lacunarity,
@@ -632,7 +659,7 @@ pub(crate) fn eval_blender_wave(
     if distortion != 0.0 {
         let d = detail.clamp(0.0, 15.0);
         let dr = detail_roughness.max(0.0);
-        let fbm = noise_fbm(3, (p * detail_scale).extend(0.0), d, dr, 2.0, true);
+        let fbm = noise_fbm::<Bli>(3, (p * detail_scale).extend(0.0), d, dr, 2.0, true);
         n += distortion * (fbm * 2.0 - 1.0);
     }
     match profile {

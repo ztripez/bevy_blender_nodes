@@ -1410,7 +1410,7 @@ fn eval_blender_texture_vec3(node: &ExprNode, graph: &ExprGraph, ctx: &SurfaceSa
             noise_type,
             normalize,
             output_color,
-        } => crate::procedural::eval_blender_noise(
+        } => crate::procedural::eval_blender_noise::<crate::procedural::CyclesCpu>(
             eval_expr_vec3(*vector, graph, ctx),
             eval_expr_vec3(*w, graph, ctx).x,
             eval_expr_vec3(*scale, graph, ctx).x,
