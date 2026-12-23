@@ -406,7 +406,8 @@ pub enum GeoInstr {
     FieldNamedAttribute {
         /// Attribute name.
         name: String,
-        /// Optional explicit domain override.
+        /// Domain the attribute is stored on, when known (captured attributes). Evaluation
+        /// always reads in the field's evaluation domain, adapting from the stored domain.
         domain: Option<AttrDomainIr>,
         /// Expected value storage type.
         ty: AttrStorageType,

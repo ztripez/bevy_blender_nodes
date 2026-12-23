@@ -2082,9 +2082,10 @@ fn eval_field_attr_or_spatial_queries(
     ectx: EvalContext<'_>,
 ) -> Option<FieldVal> {
     match instr {
-        GeoInstr::FieldNamedAttribute { name, domain, ty } => {
-            let dom = domain.unwrap_or(ectx.domain);
-            let av = ectx.geo.attr_on_domain_full(dom, name, ectx.idx);
+        GeoInstr::FieldNamedAttribute { name, ty, .. } => {
+            // As Blender's attribute field inputs, the read adapts the stored attribute to the
+            // evaluation domain; the instruction's domain only records where it is stored.
+            let av = ectx.geo.attr_on_domain_full(ectx.domain, name, ectx.idx);
             Some(match ty {
                 AttrStorageType::Float => FieldVal::Float(av.as_f32()),
                 AttrStorageType::Int => FieldVal::Int(av.as_i32()),

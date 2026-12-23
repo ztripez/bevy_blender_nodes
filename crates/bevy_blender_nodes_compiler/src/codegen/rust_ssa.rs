@@ -2259,8 +2259,7 @@ fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<St
             SplineParamKind::Factor => "g.spline_parameter(dom, i).1",
             SplineParamKind::Index => "g.spline_parameter(dom, i).2",
         }.to_string()),
-        GeoInstr::FieldNamedAttribute { name, domain, ty } => {
-            let dom_e = domain.map_or("dom", domain_tokens);
+        GeoInstr::FieldNamedAttribute { name, ty, .. } => {
             let conv = match ty {
                 AttrStorageType::Float => "as_f32()",
                 AttrStorageType::Int => "as_i32()",
@@ -2271,7 +2270,7 @@ fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<St
                 AttrStorageType::Mat4 => "as_mat4()",
             };
             Some(format!(
-                "g.attr_on_domain_full({dom_e}, {name:?}, i).{conv}"
+                "g.attr_on_domain_full(dom, {name:?}, i).{conv}"
             ))
         }
         GeoInstr::FieldAttributeExists { name } => {

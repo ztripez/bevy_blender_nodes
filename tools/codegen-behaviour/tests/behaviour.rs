@@ -520,6 +520,17 @@ fn output_attributes_are_evaluated_before_any_is_stored() {
 }
 
 #[test]
+fn captured_point_values_adapt_to_the_read_domain() {
+    let geo = both("capture_read_on_other_domains");
+    // Point x is [0, 1, 3, 0, 1, 3]; faces average their corners' points.
+    assert_eq!(floats(&geo, Domain::Face, "face_x"), [0.5, 2.0]);
+    assert_eq!(
+        floats(&geo, Domain::Corner, "corner_x"),
+        [0., 1., 1., 0., 1., 3., 3., 1.]
+    );
+}
+
+#[test]
 fn star_outer_points_selection_stays_anonymous() {
     let geo = both("star_outer_points");
     let curves = geo.curves.as_deref();
