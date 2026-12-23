@@ -236,7 +236,7 @@ def grid_fixture(directory):
     (directory / "grid-reference.json").write_text(json.dumps(snapshots))
     ir = extractor.extract_project(obj, directory / "grid.bbn.json")
     assert ir["inputs"][0]["default_value"] == 3
-    # The panel has no material slot, so index zero is "no material".
+    # Index zero is always the "no material" entry; the panel has no slot to copy.
     assert [m["name"] for m in ir["materials"]] == ["", "Enamel"]
     return obj
 
@@ -657,7 +657,10 @@ def check_object_info_modifiers(directory):
 
 
 def check_no_first_material(directory):
-    """Without a first material slot, material index zero is an unnamed "no material" entry."""
+    """Material index zero is the unnamed "no material" entry of generated geometry.
+
+    It has Blender's default surface, or the object's first material's when there is one.
+    """
     red = bpy.data.materials.new("Smoke Red")
     red.use_nodes = True
     obj, _mod, tree, output = make_graph("Unpainted")
@@ -672,7 +675,9 @@ def check_no_first_material(directory):
     assert project["materials"][0]["raw_blender_tree"] is None
     obj.data.materials.append(red)
     project = extractor.extract_project(obj, directory / "unpainted.bbn.json", export_pack=False)
-    assert [record["name"] for record in project["materials"]] == ["Smoke Red"]
+    none, painted = project["materials"]
+    assert (none["name"], painted["name"]) == ("", "Smoke Red")
+    assert none["raw_blender_tree"] == painted["raw_blender_tree"] is not None
     bpy.data.objects.remove(obj)
     bpy.data.materials.remove(red)
 

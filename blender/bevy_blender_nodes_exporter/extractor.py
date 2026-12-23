@@ -1,5 +1,6 @@
 """Export a Geometry Nodes modifier, referenced datablocks and shader graphs to schema 2 IR."""
 
+import copy
 import json
 from pathlib import Path
 import struct
@@ -374,6 +375,13 @@ NO_MATERIAL = {"name": "", "double_sided": True, "alpha_mode": "Opaque", "textur
                "raw_blender_tree": None, "openpbr": None, "expressions": None}
 
 
+def no_material_record(records, first_index):
+    """The unnamed "no material" entry: the object's first material's surface, or the default."""
+    if first_index is None:
+        return dict(NO_MATERIAL)
+    return {**copy.deepcopy(records[first_index]), "name": ""}
+
+
 def material_record(mat, root, targets, out_dir, export_pack, shader_groups, image_paths):
     """Capture a material graph and its nested groups and external texture bindings."""
     tree = mat.node_tree
@@ -475,21 +483,18 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         geo_trees[tree.name] = record
 
     objects, collections, material_set, collection_excluded, object_targets = references
-    # Material index zero is the default for generated primitives. Give the
-    # object's first material slot that index when one is assigned. Without one,
-    # index zero is "no material", like the empty slot Blender's Set Material
-    # adds so that unselected faces keep the default material.
+    # Blender keeps materials per mesh, and a generated mesh has none: joined with a mesh
+    # that has materials, its faces take an empty slot. Index zero is that "no material"
+    # entry, the default for generated geometry, so it stays apart from every real
+    # material. It renders as the object's first material, or Blender's default surface.
     materials = sorted(material_set, key=lambda m: m.name)
     first = root_obj.material_slots[0].material if root_obj.material_slots else None
-    if first in materials:
-        materials.remove(first)
-        materials.insert(0, first)
-    elif materials and first is None:
+    if materials:
         materials.insert(0, None)
     material_index = {mat: idx for idx, mat in enumerate(materials) if mat is not None}
     shader_groups, image_paths = {}, {}
     material_records = [material_record(mat, root_obj, targets, out_dir, export_pack, shader_groups, image_paths)
-                        if mat is not None else NO_MATERIAL for mat in materials]
+                        if mat is not None else None for mat in materials]
 
     def read_mesh(obj):
         slots = [material_index.get(s.material, 0) for s in obj.material_slots]
@@ -516,6 +521,8 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         for node in material_records[material_index[mat]]["raw_blender_tree"]["nodes"]:
             if node["bl_idname"] == "ShaderNodeAmbientOcclusion":
                 node["properties"]["bbn_baked_ao"] = True
+    if materials:
+        material_records[0] = no_material_record(material_records, material_index.get(first))
     if blobs:
         with (out_dir / "prototypes.pack").open("wb") as stream:
             stream.write(b"BBNDPK02" + struct.pack("<I", len(blobs)))

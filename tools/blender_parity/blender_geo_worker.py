@@ -201,10 +201,7 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     # geo-bevy's face materials index the project-wide `materials` name table, while Blender's
     # `material_index` is local to each mesh's slot list. Rebuild the slots from the expected
     # mesh and point every face at the slot holding its material, appending materials Blender
-    # does not have; a face with a different material still gets a different index. Index 0 is
-    # the exporter's default for generated geometry (the object's first slot), so when its name
-    # holds no slot it stays on slot 0, as it always did. An object without a first material
-    # gets an unnamed index 0 instead, which goes to an empty slot.
+    # does not have; a face with a different material still gets a different index.
     exp_mats = list(expected_mesh.materials)
     for mat in exp_mats:
         mesh.materials.append(mat)
@@ -217,25 +214,16 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     for global_index, mat_name in enumerate(geo_mats):
         if mat_name == "":
             continue
-        if mat_name not in slot_of and global_index == 0 and exp_mats:
-            local_index[0] = 0
-            continue
         if mat_name not in slot_of:
             mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(mat_name)
             mesh.materials.append(mat)
             slot_of[mat_name] = len(mesh.materials) - 1
         local_index[global_index] = slot_of[mat_name]
-    # The exporter's "no material" entry (empty name) is Blender's empty slot, or no slot at all.
+    # The exporter's "no material" entry (empty name) is Blender's empty slot. A mesh without
+    # one gives faces that have no material index 0, as Blender does.
     if "" in geo_mats:
         slots = list(mesh.materials)
-        if None in slots:
-            empty = slots.index(None)
-        elif slots:
-            mesh.materials.append(None)
-            empty = len(slots)
-        else:
-            empty = 0
-        local_index[geo_mats.index("")] = empty
+        local_index[geo_mats.index("")] = slots.index(None) if None in slots else 0
 
     face_materials = [local_index.get(m, m) for m in mesh_data.get("face_materials", [])]
     if len(face_materials) == len(mesh.polygons) and len(mesh.polygons) > 0:
