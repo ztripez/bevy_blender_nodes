@@ -362,7 +362,7 @@
       "detail": "Some values of the point attributes are different"
     },
     "geo:closure/simple_closure": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeTransform",
         "NodeClosureInput",
@@ -371,7 +371,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Rotation (NodeTreeInterface): unsupported exposed parameter type Rotation"
+      "detail": "Same"
     },
     "geo:curve_primitives/bezier_segment": {
       "status": "PASS",
@@ -1286,7 +1286,7 @@
       "detail": "Same"
     },
     "geo:geometry/array_rotation": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeBoundBox",
         "GeometryNodeInputIndex",
@@ -1299,7 +1299,7 @@
         "ShaderNodeMix",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Array::Rotation (NodeTreeInterface): unsupported exposed parameter type Rotation"
+      "detail": "Same"
     },
     "geo:geometry/bake_anonymous_attributes": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1342,14 +1342,14 @@
       "detail": "Same"
     },
     "geo:geometry/convex_hull": {
-      "status": "XFAIL_COMPARE",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "GeometryNodeConvexHull",
         "GeometryNodeRealizeInstances",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of edges is different"
+      "detail": "Error: two-stage evaluation topology diverged from full evaluation (verts 66 vs 66, faces 123 vs 123)"
     },
     "geo:geometry/convex_hull_other_geometry_types": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -3133,7 +3133,7 @@
       "detail": "[Error] Extrude and Scale::Scale Elements.001 (GeometryNodeScaleElements): `Scale Mode` value Str(\"Single Axis\") is unsupported (expected Str(\"Uniform\"))"
     },
     "geo:mesh/extrude/edge_corner_propagation": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -3142,10 +3142,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Edge Corner Interpolation.Selection: modifier attribute inputs are unsupported"
+      "detail": "The number of points is different"
     },
     "geo:mesh/extrude/edge_corner_selection_propagation": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputVector",
         "FunctionNodeRandomValue",
@@ -3156,10 +3156,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Geometry Nodes.019.Tube Selection: modifier attribute inputs are unsupported"
+      "detail": "Same"
     },
     "geo:mesh/extrude/edge_distribute_propagation": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3172,10 +3172,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Edge and Distribute Points.Density Factor: modifier attribute inputs are unsupported"
+      "detail": "[Error] Edge and Distribute Points::Distribute Points on Faces (GeometryNodeDistributePointsOnFaces): linked `Density Factor` input is unsupported"
     },
     "geo:mesh/extrude/edge_edge_selection_propagation_1": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeInputVector",
         "GeometryNodeCaptureAttribute",
@@ -3192,10 +3192,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Geometry Nodes.018.Tube Selection: modifier attribute inputs are unsupported"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/edge_edge_selection_propagation_2": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeBooleanMath",
         "FunctionNodeCompare",
@@ -3215,10 +3215,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Geometry Nodes.017.Tube Selection: modifier attribute inputs are unsupported"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/edge_face_orientation_1": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -3227,7 +3227,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Simple Extrude.Selection: modifier attribute inputs are unsupported"
+      "detail": "The number of points is different"
     },
     "geo:mesh/extrude/edge_face_propagation": {
       "status": "PASS",
@@ -3468,7 +3468,7 @@
       "detail": "Same"
     },
     "geo:mesh/extrude/random_grid_and_distribute": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_UNSUPPORTED_VALIDATE",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeRandomValue",
@@ -3485,10 +3485,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Random Grid Extrude.Density Factor: modifier attribute inputs are unsupported"
+      "detail": "[Error] Random Grid Extrude::Distribute Points on Faces (GeometryNodeDistributePointsOnFaces): linked `Density Factor` input is unsupported"
     },
     "geo:mesh/extrude/region_edge_propagation": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeCurvePrimitiveCircle",
@@ -3503,7 +3503,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Geometry Nodes.020.Value: modifier attribute inputs are unsupported"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/extrude/region_third_edge_type": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -3516,7 +3516,7 @@
       "detail": "Tests.1: mesh prototypes with modifiers are unsupported"
     },
     "geo:mesh/extrude/simple_random_grid": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeRandomValue",
@@ -3531,7 +3531,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Extrude Grid Random.Density Factor: modifier attribute inputs are unsupported"
+      "detail": "Some attributes with the same name have different types"
     },
     "geo:mesh/extrude/sphere_set_material": {
       "status": "XFAIL_COMPARE",
@@ -3548,7 +3548,7 @@
       "detail": "Some values of the face attributes are different"
     },
     "geo:mesh/extrude/vertex_extrude_and_propagate": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3565,7 +3565,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Geometry Nodes.002.Tube Selection: modifier attribute inputs are unsupported"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/face_area": {
       "status": "PASS",
@@ -4377,7 +4377,7 @@
       "detail": "Same"
     },
     "geo:simulation/anonymous_attribute_through_border": {
-      "status": "XFAIL_UNSUPPORTED_EXPORT",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeJoinGeometry",
@@ -4389,7 +4389,7 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "Geometry Nodes.Density: modifier attribute inputs are unsupported"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:simulation/index_of_nearest": {
       "status": "PASS",
