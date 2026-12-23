@@ -187,8 +187,8 @@ def curves_geometry(name, curves):
                                                           "handle_type_right", "nurbs_weight")}
     curve = {k: curves_layer(curves, k, n_curves) for k in ("curve_type", "cyclic", "resolution",
                                                           "nurbs_order", "knots_mode", "normal_mode")}
-    if np.any(curve["normal_mode"] != 0):
-        raise ValueError(f"{name}: curves with a Z Up or Free normal mode are unsupported")
+    if np.any(curve["normal_mode"] == 2):
+        raise ValueError(f"{name}: curves with a Free normal mode are unsupported")
     splines = []
     for i in range(n_curves):
         kind = int(curve["curve_type"][i])
@@ -209,6 +209,8 @@ def curves_geometry(name, curves):
             points.append(rec)
         entry = {"spline_type": CURVES_TYPES[kind], "resolution_u": int(curve["resolution"][i]),
                  "cyclic": bool(curve["cyclic"][i]), "points": points}
+        if curve["normal_mode"][i] == 1:
+            entry["normal_mode"] = "Z_UP"
         if nurbs:
             knots = int(curve["knots_mode"][i])
             if not 0 <= knots < len(CURVES_KNOTS_MODES):

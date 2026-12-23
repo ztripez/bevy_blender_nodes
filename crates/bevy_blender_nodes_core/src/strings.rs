@@ -145,9 +145,57 @@ fn char_len(text: &str, end: usize) -> i32 {
     i32::try_from(text[..end].chars().count()).unwrap_or(i32::MAX)
 }
 
+mod case;
+
+pub use case::{char_to_lower, char_to_upper};
+
+/// Blender `FunctionNodeSliceString`: characters `[position, position + length)`, with both
+/// bounds clamped to `0..=len`.
+#[must_use]
+pub fn slice_string(text: &str, position: i32, length: i32) -> String {
+    let start = position.max(0) as usize;
+    let end = position.saturating_add(length).max(0) as usize;
+    text.chars()
+        .skip(start)
+        .take(end.saturating_sub(start))
+        .collect()
+}
+
+/// Blender `FunctionNodeSetStringCase`: maps each code point on its own, like
+/// `BLI_str_utf32_char_to_upper` and `BLI_str_utf32_char_to_lower`.
+#[must_use]
+pub fn set_string_case(text: &str, upper: bool) -> String {
+    text.chars()
+        .map(|c| {
+            let code = u32::from(c);
+            let mapped = if upper {
+                char_to_upper(code)
+            } else {
+                char_to_lower(code)
+            };
+            char::from_u32(mapped).unwrap_or(c)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slice_clamps_both_bounds() {
+        assert_eq!(slice_string("héllo", 1, 3), "éll");
+        assert_eq!(slice_string("hello", -2, 4), "he");
+        assert_eq!(slice_string("hello", 3, 10), "lo");
+        assert_eq!(slice_string("hello", 2, -1), "");
+    }
+
+    #[test]
+    fn case_maps_one_code_point_at_a_time() {
+        assert_eq!(set_string_case("aßÿ é ǆ Ωω ж", true), "AßŸ É Ǆ ΩΩ Ж");
+        assert_eq!(set_string_case("ABÀ Ÿ Ǆ ΩΩ Ж", false), "abà ÿ ǆ ωω ж");
+        assert_eq!(char_to_upper(0xF7), 0xF7);
+    }
 
     #[test]
     fn split_keeps_empty_parts() {

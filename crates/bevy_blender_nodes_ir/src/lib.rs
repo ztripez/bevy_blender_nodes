@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod drivers;
+pub mod font;
 pub mod graph;
 pub mod pack;
 pub mod project;
@@ -10,6 +11,7 @@ pub use drivers::{
     ObjectTransformDriverIr, ShaderSocketDriverIr, ShapeKeyDriverIr, TransformChannelIr,
     parse_driver_expr,
 };
+pub use font::{FontIr, GlyphIr};
 pub use graph::{
     AssetInputIr, ColorRampIr, ColorRampStopIr, CurveMapIr, DynamicItemIr, ExecStage, GeoTreeIr,
     GraphNodeIr, InputSourceIr, NodeLinkIr, NodeSocketIr, RawShaderTreeIr, SocketValue, ValueType,

@@ -61,6 +61,9 @@ pub struct BezierSplineIr {
     pub weights: Vec<f32>,
     /// Ordered control points.
     pub points: Vec<BezierPointIr>,
+    /// Normal mode (`Z_UP`); absent means `MINIMUM_TWIST`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_mode: Option<String>,
 }
 
 /// Extracted Blender `CURVE` or `CURVES` datablock referenced by `GeometryNodeObjectInfo`.
@@ -348,6 +351,9 @@ pub struct ProjectIr {
     /// Images read by geometry nodes, keyed by image name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub geo_images: BTreeMap<String, GeoImageIr>,
+    /// Fonts read by `String to Curves`, keyed by font name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fonts: BTreeMap<String, crate::font::FontIr>,
     /// F-Curve drivers on the root object's own transform channels.
     #[serde(default)]
     pub root_drivers: Vec<ObjectTransformDriverIr>,
@@ -395,6 +401,7 @@ impl ProjectIr {
             object_world_transforms: BTreeMap::new(),
             collections: BTreeMap::new(),
             geo_images: BTreeMap::new(),
+            fonts: BTreeMap::new(),
             root_drivers: Vec::new(),
             modifier_drivers: Vec::new(),
             variants: BTreeMap::new(),

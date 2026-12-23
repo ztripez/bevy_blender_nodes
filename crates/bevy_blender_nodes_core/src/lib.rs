@@ -13,6 +13,7 @@ pub mod primitives;
 pub mod rotations;
 pub mod scale_elements;
 pub mod strings;
+pub mod text;
 pub mod triangulate;
 pub mod volume;
 pub use triangulate::QuadSplit;

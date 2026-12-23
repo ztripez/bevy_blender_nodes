@@ -6,7 +6,7 @@ import struct
 
 import bpy
 
-from . import drivers, graphs, mesh, occlusion
+from . import drivers, fonts, graphs, mesh, occlusion
 
 
 def get_modifier(root):
@@ -559,6 +559,7 @@ def write_project(root_obj, out_json_path, export_pack):
         "output_attributes": output_attributes(modifier),
         "geo_images": {im.name: geo_image_record(im)
                        for im in sorted(collect_geo_images(trees, modifier), key=lambda im: im.name)},
+        "fonts": fonts.export_fonts(trees, geo_trees, inputs),
     }
     out_json_path.write_text(json.dumps(project, indent=2, allow_nan=False), encoding="utf-8")
     return project
