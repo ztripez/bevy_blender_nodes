@@ -133,13 +133,13 @@
       "detail": "Same"
     },
     "geo:attributes/modifier_write_to_position": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInputIndex",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:attributes/remove_named_attribute": {
       "status": "PASS",
@@ -183,7 +183,7 @@
       "detail": "Same"
     },
     "geo:attributes/transfer_attribute": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeIntegerMath",
         "FunctionNodeRandomValue",
@@ -197,7 +197,7 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:attributes/write_to_vertex_group_simple": {
       "status": "PASS",
@@ -220,7 +220,7 @@
       "detail": "Same"
     },
     "geo:closure/capture_anonymous_attribute": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -232,7 +232,7 @@
         "NodeGroupOutput",
         "ShaderNodeValue"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:closure/capture_group_inputs_directly": {
       "status": "PASS",
@@ -302,7 +302,7 @@
       "detail": "Same"
     },
     "geo:closure/output_anonymous_attribute": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeExtrudeMesh",
         "GeometryNodeRepeatInput",
@@ -314,7 +314,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:closure/pass_through": {
       "status": "PASS",
@@ -345,10 +345,10 @@
         "NodeEvaluateClosure",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:closure/recursive_closure": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeMeshCylinder",
@@ -359,7 +359,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:closure/simple_closure": {
       "status": "PASS",
@@ -543,13 +543,13 @@
       "detail": "Same"
     },
     "geo:curves/curve_to_mesh_simple_caps": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeObjectInfo",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:curves/curve_to_points": {
       "status": "XFAIL_COMPARE",
@@ -600,7 +600,7 @@
       "detail": "Same"
     },
     "geo:curves/curve_trim": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurvePrimitiveCircle",
         "GeometryNodeCurveToMesh",
@@ -612,7 +612,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Same"
     },
     "geo:curves/deform_curves_on_surface": {
       "status": "PASS",
@@ -745,7 +745,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:curves/interpolate_curves/single_group_no_up": {
       "status": "PASS",
@@ -791,33 +791,33 @@
       "detail": "Same"
     },
     "geo:curves/mesh_to_curve": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeMeshToCurve",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Same"
     },
     "geo:curves/normals_free_normal_input": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeObjectInfo",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:curves/normals_free_nurbs": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeObjectInfo",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:curves/nurbs_to_bezier": {
       "status": "PASS",
@@ -897,14 +897,14 @@
       "detail": "Same"
     },
     "geo:curves/reverse_bezier_curves": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeObjectInfo",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The geometries are the same up to a change of indices"
+      "detail": "Same"
     },
     "geo:curves/sample_curves": {
       "status": "PASS",
@@ -960,7 +960,7 @@
       "detail": "Same"
     },
     "geo:curves/spline_parameter": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeInputVector",
@@ -978,10 +978,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:curves/string_to_curves_overflow": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputString",
         "GeometryNodeCurveToMesh",
@@ -995,10 +995,10 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
+      "detail": "Same"
     },
     "geo:curves/string_to_curves_pivot_point": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeJoinGeometry",
@@ -1010,10 +1010,10 @@
         "NodeGroupOutput",
         "ShaderNodeCombineXYZ"
       ],
-      "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
+      "detail": "Same"
     },
     "geo:curves/tangent_normal": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeAlignEulerToVector",
         "GeometryNodeInputIndex",
@@ -1028,7 +1028,7 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:curves/tangents_robust": {
       "status": "PASS",
@@ -1142,7 +1142,7 @@
       "detail": "Stroke: unsupported Object Info target type GREASEPENCIL"
     },
     "geo:foreach_geometry_element_zone/empty_zones": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeForeachGeometryElementInput",
         "GeometryNodeForeachGeometryElementOutput",
@@ -1152,7 +1152,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:foreach_geometry_element_zone/iteration_domains": {
       "status": "PASS",
@@ -1342,14 +1342,14 @@
       "detail": "Same"
     },
     "geo:geometry/convex_hull": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeConvexHull",
         "GeometryNodeRealizeInstances",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Error: two-stage evaluation topology diverged from full evaluation (verts 66 vs 66, faces 123 vs 123)"
+      "detail": "The geometries are the same up to a change of indices"
     },
     "geo:geometry/convex_hull_other_geometry_types": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1408,7 +1408,7 @@
       "detail": "The number of points is different"
     },
     "geo:geometry/delete_geometry_propogate_corner_attribute": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -1419,7 +1419,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeValToRGB"
       ],
-      "detail": "The number of corners is different"
+      "detail": "Same"
     },
     "geo:geometry/domain_size": {
       "status": "PASS",
@@ -1490,7 +1490,7 @@
       "detail": "[Error] Geometry Nodes::Object Info (GeometryNodeObjectInfo): `As Instance` value Bool(true) is unsupported (expected Bool(false))"
     },
     "geo:geometry/duplicate_elements_mesh_edges": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurvePrimitiveQuadrilateral",
         "GeometryNodeCurveToMesh",
@@ -1502,10 +1502,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Same"
     },
     "geo:geometry/duplicate_elements_mesh_faces": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeDuplicateElements",
         "GeometryNodeInputNormal",
@@ -1514,7 +1514,7 @@
         "NodeGroupOutput",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:geometry/duplicate_elements_mesh_points": {
       "status": "PASS",
@@ -1527,7 +1527,7 @@
       "detail": "Same"
     },
     "geo:geometry/duplicate_elements_pointcloud_points": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeDistributePointsOnFaces",
         "GeometryNodeDuplicateElements",
@@ -1544,7 +1544,7 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeVectorMath"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:geometry/join_geometry_suzanne_cube": {
       "status": "PASS",
@@ -1646,7 +1646,7 @@
       "detail": "Some values of the point attributes are different"
     },
     "geo:geometry/realize_instances_materials": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCollectionInfo",
         "GeometryNodeInstanceOnPoints",
@@ -1654,7 +1654,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Same"
     },
     "geo:geometry/realize_instances_two_curves": {
       "status": "PASS",
@@ -1844,7 +1844,7 @@
       "detail": "Same"
     },
     "geo:instance/instance_on_points": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeGeometryToInstance",
         "GeometryNodeInstanceOnPoints",
@@ -1856,10 +1856,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:instance/instance_on_points_in_instances": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInstanceOnPoints",
         "GeometryNodeJoinGeometry",
@@ -1869,10 +1869,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:instance/instance_to_points": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeInstanceOnPoints",
@@ -1883,10 +1883,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Same"
     },
     "geo:instance/instance_transforms": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInputInstanceRotation",
         "GeometryNodeInputInstanceScale",
@@ -1899,7 +1899,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Same"
     },
     "geo:instance/realize_instances_depth": {
       "status": "XFAIL_COMPARE",
@@ -2072,7 +2072,7 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeMath"
       ],
-      "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Value to String (FunctionNodeValueToString): list operands of string nodes are unsupported"
     },
     "geo:list/to_single_value": {
       "status": "XFAIL_COMPARE",
@@ -3043,7 +3043,7 @@
       "detail": "Same"
     },
     "geo:mesh/dual_mesh_propagate_attributes": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3051,7 +3051,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/dual_mesh_suzanne": {
       "status": "PASS",
@@ -3063,14 +3063,14 @@
       "detail": "Same"
     },
     "geo:mesh/edge_angle": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInputMeshEdgeAngle",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/edge_angle_signed_big_face": {
       "status": "PASS",
@@ -3115,7 +3115,7 @@
       "detail": "Same"
     },
     "geo:mesh/extrude/complex_extrude_and_scale": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeBooleanMath",
         "GeometryNodeCaptureAttribute",
@@ -3130,7 +3130,7 @@
         "NodeReroute",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Some values of the face attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/edge_corner_propagation": {
       "status": "XFAIL_COMPARE",
@@ -3142,7 +3142,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/extrude/edge_corner_selection_propagation": {
       "status": "PASS",
@@ -3159,7 +3159,7 @@
       "detail": "Same"
     },
     "geo:mesh/extrude/edge_distribute_propagation": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3172,7 +3172,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Edge and Distribute Points::Distribute Points on Faces (GeometryNodeDistributePointsOnFaces): linked `Density Factor` input is unsupported"
+      "detail": "Same"
     },
     "geo:mesh/extrude/edge_edge_selection_propagation_1": {
       "status": "XFAIL_COMPARE",
@@ -3192,7 +3192,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Some attributes with the same name have different types"
     },
     "geo:mesh/extrude/edge_edge_selection_propagation_2": {
       "status": "XFAIL_COMPARE",
@@ -3215,10 +3215,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Some attributes with the same name have different types"
     },
     "geo:mesh/extrude/edge_face_orientation_1": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeExtrudeMesh",
@@ -3227,7 +3227,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/edge_face_propagation": {
       "status": "PASS",
@@ -3281,7 +3281,7 @@
       "detail": "Same"
     },
     "geo:mesh/extrude/face_extrude_and_scale": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3295,10 +3295,10 @@
         "ShaderNodeMath",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/face_individual_selection_propagation_1": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3308,10 +3308,10 @@
         "NodeGroupOutput",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/face_individual_selection_propagation_2": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3320,10 +3320,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/face_individual_selection_propagation_3": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3332,10 +3332,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/face_not_even_set_material": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeExtrudeMesh",
@@ -3343,10 +3343,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the face attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/face_selection_propagation_1": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3356,10 +3356,10 @@
         "NodeGroupOutput",
         "ShaderNodeSeparateXYZ"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/face_selection_propagation_2": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3368,10 +3368,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/face_selection_propagation_3": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "GeometryNodeCaptureAttribute",
@@ -3380,10 +3380,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/faces_corner_interpolation": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3391,10 +3391,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/flip_faces": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeInputVector",
@@ -3409,10 +3409,10 @@
         "NodeReroute",
         "ShaderNodeVectorMath"
       ],
-      "detail": "The geometries are the same up to a change of indices"
+      "detail": "Same"
     },
     "geo:mesh/extrude/individual_shade_smooth_propagate": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeInputVector",
         "FunctionNodeRandomValue",
@@ -3429,10 +3429,10 @@
         "ShaderNodeMath",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/indivudual_corner_color_propagate": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3446,7 +3446,7 @@
         "ShaderNodeMath",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/loose_edge_vert_extrude": {
       "status": "PASS",
@@ -3468,7 +3468,7 @@
       "detail": "Same"
     },
     "geo:mesh/extrude/random_grid_and_distribute": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeRandomValue",
@@ -3485,7 +3485,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Random Grid Extrude::Distribute Points on Faces (GeometryNodeDistributePointsOnFaces): linked `Density Factor` input is unsupported"
+      "detail": "Some attributes with the same name have different types"
     },
     "geo:mesh/extrude/region_edge_propagation": {
       "status": "XFAIL_COMPARE",
@@ -3503,7 +3503,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/extrude/region_third_edge_type": {
       "status": "PASS",
@@ -3534,7 +3534,7 @@
       "detail": "Some attributes with the same name have different types"
     },
     "geo:mesh/extrude/sphere_set_material": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeExtrudeMesh",
@@ -3545,7 +3545,7 @@
         "GeometryNodeSwitch",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the face attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/extrude/vertex_extrude_and_propagate": {
       "status": "XFAIL_COMPARE",
@@ -3565,7 +3565,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Some attributes with the same name have different types"
     },
     "geo:mesh/face_area": {
       "status": "PASS",
@@ -3616,7 +3616,7 @@
       "detail": "Same"
     },
     "geo:mesh/fill_curve_edges_deduplication": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeDualMesh",
         "GeometryNodeFillCurve",
@@ -3626,10 +3626,10 @@
         "GeometryNodeStringToCurves",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/flip_faces": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeCaptureAttribute",
@@ -3638,7 +3638,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/material_selection": {
       "status": "XFAIL_COMPARE",
@@ -3656,7 +3656,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Some attributes with the same name have different types"
     },
     "geo:mesh/mesh_island_random_color": {
       "status": "PASS",
@@ -3708,7 +3708,7 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "The number of points is different"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/sample_nearest_surface": {
       "status": "XFAIL_COMPARE",
@@ -3722,7 +3722,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/sample_uv_surface": {
       "status": "XFAIL_COMPARE",
@@ -3736,7 +3736,7 @@
         "NodeGroupOutput",
         "ShaderNodeVectorMath"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/set_position_normals_update": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -3884,23 +3884,23 @@
       "detail": "test_object: additional enabled modifiers are outside the export profile"
     },
     "geo:mesh/subdivision/color_attribute": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/subdivision/crease_duplicated": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/subdivision/custom_normals": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -3915,41 +3915,41 @@
       "detail": "test_object: expected one Geometry Nodes modifier, found 2"
     },
     "geo:mesh/subdivision/loose_verts_edges": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/subdivision/subdivide": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeRealizeInstances",
         "GeometryNodeSubdivideMesh",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The geometries are the same up to a change of indices"
+      "detail": "Same"
     },
     "geo:mesh/subdivision/subdivision_surface": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the corner attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/subdivision/vertex_groups": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeSubdivisionSurface",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:mesh/triangulate": {
       "status": "PASS",
@@ -3962,7 +3962,7 @@
       "detail": "Same"
     },
     "geo:mesh/triangulate/mixed": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeDuplicateElements",
@@ -3979,19 +3979,19 @@
         "NodeGroupOutput",
         "ShaderNodeMath"
       ],
-      "detail": "The edge topology is different"
+      "detail": "Same"
     },
     "geo:mesh/triangulate/more_deduplication": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeTriangulate",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The edge topology is different"
+      "detail": "Same"
     },
     "geo:mesh/triangulate/ngons": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeJoinGeometry",
         "GeometryNodeSetPosition",
@@ -3999,10 +3999,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The edge topology is different"
+      "detail": "Same"
     },
     "geo:mesh/triangulate/quads_modes": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeInputNamedAttribute",
@@ -4013,10 +4013,10 @@
         "NodeGroupOutput",
         "ShaderNodeVectorMath"
       ],
-      "detail": "The edge topology is different"
+      "detail": "Same"
     },
     "geo:mesh/triangulate/quads_selection": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeMeshCube",
@@ -4024,7 +4024,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The edge topology is different"
+      "detail": "Same"
     },
     "geo:mesh/triangulate/triangle_deduplication": {
       "status": "PASS",
@@ -4052,13 +4052,13 @@
       "detail": "Same"
     },
     "geo:mesh/triangulate_deduplication": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeTriangulate",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The edge topology is different"
+      "detail": "Same"
     },
     "geo:mesh/uv_tangent": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -4228,17 +4228,17 @@
       "detail": "missing test_object or expected_object"
     },
     "geo:points/point_distribute": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeDistributePointsOnFaces",
         "GeometryNodePointsToVertices",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:points/point_instance": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInstanceOnPoints",
         "GeometryNodeObjectInfo",
@@ -4246,7 +4246,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Same"
     },
     "geo:points/points_to_curves": {
       "status": "PASS",
@@ -4442,7 +4442,7 @@
       "detail": "Same"
     },
     "geo:simulation/simple_particles": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInputSceneTime",
         "GeometryNodeJoinGeometry",
@@ -4455,7 +4455,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Same"
     },
     "geo:simulation/two_simulations": {
       "status": "PASS",
@@ -4650,7 +4650,7 @@
       "detail": "The number of points is different"
     },
     "geo:utilities/join_bundle": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeGeometryToInstance",
         "GeometryNodeInstanceOnPoints",
@@ -4665,7 +4665,7 @@
         "NodeJoinBundle",
         "NodeSeparateBundle"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:utilities/math_add": {
       "status": "PASS",
@@ -4739,7 +4739,7 @@
       "detail": "Same"
     },
     "geo:utilities/menu_switch_selection": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeIntegerMath",
         "GeometryNodeCurveToMesh",
@@ -4756,7 +4756,7 @@
         "NodeFrame",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::String to Curves (GeometryNodeStringToCurves): unsupported Geometry Node `GeometryNodeStringToCurves` in the supported profile"
+      "detail": "Same"
     },
     "geo:utilities/menu_switch_variations": {
       "status": "PASS",
@@ -4809,7 +4809,7 @@
       "detail": "Same"
     },
     "geo:utilities/split_string": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeSplitString",
@@ -4820,10 +4820,10 @@
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Compare (FunctionNodeCompare): list operands of string nodes are unsupported"
+      "detail": "Same"
     },
     "geo:utilities/string_case": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeCompare",
         "FunctionNodeIntegerMath",
@@ -4835,10 +4835,10 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "[Error] Geometry Nodes::Set String Case.001 (FunctionNodeSetStringCase): unsupported Geometry Node `FunctionNodeSetStringCase` in the supported profile"
+      "detail": "Same"
     },
     "geo:utilities/string_to_from_value": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeBooleanMath",
         "FunctionNodeCombineColor",
@@ -4876,7 +4876,7 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Hex to Color::Slice String (FunctionNodeSliceString): unsupported Geometry Node `FunctionNodeSliceString` in the supported profile"
+      "detail": "Same"
     },
     "geo:utilities/string_to_value_invalid": {
       "status": "PASS",
@@ -4934,7 +4934,7 @@
       "detail": "Same"
     },
     "geo:vector/radial_tiling": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInputPosition",
         "GeometryNodeStoreNamedAttribute",
@@ -4944,10 +4944,10 @@
         "ShaderNodeRadialTiling",
         "ShaderNodeVectorMath"
       ],
-      "detail": "The geometries are the same up to a change of indices"
+      "detail": "Same"
     },
     "geo:vector/vector_map_range": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeRandomValue",
         "GeometryNodeInstanceOnPoints",
@@ -4966,10 +4966,10 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeValue"
       ],
-      "detail": "The sets of attribute ids are different"
+      "detail": "Same"
     },
     "geo:vector/vector_map_range_plane": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeInputPosition",
         "GeometryNodeSubdivideMesh",
@@ -4978,7 +4978,7 @@
         "ShaderNodeMapRange",
         "ShaderNodeVectorMath"
       ],
-      "detail": "Some values of the face attributes are different"
+      "detail": "Same"
     },
     "geo:volume/clip_grid": {
       "status": "XFAIL_COMPARE",
