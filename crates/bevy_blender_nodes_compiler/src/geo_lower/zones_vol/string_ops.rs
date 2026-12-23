@@ -184,12 +184,12 @@ pub(super) fn rust_expr(
             format!("volume::split_string(&({t}).as_string(), &({sep}).as_string())")
         }
         StringOpKind::Float { length } => {
-            let field = if length { 1 } else { 0 };
+            let field = u8::from(length);
             format!("volume::string_to_float(&({t}).as_string()).{field}")
         }
         StringOpKind::Int { length } => {
             let base = rust_ssa::call_field_as(arg, kinds, RustValKind::Int, "g", "dom", "i");
-            let field = if length { 1 } else { 0 };
+            let field = u8::from(length);
             format!("volume::string_to_int(&({t}).as_string(), {base}).{field}")
         }
     };

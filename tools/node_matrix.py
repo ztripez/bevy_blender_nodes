@@ -185,6 +185,8 @@ GEO_PARTIAL: dict[str, str] = {
     "FunctionNodeInputColor": "RGB only. Alpha is not represented in geometry fields.",
     "FunctionNodeRandomValue": "`FLOAT`, `INT`, `BOOLEAN`, `FLOAT_VECTOR` only.",
     "FunctionNodeSeparateColor": "`RGB` mode and channels only (`HSV`/`HSL` and the `Alpha` output rejected).",
+    "FunctionNodeSplitString": "The list is a runtime value; it cannot feed constant-string sinks (attribute names, Compare, string queries).",
+    "FunctionNodeStringToValue": "A runtime result cannot feed constant-string sinks; parsing reimplements `fast_float` and `std::from_chars` rules.",
     "FunctionNodeValueToString": "Runtime strings only; cannot feed constant-string sinks (read/remove attribute names, Compare, string queries).",
     "NodeEvaluateClosure": "The closure must resolve at compile time (not picked by Switch or read from a bundle, list or zone item), else it is rejected; recursion stops after 3 levels.",
     "NodeGetNestedBundlePaths": "`Bundle Type` mode is rejected.",
