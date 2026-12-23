@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Expanded node coverage. 202 of Blender 5.2's own Geometry and Shader Nodes test files now match Blender, up from 37: 102 geometry, 100 shader. [`docs/NODE_MATRIX.md`](docs/NODE_MATRIX.md) lists every built-in node with its status and limitations. [`docs/PARITY_REPORT.md`](docs/PARITY_REPORT.md) lists each test file's result. New nodes include Mesh Boolean, volume grids, strings, images and most remaining shader textures. Grease Pencil, volume and hair shading, Shader to RGB, Deform Curves on Surface, Sample Sound Frequencies and XPBD Solver are out of scope for this release, and any graph that uses them is rejected with an error.
+- Added Mesh Bevel for vertices and edges, with any segment count, superellipse profiles, miters and spread. A custom Profile curve is rejected with an error.
+- Muted nodes now pass their inputs through like in Blender, instead of stopping the export. The exporter rejects a muted node only where Blender's value cannot be expressed as a link: a muted zone, an output with no pass-through, or a pass-through from an unlinked or multi-input socket.
+- Modifier inputs set to read an attribute now read that attribute as a field. They no longer appear as plugin parameters.
+- Color and Rotation modifier inputs are now plugin parameters. A Color becomes a `Vec4` field with alpha. A Rotation becomes a `Vec3` field of XYZ Euler angles in radians, as Blender shows them.
 - Added a dependency on `manifold-rust` (Apache-2.0) for Mesh Boolean. Its dependencies are under MIT OR Apache-2.0, Apache-2.0 and BSL-1.0 licences.
 - Added the Magic, Brick and Gabor textures, and White Noise in shader trees. Noise, Voronoi, Wave and Mapping now support every dimension, type and setting in both shader and Geometry Nodes, evaluated like Blender `5.2`. Geometry Noise and Wave values change, because the previous ones did not match Blender. Image Texture now reports an error for a Mapping it cannot apply.
 - Added Duplicate Elements with field-driven Selection, Amount and Duplicate Index. Copies carry named attributes. ID and Random Value use the geometry's integer ID when one exists.
