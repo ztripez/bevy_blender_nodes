@@ -572,6 +572,7 @@ fn parity_material() -> MaterialIr {
     MaterialIr {
         name: "ParityMat".to_string(),
         alpha_mode: AlphaModeIr::Opaque,
+        displacement_method: None,
         double_sided: true,
         textures: vec![],
         raw_blender_tree: Some(shader_tree),

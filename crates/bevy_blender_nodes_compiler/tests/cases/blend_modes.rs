@@ -127,6 +127,7 @@ fn field_project(mix: GraphNodeIr, result: &str) -> ProjectIr {
     project.materials.push(MaterialIr {
         name: material.name.clone(),
         alpha_mode: AlphaModeIr::Opaque,
+        displacement_method: None,
         double_sided: true,
         textures: vec![],
         raw_blender_tree: Some(material),

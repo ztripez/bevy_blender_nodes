@@ -26,8 +26,8 @@ use crate::sockets::{self, ShaderDriver, ShaderDrivers};
 use bevy_blender_nodes_core::{BlenderMathOp, BlenderVecMathOp};
 use bevy_blender_nodes_ir::{
     AlphaModeIr, AssetInputIr, ColorRampIr, CompilerDiagnostic, DiagnosticSeverity,
-    DirectionalOcclusion, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc, GraphNodeIr,
-    MaterialIr, MaterialTextureSlotIr, NodeSocketIr, RawShaderTreeIr, SocketValue,
+    DirectionalOcclusion, DisplacementMethodIr, DriverBinOp, DriverCmpOp, DriverExprIr, DriverFunc,
+    GraphNodeIr, MaterialIr, MaterialTextureSlotIr, NodeSocketIr, RawShaderTreeIr, SocketValue,
 };
 use openpbr_core::{
     AttributeBinding, BakedRgba8Image, Input, OpenPbrSurface, TextureBinding, TextureEncoding,
@@ -151,7 +151,13 @@ pub(crate) fn lower_material_with_clock(
         diagnostics: &mut diagnostics,
     };
 
-    lower_material_output(tree, out_node, &mut ctx, &mut surface);
+    lower_material_output(
+        tree,
+        out_node,
+        mat.displacement_method,
+        &mut ctx,
+        &mut surface,
+    );
     lobes::diagnose_unsupported(&tree.name, &surface, ctx.diagnostics);
     let directional_ao = ctx.directional_ao;
     let displacement_space = ctx.displacement_space.unwrap_or_default();
@@ -281,6 +287,7 @@ fn active_output<'a>(tree: &'a RawShaderTreeIr, kind: &str) -> Option<&'a GraphN
 fn lower_material_output(
     tree: &RawShaderTreeIr,
     output: &GraphNodeIr,
+    method: Option<DisplacementMethodIr>,
     ctx: &mut LowerCtx<'_>,
     surface: &mut OpenPbrSurface,
 ) {
@@ -308,7 +315,8 @@ fn lower_material_output(
         );
     }
     if let Some(disp) = source("Displacement") {
-        lower_material_displacement_socket(disp, &mut env, ctx, surface);
+        let height = lower_material_displacement_socket(disp, &mut env, ctx, surface);
+        apply_displacement_method(disp, method, height, tree, ctx, surface);
     }
 }
 
@@ -1138,12 +1146,14 @@ fn eval_node_output(
     result
 }
 
+/// Lowers the displacement and returns its height in meters along the normal, for a
+/// Displacement node.
 fn lower_material_displacement_socket(
     disp: &GraphNodeIr,
     env: &mut ScopeEnv<'_>,
     ctx: &mut LowerCtx<'_>,
     surface: &mut OpenPbrSurface,
-) {
+) -> Option<ExprId> {
     // Cycles evaluates true displacement before the scene is available for ray
     // queries. A branch shared with the surface must be lowered again in this mode.
     if ctx
@@ -1156,6 +1166,7 @@ fn lower_material_displacement_socket(
     if disp.bl_idname == "ShaderNodeVectorDisplacement" {
         let offset = inputs::vector_displacement(disp, env, ctx);
         ctx.displacement_space = Some(DisplacementSpace::Vector { offset });
+        None
     } else if disp.bl_idname == "ShaderNodeDisplacement" {
         ctx.displacement_space = Some(
             match disp.properties.get("space").and_then(SocketValue::as_str) {
@@ -1169,6 +1180,7 @@ fn lower_material_displacement_socket(
         let diff = ctx.graph.binary(ScalarBinaryOp::Subtract, h, mid, false);
         let meters = ctx.graph.binary(ScalarBinaryOp::Multiply, diff, sc, false);
         surface.base_height = simplify_scalar_input(meters, ctx.graph);
+        Some(meters)
     } else {
         ctx.diagnostics.push(CompilerDiagnostic {
             severity: DiagnosticSeverity::Error,
@@ -1180,7 +1192,89 @@ fn lower_material_displacement_socket(
                 disp.bl_idname
             ),
         });
+        None
     }
+}
+
+/// Applies the material's Displacement Method. `Bump Only`, Blender's default, keeps the
+/// vertices and bumps the shading normal instead: Cycles' bump from displacement feeds the
+/// height along the normal to a Bump with Distance and Strength 1, on every unlinked normal.
+fn apply_displacement_method(
+    disp: &GraphNodeIr,
+    method: Option<DisplacementMethodIr>,
+    height: Option<ExprId>,
+    tree: &RawShaderTreeIr,
+    ctx: &mut LowerCtx<'_>,
+    surface: &mut OpenPbrSurface,
+) {
+    let mut warn = |message: &str| {
+        ctx.diagnostics.push(CompilerDiagnostic {
+            severity: DiagnosticSeverity::Warning,
+            tree: tree.name.clone(),
+            node: disp.name.clone(),
+            bl_idname: disp.bl_idname.clone(),
+            message: message.to_string(),
+        });
+    };
+    match (method, height) {
+        (Some(DisplacementMethodIr::Displacement), _) => {}
+        (None, _) => warn(
+            "the export does not record the material's Displacement Method, so the vertices are displaced; re-export to use Blender's setting",
+        ),
+        (Some(DisplacementMethodIr::Both), _) => warn(
+            "Displacement and Bump only displaces the vertices: detail finer than the mesh does not bump the normal",
+        ),
+        (Some(DisplacementMethodIr::Bump), None) => warn(
+            "Bump Only is not supported for Vector Displacement, so the vertices are displaced",
+        ),
+        (Some(DisplacementMethodIr::Bump), Some(height)) => {
+            surface.base_height = Input::Constant(0.0);
+            ctx.displacement_space = None;
+            if !bump_unlinked_normals(height, ctx.graph, surface) {
+                warn(
+                    "Bump Only does not reach a closure Normal that is linked: only unlinked normals are bumped",
+                );
+            }
+        }
+    }
+}
+
+/// Bumps each surface normal that no link sets by `height`. Returns whether every normal was.
+fn bump_unlinked_normals(
+    height: ExprId,
+    graph: &mut ExprGraph,
+    surface: &mut OpenPbrSurface,
+) -> bool {
+    let base_normal = graph.push(ExprNode::Geometry(GeometryInput::WorldNormal));
+    let one = graph.const_f32(1.0);
+    let bumped = graph.push(ExprNode::BumpNormal {
+        base_normal,
+        height,
+        strength: one,
+        distance: one,
+        invert: false,
+    });
+    let mut all = true;
+    for (normal, space) in [
+        (
+            &mut surface.geometry_normal,
+            &mut surface.geometry_normal_space,
+        ),
+        (
+            &mut surface.geometry_coat_normal,
+            &mut surface.geometry_coat_normal_space,
+        ),
+    ] {
+        if *space == openpbr_core::NormalSpace::Tangent
+            && *normal == Input::Constant([0.0, 0.0, 1.0])
+        {
+            *space = openpbr_core::NormalSpace::BlenderWorld;
+            *normal = Input::Expression(bumped);
+        } else {
+            all = false;
+        }
+    }
+    all
 }
 
 fn lower_scene_time_node(

@@ -264,7 +264,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeBevel": "No rounding: returns its `Normal` input like EEVEE (warned); `Radius` and `samples` ignored.",
     "ShaderNodeBump": "Supports `Strength`, `Distance`, `Height`, `Normal`, `invert`; ignores Blender 5.2 `Filter Width`.",
     "ShaderNodeCameraData": "Camera space follows Cycles (+Z forward).",
-    "ShaderNodeDisplacement": "Supports `Height`, `Midlevel`, `Scale`, and `OBJECT`/`WORLD` space; ignores custom `Normal` input socket.",
+    "ShaderNodeDisplacement": "Supports `Height`, `Midlevel`, `Scale`, and `OBJECT`/`WORLD` space; ignores custom `Normal` input socket. The material's Displacement Method is followed: `Bump Only` bumps unlinked closure normals (a linked one is warned), `Displacement and Bump` only displaces (warned).",
     "ShaderNodeEeveeSpecular": "`Specular` color ignored.",
     "ShaderNodeFresnel": "Ignores custom `Normal` input socket.",
     "ShaderNodeHoldout": "Rendered as zero opacity; no film holdout.",
@@ -286,7 +286,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "ShaderNodeTexNoise": "CPU evaluation rounds like Cycles' AVX2 CPU kernel, so high `Detail` matches Cycles; the GPU shader may differ there by about 0.02.",
     "ShaderNodeUVMap": "Always reads `Uv0` (ignores `uv_map` name).",
     "ShaderNodeValToRGB": "`Color` output only (`Alpha` ignored); `B_SPLINE`/`CARDINAL` approximated as `Ease`; RGB interpolation only.",
-    "ShaderNodeVectorDisplacement": "`TANGENT` space assumes non-mirrored UVs.",
+    "ShaderNodeVectorDisplacement": "`TANGENT` space assumes non-mirrored UVs; always displaces the vertices, so `Bump Only` and `Displacement and Bump` are warned.",
     "ShaderNodeVertexColor": "An empty layer name means `Col`, not the active color attribute.",
 }
 

@@ -71,6 +71,7 @@ pub fn material(tree: RawShaderTreeIr) -> MaterialIr {
         name: "Probe".into(),
         double_sided: false,
         alpha_mode: AlphaModeIr::Opaque,
+        displacement_method: None,
         textures: vec![],
         raw_blender_tree: Some(tree),
         openpbr: None,

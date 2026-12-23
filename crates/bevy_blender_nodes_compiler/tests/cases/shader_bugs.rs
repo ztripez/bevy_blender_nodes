@@ -601,3 +601,77 @@ fn generated_coordinates_read_their_vertex_attribute() {
     let (_, fragment) = shaders(surface);
     assert!(fragment.contains("bbn_attr_0.xyz"), "{fragment}");
 }
+
+fn displaced_diffuse() -> bevy_blender_nodes_ir::RawShaderTreeIr {
+    let displacement = node(
+        "Disp",
+        "ShaderNodeDisplacement",
+        &[("space", text("OBJECT"))],
+        vec![
+            float("Height", 0.5),
+            float("Midlevel", 0.0),
+            float("Scale", 0.1),
+        ],
+        vec![out("Displacement", "NodeSocketVector")],
+    );
+    let diffuse = node(
+        "BSDF",
+        "ShaderNodeBsdfDiffuse",
+        &[],
+        vec![color("Color", [0.8; 3])],
+        vec![shader_out()],
+    );
+    tree(
+        vec![displacement, diffuse],
+        vec![
+            super::link("BSDF", "BSDF", "Output", "Surface", 0),
+            super::link("Disp", "Displacement", "Output", "Displacement", 0),
+        ],
+    )
+}
+
+/// Blender's default `Bump Only` keeps the vertices and bumps the shading normal.
+#[test]
+fn displacement_method_chooses_vertices_or_bump() {
+    use bevy_blender_nodes_ir::{DiagnosticSeverity, DisplacementMethodIr as Method};
+    use openpbr_core::{Input, expr::ExprNode};
+    for (method, displaces, warns) in [
+        (None, true, true),
+        (Some(Method::Displacement), true, false),
+        (Some(Method::Both), true, true),
+        (Some(Method::Bump), false, false),
+    ] {
+        let mut mat = material(displaced_diffuse());
+        mat.displacement_method = method;
+        let lowered = bevy_blender_nodes_compiler::shader_lower::lower_blender_material(
+            &mat,
+            &std::collections::BTreeMap::new(),
+        );
+        assert!(errors(&lowered).is_empty(), "{:?}", lowered.diagnostics);
+        let bumped = matches!(
+            lowered.surface.geometry_normal,
+            Input::Expression(id)
+                if matches!(lowered.expressions.get(id), Some(ExprNode::BumpNormal { .. }))
+        );
+        let warned = lowered.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Warning && d.message.contains("Displacement")
+        });
+        assert_eq!(
+            (
+                lowered.surface.base_height != Input::Constant(0.0),
+                bumped,
+                warned
+            ),
+            (displaces, !displaces, warns),
+            "{method:?}: {:?}",
+            lowered.diagnostics
+        );
+    }
+    let mut mat = material(displaced_diffuse());
+    mat.displacement_method = Some(Method::Bump);
+    let (_, fragment) = material_shaders(mat);
+    assert!(
+        fragment.contains("openpbr_bump_world_normal("),
+        "{fragment}"
+    );
+}

@@ -20,7 +20,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "blender"))
 
 from bevy_blender_nodes_exporter.graphs import shader_tree, walk_trees  # noqa: E402
-from bevy_blender_nodes_exporter.extractor import material_record  # noqa: E402
+from bevy_blender_nodes_exporter.extractor import displacement_method, material_record  # noqa: E402
 
 TILE = 8
 PROBES_UV = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
@@ -60,6 +60,7 @@ def minimal_shader_project(asset_name: str, materials: list, out_dir: Path) -> d
                 "name": mat.name,
                 "alpha_mode": "Opaque",
                 "double_sided": True,
+                "displacement_method": displacement_method(mat),
                 "base_color": [0.8, 0.8, 0.8, 1.0],
                 "roughness": 0.5,
                 "metallic": 0.0,

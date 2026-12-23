@@ -71,6 +71,7 @@ fn material(tree: RawShaderTreeIr) -> MaterialIr {
     MaterialIr {
         name: "Steel".into(),
         alpha_mode: AlphaModeIr::Opaque,
+        displacement_method: None,
         double_sided: false,
         textures: vec![],
         raw_blender_tree: Some(tree),
