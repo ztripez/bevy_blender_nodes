@@ -186,24 +186,10 @@ impl BaryMix for Mat4 {
     }
 }
 
-/// Triangulates every polygon in `pt` into corner-index triples `( [c0, c1, c2], face_index )`.
-///
-/// Triangles and convex quads use direct fans; general n-gons use fan triangulation
-/// around corner `0` matching [`PointTable::triangulate_with_tangent_mask`](GeoData::triangulate_with_tangent_mask).
+/// Triangulates every polygon in `pt` into corner-index triples `( [c0, c1, c2], face_index )`,
+/// as Blender's `corner_tris`, which its BVH trees for raycasts and surface samples are built on.
 pub(crate) fn mesh_corner_tris(pt: &PointTable) -> Vec<([usize; 3], usize)> {
-    let mut tris = Vec::new();
-    for f in 0..pt.face_count() {
-        let s = pt.face_offsets[f] as usize;
-        let e = pt.face_offsets[f + 1] as usize;
-        let len = e.saturating_sub(s);
-        if len < 3 {
-            continue;
-        }
-        for k in 1..(len - 1) {
-            tris.push(([s, s + k, s + k + 1], f));
-        }
-    }
-    tris
+    crate::distribute::corner_tris(pt)
 }
 
 /// Closest point on segment `[a, b]` to `p`.

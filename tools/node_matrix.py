@@ -193,6 +193,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodeMeshLine": "`OFFSET` and `END_POINTS` modes; `END_POINTS` with `count_mode=RESOLUTION` rejected.",
     "GeometryNodeMeshToPoints": "All four source domains. Attributes come from the same domain, from Point to any domain, and from Edge, Face or Corner to Point. Other cross-domain attributes, such as Face to Edge, are omitted. As in Blender, builtins, `radius` and the edge and face selection are dropped, and `.select_vert` becomes `.selection`.",
     "GeometryNodeObjectInfo": "`Geometry` output only (no `Transform`/`Location`/`Rotation`/`Scale`), `As Instance=false` only, exported mesh/curve objects only; a target's modifiers must be a single Geometry Nodes modifier without drivers.",
+    "GeometryNodeRaycast": "Rays hit Blender's face triangles, but a ray through an edge shared by two triangles can report the other triangle's `Hit Normal`: Blender's BVH traversal order is not replicated.",
     "GeometryNodeRealizeInstances": "Supports `Selection`, `Realize All`, `Depth`; rejects `Preserve Normals=true`, driven meshes, or missing exported source meshes.",
     "GeometryNodeRemoveAttribute": "Constant name and literal pattern mode. Supports exact matching and a single wildcard.",
     "GeometryNodeRenameAttribute": "`Mode` must be literal; `Old`/`New` must be constant strings.",

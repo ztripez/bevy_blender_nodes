@@ -118,3 +118,29 @@ fn signed_edge_angle_uses_the_triangle_holding_the_edge() {
     assert!(unsigned > 0.1);
     assert_eq!(read(true), unsigned);
 }
+
+/// Raycasts hit Blender's `corner_tris`: this folded quad splits along 1-3, not 0-2, into
+/// triangles (0, 1, 3) and (1, 2, 3), so a ray through (0.5, 0.4), inside the fan triangle
+/// (0, 1, 2), misses it, while one through (0.8, 0.15) hits the upward triangle (0, 1, 3).
+#[test]
+fn raycasts_hit_blender_corner_triangles() {
+    let quad = bevy_blender_nodes_core::GeoData {
+        points: bevy_blender_nodes_core::PointTable {
+            positions: vec![
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::new(1., 1., 0.),
+                Vec3::new(2., 0.5, 0.),
+            ],
+            face_offsets: vec![0, 4],
+            face_corners: vec![0, 1, 2, 3],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let ray = |x, y| quad.raycast_surface(7, Vec3::new(x, y, 5.), Vec3::NEG_Z, 10.);
+    assert!(!ray(0.5, 0.4).is_hit);
+    let hit = ray(0.8, 0.15);
+    assert!(hit.is_hit);
+    assert_eq!(hit.normal, Vec3::Z);
+}
