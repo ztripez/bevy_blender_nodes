@@ -223,7 +223,9 @@ def collect_geo_images(geo_trees, modifier):
 
 
 def srgb_to_linear(c):
-    """Analytic sRGB transfer function (Blender's OCIO sRGB colorspace)."""
+    """Analytic sRGB transfer function (Blender's OCIO sRGB colorspace).
+
+    Blender converts bytes with a faster approximation that differs by up to 2.5e-5."""
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
@@ -244,10 +246,11 @@ def geo_image_record(image):
                 raise ValueError(f"{image.name}: unsupported byte image color space {colorspace.name}")
             for i in range(0, len(pixels), 4):
                 pixels[i:i + 3] = [srgb_to_linear(c) for c in pixels[i:i + 3]]
-        if alpha_mode != "CHANNEL_PACKED":
-            for i in range(0, len(pixels), 4):
-                a = pixels[i + 3]
-                pixels[i:i + 3] = [c * a for c in pixels[i:i + 3]]
+        # `IMB_float_from_byte` premultiplies whatever the alpha mode and color space; the node
+        # applies the alpha mode to the sampled color afterwards.
+        for i in range(0, len(pixels), 4):
+            a = pixels[i + 3]
+            pixels[i:i + 3] = [c * a for c in pixels[i:i + 3]]
     return {"width": width, "height": height, "pixels": pixels, "alpha_mode": alpha_mode,
             "has_alpha": image.depth in {32, 128}, "frame_count": 1, "fps": 0.0}
 

@@ -105,6 +105,58 @@ def check_shader_channels():
     bpy.data.objects.remove(root)
 
 
+def sample_image_texture(image, xs):
+    """Colors Blender's geometry Image Texture (Closest, Extend) gives at `(x, 0.5)` for each x."""
+    mesh = bpy.data.meshes.new("Image samples")
+    mesh.from_pydata([(x, 0.5, 0.0) for x in xs], [], [])
+    obj = bpy.data.objects.new("Image samples", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    tree = bpy.data.node_groups.new("Image samples", "GeometryNodeTree")
+    for in_out in ("INPUT", "OUTPUT"):
+        tree.interface.new_socket(name="Geometry", in_out=in_out, socket_type="NodeSocketGeometry")
+    group_in, group_out = tree.nodes.new("NodeGroupInput"), tree.nodes.new("NodeGroupOutput")
+    position = tree.nodes.new("GeometryNodeInputPosition")
+    texture = tree.nodes.new("GeometryNodeImageTexture")
+    texture.inputs["Image"].default_value = image
+    texture.interpolation, texture.extension = "Closest", "EXTEND"
+    store = tree.nodes.new("GeometryNodeStoreNamedAttribute")
+    store.data_type, store.domain = "FLOAT_COLOR", "POINT"
+    store.inputs["Name"].default_value = "color"
+    tree.links.new(position.outputs[0], texture.inputs["Vector"])
+    tree.links.new(group_in.outputs[0], store.inputs["Geometry"])
+    tree.links.new(texture.outputs["Color"], store.inputs["Value"])
+    tree.links.new(store.outputs[0], group_out.inputs[0])
+    obj.modifiers.new("Nodes", "NODES").node_group = tree
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    result = evaluated.to_mesh()
+    colors = [tuple(item.color) for item in result.attributes["color"].data]
+    evaluated.to_mesh_clear()
+    bpy.data.objects.remove(obj)
+    bpy.data.node_groups.remove(tree)
+    return colors
+
+
+def check_byte_images():
+    """Exported 8-bit texels, after the node's alpha mode, equal what Blender samples."""
+    texels = [(0, 64, 128, 255), (255, 191, 32, 128), (100, 200, 50, 0), (10, 20, 30, 64)]
+    xs = [(i + 0.5) / len(texels) for i in range(len(texels))]
+    for colorspace in ("sRGB", "Non-Color"):
+        for alpha_mode in ("STRAIGHT", "PREMUL", "NONE", "CHANNEL_PACKED"):
+            image = bpy.data.images.new("Bytes", len(texels), 1, alpha=True)
+            image.colorspace_settings.name, image.alpha_mode = colorspace, alpha_mode
+            image.pixels = [c / 255 for texel in texels for c in texel]
+            record = extractor.geo_image_record(image)
+            for i, got in enumerate(sample_image_texture(image, xs)):
+                r, g, b, a = record["pixels"][i * 4:i * 4 + 4]
+                if record["alpha_mode"] == "STRAIGHT":
+                    r, g, b = r * a, g * a, b * a
+                elif record["alpha_mode"] == "NONE":
+                    a = 1.0
+                for want, value in zip((r, g, b, a), got):
+                    assert abs(want - value) < 3e-5, (colorspace, alpha_mode, i, (r, g, b, a), got)
+            bpy.data.images.remove(image)
+
+
 def make_graph(name):
     """Make an empty mesh object with an independently editable node tree."""
     obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
@@ -547,6 +599,7 @@ def main():
     check_dynamic_sockets()
     check_curve_mappings()
     check_shader_channels()
+    check_byte_images()
     grid_fixture(out)
     collection_fixture(out)
     rack_fixture(out / "racks")

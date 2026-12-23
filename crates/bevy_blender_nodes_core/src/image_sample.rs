@@ -263,6 +263,112 @@ mod tests {
         assert_eq!(wrap_mirror(2, 2), 1);
     }
 
+    /// A 4x1 byte image exported as the exporter does (`IMB_float_from_byte`): sRGB texels are
+    /// linearized, then every texel is premultiplied.
+    fn bytes(srgb: bool, alpha_mode: &str) -> GeoImageIr {
+        const TEXELS: [[u8; 4]; 4] = [
+            [0, 64, 128, 255],
+            [255, 191, 32, 128],
+            [100, 200, 50, 0],
+            [10, 20, 30, 64],
+        ];
+        let decode = |b: u8| {
+            let c = f32::from(b) / 255.0;
+            if !srgb {
+                c
+            } else if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let pixels = TEXELS
+            .iter()
+            .flat_map(|t| {
+                let a = f32::from(t[3]) / 255.0;
+                [decode(t[0]) * a, decode(t[1]) * a, decode(t[2]) * a, a]
+            })
+            .collect();
+        GeoImageIr {
+            width: 4,
+            height: 1,
+            pixels,
+            alpha_mode: alpha_mode.into(),
+            has_alpha: true,
+            frame_count: 1,
+            fps: 0.0,
+        }
+    }
+
+    fn near(a: [f32; 4], b: [f32; 4], tolerance: f32) {
+        assert!(
+            a.iter().zip(b).all(|(x, y)| (x - y).abs() < tolerance),
+            "{a:?} != {b:?}"
+        );
+    }
+
+    /// Colors Blender 5.2.0 sampled from the same bytes at `(x, 0.5)` with `Extend`.
+    #[test]
+    fn byte_images_sample_like_blender() {
+        let at = |img: &GeoImageIr, interpolation, x| {
+            sample_geo_image(Some(img), interpolation, EXT_EXTEND, Vec3::new(x, 0.5, 0.0))
+        };
+        // A data color space is channel packed: the exported premultiplication is all.
+        let data = bytes(false, "CHANNEL_PACKED");
+        let exact = 2e-6;
+        near(
+            at(&data, INTERP_CLOSEST, 0.375),
+            [0.501_961, 0.375_978, 0.062_991, 0.501_961],
+            exact,
+        );
+        near(
+            at(&data, INTERP_LINEAR, 0.25),
+            [0.250_98, 0.313_479, 0.282_476, 0.750_98],
+            exact,
+        );
+        near(
+            at(&data, INTERP_LINEAR, 0.5),
+            [0.250_98, 0.187_989, 0.031_496, 0.250_98],
+            exact,
+        );
+        near(
+            at(&data, INTERP_CUBIC, 0.3),
+            [0.296_241, 0.310_402, 0.214_2, 0.648_907],
+            exact,
+        );
+        // Straight sRGB is premultiplied again after sampling; Blender's byte curve differs from
+        // the analytic one by up to 2.5e-5.
+        let straight = bytes(true, "STRAIGHT");
+        let curve = 5e-5;
+        near(
+            at(&straight, INTERP_CLOSEST, 0.375),
+            [0.251_971, 0.131_27, 0.003_639, 0.501_961],
+            curve,
+        );
+        near(
+            at(&straight, INTERP_LINEAR, 0.25),
+            [0.188_486, 0.117_447, 0.083_774, 0.750_98],
+            curve,
+        );
+        near(
+            at(&straight, INTERP_CUBIC, 0.3),
+            [0.192_237, 0.111_883, 0.052_175, 0.648_907],
+            curve,
+        );
+        let premul = bytes(true, "PREMUL");
+        near(
+            at(&premul, INTERP_CUBIC, 0.3),
+            [0.296_248, 0.172_418, 0.080_404, 0.648_907],
+            curve,
+        );
+        let opaque = bytes(true, "NONE");
+        near(
+            at(&opaque, INTERP_LINEAR, 0.5),
+            [0.250_986, 0.130_757, 0.003_625, 1.0],
+            curve,
+        );
+    }
+
     #[test]
     fn cubic_weights_sum_to_one() {
         let img = checker();
