@@ -656,16 +656,18 @@ pub fn mesh_to_volume(
                 if amount <= 0.0 {
                     return GeoData::default();
                 }
+                // `volume_compute_voxel_size`: the bounding-box diagonal over the amount, which
+                // counts at least one voxel (the exterior band is zero for this node).
                 let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
                 for &p in &mesh.positions {
                     lo = lo.min(p);
                     hi = hi.max(p);
                 }
-                let extent = (hi - lo).max_element();
-                if extent <= 0.0 {
+                let diagonal = lo.distance(hi);
+                if diagonal <= 0.0 {
                     return GeoData::default();
                 }
-                extent / amount
+                diagonal / amount.max(1.0)
             }
             VolumeResolution::Grid => return GeoData::default(),
         };

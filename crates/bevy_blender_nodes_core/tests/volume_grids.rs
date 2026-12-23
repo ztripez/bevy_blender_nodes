@@ -169,3 +169,31 @@ fn grid_to_mesh_converts_vector_grids() {
     assert!(!from_float.points.positions.is_empty());
     assert_eq!(from_vector.points.positions, from_float.points.positions);
 }
+
+/// `Voxel Amount` divides the bounding-box diagonal, as `volume_compute_voxel_size` does: voxel
+/// sizes Blender 5.2.0 gave for these boxes.
+#[test]
+fn mesh_to_volume_sizes_voxels_from_the_bounds_diagonal() {
+    use bevy_blender_nodes_core::{grid::mesh_to_volume, primitives::mesh_cube};
+    for (size, amount, blender) in [
+        (Vec3::new(2.0, 1.0, 0.5), 8.0, 0.286_411),
+        (Vec3::new(2.0, 1.0, 0.5), 64.0, 0.035_801_4),
+        (Vec3::new(2.0, 1.0, 0.5), 0.5, 2.291_287_9),
+        (Vec3::new(3.0, 0.2, 0.2), 1.5, 2.008_869_2),
+    ] {
+        let volume = mesh_to_volume(
+            &mesh_cube(size, 2, 2, 2),
+            1.0,
+            VolumeResolution::Amount(amount),
+            0.2,
+        );
+        let Some(grid) = volume.named_grids.get("density") else {
+            panic!("no density grid for {size} at {amount}")
+        };
+        let voxel = grid.transform.x_axis.x as f32;
+        assert!(
+            (voxel - blender).abs() < 1e-5,
+            "{size} at {amount}: {voxel}"
+        );
+    }
+}

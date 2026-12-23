@@ -153,7 +153,7 @@ GEO_PARTIAL: dict[str, str] = {
     "GeometryNodePointsToVolume": "`Resolution Mode` must not be linked; densities come from the exact union of point spheres, not `OpenVDB`'s particle rasterizer, so values near the surface can differ.",
     "GeometryNodeMeshToSDFGrid": "Distances and inside tests are computed directly (triangle distances, scanline sign), not with `OpenVDB`'s mesh converter; band values can differ.",
     "GeometryNodeMeshToDensityGrid": "Densities are computed directly from triangle distances, not with `OpenVDB`'s mesh converter; values near the surface can differ.",
-    "GeometryNodeMeshToVolume": "`Resolution Mode` must not be linked; `Voxel Amount` divides the longest bounding-box side (Blender's sizing helper is not in the reference source: unverified); densities are computed directly, not with `OpenVDB`, so values near the surface can differ.",
+    "GeometryNodeMeshToVolume": "`Resolution Mode` must not be linked; densities are computed directly, not with `OpenVDB`, so values near the surface can differ.",
     "GeometryNodeSetMeshNormal": "`Tangent Space` stores plain corner vectors like `Free`: they are not averaged per smooth fan, do not follow later deformation, and also change the face and point `Normal`.",
     "GeometryNodeConvexHull": "Built with Quickhull rather than Bullet; vertex and face order can differ from Blender.",
     **dict.fromkeys((
