@@ -757,3 +757,12 @@ fn scale_elements_scales_edges_along_one_axis() {
     .to_vec();
     assert_positions(&geo, &expected);
 }
+
+#[test]
+fn mesh_line_end_points_reach_the_end_location() {
+    let geo = both("mesh_line_end_points");
+    let expected: Vec<Vec3> = (0..5u8)
+        .map(|i| Vec3::new(1.0, 0.0, f32::from(i) * 0.5))
+        .collect();
+    assert_positions(&geo, &expected);
+}

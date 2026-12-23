@@ -1,10 +1,14 @@
-//! Scale Elements on faces and edges, uniform and along one axis.
+//! Scale Elements on faces and edges, uniform and along one axis, and Mesh Line end points.
 
 use super::{Case, case, node, sock, two_quads, value};
 use bevy_blender_nodes_ir::{GraphNodeIr, MeshIr, NodeSocketIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
-    vec![scale_face_islands(), scale_edges_on_axis()]
+    vec![
+        scale_face_islands(),
+        scale_edges_on_axis(),
+        mesh_line_end_points(),
+    ]
 }
 
 /// Scale Elements on `domain`; `extra` adds the Center, Axis and Scale Mode inputs.
@@ -102,5 +106,25 @@ fn scale_edges_on_axis() -> Case {
             ("Pivot.Vector", "Scale.Center"),
             ("Scale.Geometry", "Out.Geometry"),
         ],
+    )
+}
+
+/// A Mesh Line in End Points mode, which reads its end from the socket named `Offset`.
+fn mesh_line_end_points() -> Case {
+    case(
+        "mesh_line_end_points",
+        two_quads(vec![]),
+        vec![node(
+            "Line",
+            "GeometryNodeMeshLine",
+            &[("mode", "END_POINTS"), ("count_mode", "TOTAL")],
+            vec![
+                value("Count", SocketValue::Int(5)),
+                value("Start Location", SocketValue::Vec3([1.0, 0.0, 0.0])),
+                value("Offset", SocketValue::Vec3([1.0, 0.0, 2.0])),
+            ],
+            vec![sock("Mesh", "Geometry")],
+        )],
+        &[("Line.Mesh", "Out.Geometry")],
     )
 }

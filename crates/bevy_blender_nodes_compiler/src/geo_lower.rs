@@ -4039,10 +4039,10 @@ fn lower_mesh_primitive_or_op_node(
             let start_location =
                 eval_geo_socket_in(node, "Start Location", 2, scope, ctx, depth + 1);
             let end_points = node_prop_str(node, "mode", "OFFSET") == "END_POINTS";
-            let offset = if end_points {
-                eval_geo_socket_in(node, "End Location", 3, scope, ctx, depth + 1)
-            } else {
-                eval_geo_socket_in(node, "Offset", 3, scope, ctx, depth + 1)
+            // In End Points mode Blender only relabels the `Offset` socket "End Location".
+            let offset = match sockets::input(node, "End Location").filter(|_| end_points) {
+                Some(end) => eval_geo_socket(node, end, scope, ctx, depth + 1),
+                None => eval_geo_socket_in(node, "Offset", 3, scope, ctx, depth + 1),
             };
             Some(ctx.prog.push(GeoInstr::MeshLine {
                 count,
