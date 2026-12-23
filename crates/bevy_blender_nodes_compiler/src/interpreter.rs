@@ -29,7 +29,7 @@ use bevy_blender_nodes_core::{
     transpose_matrix, vector_rotate,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, ColorRampIr, ProjectIr};
-use bevy_math::{Mat4, Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use openpbr_core::textures::{TextureKernel, TextureOutput, TextureSocket};
 use openpbr_core::{
     expr::{ColorRampStop, GradientKind, RampInterp},
@@ -43,6 +43,8 @@ pub(crate) enum FieldVal {
     Int(i32),
     Bool(bool),
     Vec3(Vec3),
+    /// Linear RGBA. Other values convert to colors with alpha 1.
+    Color(Vec4),
     Quat(Quat),
     Mat4(Mat4),
 }
@@ -60,6 +62,7 @@ impl FieldVal {
                 }
             }
             Self::Vec3(v) => v.x,
+            Self::Color(c) => c.x,
             Self::Quat(q) => q.x,
             Self::Mat4(m) => m.x_axis.x,
         }
@@ -71,6 +74,7 @@ impl FieldVal {
             Self::Int(i) => i,
             Self::Bool(b) => i32::from(b),
             Self::Vec3(v) => v.x as i32,
+            Self::Color(c) => c.x as i32,
             Self::Quat(q) => q.x as i32,
             Self::Mat4(m) => m.x_axis.x as i32,
         }
@@ -82,6 +86,7 @@ impl FieldVal {
             Self::Int(i) => i != 0,
             Self::Bool(b) => b,
             Self::Vec3(v) => v.length_squared() > 0.0,
+            Self::Color(c) => c.truncate().length_squared() > 0.0,
             Self::Quat(_) | Self::Mat4(_) => true,
         }
     }
@@ -92,8 +97,17 @@ impl FieldVal {
             Self::Int(i) => Vec3::splat(i as f32),
             Self::Bool(b) => Vec3::splat(if b { 1.0 } else { 0.0 }),
             Self::Vec3(v) => v,
+            Self::Color(c) => c.truncate(),
             Self::Quat(q) => quat_to_euler_xyz(q),
             Self::Mat4(m) => m.w_axis.truncate(),
+        }
+    }
+
+    /// RGBA color; values without alpha get alpha 1.
+    pub(crate) fn as_color(self) -> Vec4 {
+        match self {
+            Self::Color(c) => c,
+            other => other.as_vec3().extend(1.0),
         }
     }
 
@@ -101,6 +115,7 @@ impl FieldVal {
         match self {
             Self::Quat(q) => q,
             Self::Vec3(e) => euler_xyz_to_quat(e),
+            Self::Color(c) => euler_xyz_to_quat(c.truncate()),
             Self::Mat4(m) => separate_transform(m).1,
             _ => Quat::IDENTITY,
         }
@@ -529,6 +544,18 @@ fn eval_attribute_column(
                     } else {
                         base.attr_on_domain(domain, name, i).as_vec3()
                     }
+                })
+                .collect(),
+        ),
+        AttrStorageType::Color => AttrColumn::Color(
+            (0..len)
+                .map(|i| {
+                    if sel(i) {
+                        eval_field(state, value, EvalContext::on(base, domain, i)).as_color()
+                    } else {
+                        base.attr_on_domain(domain, name, i).as_color()
+                    }
+                    .to_array()
                 })
                 .collect(),
         ),
@@ -1968,6 +1995,7 @@ fn eval_field_leaf_or_query(
                 AttrStorageType::Int => FieldVal::Int(av.as_i32()),
                 AttrStorageType::Bool => FieldVal::Bool(av.as_bool()),
                 AttrStorageType::Vec3 => FieldVal::Vec3(av.as_vec3()),
+                AttrStorageType::Color => FieldVal::Color(av.as_color()),
                 AttrStorageType::Quat => FieldVal::Quat(av.as_quat()),
                 AttrStorageType::Mat4 => FieldVal::Mat4(av.as_mat4()),
             })
@@ -2060,6 +2088,7 @@ fn eval_field_attr_or_spatial_queries(
                 AttrStorageType::Int => FieldVal::Int(av.as_i32()),
                 AttrStorageType::Bool => FieldVal::Bool(av.as_bool()),
                 AttrStorageType::Vec3 => FieldVal::Vec3(av.as_vec3()),
+                AttrStorageType::Color => FieldVal::Color(av.as_color()),
                 AttrStorageType::Quat => FieldVal::Quat(av.as_quat()),
                 AttrStorageType::Mat4 => FieldVal::Mat4(av.as_mat4()),
             })
@@ -2117,6 +2146,7 @@ fn eval_field_stats_and_domain_ops(
                     AttrStorageType::Int => FieldVal::Int(0),
                     AttrStorageType::Bool => FieldVal::Bool(false),
                     AttrStorageType::Vec3 => FieldVal::Vec3(Vec3::ZERO),
+                    AttrStorageType::Color => FieldVal::Color(Vec4::ZERO),
                     AttrStorageType::Quat => FieldVal::Quat(Quat::IDENTITY),
                     AttrStorageType::Mat4 => FieldVal::Mat4(Mat4::IDENTITY),
                 },
@@ -2133,9 +2163,14 @@ fn eval_field_stats_and_domain_ops(
                     eval_field(state, *value, EvalContext::on(g, *domain, k)).as_bool()
                 }))
             }
-            FieldValueType::Vec3 | FieldValueType::Color => {
+            FieldValueType::Vec3 => {
                 FieldVal::Vec3(g.field_on_domain_vec3(*domain, caller_dom, ectx.idx, |k| {
                     eval_field(state, *value, EvalContext::on(g, *domain, k)).as_vec3()
+                }))
+            }
+            FieldValueType::Color => {
+                FieldVal::Color(g.field_on_domain_color(*domain, caller_dom, ectx.idx, |k| {
+                    eval_field(state, *value, EvalContext::on(g, *domain, k)).as_color()
                 }))
             }
             FieldValueType::Mat4 => {
@@ -2278,6 +2313,12 @@ fn eval_blur_attribute(
                 eval_field(state, value, EvalContext::on(g, dom, k)).as_vec3()
             }))
         }
+        AttrStorageType::Color => {
+            let at = |k: usize| eval_field(state, value, EvalContext::on(g, dom, k)).as_color();
+            let rgb = g.blur_attribute_vec3(dom, ectx.idx, iters, wt, |k| at(k).truncate());
+            let alpha = g.blur_attribute_f32(dom, ectx.idx, iters, wt, |k| at(k).w);
+            FieldVal::Color(rgb.extend(alpha))
+        }
         // Blender's Blur Attribute has no rotation or matrix data type.
         AttrStorageType::Quat | AttrStorageType::Mat4 => {
             eval_field(state, value, EvalContext::on(g, dom, ectx.idx))
@@ -2374,6 +2415,7 @@ fn eval_field_curve_value_queries(
                 AttrStorageType::Int => FieldVal::Int(0),
                 AttrStorageType::Bool => FieldVal::Bool(false),
                 AttrStorageType::Vec3 => FieldVal::Vec3(Vec3::ZERO),
+                AttrStorageType::Color => FieldVal::Color(Vec4::ZERO),
                 AttrStorageType::Quat => FieldVal::Quat(Quat::IDENTITY),
                 AttrStorageType::Mat4 => FieldVal::Mat4(Mat4::IDENTITY),
             };
@@ -2445,8 +2487,8 @@ fn eval_field_curve_value_queries(
                         .collect();
                     FieldVal::Vec3(curve_ops::sample_curve_value_vec3(sp, &vals, i0, i1, frac))
                 }
-                // Rejected while lowering.
-                AttrStorageType::Quat | AttrStorageType::Mat4 => default(),
+                // Rejected while lowering; colors are sampled as vectors.
+                AttrStorageType::Color | AttrStorageType::Quat | AttrStorageType::Mat4 => default(),
             })
         }
         _ => eval_field_geo_sample_queries(state, instr, ectx),
@@ -2672,6 +2714,57 @@ fn eval_field_math_or_rotation(
     }
 }
 
+/// Color Mix and Gamma. Both keep alpha as Blender does when an input carries it.
+fn eval_color_mix_or_gamma(
+    state: &InterpState<'_>,
+    instr: &GeoInstr,
+    ectx: EvalContext<'_>,
+) -> Option<FieldVal> {
+    match instr {
+        GeoInstr::MixVec3 {
+            factor,
+            a,
+            b,
+            clamp_factor,
+            mode,
+            clamp_result,
+            color,
+        } => {
+            let mut t = eval_field(state, *factor, ectx).as_f32();
+            if *clamp_factor {
+                t = t.clamp(0.0, 1.0);
+            }
+            let (fa, fb) = (eval_field(state, *a, ectx), eval_field(state, *b, ectx));
+            let rgb =
+                openpbr_core::math::blend_rgb(t, fa.as_vec3(), fb.as_vec3(), *mode, *clamp_result);
+            let rgba = |v: FieldVal| matches!(v, FieldVal::Color(_));
+            Some(if *color && (rgba(fa) || rgba(fb)) {
+                let (alpha_a, alpha_b) = (fa.as_color().w, fb.as_color().w);
+                FieldVal::Color(rgb.extend(bevy_blender_nodes_core::blend_alpha(
+                    t,
+                    alpha_a,
+                    alpha_b,
+                    *mode == openpbr_core::expr::ColorBlendMode::Mix,
+                    *clamp_result,
+                )))
+            } else {
+                FieldVal::Vec3(rgb)
+            })
+        }
+        GeoInstr::Gamma { color, gamma } => {
+            let input = eval_field(state, *color, ectx);
+            let power = eval_field(state, *gamma, ectx).as_f32();
+            let rgb = openpbr_core::math::gamma_rgb(input.as_vec3(), power);
+            // Blender keeps the input alpha.
+            Some(match input {
+                FieldVal::Color(c) => FieldVal::Color(rgb.extend(c.w)),
+                _ => FieldVal::Vec3(rgb),
+            })
+        }
+        _ => None,
+    }
+}
+
 fn eval_field_mix_or_curve(
     state: &InterpState<'_>,
     instr: &GeoInstr,
@@ -2721,32 +2814,8 @@ fn eval_field_mix_or_curve(
             let qb = eval_field(state, *b, ectx).as_quat();
             Some(FieldVal::Quat(qa.slerp(qb, t)))
         }
-        GeoInstr::MixVec3 {
-            factor,
-            a,
-            b,
-            clamp_factor,
-            mode,
-            clamp_result,
-        } => {
-            let mut t = eval_field(state, *factor, ectx).as_f32();
-            if *clamp_factor {
-                t = t.clamp(0.0, 1.0);
-            }
-            let va = eval_field(state, *a, ectx).as_vec3();
-            let vb = eval_field(state, *b, ectx).as_vec3();
-            Some(FieldVal::Vec3(openpbr_core::math::blend_rgb(
-                t,
-                va,
-                vb,
-                *mode,
-                *clamp_result,
-            )))
-        }
-        GeoInstr::Gamma { color, gamma } => {
-            let rgb = eval_field(state, *color, ectx).as_vec3();
-            let power = eval_field(state, *gamma, ectx).as_f32();
-            Some(FieldVal::Vec3(openpbr_core::math::gamma_rgb(rgb, power)))
+        GeoInstr::MixVec3 { .. } | GeoInstr::Gamma { .. } => {
+            eval_color_mix_or_gamma(state, instr, ectx)
         }
         GeoInstr::ColorRamp { factor, ramp } => {
             let fac = eval_field(state, *factor, ectx).as_f32();
@@ -2793,17 +2862,23 @@ fn eval_field_vec_and_rot(
                 FieldVal::Float(scalar)
             })
         }
-        GeoInstr::CombineXyz { x, y, z } => Some(FieldVal::Vec3(Vec3::new(
-            eval_field(state, *x, ectx).as_f32(),
-            eval_field(state, *y, ectx).as_f32(),
-            eval_field(state, *z, ectx).as_f32(),
-        ))),
+        GeoInstr::CombineXyz { x, y, z, alpha } => {
+            let rgb = Vec3::new(
+                eval_field(state, *x, ectx).as_f32(),
+                eval_field(state, *y, ectx).as_f32(),
+                eval_field(state, *z, ectx).as_f32(),
+            );
+            Some(alpha.map_or(FieldVal::Vec3(rgb), |a| {
+                FieldVal::Color(rgb.extend(eval_field(state, a, ectx).as_f32()))
+            }))
+        }
         GeoInstr::SeparateXyz { vec, component } => {
-            let v = eval_field(state, *vec, ectx).as_vec3();
+            let v = eval_field(state, *vec, ectx).as_color();
             let s = match component {
                 0 => v.x,
                 1 => v.y,
-                _ => v.z,
+                2 => v.z,
+                _ => v.w,
             };
             Some(FieldVal::Float(s))
         }
@@ -2978,6 +3053,16 @@ fn eval_field_texture(
     }
 }
 
+/// A vector switch converts a color branch to a vector, which drops its alpha.
+fn without_vector_alpha(value: FieldVal, ty: crate::geo_lower::SwitchValueType) -> FieldVal {
+    match value {
+        FieldVal::Color(c) if ty == crate::geo_lower::SwitchValueType::Vec3 => {
+            FieldVal::Vec3(c.truncate())
+        }
+        other => other,
+    }
+}
+
 fn eval_field_wave_or_switch(
     state: &InterpState<'_>,
     instr: &GeoInstr,
@@ -3023,23 +3108,26 @@ fn eval_field_wave_or_switch(
             cond,
             if_false,
             if_true,
-            ..
+            ty,
         } => {
-            if eval_field(state, *cond, ectx).as_bool() {
+            let picked = if eval_field(state, *cond, ectx).as_bool() {
                 eval_field(state, *if_true, ectx)
             } else {
                 eval_field(state, *if_false, ectx)
-            }
+            };
+            without_vector_alpha(picked, *ty)
         }
         GeoInstr::IndexSwitchValue {
-            index, branches, ..
+            index,
+            branches,
+            ty,
         } => {
             let idx = eval_field(state, *index, ectx).as_i32();
             if let Some(&b) = branches
                 .get(idx.max(0) as usize)
                 .or_else(|| branches.last())
             {
-                eval_field(state, b, ectx)
+                without_vector_alpha(eval_field(state, b, ectx), *ty)
             } else {
                 FieldVal::Float(0.0)
             }

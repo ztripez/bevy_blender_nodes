@@ -819,3 +819,10 @@ pub fn eval_compare_vector(
     };
     eval_compare_f32(op, lhs, rhs, epsilon)
 }
+
+/// Alpha of a color Mix, as Blender's `ramp_blend`: the `MIX` mode interpolates alpha,
+/// every other mode keeps the alpha of `A`. `clamp` saturates it like the RGB result.
+pub fn blend_alpha(t: f32, a: f32, b: f32, mix: bool, clamp: bool) -> f32 {
+    let alpha = if mix { (1.0 - t) * a + t * b } else { a };
+    if clamp { alpha.clamp(0.0, 1.0) } else { alpha }
+}

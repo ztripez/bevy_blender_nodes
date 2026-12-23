@@ -31,6 +31,8 @@ pub(crate) enum RustValKind {
     Int,
     Bool,
     Vec3,
+    /// Linear RGBA as `Vec4`; only used where alpha may differ from 1.
+    Color,
     Quat,
     Dyn,
     Mat4,
@@ -44,6 +46,7 @@ impl RustValKind {
             Self::Int => "i32",
             Self::Bool => "bool",
             Self::Vec3 => "Vec3",
+            Self::Color => "Vec4",
             Self::Quat => "Quat",
             Self::Dyn => "DynamicVal",
             Self::Mat4 => "Mat4",
@@ -57,6 +60,7 @@ impl RustValKind {
             Self::Int => "0_i32",
             Self::Bool => "false",
             Self::Vec3 => "Vec3::ZERO",
+            Self::Color => "Vec4::ZERO",
             Self::Quat => "Quat::IDENTITY",
             Self::Dyn => "DynamicVal::Empty",
             Self::Mat4 => "Mat4::IDENTITY",
@@ -102,17 +106,32 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
             }
         }
         GeoInstr::SwitchValue { ty, .. } | GeoInstr::IndexSwitchValue { ty, .. } => {
+            let carries_alpha = || {
+                let rgba = |r: &GeoReg| may_carry_alpha(kinds, *r);
+                match instr {
+                    GeoInstr::SwitchValue {
+                        if_false, if_true, ..
+                    } => rgba(if_false) || rgba(if_true),
+                    GeoInstr::IndexSwitchValue { branches, .. } => branches.iter().any(rgba),
+                    _ => false,
+                }
+            };
             match ty {
                 // Collection switches have been specialized into geometry switches.
                 SwitchValueType::Collection | SwitchValueType::Object => RustValKind::Geo,
                 SwitchValueType::Float => RustValKind::Float,
                 SwitchValueType::Int => RustValKind::Int,
                 SwitchValueType::Bool => RustValKind::Bool,
-                SwitchValueType::Vec3 => RustValKind::Vec3,
+                SwitchValueType::Color if carries_alpha() => RustValKind::Color,
+                SwitchValueType::Vec3 | SwitchValueType::Color => RustValKind::Vec3,
                 SwitchValueType::Quat => RustValKind::Quat,
                 SwitchValueType::Mat4 => RustValKind::Mat4,
             }
         }
+        GeoInstr::MixVec3 {
+            a, b, color: true, ..
+        } if may_carry_alpha(kinds, *a) || may_carry_alpha(kinds, *b) => RustValKind::Color,
+        GeoInstr::Gamma { color, .. } if may_carry_alpha(kinds, *color) => RustValKind::Color,
         GeoInstr::SampleIndex { value_field, .. } => kinds
             .get(value_field.0 as usize)
             .copied()
@@ -127,6 +146,14 @@ fn infer_value_kind(instr: &GeoInstr, kinds: &[RustValKind]) -> RustValKind {
             .or_else(|| fixed_compound_kind(instr))
             .unwrap_or(RustValKind::Float),
     }
+}
+
+/// Whether register `r` may hold a color whose alpha is not 1.
+fn may_carry_alpha(kinds: &[RustValKind], r: GeoReg) -> bool {
+    matches!(
+        kinds.get(r.0 as usize),
+        Some(RustValKind::Color | RustValKind::Dyn)
+    )
 }
 
 /// Integer, boolean and float results determined by the instruction alone.
@@ -209,7 +236,7 @@ fn fixed_compound_kind(instr: &GeoInstr) -> Option<RustValKind> {
         | GeoInstr::Gamma { .. }
         | GeoInstr::ColorRamp { .. }
         | GeoInstr::VecMathVector { .. }
-        | GeoInstr::CombineXyz { .. }
+        | GeoInstr::CombineXyz { alpha: None, .. }
         | GeoInstr::VectorRotate { .. }
         | GeoInstr::RotateVector { .. }
         | GeoInstr::RotationToEuler { .. }
@@ -263,6 +290,7 @@ fn fixed_compound_kind(instr: &GeoInstr) -> Option<RustValKind> {
             output: MatrixSvdOut::U | MatrixSvdOut::V,
             ..
         } => Some(RustValKind::Mat4),
+        GeoInstr::CombineXyz { alpha: Some(_), .. } => Some(RustValKind::Color),
         _ => None,
     }
 }
@@ -277,6 +305,7 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Int => format!("DynamicVal::Int({expr})"),
             RustValKind::Bool => format!("DynamicVal::Bool({expr})"),
             RustValKind::Vec3 => format!("DynamicVal::Vec3({expr})"),
+            RustValKind::Color => format!("DynamicVal::Color(({expr}).to_array())"),
             RustValKind::Quat => format!("DynamicVal::Rotation({expr})"),
             RustValKind::Geo => format!("DynamicVal::Geometry({expr})"),
             RustValKind::Mat4 => format!("DynamicVal::Matrix({expr})"),
@@ -286,7 +315,7 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Dyn => format!("({expr}).as_f32()"),
             RustValKind::Int => format!("(({expr}) as f32)"),
             RustValKind::Bool => format!("(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})"),
-            RustValKind::Vec3 | RustValKind::Quat => format!("({expr}).x"),
+            RustValKind::Vec3 | RustValKind::Color | RustValKind::Quat => format!("({expr}).x"),
             RustValKind::Mat4 => format!("({expr}).x_axis.x"),
             _ => expr.to_string(),
         },
@@ -294,7 +323,9 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Dyn => format!("({expr}).as_i32()"),
             RustValKind::Float => format!("(({expr}) as i32)"),
             RustValKind::Bool => format!("i32::from({expr})"),
-            RustValKind::Vec3 | RustValKind::Quat => format!("(({expr}).x as i32)"),
+            RustValKind::Vec3 | RustValKind::Color | RustValKind::Quat => {
+                format!("(({expr}).x as i32)")
+            }
             RustValKind::Mat4 => format!("(({expr}).x_axis.x as i32)"),
             _ => expr.to_string(),
         },
@@ -303,6 +334,7 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Float => format!("(({expr}) > 0.0_f32)"),
             RustValKind::Int => format!("(({expr}) != 0)"),
             RustValKind::Vec3 => format!("(({expr}).length_squared() > 0.0_f32)"),
+            RustValKind::Color => format!("(({expr}).truncate().length_squared() > 0.0_f32)"),
             RustValKind::Quat | RustValKind::Mat4 => "true".to_string(),
             _ => expr.to_string(),
         },
@@ -313,13 +345,22 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
             RustValKind::Bool => {
                 format!("Vec3::splat(if {expr} {{ 1.0_f32 }} else {{ 0.0_f32 }})")
             }
+            RustValKind::Color => format!("({expr}).truncate()"),
             RustValKind::Quat => format!("quat_to_euler_xyz({expr})"),
             RustValKind::Mat4 => format!("({expr}).w_axis.truncate()"),
             _ => expr.to_string(),
         },
+        RustValKind::Color => match actual {
+            RustValKind::Dyn => format!("Vec4::from_array(({expr}).as_color())"),
+            other => format!(
+                "({}).extend(1.0_f32)",
+                coerce_expr(expr, other, RustValKind::Vec3)
+            ),
+        },
         RustValKind::Quat => match actual {
             RustValKind::Dyn => format!("({expr}).as_quat()"),
             RustValKind::Vec3 => format!("euler_xyz_to_quat({expr})"),
+            RustValKind::Color => format!("euler_xyz_to_quat(({expr}).truncate())"),
             RustValKind::Mat4 => format!("separate_transform({expr}).1"),
             _ => "Quat::IDENTITY".to_string(),
         },
@@ -744,6 +785,14 @@ fn attribute_column_tokens(
             "AttrColumn::Vec3",
             call_field_as(value, kinds, RustValKind::Vec3, "&base", dom, "k"),
             format!("base.attr_on_domain({dom}, {name:?}, k).as_vec3()"),
+        ),
+        AttrStorageType::Color => (
+            "AttrColumn::Color",
+            format!(
+                "({}).to_array()",
+                call_field_as(value, kinds, RustValKind::Color, "&base", dom, "k")
+            ),
+            format!("base.attr_on_domain({dom}, {name:?}, k).as_color().to_array()"),
         ),
         AttrStorageType::Quat => (
             "AttrColumn::Quat",
@@ -2166,6 +2215,7 @@ fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<St
                 AttrStorageType::Int=>"as_i32",
                 AttrStorageType::Bool=>"as_bool",
                 AttrStorageType::Vec3=>"as_vec3",
+                AttrStorageType::Color=>"as_color",
                 AttrStorageType::Quat=>"as_quat",
                 AttrStorageType::Mat4=>"as_mat4",
             };
@@ -2212,6 +2262,7 @@ fn emit_field_element_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<St
                 AttrStorageType::Int => "as_i32()",
                 AttrStorageType::Bool => "as_bool()",
                 AttrStorageType::Vec3 => "as_vec3()",
+                AttrStorageType::Color => "as_color()",
                 AttrStorageType::Quat => "as_quat()",
                 AttrStorageType::Mat4 => "as_mat4()",
             };
@@ -2265,6 +2316,12 @@ fn emit_blur_attribute_body(
         AttrStorageType::Vec3 => {
             let val = call_field_as(value, kinds, RustValKind::Vec3, "g", "dom", "k");
             format!("g.blur_attribute_vec3(dom, i, {iters}, |k| {wt}, |k| {val})")
+        }
+        AttrStorageType::Color => {
+            let val = call_field_as(value, kinds, RustValKind::Color, "g", "dom", "k");
+            format!(
+                "g.blur_attribute_vec3(dom, i, {iters}, |k| {wt}, |k| ({val}).truncate()).extend(g.blur_attribute_f32(dom, i, {iters}, |k| {wt}, |k| ({val}).w))"
+            )
         }
         // Blender's Blur Attribute has no rotation or matrix data type.
         AttrStorageType::Quat => call_field_as(value, kinds, RustValKind::Quat, "g", "dom", "i"),
@@ -2358,7 +2415,8 @@ fn emit_field_curve_value_query_body(kinds: &[RustValKind], instr: &GeoInstr) ->
                     "sample_curve_value_vec3",
                     "Vec3::ZERO",
                 ),
-                // Rejected while lowering.
+                // Rejected while lowering; colors are sampled as vectors.
+                AttrStorageType::Color => return Some("Vec4::ZERO".to_string()),
                 AttrStorageType::Quat => return Some("Quat::IDENTITY".to_string()),
                 AttrStorageType::Mat4 => return Some("Mat4::IDENTITY".to_string()),
             };
@@ -2456,6 +2514,7 @@ const fn rust_kind_for_storage_ty(ty: AttrStorageType) -> RustValKind {
         AttrStorageType::Int => RustValKind::Int,
         AttrStorageType::Bool => RustValKind::Bool,
         AttrStorageType::Vec3 => RustValKind::Vec3,
+        AttrStorageType::Color => RustValKind::Color,
         AttrStorageType::Quat => RustValKind::Quat,
         AttrStorageType::Mat4 => RustValKind::Mat4,
     }
@@ -2466,7 +2525,9 @@ fn rust_kind_for_field_ty(ty: FieldValueType) -> RustValKind {
         FieldValueType::Float => RustValKind::Float,
         FieldValueType::Int => RustValKind::Int,
         FieldValueType::Bool => RustValKind::Bool,
-        FieldValueType::Vec3 | FieldValueType::Color => RustValKind::Vec3,
+        FieldValueType::Vec3 => RustValKind::Vec3,
+        // Only Field on Domain lowers colors as colors.
+        FieldValueType::Color => RustValKind::Color,
         FieldValueType::Mat4 => RustValKind::Mat4,
     }
 }
@@ -2522,6 +2583,7 @@ fn emit_field_stats_or_domain_body(kinds: &[RustValKind], instr: &GeoInstr) -> O
                 RustValKind::Int => "field_on_domain_i32",
                 RustValKind::Bool => "field_on_domain_bool",
                 RustValKind::Vec3 => "field_on_domain_vec3",
+                RustValKind::Color => "field_on_domain_color",
                 RustValKind::Mat4 => "field_on_domain_mat4",
                 _ => "field_on_domain_f32",
             };
@@ -2710,6 +2772,7 @@ fn emit_field_mix_or_curve_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opti
             clamp_factor,
             mode,
             clamp_result,
+            color,
         } => {
             let f = call_field_as(*factor, kinds, RustValKind::Float, "g", "dom", "i");
             let t = if *clamp_factor {
@@ -2717,17 +2780,37 @@ fn emit_field_mix_or_curve_body(kinds: &[RustValKind], instr: &GeoInstr) -> Opti
             } else {
                 f
             };
+            let blend = |a: &str, b: &str| {
+                format!(
+                    "bevy_blender_nodes::openpbr::math::blend_rgb(t, {a}, {b}, bevy_blender_nodes::openpbr::expr::ColorBlendMode::{mode:?}, {clamp_result})"
+                )
+            };
+            let rgba = *color && [*a, *b].iter().any(|r| may_carry_alpha(kinds, *r));
+            if !rgba {
+                let va = call_field_as(*a, kinds, RustValKind::Vec3, "g", "dom", "i");
+                let vb = call_field_as(*b, kinds, RustValKind::Vec3, "g", "dom", "i");
+                return Some(format!("{{ let t = {t}; {} }}", blend(&va, &vb)));
+            }
+            let ca = call_field_as(*a, kinds, RustValKind::Color, "g", "dom", "i");
+            let cb = call_field_as(*b, kinds, RustValKind::Color, "g", "dom", "i");
+            let mix = *mode == openpbr_core::expr::ColorBlendMode::Mix;
             Some(format!(
-                "bevy_blender_nodes::openpbr::math::blend_rgb({t}, {}, {}, bevy_blender_nodes::openpbr::expr::ColorBlendMode::{mode:?}, {clamp_result})",
-                call_field_as(*a, kinds, RustValKind::Vec3, "g", "dom", "i"),
-                call_field_as(*b, kinds, RustValKind::Vec3, "g", "dom", "i"),
+                "{{ let t = {t}; let (ca, cb) = ({ca}, {cb}); {}.extend(bevy_blender_nodes::core::blend_alpha(t, ca.w, cb.w, {mix}, {clamp_result})) }}",
+                blend("ca.truncate()", "cb.truncate()")
             ))
         }
         GeoInstr::Gamma { color, gamma } => {
-            let rgb = call_field_as(*color, kinds, RustValKind::Vec3, "g", "dom", "i");
             let exponent = call_field_as(*gamma, kinds, RustValKind::Float, "g", "dom", "i");
+            if !may_carry_alpha(kinds, *color) {
+                let rgb = call_field_as(*color, kinds, RustValKind::Vec3, "g", "dom", "i");
+                return Some(format!(
+                    "bevy_blender_nodes::openpbr::math::gamma_rgb({rgb}, {exponent})"
+                ));
+            }
+            // Blender keeps the input alpha.
+            let rgba = call_field_as(*color, kinds, RustValKind::Color, "g", "dom", "i");
             Some(format!(
-                "bevy_blender_nodes::openpbr::math::gamma_rgb({rgb}, {exponent})"
+                "{{ let c = {rgba}; bevy_blender_nodes::openpbr::math::gamma_rgb(c.truncate(), {exponent}).extend(c.w) }}"
             ))
         }
         _ => emit_field_ramp_or_curve_body(kinds, instr),
@@ -2814,21 +2897,24 @@ fn emit_field_vec_rot_tex_body(
             call_field_as(*c, kinds, RustValKind::Vec3, "g", "dom", "i"),
             call_field_as(*scale, kinds, RustValKind::Float, "g", "dom", "i"),
         ),
-        GeoInstr::CombineXyz { x, y, z } => format!(
-            "Vec3::new({}, {}, {})",
-            call_field_as(*x, kinds, RustValKind::Float, "g", "dom", "i"),
-            call_field_as(*y, kinds, RustValKind::Float, "g", "dom", "i"),
-            call_field_as(*z, kinds, RustValKind::Float, "g", "dom", "i"),
-        ),
+        GeoInstr::CombineXyz { x, y, z, alpha } => {
+            let float = |r| call_field_as(r, kinds, RustValKind::Float, "g", "dom", "i");
+            let rgb = format!("{}, {}, {}", float(*x), float(*y), float(*z));
+            alpha.map_or_else(
+                || format!("Vec3::new({rgb})"),
+                |a| format!("Vec4::new({rgb}, {})", float(a)),
+            )
+        }
         GeoInstr::SeparateXyz { vec, component } => {
-            let ch = match component {
-                0 => "x",
-                1 => "y",
-                _ => "z",
+            let (ch, kind) = match component {
+                0 => ("x", RustValKind::Vec3),
+                1 => ("y", RustValKind::Vec3),
+                2 => ("z", RustValKind::Vec3),
+                _ => ("w", RustValKind::Color),
             };
             format!(
                 "({}).{ch}",
-                call_field_as(*vec, kinds, RustValKind::Vec3, "g", "dom", "i")
+                call_field_as(*vec, kinds, kind, "g", "dom", "i")
             )
         }
         GeoInstr::VectorRotate {

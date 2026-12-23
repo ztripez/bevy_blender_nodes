@@ -37,8 +37,9 @@ pub use domain::{
     set_mesh_normal_tangent_space,
 };
 pub use math_ops::{
-    BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, eval_blender_math,
-    eval_blender_vec_math, eval_boolean_math, eval_compare_f32, eval_integer_math,
+    BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, blend_alpha,
+    eval_blender_math, eval_blender_vec_math, eval_boolean_math, eval_compare_f32,
+    eval_integer_math,
 };
 pub use matrix_ops::{
     align_euler_to_vector, blackbody_temperature_to_rgb, combine_matrix, combine_transform,

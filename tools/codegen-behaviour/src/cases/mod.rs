@@ -5,6 +5,7 @@ use bevy_blender_nodes_ir::{
     NodeSocketIr, ProjectIr, SocketValue,
 };
 
+mod colors;
 mod curves;
 mod instances;
 mod mesh_boolean;
@@ -32,6 +33,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(volumes::all());
     cases.extend(spatial::all());
     cases.extend(mesh_boolean::all());
+    cases.extend(colors::all());
     cases
 }
 

@@ -214,8 +214,8 @@ fn dyn_value(
     idx: &str,
 ) -> String {
     if *ty == DynType::Color {
-        let rgb = rust_ssa::call_field_as(reg, kinds, RustValKind::Vec3, geo, dom, idx);
-        return format!("{{ let c = {rgb}; DynamicVal::Color([c.x, c.y, c.z, 1.0]) }}");
+        let rgba = rust_ssa::call_field_as(reg, kinds, RustValKind::Color, geo, dom, idx);
+        return format!("DynamicVal::Color(({rgba}).to_array())");
     }
     let kind = dyn_type_to_rust_kind(ty);
     let value = rust_ssa::call_field_as(reg, kinds, kind, geo, dom, idx);

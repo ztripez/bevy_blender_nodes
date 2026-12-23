@@ -1627,7 +1627,7 @@ fn dyn_to_field(v: &DynamicVal) -> FieldVal {
         DynamicVal::Int(i) | DynamicVal::Menu(i) => FieldVal::Int(*i),
         DynamicVal::Bool(b) => FieldVal::Bool(*b),
         DynamicVal::Vec3(vec) => FieldVal::Vec3(*vec),
-        DynamicVal::Color(c) => FieldVal::Vec3(bevy_math::Vec3::new(c[0], c[1], c[2])),
+        DynamicVal::Color(c) => FieldVal::Color(bevy_math::Vec4::from_array(*c)),
         DynamicVal::Rotation(q) => FieldVal::Quat(*q),
         DynamicVal::Matrix(m) => FieldVal::Mat4(*m),
         DynamicVal::List(_) | DynamicVal::FieldAttrRef { .. } => FieldVal::Float(v.as_f32()),
@@ -1641,6 +1641,7 @@ pub(super) fn field_to_dyn(v: FieldVal) -> DynamicVal {
         FieldVal::Int(i) => DynamicVal::Int(i),
         FieldVal::Bool(b) => DynamicVal::Bool(b),
         FieldVal::Vec3(v) => DynamicVal::Vec3(v),
+        FieldVal::Color(c) => DynamicVal::Color(c.to_array()),
         FieldVal::Quat(q) => DynamicVal::Rotation(q),
         FieldVal::Mat4(m) => DynamicVal::Matrix(m),
     }
@@ -1651,10 +1652,7 @@ pub(super) fn coerce_field_to_dyn(v: FieldVal, ty: &DynType) -> DynamicVal {
         DynType::Int | DynType::Menu => DynamicVal::Int(v.as_i32()),
         DynType::Bool => DynamicVal::Bool(v.as_bool()),
         DynType::Vec3 => DynamicVal::Vec3(v.as_vec3()),
-        DynType::Color => {
-            let vec = v.as_vec3();
-            DynamicVal::Color([vec.x, vec.y, vec.z, 1.0])
-        }
+        DynType::Color => DynamicVal::Color(v.as_color().to_array()),
         DynType::Rotation => DynamicVal::Rotation(v.as_quat()),
         DynType::Matrix => DynamicVal::Matrix(v.as_mat4()),
         _ => field_to_dyn(v),
@@ -1783,6 +1781,18 @@ fn dyn_name_column(
                     } else {
                         base.attr_on_domain(domain, attr_name, i).as_vec3()
                     }
+                })
+                .collect(),
+        ),
+        AttrStorageType::Color => AttrColumn::Color(
+            (0..len)
+                .map(|i| {
+                    if sel(i) {
+                        field(i).as_color()
+                    } else {
+                        base.attr_on_domain(domain, attr_name, i).as_color()
+                    }
+                    .to_array()
                 })
                 .collect(),
         ),
@@ -2353,7 +2363,8 @@ pub(super) fn coerce_dyn_to_field(resolved: &DynamicVal, dyn_type: &DynType) -> 
     match dyn_type {
         DynType::Int => FieldVal::Int(resolved.as_i32()),
         DynType::Bool => FieldVal::Bool(resolved.as_bool()),
-        DynType::Vec3 | DynType::Color => FieldVal::Vec3(resolved.as_vec3()),
+        DynType::Vec3 => FieldVal::Vec3(resolved.as_vec3()),
+        DynType::Color => FieldVal::Color(bevy_math::Vec4::from_array(resolved.as_color())),
         DynType::Rotation => FieldVal::Quat(resolved.as_quat()),
         _ => dyn_to_field(resolved),
     }
@@ -2767,6 +2778,14 @@ fn emit_rust_dyn_name_store(
             "AttrColumn::Mat4",
             rust_ssa::call_field_as(store.value, kinds, RustValKind::Mat4, "&base", dom, "k"),
             format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_mat4()"),
+        ),
+        AttrStorageType::Color => (
+            "AttrColumn::Color",
+            format!(
+                "({}).to_array()",
+                rust_ssa::call_field_as(store.value, kinds, RustValKind::Color, "&base", dom, "k")
+            ),
+            format!("base.attr_on_domain({dom}, &dyn_attr_name, k).as_color().to_array()"),
         ),
     };
     let _ = writeln!(out, "        let reg_{id}: Arc<GeoData> = {{");

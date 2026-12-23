@@ -68,6 +68,8 @@ pub enum AttrStorageType {
     Bool,
     /// 3D vector `Vec3`.
     Vec3,
+    /// Linear RGBA color (`FLOAT_COLOR`, `BYTE_COLOR`).
+    Color,
     /// Quaternion rotation `Quat`.
     Quat,
     /// 4x4 matrix `Mat4`.
@@ -97,8 +99,10 @@ pub enum SwitchValueType {
     Int,
     /// Boolean `bool`.
     Bool,
-    /// 3D vector or RGB color `Vec3`.
+    /// 3D vector `Vec3`.
     Vec3,
+    /// Color; RGBA when a branch carries alpha, else RGB.
+    Color,
     /// Quaternion rotation `Quat`.
     Quat,
     /// Column-major 4x4 matrix `Mat4`.
@@ -553,6 +557,9 @@ pub enum GeoInstr {
         /// Saturate blended RGB channels.
         #[serde(default)]
         clamp_result: bool,
+        /// A color mix, which blends alpha like Blender's `ramp_blend` when an input has it.
+        #[serde(default)]
+        color: bool,
     },
     /// `ShaderNodeValToRGB` color ramp evaluation.
     ColorRamp {
@@ -611,12 +618,14 @@ pub enum GeoInstr {
         y: GeoReg,
         /// Z / B component.
         z: GeoReg,
+        /// Alpha of a color whose alpha may differ from 1; the result is then RGBA.
+        alpha: Option<GeoReg>,
     },
     /// `ShaderNodeSeparateXYZ` / `FunctionNodeSeparateColor`.
     SeparateXyz {
         /// Source vector.
         vec: GeoReg,
-        /// Component index (`0`, `1`, or `2`).
+        /// Component index (`0`, `1`, `2`, or `3` for a color's alpha).
         component: u8,
     },
     /// `ShaderNodeVectorRotate` (all rotation modes + `invert`).
@@ -2176,7 +2185,7 @@ impl GeoInstr {
         match self {
             Self::VecMathVector { a, b, c, scale, .. }
             | Self::VecMathValue { a, b, c, scale, .. } => vec![*a, *b, *c, *scale],
-            Self::CombineXyz { x, y, z } => vec![*x, *y, *z],
+            Self::CombineXyz { x, y, z, alpha } => [*x, *y, *z].into_iter().chain(*alpha).collect(),
             Self::SeparateXyz { vec, .. } => vec![*vec],
             Self::VectorRotate {
                 vector,
@@ -3087,6 +3096,72 @@ fn eval_geo_socket_vec3_if_nonidentity(
     }
 }
 
+/// `ShaderNodeValToRGB`. Stop alphas interpolate like the color, so a second ramp of the
+/// alphas gives the `Alpha` output and the color's alpha when a stop is not opaque.
+fn lower_color_ramp(
+    factor: GeoReg,
+    ramp: ColorRampIr,
+    alpha_output: bool,
+    prog: &mut GeoSsaProgram,
+) -> GeoReg {
+    let opaque = ramp.stops.iter().all(|s| (s.color[3] - 1.0).abs() <= 1e-7);
+    if opaque && !alpha_output {
+        return prog.push(GeoInstr::ColorRamp { factor, ramp });
+    }
+    let alphas = ColorRampIr {
+        interpolation: ramp.interpolation.clone(),
+        stops: ramp
+            .stops
+            .iter()
+            .map(|s| bevy_blender_nodes_ir::ColorRampStopIr {
+                position: s.position,
+                color: [s.color[3], s.color[3], s.color[3], 1.0],
+            })
+            .collect(),
+    };
+    let alpha_ramp = prog.push(GeoInstr::ColorRamp {
+        factor,
+        ramp: alphas,
+    });
+    let alpha = prog.push(GeoInstr::SeparateXyz {
+        vec: alpha_ramp,
+        component: 0,
+    });
+    if alpha_output {
+        return alpha;
+    }
+    let rgb = prog.push(GeoInstr::ColorRamp { factor, ramp });
+    let [x, y, z] = [0, 1, 2].map(|component| {
+        prog.push(GeoInstr::SeparateXyz {
+            vec: rgb,
+            component,
+        })
+    });
+    prog.push(GeoInstr::CombineXyz {
+        x,
+        y,
+        z,
+        alpha: Some(alpha),
+    })
+}
+
+/// Lowers float socket `sock_name` unless it is unlinked and holds `identity`.
+fn eval_geo_socket_f32_if_not(
+    node: &GraphNodeIr,
+    sock_name: &str,
+    identity: f32,
+    scope: &mut TreeScope<'_>,
+    ctx: &mut GeoLowerCtx<'_>,
+    depth: usize,
+) -> Option<GeoReg> {
+    let sock = sockets::input(node, sock_name)?;
+    if has_incoming_link(scope.tree, &node.name, &sock.identifier) {
+        return Some(eval_geo_socket(node, sock, scope, ctx, depth));
+    }
+    let value = sock.default_value.as_ref()?.as_f32();
+    ((value - identity).abs() > 1e-7).then(|| ctx.prog.push(GeoInstr::ConstFloat(value)))
+}
+
 fn eval_geo_socket_int_if_nonzero(
     node: &GraphNodeIr,
     sock_name: &str,
@@ -3169,6 +3244,18 @@ fn literal_to_reg(val: &SocketValue, bl_idname: &str, prog: &mut GeoSsaProgram) 
         && let SocketValue::Str(name) = val
     {
         collections::binding(prog, name)
+    } else if let SocketValue::Vec4([r, g, b, a]) = *val
+        && bl_idname.contains("Color")
+        && (a - 1.0).abs() > 1e-7
+    {
+        // Only colors whose alpha matters become RGBA values.
+        let [x, y, z, alpha] = [r, g, b, a].map(|c| prog.push(GeoInstr::ConstFloat(c)));
+        prog.push(GeoInstr::CombineXyz {
+            x,
+            y,
+            z,
+            alpha: Some(alpha),
+        })
     } else if bl_idname.contains("Vector")
         || bl_idname.contains("Rotation")
         || bl_idname.contains("Color")
@@ -3220,7 +3307,8 @@ pub(super) fn parse_attr_storage_type(s: &str) -> AttrStorageType {
     match s {
         "INT" => AttrStorageType::Int,
         "BOOLEAN" => AttrStorageType::Bool,
-        "FLOAT_VECTOR" | "FLOAT_COLOR" | "BYTE_COLOR" | "FLOAT2" => AttrStorageType::Vec3,
+        "FLOAT_VECTOR" | "FLOAT2" => AttrStorageType::Vec3,
+        "FLOAT_COLOR" | "BYTE_COLOR" => AttrStorageType::Color,
         "QUATERNION" => AttrStorageType::Quat,
         "FLOAT4X4" => AttrStorageType::Mat4,
         _ => AttrStorageType::Float,
@@ -3231,7 +3319,8 @@ pub(super) fn parse_switch_value_type(s: &str) -> SwitchValueType {
     match s {
         "INT" | "MENU" => SwitchValueType::Int,
         "BOOLEAN" => SwitchValueType::Bool,
-        "VECTOR" | "RGBA" => SwitchValueType::Vec3,
+        "VECTOR" => SwitchValueType::Vec3,
+        "RGBA" => SwitchValueType::Color,
         "ROTATION" => SwitchValueType::Quat,
         "MATRIX" => SwitchValueType::Mat4,
         "COLLECTION" => SwitchValueType::Collection,
@@ -3723,7 +3812,12 @@ fn lower_spatial_or_stat_query_node(
                 });
                 ctx.prog.push(scalar(value))
             });
-            Some(ctx.prog.push(GeoInstr::CombineXyz { x, y, z }))
+            Some(ctx.prog.push(GeoInstr::CombineXyz {
+                x,
+                y,
+                z,
+                alpha: None,
+            }))
         }
         _ => None,
     }
@@ -4845,7 +4939,7 @@ fn lower_math_or_rotation_node(
                 range_mode,
             }))
         }
-        _ => lower_mix_or_ramp_node(node, scope, ctx, depth)
+        _ => lower_mix_or_ramp_node(node, out_name, scope, ctx, depth)
             .or_else(|| lower_vector_and_rotation_node(node, out_name, scope, ctx, depth)),
     }
 }
@@ -4935,6 +5029,7 @@ pub(super) fn unsupported_operation<T>(
 
 fn lower_mix_or_ramp_node(
     node: &GraphNodeIr,
+    out_name: &str,
     scope: &mut TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
@@ -4990,6 +5085,7 @@ fn lower_mix_or_ramp_node(
                         ColorBlendMode::Mix
                     },
                     clamp_result: mix.clamp_result,
+                    color: matches!(mix.kind, MixKind::Color(_)),
                 },
             }))
         }
@@ -4999,7 +5095,12 @@ fn lower_mix_or_ramp_node(
                 interpolation: "LINEAR".to_string(),
                 stops: Vec::new(),
             });
-            Some(ctx.prog.push(GeoInstr::ColorRamp { factor, ramp }))
+            Some(lower_color_ramp(
+                factor,
+                ramp,
+                out_name == "Alpha",
+                ctx.prog,
+            ))
         }
         "ShaderNodeGamma" => {
             let color = eval_geo_socket_in(node, "Color", 0, scope, ctx, depth + 1);
@@ -5071,13 +5172,19 @@ fn lower_vector_and_rotation_node(
             let x = eval_geo_idx(node, 0, scope, ctx, depth + 1);
             let y = eval_geo_idx(node, 1, scope, ctx, depth + 1);
             let z = eval_geo_idx(node, 2, scope, ctx, depth + 1);
-            Some(ctx.prog.push(GeoInstr::CombineXyz { x, y, z }))
+            let alpha = if node.bl_idname == "FunctionNodeCombineColor" {
+                eval_geo_socket_f32_if_not(node, "Alpha", 1.0, scope, ctx, depth + 1)
+            } else {
+                None
+            };
+            Some(ctx.prog.push(GeoInstr::CombineXyz { x, y, z, alpha }))
         }
         "ShaderNodeSeparateXYZ" | "FunctionNodeSeparateColor" => {
             let vec = eval_geo_idx(node, 0, scope, ctx, depth + 1);
             let component = match out_name {
                 "X" | "Red" => 0,
                 "Y" | "Green" => 1,
+                "Alpha" => 3,
                 _ => 2,
             };
             Some(ctx.prog.push(GeoInstr::SeparateXyz { vec, component }))

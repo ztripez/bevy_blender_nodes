@@ -571,7 +571,7 @@ use bevy_blender_nodes::{
         textures,
     },
 };
-use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec4};
 use std::{
     collections::BTreeMap,
     sync::{Arc, OnceLock},

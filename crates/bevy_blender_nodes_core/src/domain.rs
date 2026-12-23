@@ -6,7 +6,7 @@ use crate::{
     rotations::rotate_rotation,
 };
 use bevy_blender_nodes_ir::{AttrDomainIr, AttributeValuesIr, MeshIr};
-use bevy_math::{Mat4, Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -122,6 +122,14 @@ impl AttrValue {
             Self::Color(c) => Vec3::new(c[0], c[1], c[2]),
             Self::Quat(q) => quat_to_euler_xyz(q),
             Self::Mat4(m) => m.w_axis.truncate(),
+        }
+    }
+
+    /// Coerces this value to a linear RGBA color. Values without alpha get alpha 1.
+    pub fn as_color(self) -> Vec4 {
+        match self {
+            Self::Color(c) => Vec4::from_array(c),
+            other => other.as_vec3().extend(1.0),
         }
     }
 

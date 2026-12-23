@@ -1,7 +1,7 @@
 //! Attribute operations, domain adaptation, blurring, renaming, transfer, and field reductions.
 
 use super::{AttrColumn, AttrDomainIr, AttrValue, EvaluatedCurve, GeoData, PointTable};
-use bevy_math::{Mat4, Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -525,6 +525,26 @@ impl GeoData {
         let col = AttrColumn::Vec3((0..n).map(val_fn).collect());
         self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
             .as_vec3()
+    }
+
+    /// Evaluates `GeometryNodeFieldOnDomain` for an RGBA color, interpolating alpha too.
+    pub fn field_on_domain_color(
+        &self,
+        src_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        dst_idx: usize,
+        val_fn: impl Fn(usize) -> Vec4,
+    ) -> Vec4 {
+        if src_domain == dst_domain {
+            return val_fn(dst_idx);
+        }
+        let n = self.attribute_domain_len(src_domain);
+        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
+            return Vec4::ZERO;
+        }
+        let col = AttrColumn::Color((0..n).map(|i| val_fn(i).to_array()).collect());
+        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+            .as_color()
     }
 
     /// Evaluates `GeometryNodeFieldOnDomain` for `Mat4` from `src_domain` onto `(dst_domain, dst_idx)`.

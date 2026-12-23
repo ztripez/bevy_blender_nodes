@@ -205,7 +205,7 @@ impl Options<'_> {
     }
 
     /// Nodes whose kernel covers a subset of their data types or modes.
-    fn value_modes(&self, out: &str) -> Result<(), String> {
+    fn value_modes(&self) -> Result<(), String> {
         match self.node.bl_idname.as_str() {
             "GeometryNodeAttributeStatistic" => {
                 self.property("data_type", "FLOAT", &["FLOAT", "FLOAT_VECTOR"])
@@ -227,13 +227,8 @@ impl Options<'_> {
             "GeometryNodeMeshLine" if node_prop_str(self.node, "mode", "") == "END_POINTS" => {
                 self.property("count_mode", "TOTAL", &["TOTAL"])
             }
-            "FunctionNodeCombineColor" => {
-                self.property("mode", "RGB", &["RGB"])?;
-                self.fixed("Alpha", &SocketValue::Float(1.0))
-            }
-            "FunctionNodeSeparateColor" => {
-                self.property("mode", "RGB", &["RGB"])?;
-                output(out, &["Red", "Green", "Blue"])
+            "FunctionNodeCombineColor" | "FunctionNodeSeparateColor" => {
+                self.property("mode", "RGB", &["RGB"])
             }
             "GeometryNodeCurveSpiral" => self.literal("Reverse").map(drop),
             "GeometryNodeCurveToMesh" => self.literal("Fill Caps").map(drop),
@@ -361,7 +356,7 @@ fn output(actual: &str, supported: &[&str]) -> Result<(), String> {
 pub(super) fn validate(node: &GraphNodeIr, tree: &GeoTreeIr, out: &str) -> Result<(), String> {
     let opts = Options { node, tree };
     opts.enumerations()?;
-    opts.value_modes(out)?;
+    opts.value_modes()?;
     match node.bl_idname.as_str() {
         "GeometryNodeMaterialSelection" => {
             super::fields_attrs::datablock_name(tree, node, "Material")?;

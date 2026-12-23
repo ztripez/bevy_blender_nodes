@@ -138,6 +138,17 @@ impl BaryMix for Vec3 {
     }
 }
 
+/// Linear RGBA colors mix per channel, alpha included.
+impl BaryMix for Vec4 {
+    fn default_val() -> Self {
+        Self::ZERO
+    }
+
+    fn mix3(w: Vec3, a: Self, b: Self, c: Self) -> Self {
+        a * w.x + b * w.y + c * w.z
+    }
+}
+
 impl BaryMix for Quat {
     fn default_val() -> Self {
         Self::IDENTITY

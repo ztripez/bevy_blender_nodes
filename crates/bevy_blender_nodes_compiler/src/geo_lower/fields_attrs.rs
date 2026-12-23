@@ -721,7 +721,11 @@ fn lower_field_on_domain(
     ctx: &mut GeoLowerCtx<'_>,
     depth: usize,
 ) -> GeoReg {
-    let ty = parse_field_value_type(node_prop_str(node, "data_type", "FLOAT"));
+    let ty = match node_prop_str(node, "data_type", "FLOAT") {
+        // Only this node carries color alpha across domains.
+        "FLOAT_COLOR" | "BYTE_COLOR" | "RGBA" => FieldValueType::Color,
+        other => parse_field_value_type(other),
+    };
     let domain = parse_domain(node_prop_str(node, "domain", "POINT"));
     let value = eval_geo_socket_in(node, "Value", 0, scope, ctx, depth + 1);
     ctx.prog.push(GeoInstr::FieldOnDomain { value, domain, ty })

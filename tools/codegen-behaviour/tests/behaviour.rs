@@ -5,7 +5,7 @@ use bevy_blender_nodes_compiler::{
 };
 use bevy_blender_nodes_core::{AttrColumn, GeoData};
 use bevy_blender_nodes_ir::AttrDomainIr as Domain;
-use bevy_math::Vec3;
+use bevy_math::{Vec3, Vec4};
 use codegen_behaviour::{cases, generated};
 
 /// Interpreted geometry of fixture `name`, after checking that the generated plugin agrees.
@@ -153,6 +153,38 @@ fn set_position_moves_instance_origins() {
     // The cube inside each instance is left alone.
     let bounds = geo.instance_bounds(4, false, &none, &std::collections::BTreeMap::new());
     assert!(bounds.1.abs_diff_eq(Vec3::splat(0.25), 1e-6), "{bounds:?}");
+}
+
+#[test]
+fn color_alpha_survives_store_and_read() {
+    let geo = both("color_alpha");
+    let Some(AttrColumn::Color(colors)) = geo.points.attributes.get(&(Domain::Point, "col".into()))
+    else {
+        panic!("`col` is not a color column")
+    };
+    assert_eq!(colors.len(), 6);
+    assert!(
+        colors
+            .iter()
+            .all(|c| Vec4::from_array(*c).abs_diff_eq(Vec4::new(0.1, 0.2, 0.3, 0.25), 1e-6)),
+        "{colors:?}"
+    );
+    let alpha = geo.points.attributes.get(&(Domain::Point, "alpha".into()));
+    assert!(
+        matches!(alpha, Some(AttrColumn::Float(v)) if v.iter().all(|a| (a - 0.25).abs() < 1e-6)),
+        "{alpha:?}"
+    );
+}
+
+#[test]
+fn color_mix_blends_alpha_like_blender() {
+    let geo = both("color_mix_alpha");
+    let first = |name| geo.attr_on_domain(Domain::Point, name, 0).as_f32();
+    assert!((first("mixed") - 0.5).abs() < 1e-6, "{}", first("mixed"));
+    assert!((first("added") - 0.25).abs() < 1e-6, "{}", first("added"));
+    for name in ["ramp_alpha", "ramp_color_alpha", "gamma_alpha"] {
+        assert!((first(name) - 0.25).abs() < 1e-6, "{name}: {}", first(name));
+    }
 }
 
 #[test]

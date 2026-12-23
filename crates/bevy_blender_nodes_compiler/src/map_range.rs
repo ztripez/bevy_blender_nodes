@@ -82,7 +82,12 @@ impl MapRange {
             let parts = inputs.map(|vec| program.push(GeoInstr::SeparateXyz { vec, component }));
             program.push(scalar(parts))
         });
-        program.push(GeoInstr::CombineXyz { x, y, z })
+        program.push(GeoInstr::CombineXyz {
+            x,
+            y,
+            z,
+            alpha: None,
+        })
     }
 
     pub(crate) fn material(&self, inputs: [ExprId; 6], graph: &mut ExprGraph) -> ExprId {

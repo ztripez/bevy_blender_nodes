@@ -109,7 +109,12 @@ impl CurveBuilder for GeoSsaProgram {
         })
     }
     fn mix_channels(&mut self, factor: GeoReg, a: GeoReg, [x, y, z]: [GeoReg; 3]) -> GeoReg {
-        let b = self.push(GeoInstr::CombineXyz { x, y, z });
+        let b = self.push(GeoInstr::CombineXyz {
+            x,
+            y,
+            z,
+            alpha: None,
+        });
         self.push(GeoInstr::MixVec3 {
             factor,
             a,
@@ -117,6 +122,7 @@ impl CurveBuilder for GeoSsaProgram {
             mode: ColorBlendMode::Mix,
             clamp_factor: false,
             clamp_result: false,
+            color: false,
         })
     }
 }

@@ -196,6 +196,7 @@ const fn rust_kind_for_storage(ty: AttrStorageType) -> RustValKind {
         AttrStorageType::Int => RustValKind::Int,
         AttrStorageType::Bool => RustValKind::Bool,
         AttrStorageType::Vec3 => RustValKind::Vec3,
+        AttrStorageType::Color => RustValKind::Color,
         AttrStorageType::Quat => RustValKind::Quat,
         AttrStorageType::Mat4 => RustValKind::Mat4,
     }
@@ -654,6 +655,7 @@ fn coerce_field_val(v: FieldVal, ty: AttrStorageType) -> FieldVal {
         AttrStorageType::Int => FieldVal::Int(v.as_i32()),
         AttrStorageType::Bool => FieldVal::Bool(v.as_bool()),
         AttrStorageType::Vec3 => FieldVal::Vec3(v.as_vec3()),
+        AttrStorageType::Color => FieldVal::Color(v.as_color()),
         AttrStorageType::Quat => FieldVal::Quat(v.as_quat()),
         AttrStorageType::Mat4 => FieldVal::Mat4(v.as_mat4()),
     }
@@ -665,6 +667,7 @@ pub(crate) fn default_field_val(ty: Option<AttrStorageType>) -> FieldVal {
         Some(AttrStorageType::Float) => FieldVal::Float(0.0),
         Some(AttrStorageType::Int) => FieldVal::Int(0),
         Some(AttrStorageType::Vec3) => FieldVal::Vec3(Vec3::ZERO),
+        Some(AttrStorageType::Color) => FieldVal::Color(bevy_math::Vec4::ZERO),
         Some(AttrStorageType::Quat) => FieldVal::Quat(Quat::IDENTITY),
         Some(AttrStorageType::Mat4) => FieldVal::Mat4(Mat4::IDENTITY),
     }
@@ -699,6 +702,12 @@ pub(crate) fn eval_bary_sampled_field(
         AttrStorageType::Vec3 => {
             FieldVal::Vec3(Vec3::mix3(bary, v0.as_vec3(), v1.as_vec3(), v2.as_vec3()))
         }
+        AttrStorageType::Color => FieldVal::Color(bevy_math::Vec4::mix3(
+            bary,
+            v0.as_color(),
+            v1.as_color(),
+            v2.as_color(),
+        )),
         AttrStorageType::Quat => {
             FieldVal::Quat(Quat::mix3(bary, v0.as_quat(), v1.as_quat(), v2.as_quat()))
         }

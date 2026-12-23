@@ -33,8 +33,11 @@ pub const fn supports_vertex_instruction(instr: &GeoInstr) -> bool {
             | GeoInstr::ConstVec3(_)
             | GeoInstr::FieldPosition
             | GeoInstr::FieldNormal
-            | GeoInstr::CombineXyz { .. }
-            | GeoInstr::SeparateXyz { .. }
+            | GeoInstr::CombineXyz { alpha: None, .. }
+            | GeoInstr::SeparateXyz {
+                component: 0..=2,
+                ..
+            }
             | GeoInstr::ClampScalar { .. }
             | GeoInstr::FloatCurve { .. }
             | GeoInstr::MixFloat { .. }
@@ -481,7 +484,7 @@ fn emit_hoisted_geo_instr_wgsl(
         GeoInstr::FieldNormal => {
             let _ = writeln!(out, "    let {var}: vec3<f32> = rest_normal_zup;");
         }
-        GeoInstr::CombineXyz { x, y, z } => {
+        GeoInstr::CombineXyz { x, y, z, .. } => {
             let _ = writeln!(
                 out,
                 "    let {var}: vec3<f32> = vec3<f32>({}, {}, {});",
@@ -536,6 +539,34 @@ fn vector_expression(op: BlenderVecMathOp, a: &str, b: &str, c: &str, scale: &st
         VectorOperation::MultiplyAdd => format!("({a} * {b} + {c})"),
         VectorOperation::Scalar(_) => "vec3<f32>(0.0)".to_owned(),
     }
+}
+
+/// RGB blend of a `MixVec3`; WGSL vertex offsets use no alpha.
+fn mix_vec3_wgsl(instr: &GeoInstr) -> String {
+    let GeoInstr::MixVec3 {
+        factor,
+        a,
+        b,
+        clamp_factor,
+        mode,
+        clamp_result,
+        ..
+    } = instr
+    else {
+        return "vec3<f32>(0.0)".to_string();
+    };
+    let t = if *clamp_factor {
+        format!("clamp(gv_{}.x, 0.0, 1.0)", factor.0)
+    } else {
+        format!("gv_{}.x", factor.0)
+    };
+    openpbr_core::wesl::emit_blend_rgb_wesl(
+        &format!("gv_{}", a.0),
+        &format!("gv_{}", b.0),
+        &t,
+        *mode,
+        *clamp_result,
+    )
 }
 
 fn emit_hoisted_geo_vec_or_tex_wgsl(out: &mut String, var: &str, instr: &GeoInstr) {
@@ -604,27 +635,8 @@ fn emit_hoisted_geo_vec_or_tex_wgsl(out: &mut String, var: &str, instr: &GeoInst
                 openpbr_core::wesl::emit_vec_ternary_wgsl(op, &vref(*a), &vref(*b), &vref(*factor));
             let _ = writeln!(out, "    let {var}: vec3<f32> = {expr};");
         }
-        GeoInstr::MixVec3 {
-            factor,
-            a,
-            b,
-            clamp_factor,
-            mode,
-            clamp_result,
-        } => {
-            let t = if *clamp_factor {
-                format!("clamp({}, 0.0, 1.0)", sref(*factor))
-            } else {
-                sref(*factor)
-            };
-            let val = openpbr_core::wesl::emit_blend_rgb_wesl(
-                &vref(*a),
-                &vref(*b),
-                &t,
-                *mode,
-                *clamp_result,
-            );
-            let _ = writeln!(out, "    let {var}: vec3<f32> = {val};");
+        GeoInstr::MixVec3 { .. } => {
+            let _ = writeln!(out, "    let {var}: vec3<f32> = {};", mix_vec3_wgsl(instr));
         }
         GeoInstr::ClampScalar {
             value, min, max, ..
