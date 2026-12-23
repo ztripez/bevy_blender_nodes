@@ -32,6 +32,7 @@ bytemuck = { version = "1.0", features = ["derive"] }
 clap = { version = "4.5", features = ["derive"] }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+manifold-rust = { version = "0.19.10", default-features = false }
 prettyplease = "0.2"
 proc-macro2 = "1.0"
 quote = "1.0"

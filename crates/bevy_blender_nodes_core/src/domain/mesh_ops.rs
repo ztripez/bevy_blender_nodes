@@ -2857,7 +2857,7 @@ fn triangulate_quad_indices(
 }
 
 #[allow(clippy::too_many_lines)]
-fn triangulate_ngon_indices(positions: &[Vec3], verts: &[u32], beautify: bool) -> Vec<[usize; 3]> {
+pub(crate) fn triangulate_ngon_indices(positions: &[Vec3], verts: &[u32], beautify: bool) -> Vec<[usize; 3]> {
     let n = verts.len();
     let p3: Vec<Vec3> = verts.iter().map(|&v| positions[v as usize]).collect();
     let nrm = polygon_normal(positions, verts);
