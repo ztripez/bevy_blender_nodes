@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
 mod adaptation;
+mod cache_identity;
 mod components;
 pub mod convex_hull;
 mod curve_fields;

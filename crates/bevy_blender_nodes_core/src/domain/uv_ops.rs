@@ -2,7 +2,8 @@
 
 use super::{
     PointTable,
-    mesh_topology::{TopoCacheKey, domain_normal, eval_epoch, with_topo_maps},
+    cache_identity::{Fingerprint, TableContent, TableIdentity, cache_generation, table_content},
+    mesh_topology::{domain_normal, with_topo_maps},
     spatial::mesh_corner_tris,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    sync::Arc,
 };
 
 /// Tangent calculation method for `GeometryNodeUVTangent`.
@@ -44,21 +46,98 @@ pub enum UvPackMethod {
     Concave,
 }
 
+/// One UV node's corner values for one table within one geometry step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct UvCacheKey {
-    topo: TopoCacheKey,
+    op: UvOp,
     cache_key: u64,
+    table: TableIdentity,
 }
+
+/// One UV node's corner values for a mesh and input values, wherever and whenever they occur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct UvContentKey {
+    op: UvOp,
+    cache_key: u64,
+    mesh: TableContent,
+    inputs: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum UvOp {
+    Tangent,
+    Unwrap,
+    Pack,
+}
+
+/// Content-keyed results kept for later steps; the cache is emptied when it reaches this size.
+const UV_CONTENT_LIMIT: usize = 16;
 
 #[derive(Default)]
 struct UvCache {
-    epoch: u64,
-    tangents: HashMap<UvCacheKey, Vec<Vec3>>,
-    uvs: HashMap<UvCacheKey, Vec<Vec3>>,
+    generation: (u64, u64),
+    current: HashMap<UvCacheKey, Arc<Vec<Vec3>>>,
+    by_content: HashMap<UvContentKey, Arc<Vec<Vec3>>>,
 }
 
 thread_local! {
     static UV_CACHE: RefCell<UvCache> = RefCell::new(UvCache::default());
+}
+
+/// Corner values of UV node `cache_key` on `pt`, adapted to `domain` at `idx`.
+///
+/// The first lookup of a step reads the node inputs with `gather` (returning their fingerprint);
+/// `solve` runs only when no earlier step saw the same mesh, positions and inputs. Later lookups in
+/// the step reuse the result without reading inputs, as one node evaluates its inputs once per
+/// geometry step.
+fn cached_corner_values<I>(
+    pt: &PointTable,
+    (domain, idx): (AttrDomainIr, usize),
+    (op, cache_key): (UvOp, u64),
+    gather: impl FnOnce() -> (Fingerprint, I),
+    solve: impl FnOnce(I) -> Vec<Vec3>,
+) -> Vec3 {
+    let key = UvCacheKey {
+        op,
+        cache_key,
+        table: TableIdentity::of(pt),
+    };
+    let generation = cache_generation();
+    let current = UV_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.generation != generation {
+            cache.generation = generation;
+            cache.current.clear();
+        }
+        cache.current.get(&key).cloned()
+    });
+    if let Some(values) = current {
+        return adapt_vec3_from_corner(pt, &values, domain, idx);
+    }
+    let (inputs, gathered) = gather();
+    let content = UvContentKey {
+        op,
+        cache_key,
+        mesh: table_content(pt),
+        inputs: inputs.finish(),
+    };
+    let seen = UV_CACHE.with(|cell| cell.borrow().by_content.get(&content).cloned());
+    let values = seen.unwrap_or_else(|| Arc::new(solve(gathered)));
+    UV_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.by_content.len() >= UV_CONTENT_LIMIT {
+            cache.by_content.clear();
+        }
+        cache.by_content.insert(content, Arc::clone(&values));
+        cache.current.insert(key, Arc::clone(&values));
+    });
+    adapt_vec3_from_corner(pt, &values, domain, idx)
+}
+
+fn fingerprint_flags(fp: &mut Fingerprint, flags: &[bool]) {
+    for &f in flags {
+        fp.flag(f);
+    }
 }
 
 fn adapt_vec3_from_corner(
@@ -130,38 +209,25 @@ pub fn uv_tangent(
     if pt.is_point_cloud || pt.face_corners.is_empty() {
         return Vec3::ZERO;
     }
-    let epoch = eval_epoch();
-    let key = UvCacheKey {
-        topo: TopoCacheKey::from_table(pt),
-        cache_key,
-    };
-    let cached = UV_CACHE.with(|cell| {
-        let mut cache = cell.borrow_mut();
-        if cache.epoch != epoch {
-            cache.epoch = epoch;
-            cache.tangents.clear();
-            cache.uvs.clear();
+    let gather = || {
+        let uvs: Vec<Vec2> = (0..pt.face_corners.len()).map(uv_fn).collect();
+        let mut fp = Fingerprint::default();
+        fp.flag(matches!(method, UvTangentMethod::Exact));
+        for &uv in &uvs {
+            fp.vec2(uv);
         }
-        cache
-            .tangents
-            .get(&key)
-            .map(|t| adapt_vec3_from_corner(pt, t, domain, idx))
-    });
-    if let Some(val) = cached {
-        return val;
-    }
-
-    let nc = pt.face_corners.len();
-    let uvs: Vec<Vec2> = (0..nc).map(uv_fn).collect();
-    let tangents = match method {
-        UvTangentMethod::Fast => compute_fast_tangents(pt, &uvs),
-        UvTangentMethod::Exact => compute_mikk_tangents(pt, &uvs),
+        (fp, uvs)
     };
-    let val = adapt_vec3_from_corner(pt, &tangents, domain, idx);
-    UV_CACHE.with(|cell| {
-        cell.borrow_mut().tangents.insert(key, tangents);
-    });
-    val
+    cached_corner_values(
+        pt,
+        (domain, idx),
+        (UvOp::Tangent, cache_key),
+        gather,
+        |uvs| match method {
+            UvTangentMethod::Fast => compute_fast_tangents(pt, &uvs),
+            UvTangentMethod::Exact => compute_mikk_tangents(pt, &uvs),
+        },
+    )
 }
 
 fn compute_triangle_tangent(p1: Vec3, p2: Vec3, p3: Vec3, uv1: Vec2, uv2: Vec2, uv3: Vec2) -> Vec3 {
@@ -319,37 +385,23 @@ pub fn uv_unwrap(
     if pt.is_point_cloud || pt.face_count() == 0 {
         return Vec3::ZERO;
     }
-    let epoch = eval_epoch();
-    let key = UvCacheKey {
-        topo: TopoCacheKey::from_table(pt),
-        cache_key,
+    let margin = margin.clamp(0.0, 1.0);
+    let gather = || {
+        let face_sel: Vec<bool> = (0..pt.face_count()).map(sel_fn).collect();
+        let edge_seam: Vec<bool> = (0..pt.edges.len()).map(seam_fn).collect();
+        let mut fp = Fingerprint::default();
+        fp.f32(margin);
+        fingerprint_flags(&mut fp, &face_sel);
+        fingerprint_flags(&mut fp, &edge_seam);
+        (fp, (face_sel, edge_seam))
     };
-    let cached = UV_CACHE.with(|cell| {
-        let mut cache = cell.borrow_mut();
-        if cache.epoch != epoch {
-            cache.epoch = epoch;
-            cache.tangents.clear();
-            cache.uvs.clear();
-        }
-        cache
-            .uvs
-            .get(&key)
-            .map(|u| adapt_vec3_from_corner(pt, u, domain, idx))
-    });
-    if let Some(val) = cached {
-        return val;
-    }
-
-    let nf = pt.face_count();
-    let ne = pt.edges.len();
-    let face_sel: Vec<bool> = (0..nf).map(sel_fn).collect();
-    let edge_seam: Vec<bool> = (0..ne).map(seam_fn).collect();
-    let uvs = compute_uv_unwrap(pt, &face_sel, &edge_seam, margin.clamp(0.0, 1.0));
-    let val = adapt_vec3_from_corner(pt, &uvs, domain, idx);
-    UV_CACHE.with(|cell| {
-        cell.borrow_mut().uvs.insert(key, uvs);
-    });
-    val
+    cached_corner_values(
+        pt,
+        (domain, idx),
+        (UvOp::Unwrap, cache_key),
+        gather,
+        |(face_sel, edge_seam)| compute_uv_unwrap(pt, &face_sel, &edge_seam, margin),
+    )
 }
 
 /// Evaluates `GeometryNodeUVPackIslands` on `domain` at `idx`.
@@ -369,50 +421,33 @@ pub fn uv_pack_islands(
     if pt.is_point_cloud || pt.face_count() == 0 {
         return Vec3::ZERO;
     }
-    let epoch = eval_epoch();
-    let key = UvCacheKey {
-        topo: TopoCacheKey::from_table(pt),
-        cache_key,
-    };
-    let cached = UV_CACHE.with(|cell| {
-        let mut cache = cell.borrow_mut();
-        if cache.epoch != epoch {
-            cache.epoch = epoch;
-            cache.tangents.clear();
-            cache.uvs.clear();
+    let margin = margin.clamp(0.0, 1.0);
+    let gather = || {
+        let face_sel: Vec<bool> = (0..pt.face_count()).map(sel_fn).collect();
+        let uvs: Vec<Vec3> = (0..pt.face_corners.len())
+            .map(|c| uv_fn(c).extend(0.0))
+            .collect();
+        let mut fp = Fingerprint::default();
+        fp.f32(margin);
+        fp.flag(rotate);
+        fp.vec2(bottom);
+        fp.vec2(top);
+        fingerprint_flags(&mut fp, &face_sel);
+        for &uv in &uvs {
+            fp.vec3(uv);
         }
-        cache
-            .uvs
-            .get(&key)
-            .map(|u| adapt_vec3_from_corner(pt, u, domain, idx))
-    });
-    if let Some(val) = cached {
-        return val;
-    }
-
-    let nf = pt.face_count();
-    let nc = pt.face_corners.len();
-    let face_sel: Vec<bool> = (0..nf).map(sel_fn).collect();
-    let mut uvs: Vec<Vec3> = (0..nc)
-        .map(|c| {
-            let p = uv_fn(c);
-            Vec3::new(p.x, p.y, 0.0)
-        })
-        .collect();
-    pack_existing_uv_islands(
+        (fp, (face_sel, uvs))
+    };
+    cached_corner_values(
         pt,
-        &face_sel,
-        &mut uvs,
-        margin.clamp(0.0, 1.0),
-        rotate,
-        bottom,
-        top,
-    );
-    let val = adapt_vec3_from_corner(pt, &uvs, domain, idx);
-    UV_CACHE.with(|cell| {
-        cell.borrow_mut().uvs.insert(key, uvs);
-    });
-    val
+        (domain, idx),
+        (UvOp::Pack, cache_key),
+        gather,
+        |(face_sel, mut uvs)| {
+            pack_existing_uv_islands(pt, &face_sel, &mut uvs, margin, rotate, bottom, top);
+            uvs
+        },
+    )
 }
 
 fn compute_uv_unwrap(
@@ -969,4 +1004,81 @@ fn try_shelf_pack(boxes: &[IslandBox], scale: f32, margin: f32, bounds: Vec2) ->
         shelf_h = shelf_h.max(h);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::mesh_topology::bump_geometry_step;
+
+    fn strip() -> PointTable {
+        PointTable {
+            positions: vec![
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::new(2.0, 0.0, 0.0),
+                Vec3::Y,
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(2.0, 1.0, 0.0),
+            ],
+            edges: vec![[0, 1], [1, 2], [3, 4], [4, 5], [0, 3], [1, 4], [2, 5]],
+            face_offsets: vec![0, 4, 8],
+            face_corners: vec![0, 1, 4, 3, 1, 2, 5, 4],
+            ..PointTable::default()
+        }
+    }
+
+    fn unwrap_corners(pt: &PointTable) -> Vec<Vec3> {
+        (0..pt.face_corners.len())
+            .map(|c| {
+                let unwrap = UvUnwrapMethod::Conformal;
+                uv_unwrap(
+                    pt,
+                    AttrDomainIr::Corner,
+                    c,
+                    7,
+                    0.0,
+                    unwrap,
+                    |_| true,
+                    |_| false,
+                )
+            })
+            .collect()
+    }
+
+    fn content_entries() -> usize {
+        UV_CACHE.with(|cell| cell.borrow().by_content.len())
+    }
+
+    #[test]
+    fn unwrap_follows_positions_moved_in_place_and_reuses_unchanged_meshes() {
+        UV_CACHE.with(|cell| cell.borrow_mut().by_content.clear());
+        let mut pt = strip();
+        let first = unwrap_corners(&pt);
+        bump_geometry_step();
+        assert_eq!(unwrap_corners(&pt), first);
+        assert_eq!(content_entries(), 1, "an unchanged mesh reuses the solve");
+
+        for p in &mut pt.positions {
+            p.y *= 3.0;
+        }
+        bump_geometry_step();
+        let stretched = unwrap_corners(&pt);
+        assert_eq!(content_entries(), 2);
+        let fresh = {
+            UV_CACHE.with(|cell| cell.borrow_mut().by_content.clear());
+            bump_geometry_step();
+            unwrap_corners(&strip_scaled())
+        };
+        assert_eq!(stretched, fresh);
+        assert_ne!(stretched, first);
+    }
+
+    fn strip_scaled() -> PointTable {
+        let mut pt = strip();
+        for p in &mut pt.positions {
+            p.y *= 3.0;
+        }
+        pt
+    }
 }

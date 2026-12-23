@@ -2,7 +2,7 @@
 
 mod bvh;
 
-use super::{AttrDomainIr, GeoData, PointTable, mesh_topology::eval_epoch};
+use super::{AttrDomainIr, GeoData, PointTable, cache_identity::cache_generation};
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec4};
 use bvh::{Aabb, Bvh};
 use serde::{Deserialize, Serialize};
@@ -532,7 +532,7 @@ impl GeoData {
         cache_key: u64,
         uv_fn: &impl Fn(usize) -> Vec2,
     ) -> Arc<UvSamplerIndex> {
-        let epoch = eval_epoch();
+        let epoch = cache_generation();
         let key = SpatialCacheKey::from_geo(self, 3, cache_key);
         let hit = SPATIAL_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
@@ -562,7 +562,7 @@ impl GeoData {
         has_group_id: bool,
         group_id_fn: &impl Fn(&Self, AttrDomainIr, usize) -> i32,
     ) -> Arc<GroupedSpatialIndex> {
-        let epoch = eval_epoch();
+        let epoch = cache_generation();
         let key = SpatialCacheKey::from_geo(self, target_tag(target), cache_key);
         let hit = SPATIAL_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
@@ -654,7 +654,8 @@ struct GroupedSpatialIndex {
 
 #[derive(Default)]
 struct SpatialCache {
-    epoch: u64,
+    /// Indexes hold positions, so they are valid for one geometry step only.
+    epoch: (u64, u64),
     proximity: HashMap<SpatialCacheKey, Arc<GroupedSpatialIndex>>,
     uv_samplers: HashMap<SpatialCacheKey, Arc<UvSamplerIndex>>,
 }

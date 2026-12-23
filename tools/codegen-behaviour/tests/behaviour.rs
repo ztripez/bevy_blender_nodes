@@ -478,3 +478,20 @@ fn mesh_boolean_solvers_agree() {
             .contains_key(&(Domain::Corner, "uv".to_string()))
     );
 }
+
+#[test]
+fn uv_unwrap_in_a_repeat_zone_sees_each_iterations_positions() {
+    let looped = both("repeat_uv_unwrap");
+    let unrolled = both("unrolled_uv_unwrap");
+    assert_eq!(looped.points.positions, unrolled.points.positions);
+    let uvs = |geo: &GeoData| match geo.points.attributes.get(&(Domain::Corner, "uv".into())) {
+        Some(AttrColumn::Vec3(v)) => v.clone(),
+        other => panic!("missing uv: {other:?}"),
+    };
+    let (a, b) = (uvs(&looped), uvs(&unrolled));
+    assert_eq!(a.len(), 24);
+    assert!(
+        a.iter().zip(&b).all(|(a, b)| a.abs_diff_eq(*b, 1e-5)),
+        "{a:?}\n{b:?}"
+    );
+}

@@ -2875,7 +2875,8 @@ struct DistClusterKey {
 
 #[derive(Default)]
 struct DistClusterCache {
-    epoch: u64,
+    /// Clusters depend on positions, so they are valid for one geometry step only.
+    epoch: (u64, u64),
     map: std::collections::HashMap<DistClusterKey, Vec<i32>>,
 }
 
@@ -2912,7 +2913,7 @@ impl GeoData {
         if n == 0 || idx >= n {
             return idx as i32;
         }
-        let epoch = super::mesh_topology::eval_epoch();
+        let epoch = super::cache_identity::cache_generation();
         let key = DistClusterKey {
             cache_key,
             dom: dom_tag(domain),

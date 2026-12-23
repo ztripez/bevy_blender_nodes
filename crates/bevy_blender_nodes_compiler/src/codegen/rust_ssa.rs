@@ -491,6 +491,10 @@ fn emit_single_ssa_instr(
     let kind = kinds[r.0 as usize];
     if kind == RustValKind::Geo {
         emit_geo_instr_rust(out, bundle, kinds, r, instr, has_dynamic);
+        // Mirrors the interpreter: caches stop trusting table addresses after each step.
+        out.push_str(
+            "        bevy_blender_nodes::core::domain::mesh_topology::bump_geometry_step();\n",
+        );
     } else {
         emit_field_instr_rust(out, bundle, kinds, r, kind, instr, has_dynamic);
     }

@@ -1,7 +1,10 @@
 //! Mesh domain attribute interpolation, cached topology incidence tables,
 //! Blender 5.2 mesh topology queries, shortest edge paths, and UV operations.
 
-use super::{AttrColumn, AttrDomainIr, AttrValue, PointTable};
+use super::{
+    AttrColumn, AttrDomainIr, AttrValue, PointTable,
+    cache_identity::{TableIdentity, table_content},
+};
 use bevy_math::{Mat4, Quat, Vec3};
 use std::{
     cell::RefCell,
@@ -19,6 +22,14 @@ pub fn bump_eval_epoch() {
 /// Returns the active evaluation epoch counter.
 pub fn eval_epoch() -> u64 {
     EVAL_EPOCH.load(Ordering::Relaxed)
+}
+
+/// Marks that a geometry step finished on this thread, so caches stop trusting table addresses.
+///
+/// Called after every geometry-producing instruction: the next step may hold different geometry at
+/// the same address (a repeat zone moves positions in place).
+pub fn bump_geometry_step() {
+    super::cache_identity::bump_step();
 }
 
 pub(crate) fn pairs_u32(verts: &[u32]) -> impl Iterator<Item = [u32; 2]> + '_ {
@@ -492,37 +503,29 @@ pub(crate) fn newell_normal(positions: &[Vec3], corners: &[u32]) -> Vec3 {
     crate::primitives::polygon_normal(positions, corners)
 }
 
+/// Topology a [`MeshTopoMaps`] was built from: equal keys give equal maps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct TopoCacheKey {
-    epoch: u64,
-    pt_ptr: usize,
-    nv: usize,
-    ne: usize,
-    nf: usize,
-    nc: usize,
-    edge_sig: u64,
-}
+pub(crate) struct TopoCacheKey((u64, [usize; 4]));
 
 impl TopoCacheKey {
     pub(crate) fn from_table(pt: &PointTable) -> Self {
-        let e0 = pt.edges.first().copied().unwrap_or([0, 0]);
-        let el = pt.edges.last().copied().unwrap_or([0, 0]);
-        let c0 = pt.face_corners.first().copied().unwrap_or(0);
-        let cl = pt.face_corners.last().copied().unwrap_or(0);
-        let sig = u64::from(e0[0])
-            ^ (u64::from(e0[1]) << 16)
-            ^ (u64::from(el[0]) << 32)
-            ^ (u64::from(el[1]) << 48)
-            ^ (u64::from(c0) << 7)
-            ^ (u64::from(cl) << 23);
+        Self(table_content(pt).topology)
+    }
+}
+
+/// Where a per-node result cached beside the topology maps is valid: the same table within one
+/// geometry step, since node inputs (fields, positions) may change between steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SubCacheKey {
+    topo: TopoCacheKey,
+    table: TableIdentity,
+}
+
+impl SubCacheKey {
+    fn of(pt: &PointTable) -> Self {
         Self {
-            epoch: eval_epoch(),
-            pt_ptr: std::ptr::from_ref::<PointTable>(pt).addr(),
-            nv: pt.positions.len(),
-            ne: pt.edges.len(),
-            nf: pt.face_count(),
-            nc: pt.face_corners.len(),
-            edge_sig: sig,
+            topo: TopoCacheKey::from_table(pt),
+            table: TableIdentity::of(pt),
         }
     }
 }
@@ -545,11 +548,35 @@ pub(crate) struct MeshTopoMaps {
 struct CachedMeshState {
     key: TopoCacheKey,
     maps: MeshTopoMaps,
+    subs_for: Option<TableIdentity>,
     face_groups: HashMap<u64, Vec<i32>>,
     face_boundaries: HashMap<u64, Vec<bool>>,
     shortest_paths: HashMap<u64, (Vec<i32>, Vec<f32>)>,
     edge_path_sel: HashMap<u64, Vec<bool>>,
     cluster_connected: HashMap<u64, Vec<i32>>,
+}
+
+impl CachedMeshState {
+    /// Whether the per-node caches below hold results for `key`.
+    fn serves(&self, key: SubCacheKey) -> bool {
+        self.key == key.topo && self.subs_for == Some(key.table)
+    }
+
+    /// The per-node caches for `key`, emptied first when they belong to another table or step.
+    fn subs_for(&mut self, key: SubCacheKey) -> Option<&mut Self> {
+        if self.key != key.topo {
+            return None;
+        }
+        if self.subs_for != Some(key.table) {
+            self.subs_for = Some(key.table);
+            self.face_groups.clear();
+            self.face_boundaries.clear();
+            self.shortest_paths.clear();
+            self.edge_path_sel.clear();
+            self.cluster_connected.clear();
+        }
+        Some(self)
+    }
 }
 
 thread_local! {
@@ -683,6 +710,7 @@ pub(crate) fn with_topo_maps<R>(pt: &PointTable, f: impl FnOnce(&MeshTopoMaps) -
             *slot = Some(CachedMeshState {
                 key,
                 maps: built,
+                subs_for: None,
                 face_groups: HashMap::new(),
                 face_boundaries: HashMap::new(),
                 shortest_paths: HashMap::new(),
@@ -967,10 +995,10 @@ pub fn edges_to_face_groups(
     if pt.is_point_cloud || pt.face_count() == 0 {
         return 0;
     }
-    let key = TopoCacheKey::from_table(pt);
+    let key = SubCacheKey::of(pt);
     let already_cached = TOPO_CACHE.with(|cell| {
         let slot = cell.borrow();
-        let state = slot.as_ref().filter(|c| c.key == key)?;
+        let state = slot.as_ref().filter(|c| c.serves(key))?;
         state
             .face_groups
             .get(&cache_key)
@@ -1001,9 +1029,7 @@ pub fn edges_to_face_groups(
     let val = val_and_groups.0;
     let groups = val_and_groups.1;
     TOPO_CACHE.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut()
-            && state.key == key
-        {
+        if let Some(state) = cell.borrow_mut().as_mut().and_then(|s| s.subs_for(key)) {
             state.face_groups.insert(cache_key, groups);
         }
     });
@@ -1021,10 +1047,10 @@ pub fn face_group_boundaries(
     if pt.is_point_cloud || pt.edges.is_empty() || pt.face_count() == 0 {
         return false;
     }
-    let key = TopoCacheKey::from_table(pt);
+    let key = SubCacheKey::of(pt);
     let already_cached = TOPO_CACHE.with(|cell| {
         let slot = cell.borrow();
-        let state = slot.as_ref().filter(|c| c.key == key)?;
+        let state = slot.as_ref().filter(|c| c.serves(key))?;
         state
             .face_boundaries
             .get(&cache_key)
@@ -1053,9 +1079,7 @@ pub fn face_group_boundaries(
         (val, flags)
     });
     TOPO_CACHE.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut()
-            && state.key == key
-        {
+        if let Some(state) = cell.borrow_mut().as_mut().and_then(|s| s.subs_for(key)) {
             state.face_boundaries.insert(cache_key, flags);
         }
     });
@@ -1139,10 +1163,10 @@ pub fn shortest_edge_paths(
     if pt.is_point_cloud || pt.positions.is_empty() {
         return (0, 0.0);
     }
-    let key = TopoCacheKey::from_table(pt);
+    let key = SubCacheKey::of(pt);
     let already_cached = TOPO_CACHE.with(|cell| {
         let slot = cell.borrow();
-        let state = slot.as_ref().filter(|c| c.key == key)?;
+        let state = slot.as_ref().filter(|c| c.serves(key))?;
         state.shortest_paths.get(&cache_key).map(|(nexts, costs)| {
             (
                 adapt_int_from_point(pt, &state.maps, nexts, domain, idx),
@@ -1169,9 +1193,7 @@ pub fn shortest_edge_paths(
     });
 
     TOPO_CACHE.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut()
-            && state.key == key
-        {
+        if let Some(state) = cell.borrow_mut().as_mut().and_then(|s| s.subs_for(key)) {
             state.shortest_paths.insert(cache_key, (nexts, costs));
         }
     });
@@ -1245,10 +1267,10 @@ pub fn edge_paths_to_selection(
     if pt.is_point_cloud || pt.edges.is_empty() || pt.positions.is_empty() {
         return false;
     }
-    let key = TopoCacheKey::from_table(pt);
+    let key = SubCacheKey::of(pt);
     let already_cached = TOPO_CACHE.with(|cell| {
         let slot = cell.borrow();
-        let state = slot.as_ref().filter(|c| c.key == key)?;
+        let state = slot.as_ref().filter(|c| c.serves(key))?;
         state
             .edge_path_sel
             .get(&cache_key)
@@ -1290,9 +1312,7 @@ pub fn edge_paths_to_selection(
     }
     let val = with_topo_maps(pt, |m| adapt_bool_from_edge(pt, m, &edge_sel, domain, idx));
     TOPO_CACHE.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut()
-            && state.key == key
-        {
+        if let Some(state) = cell.borrow_mut().as_mut().and_then(|s| s.subs_for(key)) {
             state.edge_path_sel.insert(cache_key, edge_sel);
         }
     });
@@ -1312,10 +1332,10 @@ pub fn cluster_by_connected(
     if pt.is_point_cloud || pt.positions.is_empty() {
         return idx as i32;
     }
-    let key = TopoCacheKey::from_table(pt);
+    let key = SubCacheKey::of(pt);
     let already_cached = TOPO_CACHE.with(|cell| {
         let slot = cell.borrow();
-        let state = slot.as_ref().filter(|c| c.key == key)?;
+        let state = slot.as_ref().filter(|c| c.serves(key))?;
         state
             .cluster_connected
             .get(&cache_key)
@@ -1365,9 +1385,7 @@ pub fn cluster_by_connected(
 
     let val = with_topo_maps(pt, |m| adapt_int_from_point(pt, m, &ids, domain, idx));
     TOPO_CACHE.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut()
-            && state.key == key
-        {
+        if let Some(state) = cell.borrow_mut().as_mut().and_then(|s| s.subs_for(key)) {
             state.cluster_connected.insert(cache_key, ids);
         }
     });

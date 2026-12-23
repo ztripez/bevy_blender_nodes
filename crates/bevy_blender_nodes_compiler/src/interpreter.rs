@@ -272,6 +272,8 @@ pub(crate) fn eval_geo_reg(state: &mut InterpState<'_>, reg: GeoReg) -> Arc<GeoD
         eval_geo_curve_or_instance(state, &instr).unwrap_or_default()
     };
 
+    // The next step may hold other geometry at the same addresses.
+    bevy_blender_nodes_core::domain::mesh_topology::bump_geometry_step();
     let arc = Arc::new(out);
     state.geo_cache.insert(reg, Arc::clone(&arc));
     arc
