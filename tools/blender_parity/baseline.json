@@ -1342,14 +1342,14 @@
       "detail": "Same"
     },
     "geo:geometry/convex_hull": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeConvexHull",
         "GeometryNodeRealizeInstances",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Error: two-stage evaluation topology diverged from full evaluation (verts 66 vs 66, faces 123 vs 123)"
+      "detail": "The number of edges is different"
     },
     "geo:geometry/convex_hull_other_geometry_types": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -1669,7 +1669,7 @@
       "detail": "Same"
     },
     "geo:geometry/set_grid_transform": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCombineTransform",
         "FunctionNodeMatrixMultiply",
@@ -1688,7 +1688,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::SDF Grid Boolean (GeometryNodeSDFGridBoolean): unsupported Geometry Node `GeometryNodeSDFGridBoolean` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:geometry/set_id": {
       "status": "PASS",
@@ -2969,7 +2969,7 @@
       "detail": "Armature: unsupported Object Info target type ARMATURE"
     },
     "geo:mesh/boolean/boolean_diff": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeMeshBoolean",
         "GeometryNodeMeshCone",
@@ -2979,10 +2979,10 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Boolean (GeometryNodeMeshBoolean): unsupported Geometry Node `GeometryNodeMeshBoolean` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/boolean/boolean_intersect": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeMeshBoolean",
         "GeometryNodeMeshCone",
@@ -2992,7 +2992,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Boolean (GeometryNodeMeshBoolean): unsupported Geometry Node `GeometryNodeMeshBoolean` in the supported profile"
+      "detail": "The sets of attribute ids are different"
     },
     "geo:mesh/boolean/manifold_boolean_diff": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -3003,7 +3003,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Mesh Boolean (GeometryNodeMeshBoolean): unsupported Geometry Node `GeometryNodeMeshBoolean` in the supported profile"
+      "detail": "[Error] Geometry Nodes::Object Info (GeometryNodeObjectInfo): unsupported output `Location`"
     },
     "geo:mesh/dual_mesh_2poly_verts": {
       "status": "XFAIL_UNSUPPORTED_EXPORT",
@@ -4484,7 +4484,7 @@
       "detail": "Same"
     },
     "geo:texture/image_texture": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeImageTexture",
         "GeometryNodeInputPosition",
@@ -4494,7 +4494,7 @@
         "NodeGroupOutput",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Image Texture (GeometryNodeImageTexture): unsupported Geometry Node `GeometryNodeImageTexture` in the supported profile"
+      "detail": "Same"
     },
     "geo:texture/texture_gradient": {
       "status": "PASS",
@@ -4821,7 +4821,7 @@
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::Compare (FunctionNodeCompare): unsupported operation \"Compare requires constant strings\""
+      "detail": "[Error] Geometry Nodes::Compare (FunctionNodeCompare): list operands of string nodes are unsupported"
     },
     "geo:utilities/string_case": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -4836,7 +4836,7 @@
         "NodeGroupOutput",
         "NodeReroute"
       ],
-      "detail": "[Error] Geometry Nodes::Compare (FunctionNodeCompare): unsupported operation \"Compare requires constant strings\""
+      "detail": "[Error] Geometry Nodes::Set String Case.001 (FunctionNodeSetStringCase): unsupported Geometry Node `FunctionNodeSetStringCase` in the supported profile"
     },
     "geo:utilities/string_to_from_value": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -4877,17 +4877,17 @@
         "ShaderNodeSeparateXYZ",
         "ShaderNodeValue"
       ],
-      "detail": "[Error] Geometry Nodes::Compare.007 (FunctionNodeCompare): unsupported operation \"Compare requires constant strings\""
+      "detail": "[Error] Geometry Nodes::Combine Color (FunctionNodeCombineColor): linked `Alpha` input is unsupported"
     },
     "geo:utilities/string_to_value_invalid": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "FunctionNodeStringToValue",
         "GeometryNodeStoreNamedAttribute",
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "[Error] Geometry Nodes::String to Value (FunctionNodeStringToValue): unsupported Geometry Node `FunctionNodeStringToValue` in the supported profile"
+      "detail": "Same"
     },
     "geo:utilities/switch": {
       "status": "PASS",
@@ -4982,7 +4982,7 @@
       "detail": "The sets of attribute ids are different"
     },
     "geo:volume/clip_grid": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeCombineTransform",
         "FunctionNodeMatrixMultiply",
@@ -4995,10 +4995,10 @@
         "NodeGroupOutput",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Geometry Nodes::Grid Clip (GeometryNodeGridClip): unsupported Geometry Node `GeometryNodeGridClip` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:volume/cube_grid_topology": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "GeometryNodeCubeGridTopology",
         "GeometryNodeFieldToGrid",
@@ -5008,7 +5008,7 @@
         "NodeGroupOutput",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Geometry Nodes::Set Grid Background (GeometryNodeSetGridBackground): unsupported Geometry Node `GeometryNodeSetGridBackground` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:volume/grid_advect": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5028,7 +5028,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Set Grid Transform (GeometryNodeSetGridTransform): unsupported Geometry Node `GeometryNodeSetGridTransform` in the supported profile"
+      "detail": "[Error] Geometry Nodes:: (): unsupported use of a volume grid: this operation does not accept grids"
     },
     "geo:volume/grid_dilate": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5043,7 +5043,7 @@
         "ShaderNodeMath",
         "ShaderNodeTexNoise"
       ],
-      "detail": "[Error] Geometry Nodes::Grid Dilate & Erode (GeometryNodeGridDilateAndErode): unsupported Geometry Node `GeometryNodeGridDilateAndErode` in the supported profile"
+      "detail": "[Error] Geometry Nodes:: (): unsupported use of a volume grid: this operation does not accept grids"
     },
     "geo:volume/grid_operators": {
       "status": "XFAIL_UNSUPPORTED_VALIDATE",
@@ -5087,10 +5087,10 @@
         "ShaderNodeValToRGB",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Grid Curl (GeometryNodeGridCurl): unsupported Geometry Node `GeometryNodeGridCurl` in the supported profile"
+      "detail": "[Error] Primitive Arrow::Set Material (GeometryNodeSetMaterial): `Material` linked from NodeGroupInput is unsupported (only a constant data-block)"
     },
     "geo:volume/grid_to_points": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "XFAIL_COMPARE",
       "nodes": [
         "FunctionNodeSeparateTransform",
         "GeometryNodeCubeGridTopology",
@@ -5108,7 +5108,7 @@
         "ShaderNodeTexNoise",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::Prune Grid (GeometryNodeGridPrune): unsupported Geometry Node `GeometryNodeGridPrune` in the supported profile"
+      "detail": "The number of points is different"
     },
     "geo:volume/mesh_to_volume": {
       "status": "XFAIL_COMPARE",
@@ -5148,7 +5148,7 @@
         "ShaderNodeCombineXYZ",
         "ShaderNodeVectorMath"
       ],
-      "detail": "[Error] Geometry Nodes::SDF Grid Median (GeometryNodeSDFGridMedian): unsupported Geometry Node `GeometryNodeSDFGridMedian` in the supported profile"
+      "detail": "[Error] Geometry Nodes:: (): unsupported use of a volume grid: this operation does not accept grids"
     },
     "geo:volume/volume_to_mesh": {
       "status": "PASS",
@@ -5620,22 +5620,22 @@
       "detail": "[Error] Shader Nodetree::Ambient Occlusion (ShaderNodeAmbientOcclusion): AO requires an exported object-local bake for this material on every target mesh"
     },
     "shader:shader/bevel": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBevel",
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Bevel (ShaderNodeBevel): unsupported Shader Node `ShaderNodeBevel` in the supported profile"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:shader/bevel_mblur": {
-      "status": "XFAIL_UNSUPPORTED_VALIDATE",
+      "status": "PASS",
       "nodes": [
         "ShaderNodeBevel",
         "ShaderNodeBsdfPrincipled",
         "ShaderNodeOutputMaterial"
       ],
-      "detail": "[Error] Shader Nodetree::Bevel (ShaderNodeBevel): unsupported Shader Node `ShaderNodeBevel` in the supported profile"
+      "detail": "Same (max_diff=4.77e-08)"
     },
     "shader:shader/blackbody": {
       "status": "PASS",

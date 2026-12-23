@@ -8,8 +8,8 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 
 | Suite | Total | ✅ PASS | ⚠️ XFAIL_COMPARE (Parity Bug) | 🟡 XFAIL_UNSUPPORTED (Validate) | 🟠 XFAIL_UNSUPPORTED (Export) | ⚪ SKIP | Pass / Runnable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Geometry Nodes** | 387 | **100** | 123 | 118 | 39 | 7 | **100/223 (44.8%)** |
-| **Shader Nodes** | 134 | **98** | 8 | 19 | 1 | 8 | **98/106 (92.5%)** |
+| **Geometry Nodes** | 387 | **102** | 130 | 109 | 39 | 7 | **102/232 (44.0%)** |
+| **Shader Nodes** | 134 | **100** | 8 | 17 | 1 | 8 | **100/108 (92.6%)** |
 
 ## 2. Geometry Nodes Breakdown by Blender Directory
 
@@ -24,14 +24,14 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `empty_object` | 1 | 0 | 0 | 0 | 1 | 0 |
 | `essentials` | 2 | 0 | 0 | 1 | 1 | 0 |
 | `foreach_geometry_element_zone` | 11 | 5 | 5 | 0 | 1 | 0 |
-| `geometry` | 29 | 8 | 12 | 7 | 2 | 0 |
+| `geometry` | 29 | 8 | 14 | 5 | 2 | 0 |
 | `grease_pencil` | 2 | 0 | 0 | 0 | 2 | 0 |
 | `import` | 7 | 6 | 1 | 0 | 0 | 0 |
 | `instance` | 7 | 1 | 3 | 1 | 2 | 0 |
 | `list` | 7 | 0 | 4 | 3 | 0 | 0 |
 | `mesh` | 33 | 6 | 18 | 4 | 5 | 0 |
 | `mesh/bevel` | 78 | 0 | 0 | 77 | 1 | 0 |
-| `mesh/boolean` | 3 | 0 | 0 | 3 | 0 | 0 |
+| `mesh/boolean` | 3 | 0 | 2 | 1 | 0 | 0 |
 | `mesh/extrude` | 30 | 2 | 14 | 3 | 11 | 0 |
 | `mesh/split_edges` | 9 | 3 | 6 | 0 | 0 | 0 |
 | `mesh/subdivision` | 7 | 0 | 6 | 0 | 1 | 0 |
@@ -41,10 +41,10 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `points` | 3 | 1 | 2 | 0 | 0 | 0 |
 | `repeat_zone` | 8 | 7 | 1 | 0 | 0 | 0 |
 | `simulation` | 7 | 5 | 1 | 0 | 1 | 0 |
-| `texture` | 5 | 4 | 0 | 1 | 0 | 0 |
-| `utilities` | 23 | 10 | 5 | 6 | 2 | 0 |
+| `texture` | 5 | 5 | 0 | 0 | 0 | 0 |
+| `utilities` | 23 | 11 | 5 | 5 | 2 | 0 |
 | `vector` | 4 | 0 | 4 | 0 | 0 | 0 |
-| `volume` | 9 | 1 | 1 | 7 | 0 | 0 |
+| `volume` | 9 | 1 | 4 | 4 | 0 | 0 |
 
 ## 3. Shader Nodes Breakdown by Blender Directory
 
@@ -53,10 +53,10 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `attributes` | 5 | 1 | 0 | 4 | 0 | 0 |
 | `displacement` | 21 | 17 | 0 | 4 | 0 | 0 |
 | `principled_bsdf` | 15 | 14 | 0 | 1 | 0 | 0 |
-| `shader` | 51 | 41 | 3 | 6 | 1 | 0 |
+| `shader` | 51 | 43 | 3 | 4 | 1 | 0 |
 | `texture` | 42 | 25 | 5 | 4 | 0 | 8 |
 
-## 4. Known Parity Divergences (`XFAIL_COMPARE`: 131)
+## 4. Known Parity Divergences (`XFAIL_COMPARE`: 138)
 
 Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge from Blender's ground-truth oracle:
 
@@ -102,6 +102,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `foreach_geometry_element_zone/multiple_components` | Some values of the point attributes are different |
 | geo | `foreach_geometry_element_zone/propagate_in_zone` | The sets of attribute ids are different |
 | geo | `foreach_geometry_element_zone/stars` | The sets of attribute ids are different |
+| geo | `geometry/convex_hull` | The number of edges is different |
 | geo | `geometry/delete_geometry` | The number of points is different |
 | geo | `geometry/delete_geometry_propogate_corner_attribute` | The number of corners is different |
 | geo | `geometry/duplicate_elements_curve_splines` | The sets of attribute ids are different |
@@ -114,6 +115,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `geometry/merge_geometry_simple` | The number of points is different |
 | geo | `geometry/raycast` | Some values of the point attributes are different |
 | geo | `geometry/realize_instances_materials` | Some attributes with the same name have different types |
+| geo | `geometry/set_grid_transform` | The number of points is different |
 | geo | `import/import_obj` | The sets of attribute ids are different |
 | geo | `instance/instance_on_points` | The number of points is different |
 | geo | `instance/instance_on_points_in_instances` | The number of points is different |
@@ -122,6 +124,8 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `list/get_item_dynamic` | Some values of the point attributes are different |
 | geo | `list/sort_reverse_list` | The number of points is different |
 | geo | `list/to_single_value` | Some values of the point attributes are different |
+| geo | `mesh/boolean/boolean_diff` | The sets of attribute ids are different |
+| geo | `mesh/boolean/boolean_intersect` | The sets of attribute ids are different |
 | geo | `mesh/dual_mesh_non_manifold_vert` | The sets of attribute ids are different |
 | geo | `mesh/dual_mesh_suzanne` | Some attributes with the same name have different types |
 | geo | `mesh/edge_angle` | Some values of the point attributes are different |
@@ -184,6 +188,9 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `vector/radial_tiling` | Some values of the edge attributes are different |
 | geo | `vector/vector_map_range` | The sets of attribute ids are different |
 | geo | `vector/vector_map_range_plane` | The sets of attribute ids are different |
+| geo | `volume/clip_grid` | The number of points is different |
+| geo | `volume/cube_grid_topology` | The number of points is different |
+| geo | `volume/grid_to_points` | The number of points is different |
 | geo | `volume/mesh_to_volume` | The number of points is different |
 | shader | `shader/mix_color` | Shader channel mismatch (max_diff=0.00109 at Divide[1].emission_color.G (got=4727.21300, cycles=4727.21191)) |
 | shader | `shader/normal_map_transform` | Shader channel mismatch (max_diff=0.42456 at Material[1].emission_color.G (got=0.00000, cycles=0.42456)) |
@@ -194,7 +201,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | shader | `texture/voronoi_smooth_f1` | Shader channel mismatch (max_diff=0.01810 at Voronoi - 2D - Position[2].emission_color.B (got=-0.01810, cycles=0.00000)) |
 | shader | `texture/voronoi_smooth_f1_fractal` | Shader channel mismatch (max_diff=0.00605 at Voronoi - 2D - Position[2].emission_color.B (got=-0.00605, cycles=0.00000)) |
 
-## 5. Passing Upstream Blender Tests (198)
+## 5. Passing Upstream Blender Tests (202)
 
 | Suite | Test ID | Oracle Result |
 | --- | --- | --- |
@@ -283,6 +290,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `simulation/simple_attribute` | Same |
 | geo | `simulation/two_simulations` | Same |
 | geo | `simulation/value_only` | Same |
+| geo | `texture/image_texture` | Same |
 | geo | `texture/texture_gradient` | Same |
 | geo | `texture/texture_gradient_diagonal` | Same |
 | geo | `texture/texture_gradient_linear` | Same |
@@ -295,6 +303,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `utilities/menu_switch_variations` | Same |
 | geo | `utilities/nan_value` | Same |
 | geo | `utilities/reverse_string` | Same |
+| geo | `utilities/string_to_value_invalid` | Same |
 | geo | `utilities/switch` | Same |
 | geo | `utilities/trim_string` | Same |
 | geo | `volume/volume_to_mesh` | Same |
@@ -330,6 +339,8 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | shader | `principled_bsdf/principled_bsdf_thinfilm_metallic` | Same (max_diff=4.77e-08) |
 | shader | `principled_bsdf/principled_bsdf_thinfilm_reflection` | Same (max_diff=4.77e-08) |
 | shader | `principled_bsdf/principled_bsdf_transmission` | Same (max_diff=4.77e-08) |
+| shader | `shader/bevel` | Same (max_diff=4.77e-08) |
+| shader | `shader/bevel_mblur` | Same (max_diff=4.77e-08) |
 | shader | `shader/blackbody` | Same (max_diff=3.76e-04) |
 | shader | `shader/camera_data_distance` | Same (max_diff=1.19e-08) |
 | shader | `shader/camera_data_vector` | Same (max_diff=2.94e-08) |
