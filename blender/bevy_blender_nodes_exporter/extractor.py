@@ -192,7 +192,7 @@ def needs_collection_sources(root, modifier=None):
     return sources
 
 
-def collect_references(geo_trees, root, modifier):
+def collect_references(geo_trees, root, modifier, object_modifiers=()):
     """Find referenced datablocks in node sockets, modifier overrides and material slots."""
     references = {bpy.types.Object: set(), bpy.types.Collection: set(), bpy.types.Material: set()}
 
@@ -212,7 +212,7 @@ def collect_references(geo_trees, root, modifier):
         for item in tree.interface.items_tree:
             if (item.item_type == "SOCKET" and item.in_out == "INPUT"
                     and item.socket_type in {"NodeSocketObject", "NodeSocketCollection", "NodeSocketMaterial"}):
-                add(graphs.interface_value(item, modifier if tree == modifier.node_group else None))
+                add(graphs.interface_value(item, tree_modifier(tree, modifier, object_modifiers)))
     for obj in [root, *references[bpy.types.Object]]:
         references[bpy.types.Material].update(slot.material for slot in obj.material_slots if slot.material)
     collection_excluded = references[bpy.types.Material].copy()
@@ -230,7 +230,51 @@ def collect_references(geo_trees, root, modifier):
     return (*references.values(), collection_excluded, object_targets)
 
 
-def collect_geo_images(geo_trees, modifier):
+def tree_modifier(tree, modifier, object_modifiers):
+    """The modifier whose input values `tree`'s interface takes, if `tree` is a modifier's tree."""
+    return next((m for m in (modifier, *object_modifiers) if m.node_group == tree), None)
+
+
+def object_modifier(obj):
+    """The Geometry Nodes modifier Object Info evaluates on `obj`, or None when it has none.
+
+    Object Info reads an object's evaluated geometry. One enabled Geometry Nodes modifier is
+    compiled into the reading tree; other modifiers, or driven modifier inputs, are rejected.
+    A modifier without a node group passes its geometry through.
+    """
+    enabled = [m for m in obj.modifiers if m.show_viewport]
+    if not enabled:
+        return None
+    if len(enabled) != 1 or enabled[0].type != "NODES":
+        kinds = ", ".join(m.type for m in enabled)
+        raise ValueError(f"{obj.name}: Object Info targets support one enabled Geometry Nodes modifier, found {kinds}")
+    found = enabled[0]
+    anim = obj.animation_data
+    if anim and any(d.data_path.startswith(found.path_from_id()) for d in anim.drivers):
+        raise ValueError(f"{obj.name}: drivers on an Object Info target's modifier are unsupported")
+    return found if found.node_group else None
+
+
+def with_object_modifiers(trees, root_obj, modifier):
+    """Add the modifier trees of referenced objects until no new referenced object appears."""
+    object_modifiers = {}
+    while True:
+        refs = collect_references(trees, root_obj, modifier, tuple(object_modifiers.values()))
+        added = False
+        for obj in sorted(refs[4], key=lambda o: o.name):
+            if obj.name in object_modifiers or obj.type not in {"MESH", "CURVE"}:
+                continue
+            found = object_modifier(obj)
+            if found is None:
+                continue
+            object_modifiers[obj.name] = found
+            trees.extend(t for t in graphs.walk_trees(found.node_group) if t not in trees)
+            added = True
+        if not added:
+            return refs, object_modifiers
+
+
+def collect_geo_images(geo_trees, modifier, object_modifiers=()):
     """Find images read by geometry nodes: socket and node values, and Image modifier inputs."""
     images = set()
 
@@ -246,7 +290,7 @@ def collect_geo_images(geo_trees, modifier):
                     add(getattr(socket, "default_value", None))
         for item in tree.interface.items_tree:
             if item.item_type == "SOCKET" and item.in_out == "INPUT" and item.socket_type == "NodeSocketImage":
-                add(graphs.interface_value(item, modifier if tree == modifier.node_group else None))
+                add(graphs.interface_value(item, tree_modifier(tree, modifier, object_modifiers)))
     return images
 
 
@@ -415,6 +459,7 @@ def extract_project(root_obj, out_json_path, export_pack=True):
     root_tree = modifier.node_group
     trees = list(graphs.walk_trees(root_tree))
     inputs, targets = interface(root_obj, modifier)
+    references, object_modifiers = with_object_modifiers(trees, root_obj, modifier)
     geo_trees = {}
     for tree in trees:
         if drivers.all_drivers(tree):
@@ -423,8 +468,7 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         record["interface_inputs"] = graphs.tree_inputs(tree)
         geo_trees[tree.name] = record
 
-    objects, collections, material_set, collection_excluded, object_targets = collect_references(
-        trees, root_obj, modifier)
+    objects, collections, material_set, collection_excluded, object_targets = references
     # Material index zero is the default for generated primitives. Give the
     # object's first material slot that index when one is assigned.
     materials = sorted(material_set, key=lambda m: m.name)
@@ -474,11 +518,13 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "shader_groups": shader_groups, "materials": material_records,
         "input_mesh": read_mesh(root_obj) if root_obj.type == "MESH" else None,
         "referenced_curves": curves, "referenced_meshes": meshes,
+        "referenced_modifiers": {name: {"tree": m.node_group.name, "inputs": graphs.tree_inputs(m.node_group, m)}
+                                 for name, m in sorted(object_modifiers.items())},
         "object_relative_transforms": object_relative_transforms(root_obj, object_targets, trees),
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
         "output_attributes": output_attributes(modifier),
         "geo_images": {im.name: geo_image_record(im)
-                       for im in sorted(collect_geo_images(trees, modifier), key=lambda im: im.name)},
+                       for im in sorted(collect_geo_images(trees, modifier, tuple(object_modifiers.values())), key=lambda im: im.name)},
     }
     out_json_path.write_text(json.dumps(project, indent=2, allow_nan=False), encoding="utf-8")
     return project

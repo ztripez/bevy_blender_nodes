@@ -615,6 +615,45 @@ def points_fixture(directory):
     extractor.extract_project(obj, directory / "sites.bbn.json")
 
 
+def check_object_info_modifiers(directory):
+    """Export an Object Info target's Geometry Nodes modifier with its input values; reject others."""
+    source = bpy.data.objects.new("Lifted", bpy.data.meshes.new("Lifted"))
+    source.data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    bpy.context.scene.collection.objects.link(source)
+    lift = bpy.data.node_groups.new("Lift", "GeometryNodeTree")
+    lift.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    offset = lift.interface.new_socket(name="Offset", in_out="INPUT", socket_type="NodeSocketVector")
+    lift.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    group_in, group_out = lift.nodes.new("NodeGroupInput"), lift.nodes.new("NodeGroupOutput")
+    move = lift.nodes.new("GeometryNodeSetPosition")
+    lift.links.new(group_in.outputs[0], move.inputs["Geometry"])
+    lift.links.new(group_in.outputs[1], move.inputs["Offset"])
+    lift.links.new(move.outputs["Geometry"], group_out.inputs[0])
+    source_mod = source.modifiers.new("Lift", "NODES")
+    source_mod.node_group = lift
+    getattr(source_mod.properties.inputs, offset.identifier).value = (0.0, 0.0, 2.0)
+
+    obj, _mod, tree, output = make_graph("Reader")
+    info = tree.nodes.new("GeometryNodeObjectInfo")
+    info.inputs["Object"].default_value = source
+    tree.links.new(info.outputs["Geometry"], output.inputs[0])
+    project = extractor.extract_project(obj, directory / "reader.bbn.json", export_pack=False)
+    assert project["referenced_modifiers"]["Lifted"]["tree"] == "Lift"
+    [lift_input] = project["referenced_modifiers"]["Lifted"]["inputs"]
+    assert lift_input["default_value"] == [0.0, 0.0, 2.0], lift_input
+    assert "Lift" in project["geo_trees"] and "Lifted" in project["referenced_meshes"]
+
+    source.modifiers.new("Weld", "WELD")
+    try:
+        extractor.extract_project(obj, directory / "reader.bbn.json", export_pack=False)
+    except ValueError as error:
+        assert "one enabled Geometry Nodes modifier" in str(error), error
+    else:
+        raise AssertionError("an Object Info target with a Weld modifier must not export")
+    for item in (obj, source):
+        bpy.data.objects.remove(item)
+
+
 def main():
     out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
     out.mkdir(exist_ok=True, parents=True)
@@ -627,6 +666,7 @@ def main():
     collection_fixture(out)
     rack_fixture(out / "racks")
     points_fixture(out / "sites")
+    check_object_info_modifiers(out)
     print(f"Blender export fixtures written to {out}")
 
 

@@ -329,6 +329,11 @@ pub struct ProjectIr {
     /// External `MESH` objects referenced by `GeometryNodeObjectInfo`.
     #[serde(default)]
     pub referenced_meshes: BTreeMap<String, MeshIr>,
+    /// Geometry Nodes modifiers on objects referenced by `GeometryNodeObjectInfo`, keyed by
+    /// object name: Object Info reads the object's evaluated geometry, so the modifier's tree
+    /// runs on the exported object data.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub referenced_modifiers: BTreeMap<String, ObjectModifierIr>,
     /// Source object to modifier host transforms, stored column-major in authoring space.
     /// Required for `RELATIVE` Object Info. Original-space geometry remains in source space.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -351,6 +356,15 @@ pub struct ProjectIr {
     /// Modifier output attributes: root group output fields the modifier stores on its result.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub output_attributes: Vec<OutputAttributeIr>,
+}
+
+/// The enabled Geometry Nodes modifier of an object read by `GeometryNodeObjectInfo`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ObjectModifierIr {
+    /// Name of the modifier's `GeometryNodeTree` in [`ProjectIr::geo_trees`].
+    pub tree: String,
+    /// The tree's non-geometry inputs with this modifier's values.
+    pub inputs: Vec<AssetInputIr>,
 }
 
 /// One modifier output attribute: the field on a root group output socket, stored under
@@ -382,6 +396,7 @@ impl ProjectIr {
             input_mesh: None,
             referenced_curves: BTreeMap::new(),
             referenced_meshes: BTreeMap::new(),
+            referenced_modifiers: BTreeMap::new(),
             object_relative_transforms: BTreeMap::new(),
             collections: BTreeMap::new(),
             geo_images: BTreeMap::new(),

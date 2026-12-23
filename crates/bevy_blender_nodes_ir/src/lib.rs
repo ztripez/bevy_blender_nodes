@@ -21,6 +21,7 @@ pub use pack::{
 pub use project::{
     AlphaModeIr, AttrDomainIr, AttributeValuesIr, BLENDER_NODES_IR_VERSION, BezierPointIr,
     BezierSplineIr, CompilerDiagnostic, CurveObjectIr, DiagnosticSeverity, DirectionalOcclusion,
-    GeoImageIr, MaterialIr, MaterialTextureSlotIr, MeshIr, NamedAttributeIr, OutputAttributeIr,
-    ProjectIr, PrototypeCollectionIr, PrototypeEntryIr, PrototypePartIr, PrototypePivotIr,
+    GeoImageIr, MaterialIr, MaterialTextureSlotIr, MeshIr, NamedAttributeIr, ObjectModifierIr,
+    OutputAttributeIr, ProjectIr, PrototypeCollectionIr, PrototypeEntryIr, PrototypePartIr,
+    PrototypePivotIr,
 };

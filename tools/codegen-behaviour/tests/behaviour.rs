@@ -619,3 +619,14 @@ fn subdivision_corner_follows_quality() {
         "corner {corner}"
     );
 }
+
+/// Blender 5.2 Object Info reads the evaluated object: the modifier on `Source` lifts it by
+/// the (0, 0, 2) its `Offset` input holds.
+#[test]
+fn object_info_runs_the_objects_modifier() {
+    let geo = both("object_info_modifier");
+    assert_eq!(geo.points.positions.len(), 6);
+    for p in &geo.points.positions {
+        assert!((p.z - 2.0).abs() < 1e-6, "position {p}");
+    }
+}
