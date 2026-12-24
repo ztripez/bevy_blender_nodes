@@ -13,18 +13,18 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ztripez/bevy_blender_nodes"
 
 [workspace.dependencies]
-openpbr-core = { path = "crates/openpbr-core", version = "0.2.0" }
-bevy_blender_nodes_ir = { path = "crates/bevy_blender_nodes_ir", version = "0.2.0" }
-bevy_blender_nodes_core = { path = "crates/bevy_blender_nodes_core", version = "0.2.0" }
-bevy_blender_nodes = { path = "crates/bevy_blender_nodes", version = "0.2.0" }
-bevy_blender_nodes_compiler = { path = "crates/bevy_blender_nodes_compiler", version = "0.2.0" }
+openpbr-core = { path = "crates/openpbr-core", version = "0.2.1" }
+bevy_blender_nodes_ir = { path = "crates/bevy_blender_nodes_ir", version = "0.2.1" }
+bevy_blender_nodes_core = { path = "crates/bevy_blender_nodes_core", version = "0.2.1" }
+bevy_blender_nodes = { path = "crates/bevy_blender_nodes", version = "0.2.1" }
+bevy_blender_nodes_compiler = { path = "crates/bevy_blender_nodes_compiler", version = "0.2.1" }
 
 anyhow = "1.0"
 bevy = { version = "0.20.1", default-features = false }
