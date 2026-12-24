@@ -23,11 +23,13 @@ def main():
     parser.add_argument("--object", required=True, help="Name of the object carrying the Geometry Nodes modifier")
     parser.add_argument("--out", required=True, type=Path, help="Output .bbn.json filename")
     parser.add_argument("--no-pack", action="store_true", help="Export metadata only, for inspection")
+    parser.add_argument("--no-ao", action="store_true",
+                        help="Leave out the ambient occlusion bake: faster, and materials render unoccluded")
     args = parser.parse_args(argv)
     obj = bpy.data.objects.get(args.object)
     if obj is None:
         parser.error(f"object {args.object!r} does not exist in {bpy.data.filepath}")
-    ir = extractor.extract_project(obj, args.out, export_pack=not args.no_pack)
+    ir = extractor.extract_project(obj, args.out, export_pack=not args.no_pack, bake_ao=not args.no_ao)
     print(f"Exported {ir['asset_name']!r} to {args.out} "
           f"({len(ir['geo_trees'])} geometry trees, {len(ir['materials'])} materials)")
 

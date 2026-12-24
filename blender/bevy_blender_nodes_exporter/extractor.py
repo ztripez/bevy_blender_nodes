@@ -549,15 +549,19 @@ def curves_target(obj, read_mesh):
     return "curves", mesh.curves_geometry(obj.name, geometry.curves)
 
 
-def extract_project(root_obj, out_json_path, export_pack=True):
-    """Write the selected modifier and its referenced geometry and materials as a schema 3 project."""
+def extract_project(root_obj, out_json_path, export_pack=True, bake_ao=True):
+    """Write the selected modifier and its referenced geometry and materials as a schema 3 project.
+
+    Without `bake_ao`, materials that use ambient occlusion are exported as unoccluded. The bake is
+    often the longest step.
+    """
     try:
-        return write_project(root_obj, out_json_path, export_pack)
+        return write_project(root_obj, out_json_path, export_pack, bake_ao)
     finally:
         release_evaluated_meshes()
 
 
-def write_project(root_obj, out_json_path, export_pack):
+def write_project(root_obj, out_json_path, export_pack, bake_ao):
     """Export the project; see `extract_project`."""
     out_json_path = Path(out_json_path).resolve()
     out_dir = out_json_path.parent
@@ -615,7 +619,7 @@ def write_project(root_obj, out_json_path, export_pack):
             raise ValueError(f"{obj.name}: unsupported Object Info target type {obj.type}")
 
     mesh_ids, blobs = {}, []
-    ao_bakes = {mat: occlusion.material_bake(mat) for mat in material_set - collection_excluded}
+    ao_bakes = {mat: occlusion.material_bake(mat) for mat in material_set - collection_excluded} if bake_ao else {}
     baked_materials = set()
     collection_records = {
         col.name: collection_record(col, root_obj, targets, material_index, mesh_ids, blobs, export_pack,
@@ -626,6 +630,13 @@ def write_project(root_obj, out_json_path, export_pack):
         for node in material_records[material_index[mat]]["raw_blender_tree"]["nodes"]:
             if node["bl_idname"] == "ShaderNodeAmbientOcclusion":
                 node["properties"]["bbn_baked_ao"] = True
+    if not bake_ao:
+        # The compiler rejects occlusion without a bake unless it was left out on purpose.
+        shader_trees = [record["raw_blender_tree"] for record in material_records if record is not None]
+        for tree in [*shader_trees, *shader_groups.values()]:
+            for node in tree["nodes"]:
+                if node["bl_idname"] == "ShaderNodeAmbientOcclusion":
+                    node["properties"]["bbn_omitted_ao"] = True
     if materials:
         material_records[0] = no_material_record(material_records, material_index.get(first))
     if blobs:

@@ -2272,6 +2272,24 @@ fn lower_static_ao(
     }
     let dist = eval_socket_in(node, "Distance", 1, env, ctx, depth + 1);
     let col = eval_socket_in(node, "Color", 0, env, ctx, depth + 1);
+    if node
+        .properties
+        .get("bbn_omitted_ao")
+        .is_some_and(SocketValue::as_bool)
+    {
+        ctx.diagnostics.push(CompilerDiagnostic {
+            severity: DiagnosticSeverity::Warning,
+            tree: env.tree.name.clone(),
+            node: node.name.clone(),
+            bl_idname: node.bl_idname.clone(),
+            message: "exported without ambient occlusion: the material renders unoccluded".into(),
+        });
+        return if out_sock_name == "Color" {
+            col
+        } else {
+            ctx.graph.const_f32(1.0)
+        };
+    }
     if !ctx.graph.dependencies(dist).params.is_empty()
         || !ctx.graph.dependencies(col).params.is_empty()
     {

@@ -180,3 +180,30 @@ fn mixed_local_and_assembled_queries_cannot_share_one_bake() {
         |d| d.severity == DiagnosticSeverity::Error && d.message.contains("share one AO bake")
     ));
 }
+
+#[test]
+fn occlusion_left_out_of_the_export_is_a_warning_and_renders_unoccluded() {
+    let mut mat = plate(false, "OBJECT");
+    let Some(tree) = &mut mat.raw_blender_tree else {
+        panic!("expected a raw shader tree")
+    };
+    let ao = &mut tree.nodes[0];
+    ao.properties.remove("bbn_baked_ao");
+    ao.properties
+        .insert("bbn_omitted_ao".into(), SocketValue::Bool(true));
+    let mut project = build_archetype_2_project();
+    project.materials = vec![mat];
+    let bundle = analyze_project(&project);
+    let of_node: Vec<_> = bundle
+        .report
+        .diagnostics
+        .iter()
+        .filter(|d| d.bl_idname == "ShaderNodeAmbientOcclusion")
+        .collect();
+    assert!(!of_node.is_empty() && !bundle.report.has_errors());
+    assert!(of_node.iter().all(|d| {
+        d.severity == DiagnosticSeverity::Warning && d.message.contains("without ambient occlusion")
+    }));
+    assert!(!bundle.gpu_layout.needs_baked_ao_attribute);
+    assert!(bundle.materials[0].directional_ao.is_none());
+}

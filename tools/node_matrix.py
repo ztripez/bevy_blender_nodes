@@ -253,7 +253,7 @@ SHADER_PARTIAL: dict[str, str] = {
     "NodeEvaluateClosure": "Resolved at compile time: the closure must be defined in the same node tree, else it is an error.",
     "NodeSeparateBundle": "Resolved at compile time: the bundle must come from a `Combine Bundle` in the same node tree, else it is an error.",
     "ShaderNodeAddShader": "Sums color, lobe weights, emission and opacity; roughness, IOR and normals come from the first shader.",
-    "ShaderNodeAmbientOcclusion": "Static-baked only (requires exported `bbn_baked_ao` and undriven `Distance`/`Color`); sibling visibility only with `only_local=false` and a linked constant `Normal`.",
+    "ShaderNodeAmbientOcclusion": "Static-baked only (requires exported `bbn_baked_ao` and undriven `Distance`/`Color`); sibling visibility only with `only_local=false` and a linked constant `Normal`. An export with `--no-ao` renders unoccluded (warned).",
     "ShaderNodeAttribute": "`attribute_type=GEOMETRY` only (`OBJECT`, `INSTANCER`, `VIEW_LAYER` rejected); `Alpha` reads the attribute's fourth channel (1.0 when the mesh has none).",
     "ShaderNodeBsdfAnisotropic": "`distribution` ignored; without a linked `Tangent` anisotropy follows the mesh UV tangent, not Blender's radial one (warned); negative `Anisotropy` is clamped to 0.",
     "ShaderNodeBsdfDiffuse": "`Roughness` only sets specular roughness at IOR 1; no rough diffuse effect.",

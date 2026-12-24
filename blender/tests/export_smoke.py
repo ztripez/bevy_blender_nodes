@@ -988,6 +988,56 @@ def check_no_first_material(directory):
     bpy.data.materials.remove(red)
 
 
+def check_omitted_occlusion(directory):
+    """`--no-ao` skips the bake and says so on each AO node, also inside a node group."""
+    directory.mkdir(exist_ok=True)
+    mat = bpy.data.materials.new("Shaded")
+    mat.use_nodes = True
+    ao = mat.node_tree.nodes.new("ShaderNodeAmbientOcclusion")
+    mat.node_tree.links.new(ao.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+    leaf_mesh = bpy.data.meshes.new("Leaf")
+    leaf_mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    leaf_mesh.materials.append(mat)
+    library = bpy.data.collections.new("Leaves")
+    library.objects.link(bpy.data.objects.new("Leaf", leaf_mesh))
+    obj, _mod, tree, output = make_graph("Bush")
+    info = tree.nodes.new("GeometryNodeCollectionInfo")
+    info.inputs["Collection"].default_value = library
+    tree.links.new(info.outputs[0], output.inputs[0])
+
+    def export(bake):
+        project = extractor.extract_project(obj, directory / "bush.bbn.json", bake_ao=bake)
+        trees = [r["raw_blender_tree"] for r in project["materials"] if r["raw_blender_tree"]]
+        nodes = [n for t in [*trees, *project["shader_groups"].values()] for n in t["nodes"]]
+        properties = [n["properties"] for n in nodes if n["bl_idname"] == "ShaderNodeAmbientOcclusion"]
+        packed = b"_bbn_baked_ao" in (directory / "prototypes.pack").read_bytes()
+        return packed, [(p.get("bbn_baked_ao"), p.get("bbn_omitted_ao")) for p in properties]
+
+    # The first record is the copy that generated geometry without a material uses.
+    for bake, marks in ((True, (True, None)), (False, (None, True))):
+        packed, found = export(bake)
+        assert packed == bake and marks in found and len(set(found) - {marks, (None, None)}) == 0, found
+    group = bpy.data.node_groups.new("Shading", "ShaderNodeTree")
+    group.nodes.new("ShaderNodeAmbientOcclusion")
+    mat.node_tree.nodes.new("ShaderNodeGroup").node_tree = group
+    assert export(False) == (False, [(None, True)] * 2)
+
+
+def check_scene_frame(directory):
+    """The project states the frame it was saved at. A driver can read it without any node."""
+    obj, _mod, tree, output = make_graph("Clockwork")
+    tree.links.new(tree.nodes.new("GeometryNodeMeshLine").outputs[0], output.inputs[0])
+    obj.driver_add("location", 2).driver.expression = "frame / 10"
+    scene = bpy.context.scene
+    before = scene.frame_current
+    scene.frame_set(42, subframe=0.5)
+    project = extractor.extract_project(obj, directory / "clockwork.bbn.json", export_pack=False)
+    scene.frame_set(before)
+    assert project["scene_frame"] == 42.5
+    assert [d["expr"] for d in project["root_drivers"]] == ["frame / 10"]
+    assert not project["root_drivers"][0]["variables"]
+
+
 def main():
     out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
     out.mkdir(exist_ok=True, parents=True)
@@ -1011,6 +1061,8 @@ def main():
     points_fixture(out / "sites")
     check_object_info_modifiers(out)
     check_no_first_material(out)
+    check_omitted_occlusion(out / "occlusion")
+    check_scene_frame(out)
     print(f"Blender export fixtures written to {out}")
 
 
