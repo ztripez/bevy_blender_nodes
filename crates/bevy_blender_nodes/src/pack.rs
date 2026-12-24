@@ -16,13 +16,15 @@ use bevy::{
 };
 use bevy_blender_nodes_core::{
     AttrValue, CollectionEdits, CoordSpace, EvaluatedCurve, GeoData, InstanceSource,
-    TriangulatedMeshPart, blender_mat4_to_bevy_trs, zup_trs_to_mat4,
+    TriangulatedMeshPart, blender_mat4_to_bevy_trs,
+    domain::packed::{driven_matrix, entry_matrix, part_matrix, shape_key_weight},
+    zup_trs_to_mat4,
 };
 use bevy_blender_nodes_ir::{
     AlphaModeIr, CurveObjectIr, GeoImageIr, MeshIr, ObjectTransformDriverIr, PrototypeCollectionIr,
-    PrototypePartIr, PrototypePivotIr, TransformChannelIr, pack::decode_mesh_pack,
+    PrototypePartIr, pack::decode_mesh_pack,
 };
-use bevy_math::{Mat4, Vec3};
+use bevy_math::Mat4;
 use openpbr_core::WrapMode;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -300,23 +302,8 @@ impl StaticAssetContext {
     /// Evaluates [`Self::root_drivers`] into an authoring Z-up 4×4 matrix (`None` if hidden by a
     /// visibility driver).
     pub fn eval_root_mat4(&self, param_lookup: &dyn Fn(&str) -> f32) -> Option<Mat4> {
-        let mut loc = [0.0_f32; 3];
-        let mut rot = [0.0_f32; 3];
-        let mut scale = [1.0_f32; 3];
-        if !apply_transform_drivers(
-            &self.root_drivers,
-            param_lookup,
-            &mut loc,
-            &mut rot,
-            &mut scale,
-        ) {
-            return None;
-        }
-        Some(zup_trs_to_mat4(
-            Vec3::from_array(loc),
-            Vec3::from_array(rot),
-            Vec3::from_array(scale),
-        ))
+        let authored = [[0.0; 3], [0.0; 3], [1.0; 3]];
+        driven_matrix(&self.root_drivers, authored, None, param_lookup)
     }
 
     /// Converts an evaluated [`GeoData`] output stream (combining `CollectionInfo` instances,
@@ -385,7 +372,7 @@ impl StaticAssetContext {
                     let idx = entry_index.rem_euclid(col_ir.entries.len() as i32) as usize;
                     let entry = &col_ir.entries[idx];
                     let (parent, object_edit) =
-                        collection_transforms(inst_mat4, entry.pivot, local_edits.as_deref());
+                        entry_matrix(inst_mat4, entry.pivot, local_edits.as_deref());
                     for part in &entry.parts {
                         placed_parts.push(eval_collection_part_instance(
                             part,
@@ -498,64 +485,6 @@ fn append_inline_geo_instance(
     }
 }
 
-fn apply_transform_drivers(
-    drivers: &[ObjectTransformDriverIr],
-    param_lookup: &dyn Fn(&str) -> f32,
-    loc: &mut [f32; 3],
-    rot: &mut [f32; 3],
-    scale: &mut [f32; 3],
-) -> bool {
-    for drv in drivers {
-        let val = drv.expr.eval_with(&drv.variables, param_lookup);
-        match drv.channel {
-            TransformChannelIr::Location => {
-                if let Some(slot) = loc.get_mut(drv.axis as usize) {
-                    *slot = val;
-                }
-            }
-            TransformChannelIr::RotationEuler => {
-                if let Some(slot) = rot.get_mut(drv.axis as usize) {
-                    *slot = val;
-                }
-            }
-            TransformChannelIr::Scale => {
-                if let Some(slot) = scale.get_mut(drv.axis as usize) {
-                    *slot = val;
-                }
-            }
-            TransformChannelIr::HideViewport => {
-                if val.abs() >= 0.5 {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
-/// Split local edits between the shared parent and each object's driven frame.
-fn collection_transforms(
-    placement: Mat4,
-    pivot: Option<PrototypePivotIr>,
-    edits: Option<&CollectionEdits>,
-) -> (Mat4, Option<&CollectionEdits>) {
-    let Some(edits) = edits else {
-        return (placement, None);
-    };
-    match pivot {
-        Some(PrototypePivotIr::Object) => (placement, Some(edits)),
-        Some(PrototypePivotIr::Collection(origin)) => {
-            let p = Vec3::from_array(origin);
-            let around_origin = edits.apply(p, Vec3::ZERO, Vec3::ONE) * Mat4::from_translation(-p);
-            (placement * around_origin, None)
-        }
-        None => (
-            placement * edits.apply(Vec3::ZERO, Vec3::ZERO, Vec3::ONE),
-            None,
-        ),
-    }
-}
-
 fn eval_collection_part_instance(
     part: &PrototypePartIr,
     inst_mat4: Mat4,
@@ -564,17 +493,6 @@ fn eval_collection_part_instance(
     param_lookup: &dyn Fn(&str) -> f32,
     morph_target_names: &[&str],
 ) -> EvaluatedPartInstance {
-    let mut loc = part.local_translation;
-    let mut rot = part.local_rotation_euler;
-    let mut scale = part.local_scale;
-    let visible = apply_transform_drivers(
-        &part.transform_drivers,
-        param_lookup,
-        &mut loc,
-        &mut rot,
-        &mut scale,
-    );
-
     let mut morph_weights = [0.0_f32; 4];
     for sk in &part.shape_key_drivers {
         if let Some(slot) = morph_target_names
@@ -582,37 +500,21 @@ fn eval_collection_part_instance(
             .take(4)
             .position(|&n| n == sk.shape_key_name)
         {
-            morph_weights[slot] = sk
-                .expr
-                .eval_with(&sk.variables, param_lookup)
-                .clamp(0.0, 1.0);
+            morph_weights[slot] = shape_key_weight(sk, param_lookup);
         }
     }
 
-    let (transform, visibility) = if visible {
-        let (loc, rot, scale) = (
-            Vec3::from_array(loc),
-            Vec3::from_array(rot),
-            Vec3::from_array(scale),
-        );
-        let local = match object_edit {
-            Some(edits) => edits.apply(loc, rot, scale),
-            None => zup_trs_to_mat4(loc, rot, scale),
-        };
-        let world_zup = inst_mat4 * local;
-        match blender_mat4_to_bevy_trs(world_zup) {
-            Some((translation, rotation, sc)) => (
-                Transform {
-                    translation,
-                    rotation,
-                    scale: sc,
-                },
-                Visibility::Inherited,
-            ),
-            None => (Transform::default(), Visibility::Hidden),
-        }
-    } else {
-        (Transform::default(), Visibility::Hidden)
+    let world_zup = part_matrix(part, object_edit, param_lookup).map(|local| inst_mat4 * local);
+    let (transform, visibility) = match world_zup.and_then(blender_mat4_to_bevy_trs) {
+        Some((translation, rotation, scale)) => (
+            Transform {
+                translation,
+                rotation,
+                scale,
+            },
+            Visibility::Inherited,
+        ),
+        None => (Transform::default(), Visibility::Hidden),
     };
 
     EvaluatedPartInstance {
@@ -914,6 +816,7 @@ fn build_bevy_image(
 mod tests {
     use super::*;
     use bevy_blender_nodes_core::{blender_pos_to_bevy, mesh_line};
+    use bevy_math::Vec3;
 
     #[test]
     fn separated_children_apply_local_edits_about_their_own_pivots() -> anyhow::Result<()> {

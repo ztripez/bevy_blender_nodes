@@ -10,7 +10,7 @@ documentation = "https://docs.rs/bevy_blender_nodes_cli"
 readme = "README.md"
 keywords = ["bevy", "blender", "geometry-nodes", "cli", "openpbr"]
 categories = ["command-line-utilities", "compilers", "game-development"]
-include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+include = ["/src/**", "/tests/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [[bin]]
 name = "bevy-blender-nodes"

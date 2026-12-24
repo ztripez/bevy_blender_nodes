@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, fmt::Write};
 const MAX_DEPTH: usize = 32;
 
 /// Item names a root Menu input on socket `identifier` can select, in first-seen order.
-pub(super) fn menu_items(project: &ProjectIr, identifier: &str) -> Vec<String> {
+pub fn menu_items(project: &ProjectIr, identifier: &str) -> Vec<String> {
     let mut names = Vec::new();
     if let Some(root) = project.geo_trees.get(&project.root_geo_tree) {
         let mut seen = BTreeSet::new();

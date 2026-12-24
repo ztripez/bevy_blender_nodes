@@ -1,13 +1,17 @@
 //! Fast CPU evaluation subcommands (`eval` and `eval-shader`) for parity testing against Blender.
 
-use anyhow::{Context, bail};
+use crate::set_inputs;
+use anyhow::{Context, bail, ensure};
 use bevy_blender_nodes_compiler::{
     analyze_project,
     codegen::{wesl_fragment::emit_fragment_wesl, wesl_vertex::emit_vertex_wesl},
     default_param_map, eval_creation_boundary, eval_dynamic_from_boundary, eval_full_geometry,
 };
-use bevy_blender_nodes_core::{AttrColumn, GeoData, PointTable};
-use bevy_blender_nodes_ir::{AttrDomainIr, DiagnosticSeverity, ProjectIr};
+use bevy_blender_nodes_core::{AttrColumn, GeoData, PointTable, domain::packed::PackedLibrary};
+use bevy_blender_nodes_ir::{
+    AttrDomainIr, DiagnosticSeverity, ProjectIr,
+    pack::{PackedMesh, load_mesh_pack},
+};
 use bevy_math::{Vec2, Vec3};
 use openpbr_core::{
     Input, SurfaceSampleCtx,
@@ -16,7 +20,12 @@ use openpbr_core::{
     math::{eval_expr_vec3, eval_input_f32, eval_input_vec3},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    sync::Arc,
+};
 
 #[derive(Serialize)]
 struct EvalGeoOutput {
@@ -167,13 +176,69 @@ fn check_mesh_parity(full: &GeoData, staged: &GeoData) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Turns every instance into mesh geometry, or fails. Parts of packed collections come from the
+/// binary pack next to `ir_path`, posed by their drivers.
+fn realize(
+    geo: GeoData,
+    proj: &ProjectIr,
+    params: &BTreeMap<String, f32>,
+    ir_path: &Path,
+) -> anyhow::Result<GeoData> {
+    let packed = load_packed_meshes(proj, ir_path)?;
+    let library = PackedLibrary {
+        collections: &proj.collections,
+        meshes: &proj.referenced_meshes,
+        packed: &packed,
+        lookup: &|name| params.get(name).copied().unwrap_or(0.0),
+    };
+    let geo = geo.unpack_instances(&library).context(
+        "--realize-instances needs the mesh pack of the export: \
+         export without --no-pack, and keep the .pack file next to the .bbn.json",
+    )?;
+    let geo = geo.realize_instances(&proj.collections, &proj.referenced_meshes, |_| None);
+    ensure!(
+        geo.instances.is_empty(),
+        "{} instance(s) refer to geometry that is not in the export",
+        geo.instances.len()
+    );
+    Ok(geo)
+}
+
+/// The meshes of the packs that exist. A part whose mesh is missing is reported when it is used.
+fn load_packed_meshes(
+    proj: &ProjectIr,
+    ir_path: &Path,
+) -> anyhow::Result<BTreeMap<u32, PackedMesh>> {
+    let dir = ir_path.parent().unwrap_or(Path::new("."));
+    let files: BTreeSet<_> = proj
+        .collections
+        .values()
+        .filter_map(|c| c.binary_pack_file.as_deref())
+        .collect();
+    let mut meshes = BTreeMap::new();
+    for path in files.iter().map(|file| dir.join(file)) {
+        if path.exists() {
+            let pack = load_mesh_pack(&path)
+                .with_context(|| format!("reading mesh pack {}", path.display()))?;
+            meshes.extend(pack.into_iter().map(|mesh| (mesh.mesh_id, mesh)));
+        }
+    }
+    Ok(meshes)
+}
+
 pub fn cmd_eval(
     ir_path: &Path,
     out_path: &Path,
     realize_instances: bool,
+    settings: &[String],
     check_two_stage: bool,
 ) -> anyhow::Result<()> {
-    let proj = ProjectIr::load_json(ir_path)?;
+    let mut proj = ProjectIr::load_json(ir_path)?;
+    if !settings.is_empty() {
+        // The analysis adds the Scene Frame input if the asset reads the timeline.
+        proj.inputs = analyze_project(&proj).project.inputs;
+        set_inputs::apply(&mut proj, settings)?;
+    }
     let bundle = analyze_project(&proj);
     if bundle.report.has_errors() {
         for d in &bundle.report.diagnostics {
@@ -190,7 +255,7 @@ pub fn cmd_eval(
         );
     }
 
-    let params = default_param_map(&proj);
+    let params = default_param_map(&bundle.project);
     let mut geo = eval_full_geometry(&bundle, &params);
     if check_two_stage {
         let boundary = eval_creation_boundary(&bundle, &params);
@@ -200,7 +265,7 @@ pub fn cmd_eval(
 
     let raw_instance_count = geo.instances.len();
     if realize_instances && raw_instance_count > 0 {
-        geo = geo.realize_instances(&proj.collections, &proj.referenced_meshes, |_| None);
+        geo = realize(geo, &bundle.project, &params, ir_path)?;
     }
 
     let mesh = geo.mesh_points().and_then(|t| {
@@ -394,7 +459,7 @@ pub fn cmd_eval_shader(ir_path: &Path, probes_path: &Path, out_path: &Path) -> a
     let req_bytes = fs::read(probes_path)
         .with_context(|| format!("reading probes file {}", probes_path.display()))?;
     let req: ShaderProbeRequest = serde_json::from_slice(&req_bytes)?;
-    let params = default_param_map(&proj);
+    let params = default_param_map(&bundle.project);
     let images = load_material_images(&proj, ir_path.parent().unwrap_or(Path::new(".")))?;
     let vertex_wesl = emit_vertex_wesl(&bundle, "ParityAsset");
     let fragment_wesl = emit_fragment_wesl(&bundle, "ParityAsset");

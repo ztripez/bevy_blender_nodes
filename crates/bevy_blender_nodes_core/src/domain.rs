@@ -30,6 +30,7 @@ pub use mesh_fields::MeshField;
 pub mod mesh_normals;
 pub mod mesh_ops;
 pub mod mesh_topology;
+pub mod packed;
 pub(crate) mod point_adaptation;
 mod point_fields;
 pub(crate) mod polyfill;

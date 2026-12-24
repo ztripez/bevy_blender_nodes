@@ -9,6 +9,7 @@ mod field_sharing;
 mod last_use;
 pub mod material_ext;
 mod menu_items;
+pub use menu_items::menu_items;
 pub mod rust_ssa;
 pub mod wesl_fragment;
 pub mod wesl_vertex;

@@ -18,7 +18,7 @@ pub use analysis::{
     can_lower_geo_field_to_wgsl, default_param_map,
 };
 pub use codegen::{
-    GeneratedCrateFiles, generate_bevy_plugin_crate, generate_plugin, to_pascal_case,
+    GeneratedCrateFiles, generate_bevy_plugin_crate, generate_plugin, menu_items, to_pascal_case,
 };
 pub use interpreter::{eval_creation_boundary, eval_dynamic_from_boundary, eval_full_geometry};
 pub use shader_lower::{CompiledBakedTexture, LoweredBlenderMaterial, lower_blender_material};

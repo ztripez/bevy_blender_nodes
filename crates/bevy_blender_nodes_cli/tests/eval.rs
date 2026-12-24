@@ -1,0 +1,198 @@
+//! `eval` on an asset made of packed collection parts, through the command itself.
+
+use anyhow::{Context, Result};
+use bevy_blender_nodes_ir::{
+    ProjectIr,
+    pack::{PackedMesh, PackedMorphTarget, save_mesh_pack},
+};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+/// One triangle that a shape key opens and the timeline lifts by a tenth of a metre per frame.
+fn bloom() -> Result<ProjectIr> {
+    let mut project = ProjectIr::new("Bloom", "Layout");
+    project.scene_frame = Some(20.);
+    let socket = |name: &str, ty: &str, value: Value| json!({"identifier": name, "name": name, "bl_idname": ty, "default_value": value});
+    let node = |name: &str, bl_idname: &str, inputs: Vec<Value>, outputs: Vec<Value>| {
+        json!({"name": name, "label": "", "bl_idname": bl_idname, "properties": {},
+               "inputs": inputs, "outputs": outputs})
+    };
+    let tree = json!({
+        "name": "Layout",
+        "interface_inputs": [],
+        "nodes": [
+            node(
+                "Parts",
+                "GeometryNodeCollectionInfo",
+                vec![
+                    socket("Collection", "NodeSocketCollection", json!("Parts")),
+                    socket("Separate Children", "NodeSocketBool", json!(true)),
+                    socket("Reset Children", "NodeSocketBool", json!(false)),
+                ],
+                vec![socket("Instances", "NodeSocketGeometry", Value::Null)],
+            ),
+            node(
+                "Out",
+                "NodeGroupOutput",
+                vec![socket("Geometry", "NodeSocketGeometry", Value::Null)],
+                vec![],
+            ),
+        ],
+        "links": [{
+            "from_node": "Parts", "from_socket": "Instances", "from_socket_name": "Instances",
+            "to_node": "Out", "to_socket": "Geometry", "to_socket_name": "Geometry",
+            "multi_input_sort_id": 0,
+        }],
+    });
+    project
+        .geo_trees
+        .insert("Layout".into(), serde_json::from_value(tree)?);
+    project.inputs.push(serde_json::from_value(json!({
+        "name": "Open width", "rust_ident": "open_width", "panel": null, "value_type": "Float",
+        "default_value": 0.0, "min_value": 0.0, "max_value": 1.0, "description": "",
+        "hidden": false, "source": "CustomProperty",
+    }))?);
+    let parts = json!({
+        "collection_name": "Parts",
+        "binary_pack_file": "prototypes.pack",
+        "entries": [{"index": 0, "name": "Petal", "pivot": "Object", "parts": [{
+            "name": "Petal", "mesh_id": 0, "material_index": 0,
+            "local_translation": [0.0, 0.0, 0.0],
+            "transform_drivers": [
+                {"channel": "Location", "axis": 2, "variables": {}, "expr": "frame / 10"},
+            ],
+            "shape_key_drivers": [
+                {"shape_key_name": "Open", "variables": {"w": "Open width"}, "expr": "w"},
+            ],
+        }]}],
+    });
+    project
+        .collections
+        .insert("Parts".into(), serde_json::from_value(parts)?);
+    Ok(project)
+}
+
+fn petal() -> PackedMesh {
+    PackedMesh {
+        mesh_id: 0,
+        name: "Petal".into(),
+        positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+        normals: vec![[0., 0., 1.]; 3],
+        uv0: vec![[0., 0.], [1., 0.], [0., 1.]],
+        tangents: vec![[1., 0., 0., 1.]; 3],
+        colors: None,
+        custom_attributes: vec![],
+        morph_targets: vec![PackedMorphTarget {
+            name: "Open".into(),
+            position_deltas: vec![[0.; 3], [2., 0., 0.], [0.; 3]],
+        }],
+        indices: vec![0, 1, 2],
+    }
+}
+
+/// A fresh folder `name` holding the export.
+fn export(name: &str, project: &ProjectIr) -> Result<PathBuf> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if dir.exists() {
+        fs::remove_dir_all(&dir)?;
+    }
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("bloom.bbn.json"), serde_json::to_vec(project)?)?;
+    save_mesh_pack(&dir.join("prototypes.pack"), &[petal()])?;
+    Ok(dir)
+}
+
+fn eval(dir: &Path, arguments: &[&str]) -> Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_bevy-blender-nodes"))
+        .current_dir(dir)
+        .args(["eval", "bloom.bbn.json", "--out", "out.json"])
+        .args(arguments)
+        .output()
+        .context("running the command")
+}
+
+fn positions(dir: &Path, arguments: &[&str]) -> Result<Value> {
+    let output = eval(dir, arguments)?;
+    anyhow::ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&fs::read(dir.join("out.json"))?)?;
+    assert_eq!(result["instance_count"], 1);
+    Ok(result["mesh"]["positions"].clone())
+}
+
+fn failure(dir: &Path, arguments: &[&str]) -> Result<String> {
+    let output = eval(dir, arguments)?;
+    assert!(!output.status.success(), "{arguments:?} should fail");
+    assert!(!dir.join("out.json").exists(), "a failure writes no result");
+    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+#[test]
+fn packed_parts_are_realized_in_their_driven_pose() -> Result<()> {
+    let dir = export("packed", &bloom()?)?;
+    assert_eq!(
+        positions(&dir, &["--realize-instances"])?,
+        json!([[0.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 1.0, 2.0]])
+    );
+    // Without the flag the instances are counted and stay instances.
+    assert_eq!(positions(&dir, &[])?, Value::Null);
+    Ok(())
+}
+
+#[test]
+fn settings_replace_exported_values() -> Result<()> {
+    let dir = export("settings", &bloom()?)?;
+    let arguments = [
+        "--realize-instances",
+        "--set",
+        "Open width=0.5",
+        "--set",
+        "Scene Frame=40",
+    ];
+    assert_eq!(
+        positions(&dir, &arguments)?,
+        json!([[0.0, 0.0, 4.0], [2.0, 0.0, 4.0], [0.0, 1.0, 4.0]])
+    );
+    Ok(())
+}
+
+#[test]
+fn unusable_requests_fail_without_a_result() -> Result<()> {
+    let dir = export("unusable", &bloom()?)?;
+    let unknown = failure(&dir, &["--set", "Width=1"])?;
+    assert!(unknown.contains("`Open width`, `Scene Frame`"), "{unknown}");
+
+    fs::remove_file(dir.join("prototypes.pack"))?;
+    let missing = failure(&dir, &["--realize-instances"])?;
+    assert!(
+        missing.contains("--no-pack") && missing.contains("`Petal`"),
+        "{missing}"
+    );
+
+    fs::write(dir.join("prototypes.pack"), b"BBNDPK02 broken")?;
+    let broken = failure(&dir, &["--realize-instances"])?;
+    assert!(broken.contains("reading mesh pack"), "{broken}");
+    Ok(())
+}
+
+#[test]
+fn a_misspelled_driver_name_stops_the_evaluation() -> Result<()> {
+    let mut project = bloom()?;
+    let parts = project.collections.get_mut("Parts").context("parts")?;
+    let driver = &mut parts.entries[0].parts[0].shape_key_drivers[0];
+    driver.variables.clear();
+    let dir = export("misspelled", &project)?;
+    let message = failure(&dir, &[])?;
+    assert!(
+        message.contains("Petal::Open (ShapeKey): the driver reads `w`"),
+        "{message}"
+    );
+    Ok(())
+}

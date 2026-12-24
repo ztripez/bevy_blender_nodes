@@ -2,6 +2,7 @@
 //! `bevy_blender_nodes` targeting Bevy `0.20.1`.
 
 mod eval;
+mod set_inputs;
 
 use anyhow::{Context, bail};
 use bevy_blender_nodes_compiler::{StageAnalysisReport, analyze_project, generate_plugin};
@@ -67,8 +68,13 @@ enum Commands {
         #[arg(long)]
         out: PathBuf,
         /// Realize remaining instances into mesh geometry (mirrors Blender modifier apply).
+        /// Parts of a packed collection become triangles, as in the exported mesh pack.
         #[arg(long)]
         realize_instances: bool,
+        /// Use another value for an input, such as `--set "Leaf loss=0.4"`. Repeat for more inputs.
+        /// Vectors, rotations (XYZ, in radians) and colors are numbers separated by commas.
+        #[arg(long = "set", value_name = "NAME=VALUE")]
+        settings: Vec<String>,
         /// Also verify that two-stage creation/dynamic evaluation matches single-pass evaluation.
         #[arg(long)]
         check_two_stage: bool,
@@ -102,8 +108,9 @@ fn main() -> anyhow::Result<()> {
             ir,
             out,
             realize_instances,
+            settings,
             check_two_stage,
-        } => eval::cmd_eval(&ir, &out, realize_instances, check_two_stage),
+        } => eval::cmd_eval(&ir, &out, realize_instances, &settings, check_two_stage),
         Commands::EvalShader { ir, probes, out } => eval::cmd_eval_shader(&ir, &probes, &out),
     }
 }

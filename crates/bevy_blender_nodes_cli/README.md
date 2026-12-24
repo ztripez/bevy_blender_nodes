@@ -8,12 +8,16 @@ Command-line compiler, validator, and MaterialX inspector for [`bevy_blender_nod
 bevy-blender-nodes inspect     <asset.bbn.json>
 bevy-blender-nodes validate    <asset.bbn.json>
 bevy-blender-nodes compile     <asset.bbn.json> --out <crate_dir> [--crate-name <pkg>] [--workspace-root <checkout>]
+bevy-blender-nodes eval        <asset.bbn.json> --out <geometry.json> [--realize-instances] [--set "<input>=<value>"]...
 bevy-blender-nodes import-mtlx <material.mtlx>  [--material <name>]
 ```
 
 - **`inspect`** — Prints the 4-stage execution partition (`CompileTime`, `CpuCreation`, `Simulation`, `GpuVertex`, `GpuFragment`), baked static UV textures, SSA cut statistics, and diagnostics.
 - **`validate`** — Analyzes the reachable geometry and surface graphs and reports node, driver and interface diagnostics. A compiler error returns a failing exit status.
 - **`compile`** — Generates a standalone, publishable Bevy `0.20.1` plugin crate containing native Rust SSA evaluation, WESL vertex and OpenPBR `1.1.2` fragment shaders, and compile-time baked textures.
+- **`eval`** — Evaluates the geometry on the CPU and writes it as JSON, in Blender's Z-up axes. A failure writes no file and returns a failing exit status.
+  - `--realize-instances` turns every instance into mesh geometry. Parts of a packed collection come from the `.pack` file next to the export, posed by their drivers. They are triangles with one vertex for each face corner, not the artist's polygons.
+  - `--set "Leaf loss=0.4"` replaces the exported value of an input. Repeat it for more inputs. Names are the ones in Blender, and `Scene Frame` sets the timeline. Booleans are `true` or `false`, menus take the item name, and vectors, rotations (XYZ, in radians) and colors are numbers separated by commas. An unknown input, a value of the wrong type or an input that a driver computes is an error.
 - **`import-mtlx`** — Imports a MaterialX `1.39` (`open_pbr_surface`) XML document into `openpbr-core` and summarizes its surface inputs and expression graph.
 
 ## Linux x86-64 archive
