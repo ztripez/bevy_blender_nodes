@@ -1,6 +1,7 @@
 //! Curve-to-mesh profile sweeping (`GeometryNodeCurveToMesh`) and curve/mesh point conversion
 //! (Distribute Points on Faces lives in [`crate::distribute`]).
 
+use crate::domain::FieldCtx;
 use crate::{
     EvaluatedCurve,
     curves::{
@@ -265,10 +266,10 @@ pub fn curve_to_points(
 ) -> GeoData {
     let geo = GeoData::from_curves(std::sync::Arc::new(curve.clone()));
     if let Some(c) = resample_count {
-        let f = |_: &GeoData, _: usize| c as i32;
+        let f = |_: &FieldCtx<'_>, _: usize| c as i32;
         curve_to_points_with_fields(&geo, Some(&f), None)
     } else if let Some(l) = resample_length {
-        let f = |_: &GeoData, _: usize| l;
+        let f = |_: &FieldCtx<'_>, _: usize| l;
         curve_to_points_with_fields(&geo, None, Some(&f))
     } else {
         curve_to_points_with_fields(&geo, None, None)
@@ -288,7 +289,7 @@ impl GeoData {
     pub fn mesh_to_points_with_fields(
         &self,
         domain: AttrDomainIr,
-        field: impl Fn(&Self, usize) -> Option<(Vec3, f32)>,
+        field: impl Fn(&FieldCtx<'_>, usize) -> Option<(Vec3, f32)>,
     ) -> Self {
         if self.instances.is_empty() {
             return self.mesh_points_direct(domain, &field);
@@ -300,7 +301,7 @@ impl GeoData {
     fn mesh_points_direct(
         &self,
         domain: AttrDomainIr,
-        field: &impl Fn(&Self, usize) -> Option<(Vec3, f32)>,
+        field: &impl Fn(&FieldCtx<'_>, usize) -> Option<(Vec3, f32)>,
     ) -> Self {
         let Some(pt) = self.mesh_points() else {
             return Self::default();
@@ -314,8 +315,9 @@ impl GeoData {
             radii: Vec::with_capacity(count),
             ..PointTable::default()
         };
+        let fields = self.fields();
         for i in 0..count {
-            let Some((position, radius)) = field(self, i) else {
+            let Some((position, radius)) = field(&fields, i) else {
                 continue;
             };
             indices.push(i);
@@ -552,14 +554,14 @@ mod sweep_tests {
 #[cfg(test)]
 mod sharp_tests {
     use super::{AttrDomainIr, EvaluatedCurve, EvaluatedSpline, Vec3, curve_to_mesh};
+    use crate::domain::AttributeMap;
     use crate::domain::{AttrColumn, PointTable};
     use bevy_blender_nodes_ir::{BezierPointIr, BezierSplineIr};
 
     /// The edges `mesh` stores as `sharp_edge`, as sorted vertex pairs.
     fn sharp_edges(mesh: &PointTable) -> Vec<[u32; 2]> {
-        let Some(AttrColumn::Bool(sharp)) = mesh
-            .attributes
-            .get(&(AttrDomainIr::Edge, "sharp_edge".to_owned()))
+        let Some(AttrColumn::Bool(sharp)) =
+            mesh.attributes.column(AttrDomainIr::Edge, "sharp_edge")
         else {
             panic!("no sharp_edge attribute");
         };

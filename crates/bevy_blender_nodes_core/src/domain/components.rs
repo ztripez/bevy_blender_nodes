@@ -1,6 +1,7 @@
 //! Keep independent mesh and cloud attribute domains through joins and field evaluation.
 
 use super::{AttrDomainIr, EvaluatedCurve, GeoData, InstanceSource, PointTable, retain_points};
+use crate::domain::FieldCtx;
 use bevy_blender_nodes_ir::PrototypeCollectionIr;
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,10 @@ pub enum GeometryComponent {
 impl GeoData {
     /// Creates a point cloud with position and radius fields evaluated on local indices.
     #[must_use]
-    pub fn from_point_fields(count: i32, field: impl Fn(&Self, usize) -> (Vec3, f32)) -> Self {
+    pub fn from_point_fields(
+        count: i32,
+        field: impl Fn(&FieldCtx<'_>, usize) -> (Vec3, f32),
+    ) -> Self {
         let n = count.clamp(0, 1_000_000) as usize;
         let mut cloud = Self {
             points: PointTable {
@@ -33,7 +37,8 @@ impl GeoData {
             },
             ..Self::default()
         };
-        let (positions, radii) = (0..n).map(|i| field(&cloud, i)).unzip();
+        let cloud_fields = cloud.fields();
+        let (positions, radii) = (0..n).map(|i| field(&cloud_fields, i)).unzip();
         cloud.points.positions = positions;
         cloud.points.radii = radii;
         cloud
@@ -159,7 +164,7 @@ impl GeoData {
     /// Converts selected cloud points to loose vertices in input order, including
     /// the clouds inside inline instances. Mesh and curve components are discarded.
     #[must_use]
-    pub fn points_to_vertices(&self, selection: impl Fn(&Self, usize) -> bool) -> Self {
+    pub fn points_to_vertices(&self, selection: impl Fn(&FieldCtx<'_>, usize) -> bool) -> Self {
         self.points_to_vertices_with_collections(&BTreeMap::new(), selection)
     }
 
@@ -168,7 +173,7 @@ impl GeoData {
     pub fn points_to_vertices_with_collections(
         &self,
         collections: &BTreeMap<String, PrototypeCollectionIr>,
-        selection: impl Fn(&Self, usize) -> bool,
+        selection: impl Fn(&FieldCtx<'_>, usize) -> bool,
     ) -> Self {
         let mut input = self.component(GeometryComponent::PointCloud);
         input.instances.clone_from(&self.instances);
@@ -185,8 +190,9 @@ impl GeoData {
                     points: cloud,
                     ..Self::default()
                 };
+                let input_fields = input.fields();
                 let keep = (0..input.points.len())
-                    .map(|i| selection(&input, i))
+                    .map(|i| selection(&input_fields, i))
                     .collect::<Vec<_>>();
                 cloud = input.points;
                 if keep.contains(&false) {

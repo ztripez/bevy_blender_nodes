@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
 mod adaptation;
+mod attr_key;
 mod cache_identity;
 mod components;
 pub mod convex_hull;
@@ -18,6 +19,7 @@ mod curve_fields;
 mod curve_nodes;
 pub use curve_nodes::HandleSides;
 mod duplicate;
+mod field_ctx;
 pub mod fields_ops;
 mod instance_nodes;
 mod interpolate_curves;
@@ -38,8 +40,10 @@ mod splines;
 mod subdiv_order;
 pub mod uv_ops;
 
+pub(crate) use attr_key::AttributeMap;
 pub use components::GeometryComponent;
 pub use convex_hull::{convex_hull, convex_hull_points};
+pub use field_ctx::{ColumnMemo, FieldCtx, FieldMemo};
 pub use fields_ops::{
     AccumulateMode, AttributeFilterSpec, FieldStatOp, FieldValueType, MergeDistanceMode,
     RenameAttrMode, TransferDomainIds, TransferPatternMode,
@@ -424,7 +428,7 @@ impl PointTable {
     /// Reads attribute `name` evaluated on `target_domain` at `idx`, performing Blender-compatible
     /// domain interpolation when the attribute lives on a different topological domain.
     pub fn attr_on_domain(&self, target_domain: AttrDomainIr, name: &str, idx: usize) -> AttrValue {
-        let lookup = |domain| self.attributes.get(&(domain, name.to_owned()));
+        let lookup = |domain| self.attributes.column(domain, name);
         if let Some(col) = lookup(target_domain) {
             return col.get(idx);
         }
@@ -921,9 +925,10 @@ impl GeoData {
     /// context. Like Blender, geometry inside instances is not edited; instances move with
     /// [`Self::set_instance_positions`].
     #[must_use]
-    pub fn set_position_with_fields(self, field: impl Fn(&Self, usize) -> Vec3) -> Self {
+    pub fn set_position_with_fields(self, field: impl Fn(&FieldCtx<'_>, usize) -> Vec3) -> Self {
         self.map_point_components(|mut g| {
-            g.points.positions = (0..g.points.len()).map(|i| field(&g, i)).collect();
+            let g_fields = g.fields();
+            g.points.positions = (0..g.points.len()).map(|i| field(&g_fields, i)).collect();
             if g.points.face_count() > 0 {
                 crate::primitives::recompute_vertex_normals(&mut g.points);
             }
@@ -1167,7 +1172,7 @@ impl GeoData {
         delete_mask: FMask,
     ) -> Self
     where
-        FMask: Fn(&Self, usize) -> bool,
+        FMask: Fn(&FieldCtx<'_>, usize) -> bool,
     {
         self.filter_geometry(domain, mode, delete_mask)
     }
@@ -1175,7 +1180,7 @@ impl GeoData {
     /// Splits geometry into `(selected, inverted)` streams (`GeometryNodeSeparateGeometry`).
     pub fn separate_geometry<FSel>(&self, domain: AttrDomainIr, selection: FSel) -> (Self, Self)
     where
-        FSel: Fn(&Self, usize) -> bool,
+        FSel: Fn(&FieldCtx<'_>, usize) -> bool,
     {
         let selected = self
             .clone()
@@ -1232,9 +1237,7 @@ impl GeoData {
             // Blender carries every non-builtin attribute over, read on the point domain.
             let adapted = points.attributes_adapted_to_points(|name| {
                 !point_adaptation::is_mesh_builtin(name)
-                    && !points
-                        .attributes
-                        .contains_key(&(AttrDomainIr::Point, name.to_owned()))
+                    && !points.attributes.has_column(AttrDomainIr::Point, name)
             });
             for i in 0..points.len() {
                 if !selection(points, i) {
@@ -1455,7 +1458,7 @@ impl GeoData {
              enabled: bool,
              attrs: &BTreeMap<(AttrDomainIr, String), AttrColumn>| {
                 let radii = if enabled && use_radius {
-                    Some(match attrs.get(&(AttrDomainIr::Point, "radius".into())) {
+                    Some(match attrs.column(AttrDomainIr::Point, "radius") {
                         Some(AttrColumn::Float(values)) => values.as_slice(),
                         _ => radii,
                     })

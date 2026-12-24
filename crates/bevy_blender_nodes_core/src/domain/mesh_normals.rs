@@ -1,6 +1,7 @@
 //! Mesh normal and sharpness setters (`GeometryNodeSetMeshNormal`).
 
 use super::{AttrColumn, GeoData};
+use crate::domain::FieldCtx;
 use crate::primitives::recompute_vertex_normals;
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
@@ -10,8 +11,8 @@ use bevy_math::Vec3;
 pub fn set_mesh_normal_sharpness(
     geo: GeoData,
     remove_custom: bool,
-    edge_sharp: impl Fn(&GeoData, usize) -> bool,
-    face_sharp: impl Fn(&GeoData, usize) -> bool,
+    edge_sharp: impl Fn(&FieldCtx<'_>, usize) -> bool,
+    face_sharp: impl Fn(&FieldCtx<'_>, usize) -> bool,
 ) -> GeoData {
     geo.map_inline_geometry(|mut g| {
         if g.mesh_points().is_none() {
@@ -19,8 +20,10 @@ pub fn set_mesh_normal_sharpness(
         }
         let ne = g.points.edges.len();
         let nf = g.points.face_count();
-        let edge_vals: Vec<bool> = (0..ne).map(|e| edge_sharp(&g, e)).collect();
-        let face_vals: Vec<bool> = (0..nf).map(|f| face_sharp(&g, f)).collect();
+        let g_fields = g.fields();
+        let edge_vals: Vec<bool> = (0..ne).map(|e| edge_sharp(&g_fields, e)).collect();
+        let g_fields = g.fields();
+        let face_vals: Vec<bool> = (0..nf).map(|f| face_sharp(&g_fields, f)).collect();
         if remove_custom {
             remove_custom_normals(&mut g);
         }
@@ -48,14 +51,17 @@ pub fn set_mesh_normal_sharpness(
 pub fn set_mesh_normal_free(
     geo: GeoData,
     domain: AttrDomainIr,
-    custom_normal: impl Fn(&GeoData, AttrDomainIr, usize) -> Vec3,
+    custom_normal: impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> Vec3,
 ) -> GeoData {
     geo.map_inline_geometry(|mut g| {
         if g.mesh_points().is_none() {
             return g;
         }
         let n = g.points.domain_len(domain);
-        let vals: Vec<Vec3> = (0..n).map(|i| custom_normal(&g, domain, i)).collect();
+        let g_fields = g.fields();
+        let vals: Vec<Vec3> = (0..n)
+            .map(|i| custom_normal(&g_fields, domain, i))
+            .collect();
         remove_custom_normals(&mut g);
         g.points
             .attributes
@@ -68,15 +74,16 @@ pub fn set_mesh_normal_free(
 #[must_use]
 pub fn set_mesh_normal_tangent_space(
     geo: GeoData,
-    custom_normal: impl Fn(&GeoData, AttrDomainIr, usize) -> Vec3,
+    custom_normal: impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> Vec3,
 ) -> GeoData {
     geo.map_inline_geometry(|mut g| {
         if g.mesh_points().is_none() {
             return g;
         }
         let n = g.points.face_corners.len();
+        let g_fields = g.fields();
         let vals: Vec<Vec3> = (0..n)
-            .map(|i| custom_normal(&g, AttrDomainIr::Corner, i).normalize_or_zero())
+            .map(|i| custom_normal(&g_fields, AttrDomainIr::Corner, i).normalize_or_zero())
             .collect();
         remove_custom_normals(&mut g);
         g.points.attributes.insert(

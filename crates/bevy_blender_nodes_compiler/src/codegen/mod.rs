@@ -5,6 +5,7 @@
 //! - [`rust_ssa`]: Two-stage pure-Rust SSA (`evaluate_creation` + `evaluate_dynamic`)
 
 mod closure_erasure;
+mod field_sharing;
 pub mod material_ext;
 mod menu_items;
 pub mod rust_ssa;
@@ -207,6 +208,7 @@ bevy_math = {{ version = "0.20.1", features = ["serialize"] }}
         ],
     );
     let mut syntax = syn::parse_file(&raw_rs)?;
+    field_sharing::share_fields(&mut syntax);
     closure_erasure::erase_deep_closures(&mut syntax);
     let lib_rs = prettyplease::unparse(&syntax);
 
@@ -587,8 +589,8 @@ use bevy_blender_nodes::{
     ExtraVertexAttrSpec, StaticAssetContext, VertexAttrSource,
     core::{
         AccumulateMode, AlignAxis, AlignPivot, AttrColumn, AttrValue, AttributeFilterSpec, BlenderMathOp,
-        BlenderVecMathOp, BooleanMathOp, CircleFillType, CompareOp, CoordSpace, DeleteMode,
-        EvaluatedCurve, FieldStatOp, GeoData, IntegerMathOp, MergeDistanceMode, PointTable,
+        BlenderVecMathOp, BooleanMathOp, CircleFillType, ColumnMemo, CompareOp, CoordSpace, DeleteMode,
+        EvaluatedCurve, FieldCtx, FieldMemo, FieldStatOp, GeoData, IntegerMathOp, MergeDistanceMode, PointTable,
         ProximityTarget, RaycastInterp, RenameAttrMode, TransferDomainIds, TransferPatternMode,
         UvPackMethod, UvTangentMethod, UvUnwrapMethod, VectorRotateMode, align_euler_to_vector,
         align_rotation_to_vector, axes_to_rotation, blackbody_temperature_to_rgb, combine_matrix,

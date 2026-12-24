@@ -800,14 +800,14 @@ fn emit_group_id_closure(
         || {
             (
                 "false",
-                "|_g: &GeoData, _d: AttrDomainIr, _k: usize| 0_i32".to_string(),
+                "|_g: &FieldCtx<'_>, _d: AttrDomainIr, _k: usize| 0_i32".to_string(),
             )
         },
         |gid| {
             let body = call_field_as(gid, kinds, RustValKind::Int, "_g", "_d", "_k");
             (
                 "true",
-                format!("|_g: &GeoData, _d: AttrDomainIr, _k: usize| {body}"),
+                format!("|_g: &FieldCtx<'_>, _d: AttrDomainIr, _k: usize| {body}"),
             )
         },
     )

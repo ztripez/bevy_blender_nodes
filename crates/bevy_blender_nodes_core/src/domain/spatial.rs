@@ -3,6 +3,7 @@
 mod bvh;
 
 use super::{AttrDomainIr, GeoData, PointTable, cache_identity::cache_generation};
+use crate::domain::FieldCtx;
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec4};
 use bvh::{Aabb, Bvh};
 use serde::{Deserialize, Serialize};
@@ -336,7 +337,7 @@ impl GeoData {
         query: Vec3,
         sample_group_id: i32,
         has_group_id: bool,
-        group_id_fn: impl Fn(&Self, AttrDomainIr, usize) -> i32,
+        group_id_fn: impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
     ) -> ProximityResult {
         let index = self.cached_proximity_index(target, cache_key, has_group_id, &group_id_fn);
         let Some(group) = index.groups.get(&sample_group_id) else {
@@ -352,7 +353,7 @@ impl GeoData {
         query: Vec3,
         sample_group_id: i32,
         has_group_id: bool,
-        group_id_fn: impl Fn(&Self, AttrDomainIr, usize) -> i32,
+        group_id_fn: impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
     ) -> Option<([usize; 3], Vec3)> {
         if self.mesh_points().is_none_or(|m| m.face_count() == 0) {
             return None;
@@ -378,7 +379,7 @@ impl GeoData {
         query: Vec3,
         sample_group_id: i32,
         has_group_id: bool,
-        group_id_fn: impl Fn(&Self, AttrDomainIr, usize) -> i32,
+        group_id_fn: impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
         val_fn: impl Fn(usize) -> T,
     ) -> T {
         let Some(([c0, c1, c2], bary)) = self.sample_nearest_surface_tri(
@@ -400,7 +401,7 @@ impl GeoData {
         query: Vec3,
         sample_group_id: i32,
         has_group_id: bool,
-        group_id_fn: impl Fn(&Self, AttrDomainIr, usize) -> i32,
+        group_id_fn: impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
     ) -> bool {
         self.sample_nearest_surface_tri(
             cache_key,
@@ -546,7 +547,7 @@ impl GeoData {
         target: ProximityTarget,
         cache_key: u64,
         has_group_id: bool,
-        group_id_fn: &impl Fn(&Self, AttrDomainIr, usize) -> i32,
+        group_id_fn: &impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
     ) -> Arc<GroupedSpatialIndex> {
         let epoch = cache_generation();
         let key = SpatialCacheKey::from_geo(self, target_tag(target), cache_key);
@@ -664,7 +665,7 @@ fn build_proximity_index(
     geo: &GeoData,
     target: ProximityTarget,
     has_group_id: bool,
-    group_id_fn: &impl Fn(&GeoData, AttrDomainIr, usize) -> i32,
+    group_id_fn: &impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
 ) -> GroupedSpatialIndex {
     match target {
         ProximityTarget::Points => build_points_index(geo, has_group_id, group_id_fn),
@@ -676,13 +677,14 @@ fn build_proximity_index(
 fn build_points_index(
     geo: &GeoData,
     has_group_id: bool,
-    group_id_fn: &impl Fn(&GeoData, AttrDomainIr, usize) -> i32,
+    group_id_fn: &impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
 ) -> GroupedSpatialIndex {
     let mut by_group: HashMap<i32, Vec<Vec3>> = HashMap::new();
+    let geo_fields = geo.fields();
     if let Some(mesh) = geo.mesh_points() {
         for (i, &p) in mesh.positions.iter().enumerate() {
             let gid = if has_group_id {
-                group_id_fn(geo, AttrDomainIr::Point, i)
+                group_id_fn(&geo_fields, AttrDomainIr::Point, i)
             } else {
                 0
             };
@@ -695,9 +697,10 @@ fn build_points_index(
             ..GeoData::default()
         });
         let ctx_geo = cloud_wrapper.as_ref().unwrap_or(geo);
+        let ctx_geo_fields = ctx_geo.fields();
         for (i, &p) in cloud.positions.iter().enumerate() {
             let gid = if has_group_id {
-                group_id_fn(ctx_geo, AttrDomainIr::Point, i)
+                group_id_fn(&ctx_geo_fields, AttrDomainIr::Point, i)
             } else {
                 0
             };
@@ -724,7 +727,7 @@ fn build_points_index(
 fn build_edges_index(
     geo: &GeoData,
     has_group_id: bool,
-    group_id_fn: &impl Fn(&GeoData, AttrDomainIr, usize) -> i32,
+    group_id_fn: &impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
 ) -> GroupedSpatialIndex {
     let Some(mesh) = geo.mesh_points() else {
         return GroupedSpatialIndex {
@@ -732,6 +735,7 @@ fn build_edges_index(
         };
     };
     let mut by_group: HashMap<i32, Vec<[Vec3; 2]>> = HashMap::new();
+    let geo_fields = geo.fields();
     for (ei, &[a, b]) in mesh.edges.iter().enumerate() {
         let (Some(&pa), Some(&pb)) = (
             mesh.positions.get(a as usize),
@@ -740,7 +744,7 @@ fn build_edges_index(
             continue;
         };
         let gid = if has_group_id {
-            group_id_fn(geo, AttrDomainIr::Edge, ei)
+            group_id_fn(&geo_fields, AttrDomainIr::Edge, ei)
         } else {
             0
         };
@@ -766,16 +770,17 @@ fn build_edges_index(
 fn build_faces_index(
     geo: &GeoData,
     has_group_id: bool,
-    group_id_fn: &impl Fn(&GeoData, AttrDomainIr, usize) -> i32,
+    group_id_fn: &impl Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
 ) -> GroupedSpatialIndex {
     let Some(mesh) = geo.mesh_points() else {
         return GroupedSpatialIndex {
             groups: HashMap::new(),
         };
     };
+    let geo_fields = geo.fields();
     let face_groups: Vec<i32> = if has_group_id {
         (0..mesh.face_count())
-            .map(|f| group_id_fn(geo, AttrDomainIr::Face, f))
+            .map(|f| group_id_fn(&geo_fields, AttrDomainIr::Face, f))
             .collect()
     } else {
         Vec::new()

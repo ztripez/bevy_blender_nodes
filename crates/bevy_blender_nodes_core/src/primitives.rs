@@ -822,6 +822,7 @@ impl GeoData {
 #[cfg(test)]
 mod flip_tests {
     use super::*;
+    use crate::domain::AttributeMap;
 
     /// Blender 5.2 `mesh_flip_faces`: a flipped face keeps its first corner and reverses the
     /// rest, and corner attributes and UVs move with their corners; unselected faces are kept.
@@ -857,7 +858,7 @@ mod flip_tests {
         let us: Vec<f32> = out.corner_uvs.iter().map(|uv| uv[0]).collect();
         assert_eq!(us, [0.0, 3.0, 2.0, 1.0, 4.0, 5.0, 6.0]);
         assert!(matches!(
-            out.attributes.get(&(AttrDomainIr::Corner, "c".to_string())),
+            out.attributes.column(AttrDomainIr::Corner, "c"),
             Some(AttrColumn::Int(v)) if v == &[10, 13, 12, 11, 14, 15, 16]
         ));
     }

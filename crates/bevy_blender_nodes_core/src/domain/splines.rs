@@ -6,6 +6,8 @@ mod edits;
 use super::{
     Arc, AttrColumn, AttrDomainIr as Domain, AttrValue, EvaluatedCurve, GeoData, PointTable, Vec3,
 };
+use crate::domain::AttributeMap;
+use crate::domain::FieldCtx;
 use crate::{EvaluatedSpline, curves::ops::CurveType, hash_uint2};
 
 impl GeoData {
@@ -14,15 +16,16 @@ impl GeoData {
     #[must_use]
     pub fn map_splines(
         self,
-        mut edit: impl FnMut(&Self, usize, &EvaluatedSpline) -> Option<EvaluatedSpline>,
+        mut edit: impl FnMut(&FieldCtx<'_>, usize, &EvaluatedSpline) -> Option<EvaluatedSpline>,
     ) -> Self {
         self.map_inline_geometry(|mut geo| {
             if let Some(curve) = &geo.curves {
+                let fields = geo.fields();
                 let splines = curve
                     .splines
                     .iter()
                     .enumerate()
-                    .map(|(i, spline)| edit(&geo, i, spline).unwrap_or_else(|| spline.clone()))
+                    .map(|(i, spline)| edit(&fields, i, spline).unwrap_or_else(|| spline.clone()))
                     .collect();
                 geo.curves = Some(Arc::new(EvaluatedCurve { splines }));
             }
@@ -83,11 +86,7 @@ impl GeoData {
                 })
             }
             Domain::Point if self.points.is_point_cloud => {
-                if let Some(column) = self
-                    .points
-                    .attributes
-                    .get(&(Domain::Point, "radius".to_owned()))
-                {
+                if let Some(column) = self.points.attributes.column(Domain::Point, "radius") {
                     column.get(i).as_f32()
                 } else {
                     self.points.radii.get(i).copied().unwrap_or(0.01)
@@ -131,7 +130,7 @@ impl GeoData {
 
     pub(super) fn control_id(&self, i: usize) -> Option<i32> {
         let (spline, point) = self.control_at(i)?;
-        match spline.attributes.get(&(Domain::Point, "id".into()))? {
+        match spline.attributes.column(Domain::Point, "id")? {
             AttrColumn::Int(ids) => ids.get(point).copied(),
             _ => None,
         }
@@ -182,14 +181,15 @@ impl GeoData {
     pub(super) fn duplicate_splines(
         &self,
         name: Option<&str>,
-        amount: &impl Fn(&Self, usize) -> Option<i32>,
+        amount: &impl Fn(&FieldCtx<'_>, usize) -> Option<i32>,
     ) -> Self {
         let Some(curve) = &self.curves else {
             return Self::default();
         };
         let mut splines = Vec::new();
+        let fields = self.fields();
         for (i, spline) in curve.splines.iter().enumerate() {
-            for member in 0..amount(self, i).unwrap_or_default() {
+            for member in 0..amount(&fields, i).unwrap_or_default() {
                 let mut copy = spline.clone();
                 copy.set_member(Domain::Curve, name, member);
                 splines.push(copy);
@@ -201,17 +201,18 @@ impl GeoData {
     pub(super) fn duplicate_control_points(
         &self,
         name: Option<&str>,
-        amount: &impl Fn(&Self, usize) -> Option<i32>,
+        amount: &impl Fn(&FieldCtx<'_>, usize) -> Option<i32>,
     ) -> Self {
         let Some(curve) = &self.curves else {
             return Self::default();
         };
         let mut splines = Vec::new();
         let mut start = 0;
+        let fields = self.fields();
         for spline in &curve.splines {
             for j in 0..spline.control_point_count {
                 let sample = spline.control_sample(j);
-                for member in 0..amount(self, start + j).unwrap_or_default() {
+                for member in 0..amount(&fields, start + j).unwrap_or_default() {
                     let mut copy = EvaluatedSpline::from_polyline(
                         vec![spline.polyline[sample]],
                         vec![spline.radii[sample]],
@@ -344,17 +345,13 @@ impl EvaluatedSpline {
     }
 
     fn attribute(&self, name: &str, point: Option<usize>) -> Option<AttrValue> {
-        if let Some(col) = self.attributes.get(&(Domain::Curve, name.to_owned())) {
+        if let Some(col) = self.attributes.column(Domain::Curve, name) {
             return Some(col.get(0));
         }
         if name == "cyclic" {
             return Some(AttrValue::Bool(self.cyclic));
         }
-        if name == "tilt"
-            && !self
-                .attributes
-                .contains_key(&(Domain::Point, name.to_owned()))
-        {
+        if name == "tilt" && !self.attributes.has_column(Domain::Point, name) {
             let tilt = |i| {
                 if self.curve_type == CurveType::Nurbs {
                     self.control_tilts.get(i).copied().unwrap_or(0.0)
@@ -370,7 +367,7 @@ impl EvaluatedSpline {
                 tilt,
             )));
         }
-        let col = self.attributes.get(&(Domain::Point, name.to_owned()))?;
+        let col = self.attributes.column(Domain::Point, name)?;
         if let Some(i) = point {
             return Some(col.get(i));
         }

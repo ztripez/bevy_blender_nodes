@@ -1,19 +1,22 @@
 //! Point cloud edits and conversion of top-level instance fields.
 use super::{AttrColumn, AttrDomainIr, AttrValue, GeoData, PointTable};
+use crate::domain::FieldCtx;
 use bevy_math::Vec3;
 use std::collections::BTreeMap;
 
 impl GeoData {
     /// Evaluate all point fields against the unmodified cloud before updating selected radii.
     #[must_use]
-    pub fn set_point_radius(self, radius: impl Fn(&Self, usize) -> Option<f32>) -> Self {
+    pub fn set_point_radius(self, radius: impl Fn(&FieldCtx<'_>, usize) -> Option<f32>) -> Self {
         self.map_inline_geometry(|geometry| {
             geometry.map_point_components(|mut g| {
+                let g_fields = g.fields();
                 if g.points.is_point_cloud {
                     let key = (AttrDomainIr::Point, "radius".to_owned());
                     let values = (0..g.points.len())
                         .map(|i| {
-                            radius(&g, i).unwrap_or_else(|| g.domain_radius(AttrDomainIr::Point, i))
+                            radius(&g_fields, i)
+                                .unwrap_or_else(|| g.domain_radius(AttrDomainIr::Point, i))
                         })
                         .collect();
                     g.points.attributes.remove(&key);
@@ -27,14 +30,18 @@ impl GeoData {
     /// Convert selected outer instances, without realizing their children. Preserve typed
     /// instance attributes on the resulting point domain, including the original IDs.
     #[must_use]
-    pub fn instances_to_points(&self, field: impl Fn(&Self, usize) -> Option<(Vec3, f32)>) -> Self {
+    pub fn instances_to_points(
+        &self,
+        field: impl Fn(&FieldCtx<'_>, usize) -> Option<(Vec3, f32)>,
+    ) -> Self {
         let mut points = PointTable {
             is_point_cloud: true,
             ..Default::default()
         };
         let mut columns = BTreeMap::new();
+        let fields = self.fields();
         for (i, instance) in self.instances.iter().enumerate() {
-            let Some((position, radius)) = field(self, i) else {
+            let Some((position, radius)) = field(&fields, i) else {
                 continue;
             };
             let index = points.len();

@@ -6,6 +6,7 @@ use crate::EvaluatedSpline;
 use crate::curves::ops::{
     CurveNormalMode, CurveType, HandleType, calculate_aligned_handle, calculate_tangents,
 };
+use crate::domain::FieldCtx;
 
 /// Bezier handle sides chosen by a node's `mode` property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -95,17 +96,18 @@ impl GeoData {
         self,
         sides: HandleSides,
         kind: HandleType,
-        selection: impl Fn(&Self, usize) -> bool,
+        selection: impl Fn(&FieldCtx<'_>, usize) -> bool,
     ) -> Self {
         self.edit_curve_component(|context, splines| {
             let mut start = 0;
+            let context_fields = context.fields();
             for spline in splines {
                 let n = spline.control_point_count;
                 if spline.curve_type == CurveType::Bezier
                     && let Some(types) = spline.bezier_handle_types.as_mut()
                 {
                     for (j, pair) in types.iter_mut().enumerate().take(n) {
-                        if !selection(context, start + j) {
+                        if !selection(&context_fields, start + j) {
                             continue;
                         }
                         if sides.left {
@@ -128,13 +130,14 @@ impl GeoData {
     pub fn set_handle_positions(
         self,
         right: bool,
-        selection: impl Fn(&Self, usize) -> bool,
-        position: impl Fn(&Self, usize) -> Option<Vec3>,
-        offset: impl Fn(&Self, usize) -> Vec3,
+        selection: impl Fn(&FieldCtx<'_>, usize) -> bool,
+        position: impl Fn(&FieldCtx<'_>, usize) -> Option<Vec3>,
+        offset: impl Fn(&FieldCtx<'_>, usize) -> Vec3,
     ) -> Self {
         let side = usize::from(right);
         self.edit_curve_component(|context, splines| {
             let mut start = 0;
+            let context_fields = context.fields();
             for spline in splines {
                 let n = spline.control_point_count;
                 if spline.curve_type == CurveType::Bezier
@@ -145,12 +148,12 @@ impl GeoData {
                 {
                     for (j, (pair, handle)) in types.iter_mut().zip(handles).enumerate().take(n) {
                         let i = start + j;
-                        if !selection(context, i) {
+                        if !selection(&context_fields, i) {
                             continue;
                         }
                         unlock_moved_handle(pair, side);
-                        handle[side] =
-                            position(context, i).unwrap_or(handle[side]) + offset(context, i);
+                        handle[side] = position(&context_fields, i).unwrap_or(handle[side])
+                            + offset(&context_fields, i);
                         if pair[1 - side] == HandleType::Align {
                             handle[1 - side] = calculate_aligned_handle(
                                 spline.control_positions[j],
@@ -287,17 +290,21 @@ impl GeoData {
     pub fn set_curve_normals(
         self,
         mode: CurveNormalMode,
-        selection: impl Fn(&Self, usize) -> bool,
-        normal: impl Fn(&Self, usize) -> Vec3,
+        selection: impl Fn(&FieldCtx<'_>, usize) -> bool,
+        normal: impl Fn(&FieldCtx<'_>, usize) -> Vec3,
     ) -> Self {
         self.edit_curve_component(|context, splines| {
             let mut start = 0;
+            let context_fields = context.fields();
             for (i, spline) in splines.iter_mut().enumerate() {
                 let n = spline.control_point_count;
-                if selection(context, i) {
+                if selection(&context_fields, i) {
                     if mode == CurveNormalMode::Free {
-                        spline.custom_normals =
-                            Some((start..start + n).map(|k| normal(context, k)).collect());
+                        spline.custom_normals = Some(
+                            (start..start + n)
+                                .map(|k| normal(&context_fields, k))
+                                .collect(),
+                        );
                     }
                     spline.normal_mode = mode;
                     reevaluate(spline);
@@ -311,13 +318,15 @@ impl GeoData {
     #[must_use]
     pub fn set_nurbs_order(
         self,
-        selection: impl Fn(&Self, usize) -> bool,
-        order: impl Fn(&Self, usize) -> i32,
+        selection: impl Fn(&FieldCtx<'_>, usize) -> bool,
+        order: impl Fn(&FieldCtx<'_>, usize) -> i32,
     ) -> Self {
         self.edit_curve_component(|context, splines| {
+            let context_fields = context.fields();
             for (i, spline) in splines.iter_mut().enumerate() {
-                if spline.curve_type == CurveType::Nurbs && selection(context, i) {
-                    spline.nurbs_order = order(context, i).clamp(1, i32::from(i8::MAX)) as u32;
+                if spline.curve_type == CurveType::Nurbs && selection(&context_fields, i) {
+                    spline.nurbs_order =
+                        order(&context_fields, i).clamp(1, i32::from(i8::MAX)) as u32;
                     reevaluate(spline);
                 }
             }
@@ -328,19 +337,20 @@ impl GeoData {
     #[must_use]
     pub fn set_nurbs_weights(
         self,
-        selection: impl Fn(&Self, usize) -> bool,
-        weight: impl Fn(&Self, usize) -> f32,
+        selection: impl Fn(&FieldCtx<'_>, usize) -> bool,
+        weight: impl Fn(&FieldCtx<'_>, usize) -> f32,
     ) -> Self {
         self.edit_curve_component(|context, splines| {
             let mut start = 0;
+            let context_fields = context.fields();
             for spline in splines {
                 let n = spline.control_point_count;
                 if spline.curve_type == CurveType::Nurbs {
                     let mut weights = spline.nurbs_weights.take().unwrap_or_default();
                     weights.resize(n, 1.0);
                     for (j, value) in weights.iter_mut().enumerate() {
-                        if selection(context, start + j) {
-                            *value = weight(context, start + j).max(0.0);
+                        if selection(&context_fields, start + j) {
+                            *value = weight(&context_fields, start + j).max(0.0);
                         }
                     }
                     spline.nurbs_weights = Some(weights);

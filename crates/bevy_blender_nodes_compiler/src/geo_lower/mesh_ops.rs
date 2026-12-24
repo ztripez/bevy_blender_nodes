@@ -2508,11 +2508,11 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
         ),
         MeshOpInstr::SplitEdges { mesh, selection } => {
             let sel = selection.map_or_else(
-                || "|_g: &GeoData, _i: usize| true".to_string(),
+                || "|_g: &FieldCtx<'_>, _i: usize| true".to_string(),
                 |r| {
                     let c =
                         call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "i");
-                    format!("|g: &GeoData, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, i: usize| {c}")
                 },
             );
             format!(
@@ -2545,10 +2545,10 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             };
             let dom_tok = domain_tokens(dom);
             let sel = selection.map_or_else(
-                || "|_g: &GeoData, _i: usize| true".to_string(),
+                || "|_g: &FieldCtx<'_>, _i: usize| true".to_string(),
                 |r| {
                     let c = call_field_as(r, kinds, RustValKind::Bool, "g", dom_tok, "i");
-                    format!("|g: &GeoData, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, i: usize| {c}")
                 },
             );
             let base_off = offset.map_or_else(
@@ -2556,7 +2556,7 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
                 |r| call_field_as(r, kinds, RustValKind::Vec3, "g", dom_tok, "i"),
             );
             let scale = call_field_as(*offset_scale, kinds, RustValKind::Float, "g", dom_tok, "i");
-            let off_fn = format!("|g: &GeoData, i: usize| ({base_off}) * ({scale})");
+            let off_fn = format!("|g: &FieldCtx<'_>, i: usize| ({base_off}) * ({scale})");
             let indiv = scalar(*individual, RustValKind::Bool);
             let attrs = format!(
                 "bevy_blender_nodes::core::domain::mesh_ops::ExtrudeAttrNames {{ top: {}, side: {} }}",
@@ -2575,11 +2575,11 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             ngon_mode,
         } => {
             let sel = selection.map_or_else(
-                || "|_g: &GeoData, _i: usize| true".to_string(),
+                || "|_g: &FieldCtx<'_>, _i: usize| true".to_string(),
                 |r| {
                     let c =
                         call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Face", "i");
-                    format!("|g: &GeoData, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, i: usize| {c}")
                 },
             );
             format!(
@@ -2603,15 +2603,15 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
             boundary_smooth,
         } => {
             let ec = edge_crease.map_or_else(
-                || "|_g: &GeoData, _i: usize| 0.0_f32".to_string(),
+                || "|_g: &FieldCtx<'_>, _i: usize| 0.0_f32".to_string(),
                 |r| {
                     let c =
                         call_field_as(r, kinds, RustValKind::Float, "g", "AttrDomainIr::Edge", "i");
-                    format!("|g: &GeoData, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, i: usize| {c}")
                 },
             );
             let vc = vert_crease.map_or_else(
-                || "|_g: &GeoData, _i: usize| 0.0_f32".to_string(),
+                || "|_g: &FieldCtx<'_>, _i: usize| 0.0_f32".to_string(),
                 |r| {
                     let c = call_field_as(
                         r,
@@ -2621,7 +2621,7 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
                         "AttrDomainIr::Point",
                         "i",
                     );
-                    format!("|g: &GeoData, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, i: usize| {c}")
                 },
             );
             format!(
@@ -2642,10 +2642,10 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
                 MeshToCurveMode::Faces => "AttrDomainIr::Face",
             };
             let sel = selection.map_or_else(
-                || "|_g: &GeoData, _i: usize| true".to_string(),
+                || "|_g: &FieldCtx<'_>, _i: usize| true".to_string(),
                 |r| {
                     let c = call_field_as(r, kinds, RustValKind::Bool, "g", dom_tok, "i");
-                    format!("|g: &GeoData, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, i: usize| {c}")
                 },
             );
             format!(
@@ -2681,7 +2681,7 @@ pub(crate) fn emit_mesh_op_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> Stri
                 "vi",
             );
             format!(
-                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::edge_paths_to_curves((*reg_{0}).clone(), |g: &GeoData, vi: usize| {sv}, |g: &GeoData, vi: usize| {nv}))",
+                "Arc::new(bevy_blender_nodes::core::domain::mesh_ops::edge_paths_to_curves((*reg_{0}).clone(), |g: &FieldCtx<'_>, vi: usize| {sv}, |g: &FieldCtx<'_>, vi: usize| {nv}))",
                 mesh.0
             )
         }
@@ -2709,19 +2709,19 @@ fn emit_set_mesh_normal_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> String 
                 |r| call_scalar_as(r, kinds, RustValKind::Bool),
             );
             let es = edge_sharpness.map_or_else(
-                || "|_g: &GeoData, _i: usize| false".to_string(),
+                || "|_g: &FieldCtx<'_>, _i: usize| false".to_string(),
                 |r| {
                     let c =
                         call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Edge", "i");
-                    format!("|g: &GeoData, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, i: usize| {c}")
                 },
             );
             let fs = face_sharpness.map_or_else(
-                || "|_g: &GeoData, _i: usize| false".to_string(),
+                || "|_g: &FieldCtx<'_>, _i: usize| false".to_string(),
                 |r| {
                     let c =
                         call_field_as(r, kinds, RustValKind::Bool, "g", "AttrDomainIr::Face", "i");
-                    format!("|g: &GeoData, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, i: usize| {c}")
                 },
             );
             format!("Arc::new(set_mesh_normal_sharpness((*reg_{m}).clone(), {rm}, {es}, {fs}))")
@@ -2729,20 +2729,20 @@ fn emit_set_mesh_normal_expr(kinds: &[RustValKind], op: &MeshOpInstr) -> String 
         SetMeshNormalMode::Free => {
             let dom = domain_tokens(*domain);
             let cn = custom_normal.map_or_else(
-                || "|_g: &GeoData, _d: AttrDomainIr, _i: usize| Vec3::Z".to_string(),
+                || "|_g: &FieldCtx<'_>, _d: AttrDomainIr, _i: usize| Vec3::Z".to_string(),
                 |r| {
                     let c = call_field_as(r, kinds, RustValKind::Vec3, "g", "d", "i");
-                    format!("|g: &GeoData, d: AttrDomainIr, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, d: AttrDomainIr, i: usize| {c}")
                 },
             );
             format!("Arc::new(set_mesh_normal_free((*reg_{m}).clone(), {dom}, {cn}))")
         }
         SetMeshNormalMode::TangentSpace => {
             let cn = custom_normal.map_or_else(
-                || "|_g: &GeoData, _d: AttrDomainIr, _i: usize| Vec3::Z".to_string(),
+                || "|_g: &FieldCtx<'_>, _d: AttrDomainIr, _i: usize| Vec3::Z".to_string(),
                 |r| {
                     let c = call_field_as(r, kinds, RustValKind::Vec3, "g", "d", "i");
-                    format!("|g: &GeoData, d: AttrDomainIr, i: usize| {c}")
+                    format!("|g: &FieldCtx<'_>, d: AttrDomainIr, i: usize| {c}")
                 },
             );
             format!("Arc::new(set_mesh_normal_tangent_space((*reg_{m}).clone(), {cn}))")

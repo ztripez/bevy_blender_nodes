@@ -1,6 +1,7 @@
 //! Unit tests of the Mesh Bevel port.
 
 use super::{BevelAffect, BevelInput, BevelOutputNames, bevel_table};
+use crate::domain::AttributeMap;
 use crate::domain::{AttrColumn, PointTable};
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
@@ -113,7 +114,7 @@ fn vertex_bevel_cube_corner() {
             .count(),
         1
     );
-    let Some(AttrColumn::Bool(vf)) = out.attributes.get(&(AttrDomainIr::Face, "vf".into())) else {
+    let Some(AttrColumn::Bool(vf)) = out.attributes.column(AttrDomainIr::Face, "vf") else {
         panic!("missing Vertex Face output");
     };
     assert_eq!(vf.iter().filter(|&&b| b).count(), 1);

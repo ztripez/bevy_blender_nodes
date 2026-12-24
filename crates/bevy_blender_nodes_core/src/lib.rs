@@ -34,12 +34,12 @@ pub use curves::{CurveSample, EvaluatedCurve, EvaluatedSpline};
 pub use distribute::{DistributeMode, DistributeOptions, distribute_points_on_faces};
 pub use domain::{
     AccumulateMode, AttrColumn, AttrValue, AttributeFilterSpec, AttributeStats, BaryMix,
-    CollectionEdits, DeleteMode, FieldStatOp, FieldValueType, GeoData, GeometryComponent,
-    InstanceSource, MergeDistanceMode, PlacedInstance, PointTable, ProximityOutput,
-    ProximityResult, ProximityTarget, RaycastHit, RaycastInterp, RaycastOutput, RenameAttrMode,
-    TransferDomainIds, TransferPatternMode, UvPackMethod, UvTangentMethod, UvUnwrapMethod,
-    convex_hull, convex_hull_points, set_mesh_normal_free, set_mesh_normal_sharpness,
-    set_mesh_normal_tangent_space,
+    CollectionEdits, ColumnMemo, DeleteMode, FieldCtx, FieldMemo, FieldStatOp, FieldValueType,
+    GeoData, GeometryComponent, InstanceSource, MergeDistanceMode, PlacedInstance, PointTable,
+    ProximityOutput, ProximityResult, ProximityTarget, RaycastHit, RaycastInterp, RaycastOutput,
+    RenameAttrMode, TransferDomainIds, TransferPatternMode, UvPackMethod, UvTangentMethod,
+    UvUnwrapMethod, convex_hull, convex_hull_points, set_mesh_normal_free,
+    set_mesh_normal_sharpness, set_mesh_normal_tangent_space,
 };
 pub use math_ops::{
     BlenderMathOp, BlenderVecMathOp, BooleanMathOp, CompareOp, IntegerMathOp, blend_alpha,

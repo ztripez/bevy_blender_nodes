@@ -117,7 +117,7 @@ pub(super) fn emit(
     let _ = writeln!(out, "        }};");
     let _ = writeln!(
         out,
-        "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> DynamicVal {{ val_{id}.clone() }};"
+        "        let reg_{id} = |g: &FieldCtx<'_>, dom: AttrDomainIr, i: usize| -> DynamicVal {{ val_{id}.clone() }};"
     );
 }
 

@@ -1,6 +1,6 @@
 //! Erases field closures that capture many others to `&dyn Fn`.
 //!
-//! A generated field is a `let reg_N = |g: &GeoData, dom: AttrDomainIr, i: usize| -> T { .. };`
+//! A generated field is a `let reg_N = |g: &FieldCtx<'_>, dom: AttrDomainIr, i: usize| -> T { .. };`
 //! closure that calls the closures of its operands, so its type nests theirs. When fields share
 //! operands, as in `x * x + x` chains, rustc walks these nested types as trees, and type checking
 //! grows exponentially with the depth of the graph. A closure whose type would nest more than
@@ -111,13 +111,13 @@ mod tests {
     /// A chain of `n` closures where each calls the two before it.
     fn chain(n: usize) -> String {
         let mut body = String::from(
-            "let reg_0 = |g: &GeoData, dom: AttrDomainIr, i: usize| -> f32 { 1.0 };\n\
-             let reg_1 = |g: &GeoData, dom: AttrDomainIr, i: usize| -> f32 { 2.0 };\n",
+            "let reg_0 = |g: &FieldCtx<'_>, dom: AttrDomainIr, i: usize| -> f32 { 1.0 };\n\
+             let reg_1 = |g: &FieldCtx<'_>, dom: AttrDomainIr, i: usize| -> f32 { 2.0 };\n",
         );
         for k in 2..n {
             let _ = writeln!(
                 body,
-                "let reg_{k} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> f32 \
+                "let reg_{k} = |g: &FieldCtx<'_>, dom: AttrDomainIr, i: usize| -> f32 \
                  {{ reg_{}(g, dom, i) * reg_{}(g, dom, i) }};",
                 k - 1,
                 k - 2

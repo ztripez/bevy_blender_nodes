@@ -2918,7 +2918,7 @@ fn emit_rust_dyn_name_store(
 fn emit_zone_result_reg(out: &mut String, id: u32, ty: &str) {
     let _ = writeln!(
         out,
-        "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ val_{id}.clone() }};"
+        "        let reg_{id} = |g: &FieldCtx<'_>, dom: AttrDomainIr, i: usize| -> {ty} {{ val_{id}.clone() }};"
     );
 }
 

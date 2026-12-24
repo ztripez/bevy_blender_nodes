@@ -2,6 +2,7 @@
 //! index belongs to the output geometry, so it travels with other attributes.
 
 use super::{AttrColumn, AttrDomainIr, AttrValue, BTreeMap, GeoData, PointTable, gather_indices};
+use crate::domain::FieldCtx;
 use crate::hash_uint2;
 
 impl GeoData {
@@ -34,12 +35,13 @@ impl GeoData {
         self,
         domain: AttrDomainIr,
         index_name: Option<&str>,
-        amount: impl Fn(&Self, usize) -> Option<i32>,
+        amount: impl Fn(&FieldCtx<'_>, usize) -> Option<i32>,
     ) -> Self {
+        let fields = self.fields();
         if domain == AttrDomainIr::Instance {
             let mut instances = Vec::new();
             for (i, instance) in self.instances.iter().enumerate() {
-                for member in 0..amount(&self, i).unwrap_or_default() {
+                for member in 0..amount(&fields, i).unwrap_or_default() {
                     let mut copy = instance.clone();
                     // Blender drops the instance ID on this operation.
                     copy.attributes.remove("id");
@@ -61,14 +63,15 @@ impl GeoData {
         self,
         domain: AttrDomainIr,
         index_name: Option<&str>,
-        amount: &impl Fn(&Self, usize) -> Option<i32>,
+        amount: &impl Fn(&FieldCtx<'_>, usize) -> Option<i32>,
     ) -> Self {
         if domain == AttrDomainIr::Curve {
             return self.duplicate_splines(index_name, amount);
         }
         let duplicate = |source: Self| {
+            let source_fields = source.fields();
             let selected = (0..source.points.domain_len(domain))
-                .filter_map(|i| amount(&source, i).map(|count| (i, count)));
+                .filter_map(|i| amount(&source_fields, i).map(|count| (i, count)));
             let mut output = Self::default();
             output.points.is_point_cloud = source.points.is_point_cloud;
             let mut copies = Copies::default();

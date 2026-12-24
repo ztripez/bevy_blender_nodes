@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Generated plugins evaluate each shared field once per element instead of once per use, and nodes that need a whole domain (Blur Attribute, Accumulate Field, Evaluate on Domain, Field Average, Field Min & Max and Field Variance) run once per geometry instead of once per element. Results are unchanged. How much faster a rebuild gets depends on how often the graph reuses its fields; large node trees and those nodes gain the most. Regenerate plugins to benefit.
+- Reading a named attribute no longer allocates memory for each element.
+- **Breaking for generated plugins and direct users of `bevy_blender_nodes_core`:** geometry operations now pass fields a `FieldCtx`, which dereferences to `GeoData`, where they passed `&GeoData`. Regenerate plugins together with the runtime.
+
 ## 0.2.0 · 2026-12-23
 
 - **Breaking:** the project format is now schema 3. The compiler rejects schema 2 exports with an error asking for a re-export, because they lack data it now needs to match Blender. Re-export every asset with the 0.2.0 extension and regenerate its plugin.

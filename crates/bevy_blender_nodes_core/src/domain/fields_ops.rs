@@ -1,6 +1,8 @@
 //! Attribute operations, domain adaptation, blurring, renaming, transfer, and field reductions.
 
 use super::{AttrColumn, AttrDomainIr, AttrValue, EvaluatedCurve, GeoData, PointTable};
+use crate::domain::AttributeMap;
+use crate::domain::FieldCtx;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -105,7 +107,7 @@ pub struct AttributeFilterSpec {
     pub domain: Option<AttrDomainIr>,
 }
 
-fn canonical_edge(a: u32, b: u32) -> [u32; 2] {
+pub(super) fn canonical_edge(a: u32, b: u32) -> [u32; 2] {
     [a.min(b), a.max(b)]
 }
 
@@ -120,7 +122,7 @@ fn corner_face(pt: &PointTable, corner: usize) -> Option<usize> {
     (face < pt.face_count()).then_some(face)
 }
 
-fn build_edge_lookup(pt: &PointTable) -> BTreeMap<[u32; 2], usize> {
+pub(super) fn build_edge_lookup(pt: &PointTable) -> BTreeMap<[u32; 2], usize> {
     pt.edges
         .iter()
         .enumerate()
@@ -128,7 +130,7 @@ fn build_edge_lookup(pt: &PointTable) -> BTreeMap<[u32; 2], usize> {
         .collect()
 }
 
-fn face_edge_indices(
+pub(super) fn face_edge_indices(
     pt: &PointTable,
     edge_map: &BTreeMap<[u32; 2], usize>,
     face: usize,
@@ -151,7 +153,7 @@ fn face_edge_indices(
     out
 }
 
-fn corner_edge_indices(
+pub(super) fn corner_edge_indices(
     pt: &PointTable,
     edge_map: &BTreeMap<[u32; 2], usize>,
     corner: usize,
@@ -225,6 +227,22 @@ fn edge_face_indices(pt: &PointTable, edge_idx: usize) -> Vec<usize> {
     out
 }
 
+/// Interpolates the `incident` elements of `src_domain` into one of `target_domain`.
+pub(super) fn adapt_incident(
+    src_domain: AttrDomainIr,
+    target_domain: AttrDomainIr,
+    col: &AttrColumn,
+    incident: &[usize],
+) -> AttrValue {
+    if matches!(col, AttrColumn::Bool(_)) {
+        return adapt_bool_mesh(col, src_domain, target_domain, incident);
+    }
+    if incident.is_empty() {
+        return col.zeros_like(1).get(0);
+    }
+    col.adapted_value(target_domain, incident.iter().copied())
+}
+
 pub(super) fn adapt_bool_mesh(
     col: &AttrColumn,
     src_domain: AttrDomainIr,
@@ -263,7 +281,7 @@ impl PointTable {
         name: &str,
         idx: usize,
     ) -> AttrValue {
-        if let Some(col) = self.attributes.get(&(target_domain, name.to_owned())) {
+        if let Some(col) = self.attributes.column(target_domain, name) {
             return col.get(idx);
         }
         if let Some((&(src_domain, _), col)) = self.attributes.iter().find(|((_, k), _)| k == name)
@@ -313,13 +331,7 @@ impl PointTable {
         }
 
         let incident = self.incident_domain_indices(src_domain, target_domain, idx);
-        if matches!(col, AttrColumn::Bool(_)) {
-            return adapt_bool_mesh(col, src_domain, target_domain, &incident);
-        }
-        if incident.is_empty() {
-            return col.zeros_like(1).get(0);
-        }
-        col.adapted_value(target_domain, incident.into_iter())
+        adapt_incident(src_domain, target_domain, col, &incident)
     }
 
     pub(crate) fn incident_domain_indices(
@@ -459,11 +471,8 @@ impl GeoData {
             return val_fn(dst_idx);
         }
         let n = self.attribute_domain_len(src_domain);
-        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
-            return 0.0;
-        }
         let col = AttrColumn::Float((0..n).map(val_fn).collect());
-        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+        self.column_on_domain(src_domain, dst_domain, &col, dst_idx)
             .as_f32()
     }
 
@@ -479,11 +488,8 @@ impl GeoData {
             return val_fn(dst_idx);
         }
         let n = self.attribute_domain_len(src_domain);
-        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
-            return 0;
-        }
         let col = AttrColumn::Int((0..n).map(val_fn).collect());
-        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+        self.column_on_domain(src_domain, dst_domain, &col, dst_idx)
             .as_i32()
     }
 
@@ -499,11 +505,8 @@ impl GeoData {
             return val_fn(dst_idx);
         }
         let n = self.attribute_domain_len(src_domain);
-        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
-            return false;
-        }
         let col = AttrColumn::Bool((0..n).map(val_fn).collect());
-        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+        self.column_on_domain(src_domain, dst_domain, &col, dst_idx)
             .as_bool()
     }
 
@@ -519,11 +522,8 @@ impl GeoData {
             return val_fn(dst_idx);
         }
         let n = self.attribute_domain_len(src_domain);
-        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
-            return Vec3::ZERO;
-        }
         let col = AttrColumn::Vec3((0..n).map(val_fn).collect());
-        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+        self.column_on_domain(src_domain, dst_domain, &col, dst_idx)
             .as_vec3()
     }
 
@@ -539,11 +539,8 @@ impl GeoData {
             return val_fn(dst_idx);
         }
         let n = self.attribute_domain_len(src_domain);
-        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
-            return Vec4::ZERO;
-        }
         let col = AttrColumn::Color((0..n).map(|i| val_fn(i).to_array()).collect());
-        self.adapt_attr_column_at(src_domain, dst_domain, &col, dst_idx)
+        self.column_on_domain(src_domain, dst_domain, &col, dst_idx)
             .as_color()
     }
 
@@ -559,11 +556,9 @@ impl GeoData {
             return val_fn(dst_idx);
         }
         let n = self.attribute_domain_len(src_domain);
-        if n == 0 || dst_idx >= self.attribute_domain_len(dst_domain) {
-            return Mat4::IDENTITY;
-        }
-        let vals: Vec<Mat4> = (0..n).map(val_fn).collect();
-        self.adapt_mat4_at(src_domain, dst_domain, &vals, dst_idx)
+        let col = AttrColumn::Mat4((0..n).map(val_fn).collect());
+        self.column_on_domain(src_domain, dst_domain, &col, dst_idx)
+            .as_mat4()
     }
 
     /// Evaluates `GeometryNodeAccumulateField` for scalar `f32` values.
@@ -576,17 +571,28 @@ impl GeoData {
         group_fn: impl Fn(usize) -> i32,
         val_fn: impl Fn(usize) -> f32,
     ) -> f32 {
-        let n = self.attribute_domain_len(eval_domain);
-        if n == 0 {
-            return 0.0;
-        }
-        let outs = accumulate_slice(n, mode, 0.0_f32, |a, b| a + b, group_fn, val_fn);
-        if eval_domain == dst_domain {
-            return outs.get(dst_idx).copied().unwrap_or(0.0);
-        }
-        let col = AttrColumn::Float(outs);
-        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
+        let col = self.accumulate_column_f32(eval_domain, mode, group_fn, val_fn);
+        self.column_on_domain(eval_domain, dst_domain, &col, dst_idx)
             .as_f32()
+    }
+
+    /// [`Self::accumulate_field_f32`] for every element of `eval_domain`.
+    pub fn accumulate_column_f32(
+        &self,
+        eval_domain: AttrDomainIr,
+        mode: AccumulateMode,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> f32,
+    ) -> AttrColumn {
+        let n = self.attribute_domain_len(eval_domain);
+        AttrColumn::Float(accumulate_slice(
+            n,
+            mode,
+            0.0_f32,
+            |a, b| a + b,
+            group_fn,
+            val_fn,
+        ))
     }
 
     /// Evaluates `GeometryNodeAccumulateField` for integer `i32` values.
@@ -599,17 +605,28 @@ impl GeoData {
         group_fn: impl Fn(usize) -> i32,
         val_fn: impl Fn(usize) -> i32,
     ) -> i32 {
-        let n = self.attribute_domain_len(eval_domain);
-        if n == 0 {
-            return 0;
-        }
-        let outs = accumulate_slice(n, mode, 0_i32, i32::wrapping_add, group_fn, val_fn);
-        if eval_domain == dst_domain {
-            return outs.get(dst_idx).copied().unwrap_or(0);
-        }
-        let col = AttrColumn::Int(outs);
-        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
+        let col = self.accumulate_column_i32(eval_domain, mode, group_fn, val_fn);
+        self.column_on_domain(eval_domain, dst_domain, &col, dst_idx)
             .as_i32()
+    }
+
+    /// [`Self::accumulate_field_i32`] for every element of `eval_domain`.
+    pub fn accumulate_column_i32(
+        &self,
+        eval_domain: AttrDomainIr,
+        mode: AccumulateMode,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> i32,
+    ) -> AttrColumn {
+        let n = self.attribute_domain_len(eval_domain);
+        AttrColumn::Int(accumulate_slice(
+            n,
+            mode,
+            0_i32,
+            i32::wrapping_add,
+            group_fn,
+            val_fn,
+        ))
     }
 
     /// Evaluates `GeometryNodeAccumulateField` for `Vec3` values.
@@ -622,17 +639,28 @@ impl GeoData {
         group_fn: impl Fn(usize) -> i32,
         val_fn: impl Fn(usize) -> Vec3,
     ) -> Vec3 {
-        let n = self.attribute_domain_len(eval_domain);
-        if n == 0 {
-            return Vec3::ZERO;
-        }
-        let outs = accumulate_slice(n, mode, Vec3::ZERO, |a, b| a + b, group_fn, val_fn);
-        if eval_domain == dst_domain {
-            return outs.get(dst_idx).copied().unwrap_or(Vec3::ZERO);
-        }
-        let col = AttrColumn::Vec3(outs);
-        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
+        let col = self.accumulate_column_vec3(eval_domain, mode, group_fn, val_fn);
+        self.column_on_domain(eval_domain, dst_domain, &col, dst_idx)
             .as_vec3()
+    }
+
+    /// [`Self::accumulate_field_vec3`] for every element of `eval_domain`.
+    pub fn accumulate_column_vec3(
+        &self,
+        eval_domain: AttrDomainIr,
+        mode: AccumulateMode,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> Vec3,
+    ) -> AttrColumn {
+        let n = self.attribute_domain_len(eval_domain);
+        AttrColumn::Vec3(accumulate_slice(
+            n,
+            mode,
+            Vec3::ZERO,
+            |a, b| a + b,
+            group_fn,
+            val_fn,
+        ))
     }
 
     /// Evaluates `GeometryNodeAccumulateField` for `Mat4` transforms.
@@ -645,15 +673,28 @@ impl GeoData {
         group_fn: impl Fn(usize) -> i32,
         val_fn: impl Fn(usize) -> Mat4,
     ) -> Mat4 {
+        let col = self.accumulate_column_mat4(eval_domain, mode, group_fn, val_fn);
+        self.column_on_domain(eval_domain, dst_domain, &col, dst_idx)
+            .as_mat4()
+    }
+
+    /// [`Self::accumulate_field_mat4`] for every element of `eval_domain`.
+    pub fn accumulate_column_mat4(
+        &self,
+        eval_domain: AttrDomainIr,
+        mode: AccumulateMode,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> Mat4,
+    ) -> AttrColumn {
         let n = self.attribute_domain_len(eval_domain);
-        if n == 0 {
-            return Mat4::IDENTITY;
-        }
-        let outs = accumulate_slice(n, mode, Mat4::IDENTITY, |a, b| a * b, group_fn, val_fn);
-        if eval_domain == dst_domain {
-            return outs.get(dst_idx).copied().unwrap_or(Mat4::IDENTITY);
-        }
-        self.adapt_mat4_at(eval_domain, dst_domain, &outs, dst_idx)
+        AttrColumn::Mat4(accumulate_slice(
+            n,
+            mode,
+            Mat4::IDENTITY,
+            |a, b| a * b,
+            group_fn,
+            val_fn,
+        ))
     }
 
     /// Evaluates `FieldAverage`, `FieldMinAndMax`, or `FieldVariance` for `f32`.
@@ -666,23 +707,24 @@ impl GeoData {
         group_fn: impl Fn(usize) -> i32,
         val_fn: impl Fn(usize) -> f32,
     ) -> f32 {
+        let col = self.field_stat_column_f32(eval_domain, op, group_fn, val_fn);
+        self.column_on_domain(eval_domain, dst_domain, &col, dst_idx)
+            .as_f32()
+    }
+
+    /// [`Self::field_stat_f32`] for every element of `eval_domain`.
+    pub fn field_stat_column_f32(
+        &self,
+        eval_domain: AttrDomainIr,
+        op: FieldStatOp,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> f32,
+    ) -> AttrColumn {
         let n = self.attribute_domain_len(eval_domain);
-        if n == 0 {
-            return 0.0;
-        }
         let groups: Vec<i32> = (0..n).map(group_fn).collect();
         let vals: Vec<f32> = (0..n).map(val_fn).collect();
         let per_group = compute_group_stats_f32(&groups, &vals, op);
-        if eval_domain == dst_domain {
-            return groups
-                .get(dst_idx)
-                .and_then(|g| per_group.get(g).copied())
-                .unwrap_or(0.0);
-        }
-        let outs: Vec<f32> = groups.iter().map(|g| per_group[g]).collect();
-        let col = AttrColumn::Float(outs);
-        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
-            .as_f32()
+        AttrColumn::Float(groups.iter().map(|g| per_group[g]).collect())
     }
 
     /// Evaluates `FieldMinAndMax` (or grouped stat) for `i32`.
@@ -695,23 +737,24 @@ impl GeoData {
         group_fn: impl Fn(usize) -> i32,
         val_fn: impl Fn(usize) -> i32,
     ) -> i32 {
+        let col = self.field_stat_column_i32(eval_domain, op, group_fn, val_fn);
+        self.column_on_domain(eval_domain, dst_domain, &col, dst_idx)
+            .as_i32()
+    }
+
+    /// [`Self::field_stat_i32`] for every element of `eval_domain`.
+    pub fn field_stat_column_i32(
+        &self,
+        eval_domain: AttrDomainIr,
+        op: FieldStatOp,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> i32,
+    ) -> AttrColumn {
         let n = self.attribute_domain_len(eval_domain);
-        if n == 0 {
-            return 0;
-        }
         let groups: Vec<i32> = (0..n).map(group_fn).collect();
         let vals: Vec<i32> = (0..n).map(val_fn).collect();
         let per_group = compute_group_stats_i32(&groups, &vals, op);
-        if eval_domain == dst_domain {
-            return groups
-                .get(dst_idx)
-                .and_then(|g| per_group.get(g).copied())
-                .unwrap_or(0);
-        }
-        let outs: Vec<i32> = groups.iter().map(|g| per_group[g]).collect();
-        let col = AttrColumn::Int(outs);
-        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
-            .as_i32()
+        AttrColumn::Int(groups.iter().map(|g| per_group[g]).collect())
     }
 
     /// Evaluates `FieldAverage`, `FieldMinAndMax`, or `FieldVariance` component-wise for `Vec3`.
@@ -724,27 +767,28 @@ impl GeoData {
         group_fn: impl Fn(usize) -> i32,
         val_fn: impl Fn(usize) -> Vec3,
     ) -> Vec3 {
+        let col = self.field_stat_column_vec3(eval_domain, op, group_fn, val_fn);
+        self.column_on_domain(eval_domain, dst_domain, &col, dst_idx)
+            .as_vec3()
+    }
+
+    /// [`Self::field_stat_vec3`] for every element of `eval_domain`.
+    pub fn field_stat_column_vec3(
+        &self,
+        eval_domain: AttrDomainIr,
+        op: FieldStatOp,
+        group_fn: impl Fn(usize) -> i32,
+        val_fn: impl Fn(usize) -> Vec3,
+    ) -> AttrColumn {
         let n = self.attribute_domain_len(eval_domain);
-        if n == 0 {
-            return Vec3::ZERO;
-        }
         let groups: Vec<i32> = (0..n).map(group_fn).collect();
         let vals: Vec<Vec3> = (0..n).map(val_fn).collect();
         let per_group = compute_group_stats_vec3(&groups, &vals, op);
-        if eval_domain == dst_domain {
-            return groups
-                .get(dst_idx)
-                .and_then(|g| per_group.get(g).copied())
-                .unwrap_or(Vec3::ZERO);
-        }
-        let outs: Vec<Vec3> = groups.iter().map(|g| per_group[g]).collect();
-        let col = AttrColumn::Vec3(outs);
-        self.adapt_attr_column_at(eval_domain, dst_domain, &col, dst_idx)
-            .as_vec3()
+        AttrColumn::Vec3(groups.iter().map(|g| per_group[g]).collect())
     }
 }
 
-fn average_mat4_slice(vals: &[Mat4], indices: impl IntoIterator<Item = usize>) -> Mat4 {
+pub(super) fn average_mat4_slice(vals: &[Mat4], indices: impl IntoIterator<Item = usize>) -> Mat4 {
     let mut sum = [0.0_f32; 16];
     let mut count = 0_usize;
     for i in indices {
@@ -933,6 +977,27 @@ impl GeoData {
         AttrValue::Float(0.0)
     }
 
+    /// Reads element `dst_idx` of `dst_domain` from a column computed on `src_domain`: zero, or the
+    /// identity matrix, when there is no such element.
+    pub fn column_on_domain(
+        &self,
+        src_domain: AttrDomainIr,
+        dst_domain: AttrDomainIr,
+        col: &AttrColumn,
+        dst_idx: usize,
+    ) -> AttrValue {
+        if src_domain == dst_domain {
+            return col.get(dst_idx);
+        }
+        if col.is_empty() || dst_idx >= self.attribute_domain_len(dst_domain) {
+            return col.zeros_like(1).get(0);
+        }
+        if let AttrColumn::Mat4(values) = col {
+            return AttrValue::Mat4(self.adapt_mat4_at(src_domain, dst_domain, values, dst_idx));
+        }
+        self.adapt_attr_column_at(src_domain, dst_domain, col, dst_idx)
+    }
+
     /// Adapts a single element from `col` (on `src_domain`) to `dst_domain` at `dst_idx`.
     pub fn adapt_attr_column_at(
         &self,
@@ -1047,16 +1112,26 @@ impl GeoData {
         weight_fn: impl Fn(usize) -> f32,
         val_fn: impl Fn(usize) -> f32,
     ) -> f32 {
+        self.blur_column_f32(domain, iterations, weight_fn, val_fn)
+            .get(idx)
+            .as_f32()
+    }
+
+    /// [`Self::blur_attribute_f32`] for every element of `domain`.
+    pub fn blur_column_f32(
+        &self,
+        domain: AttrDomainIr,
+        iterations: i32,
+        weight_fn: impl Fn(usize) -> f32,
+        val_fn: impl Fn(usize) -> f32,
+    ) -> AttrColumn {
         let n = self.attribute_domain_len(domain);
-        if idx >= n {
-            return 0.0;
-        }
         let mut src: Vec<f32> = (0..n).map(val_fn).collect();
         if n <= 1 || iterations <= 0 {
-            return src[idx];
+            return AttrColumn::Float(src);
         }
         let Some(neighbors) = self.blur_neighbors(domain, n) else {
-            return src[idx];
+            return AttrColumn::Float(src);
         };
         let weights: Vec<f32> = (0..n).map(weight_fn).collect();
         let mut dst = vec![0.0_f32; n];
@@ -1074,7 +1149,7 @@ impl GeoData {
             }
             std::mem::swap(&mut src, &mut dst);
         }
-        src[idx]
+        AttrColumn::Float(src)
     }
 
     /// Evaluates `GeometryNodeBlurAttribute` for an integer `i32` field on `domain` at `idx`.
@@ -1086,16 +1161,26 @@ impl GeoData {
         weight_fn: impl Fn(usize) -> f32,
         val_fn: impl Fn(usize) -> i32,
     ) -> i32 {
+        self.blur_column_i32(domain, iterations, weight_fn, val_fn)
+            .get(idx)
+            .as_i32()
+    }
+
+    /// [`Self::blur_attribute_i32`] for every element of `domain`.
+    pub fn blur_column_i32(
+        &self,
+        domain: AttrDomainIr,
+        iterations: i32,
+        weight_fn: impl Fn(usize) -> f32,
+        val_fn: impl Fn(usize) -> i32,
+    ) -> AttrColumn {
         let n = self.attribute_domain_len(domain);
-        if idx >= n {
-            return 0;
-        }
         let mut src: Vec<i32> = (0..n).map(val_fn).collect();
         if n <= 1 || iterations <= 0 {
-            return src[idx];
+            return AttrColumn::Int(src);
         }
         let Some(neighbors) = self.blur_neighbors(domain, n) else {
-            return src[idx];
+            return AttrColumn::Int(src);
         };
         let weights: Vec<f32> = (0..n).map(weight_fn).collect();
         let mut dst = vec![0_i32; n];
@@ -1113,7 +1198,7 @@ impl GeoData {
             }
             std::mem::swap(&mut src, &mut dst);
         }
-        src[idx]
+        AttrColumn::Int(src)
     }
 
     /// Evaluates `GeometryNodeBlurAttribute` for a `Vec3` / color field on `domain` at `idx`.
@@ -1125,16 +1210,26 @@ impl GeoData {
         weight_fn: impl Fn(usize) -> f32,
         val_fn: impl Fn(usize) -> Vec3,
     ) -> Vec3 {
+        self.blur_column_vec3(domain, iterations, weight_fn, val_fn)
+            .get(idx)
+            .as_vec3()
+    }
+
+    /// [`Self::blur_attribute_vec3`] for every element of `domain`.
+    pub fn blur_column_vec3(
+        &self,
+        domain: AttrDomainIr,
+        iterations: i32,
+        weight_fn: impl Fn(usize) -> f32,
+        val_fn: impl Fn(usize) -> Vec3,
+    ) -> AttrColumn {
         let n = self.attribute_domain_len(domain);
-        if idx >= n {
-            return Vec3::ZERO;
-        }
         let mut src: Vec<Vec3> = (0..n).map(val_fn).collect();
         if n <= 1 || iterations <= 0 {
-            return src[idx];
+            return AttrColumn::Vec3(src);
         }
         let Some(neighbors) = self.blur_neighbors(domain, n) else {
-            return src[idx];
+            return AttrColumn::Vec3(src);
         };
         let weights: Vec<f32> = (0..n).map(weight_fn).collect();
         let mut dst = vec![Vec3::ZERO; n];
@@ -1152,7 +1247,7 @@ impl GeoData {
             }
             std::mem::swap(&mut src, &mut dst);
         }
-        src[idx]
+        AttrColumn::Vec3(src)
     }
 
     fn blur_neighbors(&self, domain: AttrDomainIr, n: usize) -> Option<Vec<Vec<usize>>> {
@@ -1451,14 +1546,15 @@ impl GeoData {
     #[must_use]
     pub fn set_id<FSel, FId>(mut self, select: FSel, id_fn: FId) -> Self
     where
-        FSel: Fn(&Self, AttrDomainIr, usize) -> bool,
-        FId: Fn(&Self, AttrDomainIr, usize) -> i32,
+        FSel: Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> bool,
+        FId: Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
     {
+        let fields = self.fields();
         if !self.instances.is_empty() {
             let new_ids: Vec<i32> = (0..self.instances.len())
                 .map(|i| {
-                    if select(&self, AttrDomainIr::Instance, i) {
-                        id_fn(&self, AttrDomainIr::Instance, i)
+                    if select(&fields, AttrDomainIr::Instance, i) {
+                        id_fn(&fields, AttrDomainIr::Instance, i)
                     } else {
                         self.instances[i]
                             .attributes
@@ -1501,10 +1597,11 @@ impl GeoData {
         {
             let snap = Self::from_curves(Arc::clone(curve));
             let n = curve.control_point_count();
+            let snap_fields = snap.fields();
             let ids: Vec<i32> = (0..n)
                 .map(|i| {
-                    if select(&snap, AttrDomainIr::Point, i) {
-                        id_fn(&snap, AttrDomainIr::Point, i)
+                    if select(&snap_fields, AttrDomainIr::Point, i) {
+                        id_fn(&snap_fields, AttrDomainIr::Point, i)
                     } else {
                         snap.attr_on_domain(AttrDomainIr::Point, "id", i).as_i32()
                     }
@@ -1535,18 +1632,19 @@ impl GeoData {
 
 fn eval_point_id_col<FSel, FId>(snap: &GeoData, select: &FSel, id_fn: &FId) -> Vec<i32>
 where
-    FSel: Fn(&GeoData, AttrDomainIr, usize) -> bool,
-    FId: Fn(&GeoData, AttrDomainIr, usize) -> i32,
+    FSel: Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> bool,
+    FId: Fn(&FieldCtx<'_>, AttrDomainIr, usize) -> i32,
 {
     let n = snap.points.len();
+    let snap_fields = snap.fields();
     (0..n)
         .map(|i| {
-            if select(snap, AttrDomainIr::Point, i) {
-                id_fn(snap, AttrDomainIr::Point, i)
+            if select(&snap_fields, AttrDomainIr::Point, i) {
+                id_fn(&snap_fields, AttrDomainIr::Point, i)
             } else {
                 snap.points
                     .attributes
-                    .get(&(AttrDomainIr::Point, "id".to_owned()))
+                    .column(AttrDomainIr::Point, "id")
                     .map_or(0, |c| c.get(i).as_i32())
             }
         })
@@ -1640,15 +1738,13 @@ fn rename_point_table_attrs(
     );
     // Sync mesh polygon smooth/material fields when sharp_face or material_index was renamed/removed.
     if !pt.is_point_cloud {
-        if let Some(AttrColumn::Bool(sharp)) = pt
-            .attributes
-            .get(&(AttrDomainIr::Face, "sharp_face".to_owned()))
+        if let Some(AttrColumn::Bool(sharp)) =
+            pt.attributes.column(AttrDomainIr::Face, "sharp_face")
         {
             pt.face_smooth = sharp.iter().map(|&s| !s).collect();
         }
-        if let Some(AttrColumn::Int(mats)) = pt
-            .attributes
-            .get(&(AttrDomainIr::Face, "material_index".to_owned()))
+        if let Some(AttrColumn::Int(mats)) =
+            pt.attributes.column(AttrDomainIr::Face, "material_index")
         {
             pt.face_materials = mats
                 .iter()
@@ -2031,7 +2127,7 @@ fn transfer_curves<'a>(
         let template = src
             .splines
             .iter()
-            .find_map(|sp| sp.attributes.get(&(dom, name.clone())))
+            .find_map(|sp| sp.attributes.column(dom, name.as_str()))
             .cloned();
         let Some(template_col) = template else {
             continue;
@@ -2130,12 +2226,13 @@ impl GeoData {
         delete_mask: FMask,
     ) -> Self
     where
-        FMask: Fn(&Self, usize) -> bool,
+        FMask: Fn(&FieldCtx<'_>, usize) -> bool,
     {
+        let fields = self.fields();
         match domain {
             AttrDomainIr::Instance => {
                 let keep: Vec<bool> = (0..self.instances.len())
-                    .map(|i| !delete_mask(&self, i))
+                    .map(|i| !delete_mask(&fields, i))
                     .collect();
                 self.instances = self
                     .instances
@@ -2148,11 +2245,12 @@ impl GeoData {
             AttrDomainIr::Curve => self.map_inline_geometry(|mut g| {
                 if let Some(curve) = g.curves.take() {
                     let curve_snap = Self::from_curves(Arc::clone(&curve));
+                    let curve_snap_fields = curve_snap.fields();
                     let kept: Vec<_> = curve
                         .splines
                         .iter()
                         .enumerate()
-                        .filter(|&(i, _)| !delete_mask(&curve_snap, i))
+                        .filter(|&(i, _)| !delete_mask(&curve_snap_fields, i))
                         .map(|(_, s)| s.clone())
                         .collect();
                     if !kept.is_empty() {
@@ -2166,10 +2264,11 @@ impl GeoData {
                 // keeps each curve that still has any.
                 let root = crate::curves::ops::delete_curve_points(root, &delete_mask);
                 root.map_point_components(|mut g| {
+                    let g_fields = g.fields();
                     if g.points.is_point_cloud {
                         if mode == super::DeleteMode::All {
                             let keep = (0..g.points.len())
-                                .map(|i| !delete_mask(&g, i))
+                                .map(|i| !delete_mask(&g_fields, i))
                                 .collect::<Vec<_>>();
                             filter_cloud_points(&mut g.points, &keep);
                         }
@@ -2199,8 +2298,8 @@ impl GeoData {
     #[must_use]
     pub fn merge_points<FSel, FId>(self, selection: FSel, merge_id: FId) -> Self
     where
-        FSel: Fn(&Self, usize) -> bool,
-        FId: Fn(&Self, usize) -> i32,
+        FSel: Fn(&FieldCtx<'_>, usize) -> bool,
+        FId: Fn(&FieldCtx<'_>, usize) -> i32,
     {
         self.map_inline_geometry(|root| {
             root.map_point_components(|mut g| {
@@ -2211,9 +2310,10 @@ impl GeoData {
                 let mut id_groups: BTreeMap<i32, usize> = BTreeMap::new();
                 let mut clusters = Vec::with_capacity(n);
                 let mut next_singleton = n;
+                let g_fields = g.fields();
                 for i in 0..n {
-                    if selection(&g, i) {
-                        let gid = merge_id(&g, i);
+                    if selection(&g_fields, i) {
+                        let gid = merge_id(&g_fields, i);
                         let c = *id_groups.entry(gid).or_insert(i);
                         clusters.push(c);
                     } else {
@@ -2237,7 +2337,7 @@ impl GeoData {
         selection: FSel,
     ) -> Self
     where
-        FSel: Fn(&Self, usize) -> bool,
+        FSel: Fn(&FieldCtx<'_>, usize) -> bool,
     {
         let dist = distance.max(0.0);
         match mode {
@@ -2247,7 +2347,8 @@ impl GeoData {
                     if n <= 1 {
                         return g;
                     }
-                    let sel: Vec<bool> = (0..n).map(|i| selection(&g, i)).collect();
+                    let g_fields = g.fields();
+                    let sel: Vec<bool> = (0..n).map(|i| selection(&g_fields, i)).collect();
                     let raw = cluster_indices_by_distance(&g.points.positions, &sel, dist);
                     let clusters: Vec<usize> = raw.into_iter().map(|v| v.max(0) as usize).collect();
                     merge_point_table_clusters(&mut g.points, &clusters);
@@ -2259,7 +2360,8 @@ impl GeoData {
                     return g;
                 }
                 let n = g.points.len();
-                let sel: Vec<bool> = (0..n).map(|i| selection(&g, i)).collect();
+                let g_fields = g.fields();
+                let sel: Vec<bool> = (0..n).map(|i| selection(&g_fields, i)).collect();
                 let clusters =
                     connected_distance_clusters(&g.points.positions, &g.points.edges, &sel, dist);
                 merge_point_table_clusters(&mut g.points, &clusters);
@@ -2304,10 +2406,11 @@ fn filter_cloud_points(pt: &mut PointTable, keep: &[bool]) {
 
 fn filter_mesh_by_point_mask<FMask>(g: &mut GeoData, mode: super::DeleteMode, mask: &FMask)
 where
-    FMask: Fn(&GeoData, usize) -> bool,
+    FMask: Fn(&FieldCtx<'_>, usize) -> bool,
 {
+    let g_fields = g.fields();
     let n = g.points.len();
-    let mut keep_v: Vec<bool> = (0..n).map(|i| !mask(g, i)).collect();
+    let mut keep_v: Vec<bool> = (0..n).map(|i| !mask(&g_fields, i)).collect();
     let mut keep_e: Vec<bool> = g
         .points
         .edges
@@ -2329,10 +2432,11 @@ where
 
 fn filter_mesh_by_edge_mask<FMask>(g: &mut GeoData, mode: super::DeleteMode, mask: &FMask)
 where
-    FMask: Fn(&GeoData, usize) -> bool,
+    FMask: Fn(&FieldCtx<'_>, usize) -> bool,
 {
+    let g_fields = g.fields();
     let pt = &g.points;
-    let mut keep_e: Vec<bool> = (0..pt.edges.len()).map(|i| !mask(g, i)).collect();
+    let mut keep_e: Vec<bool> = (0..pt.edges.len()).map(|i| !mask(&g_fields, i)).collect();
     let mut edge_map = BTreeMap::new();
     for (ei, &[a, b]) in pt.edges.iter().enumerate() {
         edge_map.insert((a.min(b), a.max(b)), keep_e[ei]);
@@ -2365,10 +2469,11 @@ where
 
 fn filter_mesh_by_face_mask<FMask>(g: &mut GeoData, mode: super::DeleteMode, mask: &FMask)
 where
-    FMask: Fn(&GeoData, usize) -> bool,
+    FMask: Fn(&FieldCtx<'_>, usize) -> bool,
 {
+    let g_fields = g.fields();
     let pt = &g.points;
-    let keep_f: Vec<bool> = (0..pt.face_count()).map(|f| !mask(g, f)).collect();
+    let keep_f: Vec<bool> = (0..pt.face_count()).map(|f| !mask(&g_fields, f)).collect();
     let mut kept_poly_edges = std::collections::BTreeSet::new();
     let mut keep_v = vec![false; pt.len()];
     for (f, &kf) in keep_f.iter().enumerate() {

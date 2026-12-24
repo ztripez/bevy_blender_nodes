@@ -11,6 +11,7 @@ use crate::{
     },
     sockets,
 };
+use bevy_blender_nodes_core::FieldCtx;
 use bevy_blender_nodes_core::domain::{
     GeoData,
     mesh_bevel::{BevelAffect, BevelOutputNames, MeshBevelFields, MeshBevelParams, mesh_bevel},
@@ -237,15 +238,15 @@ pub(crate) fn eval(state: &mut InterpState<'_>, op: &MeshBevelInstr) -> GeoData 
     let shape = eval_scalar(state, op.shape).as_f32();
     let state = &*state;
     let dom = op.element_domain();
-    let selection = |g: &GeoData, i: usize| {
+    let selection = |g: &FieldCtx<'_>, i: usize| {
         op.selection
             .is_none_or(|r| eval_field(state, r, EvalContext::on(g, dom, i)).as_bool())
     };
     let float = |r: GeoReg, dom: AttrDomainIr| {
-        move |g: &GeoData, i: usize| eval_field(state, r, EvalContext::on(g, dom, i)).as_f32()
+        move |g: &FieldCtx<'_>, i: usize| eval_field(state, r, EvalContext::on(g, dom, i)).as_f32()
     };
     let [o0, o1, o2, o3] = op.offsets.map(|r| float(r, dom));
-    let miter = |g: &GeoData, i: usize| {
+    let miter = |g: &FieldCtx<'_>, i: usize| {
         eval_field(state, op.miter, EvalContext::on(g, AttrDomainIr::Corner, i)).as_bool()
     };
     let spread = float(op.spread, AttrDomainIr::Corner);
@@ -269,12 +270,12 @@ pub(crate) fn emit(kinds: &[RustValKind], op: &MeshBevelInstr) -> String {
     let corner = domain_tokens(AttrDomainIr::Corner);
     let field = |r: GeoReg, kind: RustValKind, dom: &str| {
         format!(
-            "|g: &GeoData, i: usize| {}",
+            "|g: &FieldCtx<'_>, i: usize| {}",
             call_field_as(r, kinds, kind, "g", dom, "i")
         )
     };
     let selection = op.selection.map_or_else(
-        || "|_g: &GeoData, _i: usize| true".to_owned(),
+        || "|_g: &FieldCtx<'_>, _i: usize| true".to_owned(),
         |r| field(r, RustValKind::Bool, dom),
     );
     let offsets = op.offsets.map(|r| field(r, RustValKind::Float, dom));

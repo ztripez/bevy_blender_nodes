@@ -645,6 +645,7 @@ fn merge_coplanar_tris(pts: &[DVec3], tris: &[[usize; 3]]) -> Vec<Vec<usize>> {
 mod tests {
     use super::super::{AttrColumn, AttrDomainIr};
     use super::*;
+    use crate::domain::AttributeMap;
 
     /// Blender's hull of a mesh keeps the mesh's attributes and UV map, set to their defaults.
     #[test]
@@ -664,9 +665,7 @@ mod tests {
         .points;
         assert_eq!(hull.positions.len(), 8);
         assert_eq!(hull.corner_uvs, vec![[0.0; 2]; 24]);
-        let weight = hull
-            .attributes
-            .get(&(AttrDomainIr::Point, "weight".to_string()));
+        let weight = hull.attributes.column(AttrDomainIr::Point, "weight");
         assert_eq!(weight, Some(&AttrColumn::Float(vec![0.0; 8])));
     }
 

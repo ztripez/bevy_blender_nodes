@@ -4,6 +4,7 @@ use super::{
     AttrDomainIr as Domain, AttrValue, DeleteMode, GeoData, GeometryComponent, InstanceSource,
     PlacedInstance, PointTable,
 };
+use crate::domain::FieldCtx;
 use bevy_blender_nodes_ir::{MeshIr, PrototypeCollectionIr, PrototypePivotIr};
 use bevy_math::{Mat4, Vec3};
 use std::{
@@ -89,8 +90,8 @@ impl GeoData {
     pub fn split_to_instances(
         &self,
         domain: Domain,
-        selection: impl Fn(&Self, usize) -> bool,
-        group_id: impl Fn(&Self, usize) -> i32,
+        selection: impl Fn(&FieldCtx<'_>, usize) -> bool,
+        group_id: impl Fn(&FieldCtx<'_>, usize) -> i32,
         id_attribute: &str,
     ) -> Self {
         use GeometryComponent::{Curve, Instances, Mesh, PointCloud};
@@ -104,8 +105,9 @@ impl GeoData {
         let mut groups = BTreeMap::<i32, Vec<Self>>::new();
         for &which in components {
             let part = self.component(which);
+            let part_fields = part.fields();
             let ids: Vec<Option<i32>> = (0..part.attribute_domain_len(domain))
-                .map(|i| selection(&part, i).then(|| group_id(&part, i)))
+                .map(|i| selection(&part_fields, i).then(|| group_id(&part_fields, i)))
                 .collect();
             for id in ids.iter().flatten().copied().collect::<BTreeSet<_>>() {
                 let group = part
@@ -158,10 +160,11 @@ impl GeoData {
     pub fn set_instance_positions(
         mut self,
         collections: &Collections,
-        position: impl Fn(&Self, usize) -> Option<Vec3>,
+        position: impl Fn(&FieldCtx<'_>, usize) -> Option<Vec3>,
     ) -> Self {
+        let fields = self.fields();
         let targets: Vec<Option<Vec3>> = (0..self.instances.len())
-            .map(|i| position(&self, i))
+            .map(|i| position(&fields, i))
             .collect();
         for (instance, target) in self.instances.iter_mut().zip(targets) {
             if let Some(target) = target {
@@ -178,11 +181,12 @@ impl GeoData {
     pub fn set_instance_transforms(
         mut self,
         collections: &Collections,
-        selection: impl Fn(&Self, usize) -> bool,
-        transform: impl Fn(&Self, usize) -> Mat4,
+        selection: impl Fn(&FieldCtx<'_>, usize) -> bool,
+        transform: impl Fn(&FieldCtx<'_>, usize) -> Mat4,
     ) -> Self {
+        let fields = self.fields();
         let edits: Vec<Option<Mat4>> = (0..self.instances.len())
-            .map(|i| selection(&self, i).then(|| transform(&self, i)))
+            .map(|i| selection(&fields, i).then(|| transform(&fields, i)))
             .collect();
         for (instance, edit) in self.instances.iter_mut().zip(edits) {
             if let Some(matrix) = edit {

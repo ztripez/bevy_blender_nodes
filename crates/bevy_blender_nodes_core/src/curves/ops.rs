@@ -1,6 +1,7 @@
 //! Core Blender v5.2.0 curve spline evaluators, frame computations, and curve editing ops.
 
 use super::{EvaluatedCurve, EvaluatedSpline, normalize_div};
+use crate::domain::FieldCtx;
 use crate::domain::{AttrColumn, GeoData, PointTable};
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
@@ -1305,13 +1306,14 @@ pub fn spline_point_length_and_total(sp: &EvaluatedSpline, local: usize) -> (f32
 
 /// Updates curve control-point positions via `field(geo, global_ctrl_idx)`, translating Bézier
 /// handles rigidly and recalculating auto/vector/align handles (`GeometryNodeSetPosition`).
-pub fn set_curve_positions(geo: GeoData, field: &impl Fn(&GeoData, usize) -> Vec3) -> GeoData {
+pub fn set_curve_positions(geo: GeoData, field: &impl Fn(&FieldCtx<'_>, usize) -> Vec3) -> GeoData {
     let Some(curve) = &geo.curves else {
         return geo;
     };
     let curve_ctx = GeoData::from_curves(Arc::clone(curve));
     let mut global = 0_usize;
     let mut splines = Vec::with_capacity(curve.splines.len());
+    let curve_ctx_fields = curve_ctx.fields();
     for sp in &curve.splines {
         let n = sp.control_point_count;
         let mut next = sp.clone();
@@ -1322,7 +1324,9 @@ pub fn set_curve_positions(geo: GeoData, field: &impl Fn(&GeoData, usize) -> Vec
                     .collect();
             }
             let old_pos = next.control_positions.clone();
-            let new_pos: Vec<Vec3> = (0..n).map(|j| field(&curve_ctx, global + j)).collect();
+            let new_pos: Vec<Vec3> = (0..n)
+                .map(|j| field(&curve_ctx_fields, global + j))
+                .collect();
             if let Some(handles) = next.bezier_handles.as_mut() {
                 for (j, pair) in handles.iter_mut().enumerate().take(n) {
                     let delta = new_pos[j] - old_pos[j];
@@ -1344,7 +1348,7 @@ pub fn set_curve_positions(geo: GeoData, field: &impl Fn(&GeoData, usize) -> Vec
 /// Deletes curve control points where `delete_mask(geo, global_ctrl_idx)` returns `true`.
 pub fn delete_curve_points(
     geo: GeoData,
-    delete_mask: &impl Fn(&GeoData, usize) -> bool,
+    delete_mask: &impl Fn(&FieldCtx<'_>, usize) -> bool,
 ) -> GeoData {
     let Some(curve) = &geo.curves else {
         return geo;
@@ -1352,10 +1356,11 @@ pub fn delete_curve_points(
     let curve_ctx = GeoData::from_curves(Arc::clone(curve));
     let mut global = 0_usize;
     let mut splines = Vec::new();
+    let curve_ctx_fields = curve_ctx.fields();
     for sp in &curve.splines {
         let n = sp.control_point_count;
         let keep: Vec<usize> = (0..n)
-            .filter(|&j| !delete_mask(&curve_ctx, global + j))
+            .filter(|&j| !delete_mask(&curve_ctx_fields, global + j))
             .collect();
         global += n;
         if keep.is_empty() {
@@ -1427,16 +1432,17 @@ pub fn delete_curve_points(
 }
 
 /// Deletes splines where `delete_mask(geo, spline_idx)` returns `true` (`AttrDomainIr::Curve`).
-pub fn delete_curves(geo: GeoData, delete_mask: &impl Fn(&GeoData, usize) -> bool) -> GeoData {
+pub fn delete_curves(geo: GeoData, delete_mask: &impl Fn(&FieldCtx<'_>, usize) -> bool) -> GeoData {
     let Some(curve) = &geo.curves else {
         return geo;
     };
     let curve_ctx = GeoData::from_curves(Arc::clone(curve));
+    let curve_ctx_fields = curve_ctx.fields();
     let splines: Vec<EvaluatedSpline> = curve
         .splines
         .iter()
         .enumerate()
-        .filter(|(i, _)| !delete_mask(&curve_ctx, *i))
+        .filter(|(i, _)| !delete_mask(&curve_ctx_fields, *i))
         .map(|(_, sp)| sp.clone())
         .collect();
     let mut out = geo;
@@ -1462,10 +1468,10 @@ pub fn tangent_normal_to_rotation_euler(tangent: Vec3, normal: Vec3) -> Vec3 {
 }
 
 /// Per-curve integer count callback for curve-to-points resampling.
-pub type CurveCountField<'a> = &'a dyn Fn(&GeoData, usize) -> i32;
+pub type CurveCountField<'a> = &'a dyn Fn(&FieldCtx<'_>, usize) -> i32;
 
 /// Per-curve arc-length step callback for curve-to-points resampling.
-pub type CurveLengthField<'a> = &'a dyn Fn(&GeoData, usize) -> f32;
+pub type CurveLengthField<'a> = &'a dyn Fn(&FieldCtx<'_>, usize) -> f32;
 
 fn sample_resampled_frame(sp: &EvaluatedSpline, i: usize, count: usize) -> (Vec3, Vec3) {
     if sp.polyline.is_empty() || sp.tangents.is_empty() || sp.normals.is_empty() {
@@ -1506,14 +1512,15 @@ pub fn curve_to_points_with_fields(
     let mut rotations = Vec::new();
     let mut radii = Vec::new();
 
+    let geo_fields = geo.fields();
     for (si, sp) in curve.splines.iter().enumerate() {
         let resampled;
         let (active, is_resampled) = if let Some(f) = count_fn {
-            let cnt = f(geo, si).max(1) as u32;
+            let cnt = f(&geo_fields, si).max(1) as u32;
             resampled = sp.resample_count(cnt);
             (&resampled, true)
         } else if let Some(f) = length_fn {
-            let len = f(geo, si).max(0.0);
+            let len = f(&geo_fields, si).max(0.0);
             resampled = sp.resample_length(len, true);
             (&resampled, true)
         } else {
@@ -1867,13 +1874,13 @@ pub fn sample_curve_value_vec3(
 }
 
 /// Per-element boolean field callback for curve / point selections.
-pub type CurveBoolField<'a> = &'a dyn Fn(&GeoData, usize) -> bool;
+pub type CurveBoolField<'a> = &'a dyn Fn(&FieldCtx<'_>, usize) -> bool;
 
 /// Per-element integer field callback for curve / point integer sockets.
-pub type CurveIntField<'a> = &'a dyn Fn(&GeoData, usize) -> i32;
+pub type CurveIntField<'a> = &'a dyn Fn(&FieldCtx<'_>, usize) -> i32;
 
 /// Per-element float field callback for curve / point float sockets.
-pub type CurveFloatField<'a> = &'a dyn Fn(&GeoData, usize) -> f32;
+pub type CurveFloatField<'a> = &'a dyn Fn(&FieldCtx<'_>, usize) -> f32;
 
 fn blank_spline_like(sp: &EvaluatedSpline, curve_type: CurveType) -> EvaluatedSpline {
     EvaluatedSpline {
@@ -2335,8 +2342,9 @@ pub fn set_spline_type_with_selection(
         return geo;
     };
     let mut splines = Vec::with_capacity(curve.splines.len());
+    let geo_fields = geo.fields();
     for (si, sp) in curve.splines.iter().enumerate() {
-        if selection(&geo, si) {
+        if selection(&geo_fields, si) {
             splines.push(convert_spline_type(sp, target));
         } else {
             splines.push(sp.clone());
@@ -2555,9 +2563,12 @@ pub fn subdivide_curves_with_field(geo: GeoData, cuts_fn: CurveIntField<'_>) -> 
     };
     let mut splines = Vec::with_capacity(curve.splines.len());
     let mut pt_offset = 0usize;
+    let geo_fields = geo.fields();
     for sp in &curve.splines {
         let n = sp.control_point_count;
-        let cuts_slice: Vec<i32> = (0..n).map(|i| cuts_fn(&geo, pt_offset + i)).collect();
+        let cuts_slice: Vec<i32> = (0..n)
+            .map(|i| cuts_fn(&geo_fields, pt_offset + i))
+            .collect();
         pt_offset += n;
         splines.push(subdivide_spline(sp, &cuts_slice));
     }
@@ -2815,12 +2826,15 @@ pub fn fillet_curves_with_fields(
     };
     let mut splines = Vec::with_capacity(curve.splines.len());
     let mut pt_offset = 0usize;
+    let geo_fields = geo.fields();
     for sp in &curve.splines {
         let n = sp.control_point_count;
-        let radii: Vec<f32> = (0..n).map(|i| radius_fn(&geo, pt_offset + i)).collect();
+        let radii: Vec<f32> = (0..n)
+            .map(|i| radius_fn(&geo_fields, pt_offset + i))
+            .collect();
         let counts: Vec<usize> = match count_fn {
             Some(cf) => (0..n)
-                .map(|i| cf(&geo, pt_offset + i).max(1) as usize)
+                .map(|i| cf(&geo_fields, pt_offset + i).max(1) as usize)
                 .collect(),
             None => vec![1; n],
         };
@@ -3321,8 +3335,9 @@ pub fn fill_curves_with_fields(
     }
     let mut groups: Vec<(i32, Vec<usize>)> = Vec::new();
     let mut group_pos: BTreeMap<i32, usize> = BTreeMap::new();
+    let geo_fields = geo.fields();
     for si in 0..curve.splines.len() {
-        let gid = group_id_fn(geo, si);
+        let gid = group_id_fn(&geo_fields, si);
         if let Some(&pos) = group_pos.get(&gid) {
             groups[pos].1.push(si);
         } else {
@@ -3381,11 +3396,13 @@ pub fn points_to_curves_with_fields(
         return GeoData::default();
     }
     let n = pt.len();
-    let weights: Vec<f32> = (0..n).map(|i| weight_fn(geo, i)).collect();
+    let geo_fields = geo.fields();
+    let weights: Vec<f32> = (0..n).map(|i| weight_fn(&geo_fields, i)).collect();
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut group_map: BTreeMap<i32, usize> = BTreeMap::new();
+    let geo_fields = geo.fields();
     for i in 0..n {
-        let gid = group_id_fn(geo, i);
+        let gid = group_id_fn(&geo_fields, i);
         if let Some(&pos) = group_map.get(&gid) {
             groups[pos].push(i);
         } else {

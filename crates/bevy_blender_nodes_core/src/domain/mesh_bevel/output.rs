@@ -7,6 +7,7 @@ use super::math;
 use super::mix;
 use super::state::State;
 use super::uv::UvSource;
+use crate::domain::AttributeMap;
 use crate::domain::mesh_topology::gather_column;
 use crate::domain::{AttrColumn, PointTable};
 use bevy_blender_nodes_ir::AttrDomainIr;
@@ -323,10 +324,7 @@ fn write_face_flags(emesh: &EMesh, s: &Survivors, src: &PointTable, out: &mut Po
         .iter()
         .map(|&f| src.face_smooth.get(f).copied().unwrap_or(true))
         .collect();
-    if let Some(AttrColumn::Bool(sharp)) = out
-        .attributes
-        .get(&(AttrDomainIr::Face, "sharp_face".to_owned()))
-    {
+    if let Some(AttrColumn::Bool(sharp)) = out.attributes.column(AttrDomainIr::Face, "sharp_face") {
         out.face_smooth = sharp.iter().map(|&b| !b).collect();
     }
 }

@@ -6,6 +6,8 @@ use super::{
     mesh_topology::{corner_edges_from_table, default_column_like, gather_column, mix_column},
     subdiv_order::{self, SubdivOrder},
 };
+use crate::domain::AttributeMap;
+use crate::domain::FieldCtx;
 use crate::{
     CircleFillType, EvaluatedSpline,
     primitives::{complete_edges, polygon_normal, recompute_vertex_normals},
@@ -1067,19 +1069,20 @@ fn build_vert_edge_table(edges: &[[u32; 2]], nv: usize) -> Vec<Vec<usize>> {
 /// Splits selected mesh edges (`GeometryNodeSplitEdges`), duplicating shared vertices and edges
 /// between disconnected face fans while preserving loose edges and deduplicating resulting edges.
 #[must_use]
-pub fn split_edges(geo: GeoData, select: impl Fn(&GeoData, usize) -> bool) -> GeoData {
+pub fn split_edges(geo: GeoData, select: impl Fn(&FieldCtx<'_>, usize) -> bool) -> GeoData {
     geo.map_inline_geometry(|g| split_edges_component(g, &select))
 }
 
 #[allow(clippy::too_many_lines)]
-fn split_edges_component(mut g: GeoData, select: &dyn Fn(&GeoData, usize) -> bool) -> GeoData {
+fn split_edges_component(mut g: GeoData, select: &dyn Fn(&FieldCtx<'_>, usize) -> bool) -> GeoData {
     if g.points.is_point_cloud || g.points.edges.is_empty() {
         return g;
     }
     let pt = &g.points;
     let nv = pt.positions.len();
     let ne = pt.edges.len();
-    let edge_sel: Vec<bool> = (0..ne).map(|ei| select(&g, ei)).collect();
+    let g_fields = g.fields();
+    let edge_sel: Vec<bool> = (0..ne).map(|ei| select(&g_fields, ei)).collect();
     if !edge_sel.iter().any(|&b| b) {
         return g;
     }
@@ -1907,8 +1910,8 @@ pub fn extrude_mesh(
     geo: GeoData,
     mode: ExtrudeMode,
     individual: bool,
-    select: impl Fn(&GeoData, usize) -> bool,
-    offset: impl Fn(&GeoData, usize) -> Vec3,
+    select: impl Fn(&FieldCtx<'_>, usize) -> bool,
+    offset: impl Fn(&FieldCtx<'_>, usize) -> Vec3,
     attrs: &ExtrudeAttrNames,
 ) -> GeoData {
     geo.map_inline_geometry(|g| {
@@ -1966,13 +1969,14 @@ fn store_opt_bool_slice(
 
 fn extrude_vertices_component(
     mut g: GeoData,
-    select: &dyn Fn(&GeoData, usize) -> bool,
-    offset: &dyn Fn(&GeoData, usize) -> Vec3,
+    select: &dyn Fn(&FieldCtx<'_>, usize) -> bool,
+    offset: &dyn Fn(&FieldCtx<'_>, usize) -> Vec3,
     attr_names: &ExtrudeAttrNames,
 ) -> GeoData {
     let nv = g.points.positions.len();
     let ne = g.points.edges.len();
-    let sel_verts: Vec<usize> = (0..nv).filter(|&i| select(&g, i)).collect();
+    let g_fields = g.fields();
+    let sel_verts: Vec<usize> = (0..nv).filter(|&i| select(&g_fields, i)).collect();
     if sel_verts.is_empty() {
         store_opt_bool(
             &mut g.points,
@@ -1988,7 +1992,8 @@ fn extrude_vertices_component(
         );
         return g;
     }
-    let offsets: Vec<Vec3> = sel_verts.iter().map(|&i| offset(&g, i)).collect();
+    let g_fields = g.fields();
+    let offsets: Vec<Vec3> = sel_verts.iter().map(|&i| offset(&g_fields, i)).collect();
     let vert_edge_map = build_vert_edge_table(&g.points.edges, nv);
     let mix_groups: Vec<Vec<usize>> = sel_verts
         .iter()
@@ -2024,14 +2029,15 @@ fn extrude_vertices_component(
 #[allow(clippy::too_many_lines)]
 fn extrude_edges_component(
     mut g: GeoData,
-    select: &dyn Fn(&GeoData, usize) -> bool,
-    offset: &dyn Fn(&GeoData, usize) -> Vec3,
+    select: &dyn Fn(&FieldCtx<'_>, usize) -> bool,
+    offset: &dyn Fn(&FieldCtx<'_>, usize) -> Vec3,
     attr_names: &ExtrudeAttrNames,
 ) -> GeoData {
     let nv = g.points.positions.len();
     let ne = g.points.edges.len();
     let nf = g.points.face_count();
-    let sel_edges: Vec<usize> = (0..ne).filter(|&ei| select(&g, ei)).collect();
+    let g_fields = g.fields();
+    let sel_edges: Vec<usize> = (0..ne).filter(|&ei| select(&g_fields, ei)).collect();
     if sel_edges.is_empty() {
         store_opt_bool(
             &mut g.points,
@@ -2052,8 +2058,9 @@ fn extrude_edges_component(
     let mut vert_cnt = vec![0usize; nv];
     let mut new_verts_set = OrderedSet::default();
     let mut vert_sel_edge_map = vec![Vec::new(); nv];
+    let g_fields = g.fields();
     for &ei in &sel_edges {
-        let off = offset(&g, ei);
+        let off = offset(&g_fields, ei);
         let [a, b] = g.points.edges[ei];
         for v in [a as usize, b as usize] {
             if v < nv {
@@ -2263,15 +2270,16 @@ fn extrude_edges_component(
 #[allow(clippy::too_many_lines)]
 fn extrude_faces_region_component(
     mut g: GeoData,
-    select: &dyn Fn(&GeoData, usize) -> bool,
-    offset: &dyn Fn(&GeoData, usize) -> Vec3,
+    select: &dyn Fn(&FieldCtx<'_>, usize) -> bool,
+    offset: &dyn Fn(&FieldCtx<'_>, usize) -> Vec3,
     attr_names: &ExtrudeAttrNames,
 ) -> GeoData {
     let nv = g.points.positions.len();
     let ne = g.points.edges.len();
     let nf = g.points.face_count();
     let nc = g.points.face_corners.len();
-    let sel_faces: Vec<usize> = (0..nf).filter(|&f| select(&g, f)).collect();
+    let g_fields = g.fields();
+    let sel_faces: Vec<usize> = (0..nf).filter(|&f| select(&g_fields, f)).collect();
     if sel_faces.is_empty() {
         store_opt_bool(
             &mut g.points,
@@ -2296,8 +2304,9 @@ fn extrude_faces_region_component(
     let mut vert_sum = vec![Vec3::ZERO; nv];
     let mut vert_cnt = vec![0usize; nv];
     let mut all_sel_verts = OrderedSet::default();
+    let g_fields = g.fields();
     for &f in &sel_faces {
-        let off = offset(&g, f);
+        let off = offset(&g_fields, f);
         let s = g.points.face_offsets[f] as usize;
         let e = g.points.face_offsets[f + 1] as usize;
         for &v in &g.points.face_corners[s..e] {
@@ -2529,13 +2538,14 @@ fn extrude_faces_region_component(
 #[allow(clippy::too_many_lines)]
 fn extrude_faces_individual_component(
     mut g: GeoData,
-    select: &dyn Fn(&GeoData, usize) -> bool,
-    offset: &dyn Fn(&GeoData, usize) -> Vec3,
+    select: &dyn Fn(&FieldCtx<'_>, usize) -> bool,
+    offset: &dyn Fn(&FieldCtx<'_>, usize) -> Vec3,
     attr_names: &ExtrudeAttrNames,
 ) -> GeoData {
     let nv = g.points.positions.len();
     let nf = g.points.face_count();
-    let sel_faces: Vec<usize> = (0..nf).filter(|&f| select(&g, f)).collect();
+    let g_fields = g.fields();
+    let sel_faces: Vec<usize> = (0..nf).filter(|&f| select(&g_fields, f)).collect();
     if sel_faces.is_empty() {
         store_opt_bool(
             &mut g.points,
@@ -2552,7 +2562,8 @@ fn extrude_faces_individual_component(
         return g;
     }
 
-    let face_offsets_sel: Vec<Vec3> = sel_faces.iter().map(|&f| offset(&g, f)).collect();
+    let g_fields = g.fields();
+    let face_offsets_sel: Vec<Vec3> = sel_faces.iter().map(|&f| offset(&g_fields, f)).collect();
     let orig_corner_edges = corner_edges_from_table(&g.points);
     let orig_corner_cnt: usize = sel_faces
         .iter()
@@ -2693,7 +2704,7 @@ pub fn triangulate_mesh(
     geo: GeoData,
     quad_mode: TriangulateQuadMode,
     ngon_mode: TriangulateNgonMode,
-    select: impl Fn(&GeoData, usize) -> bool,
+    select: impl Fn(&FieldCtx<'_>, usize) -> bool,
 ) -> GeoData {
     geo.map_inline_geometry(|g| triangulate_component(g, quad_mode, ngon_mode, &select))
 }
@@ -2702,15 +2713,16 @@ fn triangulate_component(
     mut g: GeoData,
     quad_mode: TriangulateQuadMode,
     ngon_mode: TriangulateNgonMode,
-    select: &dyn Fn(&GeoData, usize) -> bool,
+    select: &dyn Fn(&FieldCtx<'_>, usize) -> bool,
 ) -> GeoData {
     if g.points.is_point_cloud || g.points.face_count() == 0 {
         return g;
     }
     let nf = g.points.face_count();
     let size = |pt: &PointTable, f: usize| (pt.face_offsets[f + 1] - pt.face_offsets[f]) as usize;
+    let g_fields = g.fields();
     let sel: Vec<bool> = (0..nf)
-        .map(|f| size(&g.points, f) > 3 && select(&g, f))
+        .map(|f| size(&g.points, f) > 3 && select(&g_fields, f))
         .collect();
     if !sel.iter().any(|&s| s) {
         return g;
@@ -3095,8 +3107,8 @@ pub fn subdivision_surface(
     limit_quality: Option<i32>,
     uv_smooth: SubdivUvSmooth,
     boundary_smooth: SubdivBoundarySmooth,
-    edge_crease: impl Fn(&GeoData, usize) -> f32,
-    vert_crease: impl Fn(&GeoData, usize) -> f32,
+    edge_crease: impl Fn(&FieldCtx<'_>, usize) -> f32,
+    vert_crease: impl Fn(&FieldCtx<'_>, usize) -> f32,
 ) -> GeoData {
     let levels = level.clamp(0, 6);
     if levels == 0 {
@@ -3109,15 +3121,17 @@ pub fn subdivision_surface(
         let ne = g.points.edges.len();
         let nv = g.points.positions.len();
         // Blender `bke::subdiv::crease_to_sharpness`: `crease * crease * 10.0`.
+        let g_fields = g.fields();
         let edge_sharp = (0..ne)
             .map(|ei| {
-                let c = edge_crease(&g, ei).clamp(0.0, 1.0);
+                let c = edge_crease(&g_fields, ei).clamp(0.0, 1.0);
                 c * c * 10.0
             })
             .collect();
+        let g_fields = g.fields();
         let mut vert_sharp: Vec<f32> = (0..nv)
             .map(|vi| {
-                let c = vert_crease(&g, vi).clamp(0.0, 1.0);
+                let c = vert_crease(&g_fields, vi).clamp(0.0, 1.0);
                 c * c * 10.0
             })
             .collect();
@@ -4085,11 +4099,7 @@ pub(crate) fn curve_point_sources(pt: &PointTable, edges_only: bool) -> Vec<(Str
         .map(|((_, name), col)| (name.clone(), col.clone()))
         .collect();
     out.extend(pt.attributes_adapted_to_points(|name| {
-        !builtin(name)
-            && (!edges_only
-                || pt
-                    .attributes
-                    .contains_key(&(AttrDomainIr::Edge, name.to_owned())))
+        !builtin(name) && (!edges_only || pt.attributes.has_column(AttrDomainIr::Edge, name))
     }));
     out
 }
@@ -4196,8 +4206,8 @@ fn push_edge_curve_chain(
 #[must_use]
 pub fn edge_paths_to_curves(
     geo: GeoData,
-    start_vert_fn: impl Fn(&GeoData, usize) -> bool,
-    next_vert_fn: impl Fn(&GeoData, usize) -> i32,
+    start_vert_fn: impl Fn(&FieldCtx<'_>, usize) -> bool,
+    next_vert_fn: impl Fn(&FieldCtx<'_>, usize) -> i32,
 ) -> GeoData {
     geo.map_inline_geometry(|mut g| {
         if g.points.is_point_cloud || g.points.positions.is_empty() {
@@ -4206,8 +4216,10 @@ pub fn edge_paths_to_curves(
             return g;
         }
         let nv = g.points.positions.len();
-        let start_verts: Vec<bool> = (0..nv).map(|v| start_vert_fn(&g, v)).collect();
-        let next_indices: Vec<i32> = (0..nv).map(|v| next_vert_fn(&g, v)).collect();
+        let g_fields = g.fields();
+        let start_verts: Vec<bool> = (0..nv).map(|v| start_vert_fn(&g_fields, v)).collect();
+        let g_fields = g.fields();
+        let next_indices: Vec<i32> = (0..nv).map(|v| next_vert_fn(&g_fields, v)).collect();
         let mut visited = vec![false; nv];
         let mut splines = Vec::new();
         let sources = curve_point_sources(&g.points, false);
@@ -4253,7 +4265,7 @@ pub fn edge_paths_to_curves(
 pub fn mesh_to_curve(
     geo: GeoData,
     mode: MeshToCurveMode,
-    select: impl Fn(&GeoData, usize) -> bool,
+    select: impl Fn(&FieldCtx<'_>, usize) -> bool,
 ) -> GeoData {
     geo.map_inline_geometry(|mut g| {
         if g.points.is_point_cloud || g.points.positions.is_empty() {
@@ -4263,11 +4275,12 @@ pub fn mesh_to_curve(
         }
         let mut splines = Vec::new();
         let sources = curve_point_sources(&g.points, mode == MeshToCurveMode::Faces);
+        let g_fields = g.fields();
         match mode {
             MeshToCurveMode::Edges => {
                 let ne = g.points.edges.len();
                 let nv = g.points.positions.len();
-                let sel: Vec<bool> = (0..ne).map(|ei| select(&g, ei)).collect();
+                let sel: Vec<bool> = (0..ne).map(|ei| select(&g_fields, ei)).collect();
                 let mut vert_adj = vec![Vec::new(); nv];
                 for (ei, &[a, b]) in g.points.edges.iter().enumerate() {
                     if sel[ei] {
@@ -4319,7 +4332,7 @@ pub fn mesh_to_curve(
             }
             MeshToCurveMode::Faces => {
                 for f in 0..g.points.face_count() {
-                    if !select(&g, f) {
+                    if !select(&g_fields, f) {
                         continue;
                     }
                     let s = g.points.face_offsets[f] as usize;

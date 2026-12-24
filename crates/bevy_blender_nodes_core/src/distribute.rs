@@ -7,6 +7,7 @@
 //! interpolated onto the points; Normal and Rotation are stored under anonymous names.
 
 use crate::blender_hash::{hash_uint2, hash_uint3};
+use crate::domain::AttributeMap;
 use crate::domain::polyfill;
 use crate::domain::{AttrColumn, GeoData, PointTable};
 use bevy_blender_nodes_ir::AttrDomainIr;
@@ -385,9 +386,7 @@ fn sample_normals(
 ) -> Vec<Vec3> {
     let all_flat = pt.face_smooth.iter().all(|&s| !s);
     let all_smooth = pt.face_smooth.iter().all(|&s| s);
-    let sharp_edge = pt
-        .attributes
-        .get(&(AttrDomainIr::Edge, "sharp_edge".to_owned()));
+    let sharp_edge = pt.attributes.column(AttrDomainIr::Edge, "sharp_edge");
     let any_sharp_edge = matches!(sharp_edge, Some(AttrColumn::Bool(v)) if v.iter().any(|&b| b));
     (0..samples.positions.len())
         .map(|i| {
@@ -590,10 +589,8 @@ mod tests {
             for (p, e) in out.points.positions.iter().zip(first) {
                 assert!(p.distance(e) < 1e-5, "{mode:?}: {p} vs {e}");
             }
-            let Some(AttrColumn::Int(got)) = out
-                .points
-                .attributes
-                .get(&(AttrDomainIr::Point, "id".to_owned()))
+            let Some(AttrColumn::Int(got)) =
+                out.points.attributes.column(AttrDomainIr::Point, "id")
             else {
                 panic!("missing id")
             };

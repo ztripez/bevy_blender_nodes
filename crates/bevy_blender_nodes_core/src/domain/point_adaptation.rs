@@ -122,6 +122,7 @@ impl PointTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::AttributeMap;
     use crate::domain::GeoData;
     use crate::primitives::mesh_grid;
     use bevy_math::Vec3;
@@ -207,7 +208,7 @@ mod tests {
             .collect();
         assert_eq!(chain.len(), 4);
         assert_eq!(&chain[..2], &[a as usize, b as usize]);
-        let point = |name: &str| sp.attributes.get(&(AttrDomainIr::Point, name.to_owned()));
+        let point = |name: &str| sp.attributes.column(AttrDomainIr::Point, name);
         let Some(AttrColumn::Bool(sel)) = point(".select_edge") else {
             panic!("missing .select_edge");
         };

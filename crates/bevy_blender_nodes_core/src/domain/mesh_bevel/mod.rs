@@ -35,6 +35,8 @@ mod vmesh;
 mod tests;
 
 use super::{AttrColumn, GeoData, PointTable};
+use crate::domain::AttributeMap;
+use crate::domain::FieldCtx;
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec2;
 use emesh::{EMesh, NewFaceKind, SrcMesh};
@@ -81,7 +83,7 @@ pub struct MeshBevelParams {
 }
 
 /// A field evaluated on a mesh component at an element index.
-pub type ElementField<'a, T> = &'a dyn Fn(&GeoData, usize) -> T;
+pub type ElementField<'a, T> = &'a dyn Fn(&FieldCtx<'_>, usize) -> T;
 
 /// Field inputs of [`mesh_bevel`], each evaluated on the mesh component at an element index.
 pub struct MeshBevelFields<'a> {
@@ -148,9 +150,13 @@ fn evaluate_input(
         BevelAffect::Vertices => (pt.positions.len(), pt.positions.len(), 0),
         BevelAffect::Edges => (pt.edges.len(), pt.edges.len(), pt.edges.len()),
     };
-    let selection: Vec<bool> = (0..sel_len).map(|i| (fields.selection)(g, i)).collect();
-    let eval = |f: &dyn Fn(&GeoData, usize) -> f32, n: usize| {
-        (0..n).map(|i| f(g, i)).collect::<Vec<f32>>()
+    let g_fields = g.fields();
+    let selection: Vec<bool> = (0..sel_len)
+        .map(|i| (fields.selection)(&g_fields, i))
+        .collect();
+    let g_fields = g.fields();
+    let eval = |f: &dyn Fn(&FieldCtx<'_>, usize) -> f32, n: usize| {
+        (0..n).map(|i| f(&g_fields, i)).collect::<Vec<f32>>()
     };
     let offsets = [
         eval(fields.offsets[0], nv),
@@ -159,14 +165,15 @@ fn evaluate_input(
         eval(fields.offsets[3], ne),
     ];
     let corners = pt.face_corners.len();
-    let col_int = |d, n: &str| match pt.attributes.get(&(d, n.to_owned())) {
+    let col_int = |d, n: &str| match pt.attributes.column(d, n) {
         Some(AttrColumn::Int(v)) => Some(v.clone()),
         _ => None,
     };
-    let col_bool = |d, n: &str| match pt.attributes.get(&(d, n.to_owned())) {
+    let col_bool = |d, n: &str| match pt.attributes.column(d, n) {
         Some(AttrColumn::Bool(v)) => Some(v.clone()),
         _ => None,
     };
+    let g_fields = g.fields();
     BevelInput {
         affect: params.affect,
         segments: params.segments,
@@ -174,8 +181,10 @@ fn evaluate_input(
         custom_profile: params.profile.clone(),
         selection,
         offsets,
-        miter: (0..corners).map(|i| (fields.miter)(g, i)).collect(),
-        spread: (0..corners).map(|i| (fields.spread)(g, i)).collect(),
+        miter: (0..corners).map(|i| (fields.miter)(&g_fields, i)).collect(),
+        spread: (0..corners)
+            .map(|i| (fields.spread)(&g_fields, i))
+            .collect(),
         material_index: col_int(AttrDomainIr::Face, "material_index"),
         uv_seam: col_bool(AttrDomainIr::Edge, "uv_seam"),
         sharp_edge: col_bool(AttrDomainIr::Edge, "sharp_edge"),

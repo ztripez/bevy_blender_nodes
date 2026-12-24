@@ -5,6 +5,7 @@ use super::{
     AttrColumn, AttrDomainIr, AttrValue, PointTable,
     cache_identity::{TableIdentity, table_content},
 };
+use crate::domain::AttributeMap;
 use bevy_math::{Mat4, Quat, Vec3};
 use std::{
     cell::RefCell,
@@ -62,7 +63,7 @@ pub fn adapt_attr_on_domain(
     name: &str,
     idx: usize,
 ) -> AttrValue {
-    let lookup = |d: AttrDomainIr| pt.attributes.get(&(d, name.to_owned()));
+    let lookup = |d: AttrDomainIr| pt.attributes.column(d, name);
     let face_verts = |f: usize| -> &[u32] {
         let s = pt.face_offsets[f] as usize;
         let e = pt.face_offsets[f + 1] as usize;
@@ -251,7 +252,7 @@ pub fn domain_normal(pt: &PointTable, domain: AttrDomainIr, idx: usize) -> Vec3 
         AttrDomainIr::Face,
     ]
     .iter()
-    .any(|&d| pt.attributes.contains_key(&(d, "custom_normal".to_owned())));
+    .any(|&d| pt.attributes.has_column(d, "custom_normal"));
     if has_custom {
         return adapt_attr_on_domain(pt, domain, "custom_normal", idx)
             .as_vec3()

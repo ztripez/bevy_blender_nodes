@@ -7,6 +7,7 @@
 use super::points::{FieldGridPlan, VOXEL_IS_TILE_ATTR, VOXEL_X_ATTR, VOXEL_Y_ATTR, VOXEL_Z_ATTR};
 use super::tree::{Leaf, LeafMask, Tile, Tree, voxel_offset};
 use super::{GridClass, GridStorage, VolumeGrid, field_to_grid_context, grid_value, socket_grid};
+use crate::domain::AttributeMap;
 use crate::{AttrColumn, GeoData};
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::IVec3;
@@ -77,11 +78,7 @@ fn sample<T: Copy>(tree: &Tree<T>, coords: &[IVec3], is_tile: &[bool]) -> Vec<T>
 }
 
 fn int_column(context: &GeoData, name: &str) -> Vec<i32> {
-    match context
-        .points
-        .attributes
-        .get(&(AttrDomainIr::Point, name.to_string()))
-    {
+    match context.points.attributes.column(AttrDomainIr::Point, name) {
         Some(AttrColumn::Int(values)) => values.clone(),
         _ => Vec::new(),
     }
@@ -125,7 +122,7 @@ pub fn grid_function_context(inputs: &[(&str, &GeoData)]) -> FieldGridPlan {
         .context
         .points
         .attributes
-        .get(&(AttrDomainIr::Point, VOXEL_IS_TILE_ATTR.to_string()))
+        .column(AttrDomainIr::Point, VOXEL_IS_TILE_ATTR)
     {
         Some(AttrColumn::Bool(values)) => values.clone(),
         _ => vec![false; coords.len()],

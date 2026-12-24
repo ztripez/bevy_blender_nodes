@@ -1,6 +1,7 @@
 //! Stable element permutations for Blender's Sort Elements node.
 
 use super::{AttrDomainIr, GeoData, PointTable, gather_indices};
+use crate::domain::FieldCtx;
 use std::sync::Arc;
 
 impl GeoData {
@@ -11,7 +12,7 @@ impl GeoData {
     pub fn sort_elements(
         self,
         domain: AttrDomainIr,
-        key: impl Fn(&Self, usize) -> Option<(i32, f32)>,
+        key: impl Fn(&FieldCtx<'_>, usize) -> Option<(i32, f32)>,
     ) -> Self {
         self.map_components_on(domain, |g| g.sort_component(domain, &key))
     }
@@ -19,14 +20,15 @@ impl GeoData {
     fn sort_component(
         mut self,
         domain: AttrDomainIr,
-        key: &impl Fn(&Self, usize) -> Option<(i32, f32)>,
+        key: &impl Fn(&FieldCtx<'_>, usize) -> Option<(i32, f32)>,
     ) -> Self {
         let n = self.domain_len(domain);
         if n < 2 {
             return self;
         }
+        let fields = self.fields();
         let mut selected = (0..n)
-            .filter_map(|i| key(&self, i).map(|(group, weight)| (i, group, weight)))
+            .filter_map(|i| key(&fields, i).map(|(group, weight)| (i, group, weight)))
             .collect::<Vec<_>>();
         let slots: Vec<_> = selected.iter().map(|x| x.0).collect();
         selected.sort_by(|a, b| {

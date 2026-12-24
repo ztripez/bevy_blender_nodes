@@ -2,13 +2,18 @@
 
 use super::{Domain, EvaluatedSpline, GeoData, Vec3};
 use crate::curves::ops::{CurveType, HandleType, evaluate_spline};
+use crate::domain::FieldCtx;
 use bevy_blender_nodes_ir::BezierPointIr;
 
 impl GeoData {
     /// Evaluate a selected radius or tilt field at global control indices, then interpolate
     /// the edited controls over the evaluated samples of the affected splines.
     #[must_use]
-    pub fn set_curve_values(self, tilt: bool, value: impl Fn(&Self, usize) -> Option<f32>) -> Self {
+    pub fn set_curve_values(
+        self,
+        tilt: bool,
+        value: impl Fn(&FieldCtx<'_>, usize) -> Option<f32>,
+    ) -> Self {
         let mut start = 0;
         self.map_splines(|g, index, sp| {
             if index == 0 {

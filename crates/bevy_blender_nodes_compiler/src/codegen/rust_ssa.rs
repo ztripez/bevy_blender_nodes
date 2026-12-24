@@ -408,7 +408,7 @@ pub fn emit_creation_cache_struct(bundle: &CompiledAssetBundle, pascal: &str) ->
 pub fn emit_evaluate_creation_body(bundle: &CompiledAssetBundle, pascal: &str) -> String {
     let kinds = infer_register_kinds(&bundle.geo_ssa);
     let mut out = String::from(
-        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_geo = GeoData::default();\n",
+        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_data = GeoData::default();\n        let empty_geo = FieldCtx::new(&empty_data);\n",
     );
     emit_ssa_region(
         &mut out,
@@ -430,7 +430,7 @@ pub fn emit_evaluate_creation_body(bundle: &CompiledAssetBundle, pascal: &str) -
 pub fn emit_evaluate_dynamic_body(bundle: &CompiledAssetBundle) -> String {
     let kinds = infer_register_kinds(&bundle.geo_ssa);
     let mut out = String::from(
-        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_geo = GeoData::default();\n",
+        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_data = GeoData::default();\n        let empty_geo = FieldCtx::new(&empty_data);\n",
     );
     let mut prebound = BTreeSet::new();
     for &b_reg in &bundle.boundary_geo_regs {
@@ -582,7 +582,7 @@ fn emit_geo_instr_rust(
         );
         let _ = writeln!(
             out,
-            "                let reg_{biter} = |_g: &GeoData, _dom: AttrDomainIr, _i: usize| -> i32 {{ step }};"
+            "                let reg_{biter} = |_g: &FieldCtx<'_>, _dom: AttrDomainIr, _i: usize| -> i32 {{ step }};"
         );
         for sub_i in (bstart + 2)..=bout {
             emit_single_ssa_instr(out, bundle, kinds, GeoReg(sub_i), has_dynamic);
@@ -2088,6 +2088,9 @@ fn emit_curve_fill_or_build_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Opt
     }
 }
 
+/// Stands for the [`ColumnMemo`](bevy_blender_nodes_core::ColumnMemo) of the field being emitted.
+const COLUMN_MEMO: &str = "COLUMN_MEMO";
+
 fn emit_field_instr_rust(
     out: &mut String,
     bundle: &CompiledAssetBundle,
@@ -2153,7 +2156,7 @@ fn emit_field_instr_rust(
         );
         let _ = writeln!(
             out,
-            "        let reg_{id} = move |_g: &GeoData, _dom: AttrDomainIr, _i: usize| -> f32 {{ pre_stat_{id} }};"
+            "        let reg_{id} = move |_g: &FieldCtx<'_>, _dom: AttrDomainIr, _i: usize| -> f32 {{ pre_stat_{id} }};"
         );
         return;
     }
@@ -2173,7 +2176,7 @@ fn emit_field_instr_rust(
         );
         let _ = writeln!(
             out,
-            "        let reg_{id} = move |_g: &GeoData, _dom: AttrDomainIr, _i: usize| -> Vec3 {{ pre_bb_{id} }};"
+            "        let reg_{id} = move |_g: &FieldCtx<'_>, _dom: AttrDomainIr, _i: usize| -> Vec3 {{ pre_bb_{id} }};"
         );
         return;
     }
@@ -2185,10 +2188,15 @@ fn emit_field_instr_rust(
     } else {
         emit_field_vec_rot_tex_body(kinds, kind, instr)
     };
+    let columns = format!("columns_{id}");
+    if body.contains(COLUMN_MEMO) {
+        let _ = writeln!(out, "        let {columns} = ColumnMemo::default();");
+    }
+    let body = body.replace(COLUMN_MEMO, &columns);
 
     let _ = writeln!(
         out,
-        "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
+        "        let reg_{id} = |g: &FieldCtx<'_>, dom: AttrDomainIr, i: usize| -> {ty} {{ {body} }};"
     );
 }
 
@@ -2412,29 +2420,36 @@ fn emit_blur_attribute_body(
 ) -> String {
     let iters = call_field_as(iterations, kinds, RustValKind::Int, "g", "dom", "i");
     let wt = call_field_as(weight, kinds, RustValKind::Float, "g", "dom", "k");
+    // `part` tells the color and alpha columns of one field apart.
+    let column = |ty: &str, val: &str, part: u8| {
+        format!(
+            "{{ let iters = {iters}; {COLUMN_MEMO}.get(g, dom, [iters, {part}], || g.blur_column_{ty}(dom, iters, |k| {wt}, |k| {val})).get(i) }}"
+        )
+    };
     match ty {
         AttrStorageType::Float => {
             let val = call_field_as(value, kinds, RustValKind::Float, "g", "dom", "k");
-            format!("g.blur_attribute_f32(dom, i, {iters}, |k| {wt}, |k| {val})")
+            format!("{}.as_f32()", column("f32", &val, 0))
         }
         AttrStorageType::Int => {
             let val = call_field_as(value, kinds, RustValKind::Int, "g", "dom", "k");
-            format!("g.blur_attribute_i32(dom, i, {iters}, |k| {wt}, |k| {val})")
+            format!("{}.as_i32()", column("i32", &val, 0))
         }
         AttrStorageType::Bool => {
             let val = call_field_as(value, kinds, RustValKind::Bool, "g", "dom", "k");
-            format!(
-                "(g.blur_attribute_f32(dom, i, {iters}, |k| {wt}, |k| if {val} {{ 1.0_f32 }} else {{ 0.0_f32 }}) >= 0.5_f32)"
-            )
+            let as_float = format!("if {val} {{ 1.0_f32 }} else {{ 0.0_f32 }}");
+            format!("({}.as_f32() >= 0.5_f32)", column("f32", &as_float, 0))
         }
         AttrStorageType::Vec3 => {
             let val = call_field_as(value, kinds, RustValKind::Vec3, "g", "dom", "k");
-            format!("g.blur_attribute_vec3(dom, i, {iters}, |k| {wt}, |k| {val})")
+            format!("{}.as_vec3()", column("vec3", &val, 0))
         }
         AttrStorageType::Color => {
             let val = call_field_as(value, kinds, RustValKind::Color, "g", "dom", "k");
             format!(
-                "g.blur_attribute_vec3(dom, i, {iters}, |k| {wt}, |k| ({val}).truncate()).extend(g.blur_attribute_f32(dom, i, {iters}, |k| {wt}, |k| ({val}).w))"
+                "{}.as_vec3().extend({}.as_f32())",
+                column("vec3", &format!("({val}).truncate()"), 0),
+                column("f32", &format!("({val}).w"), 1)
             )
         }
         // Blender's Blur Attribute has no rotation or matrix data type.
@@ -2646,6 +2661,45 @@ fn rust_kind_for_field_ty(ty: FieldValueType) -> RustValKind {
     }
 }
 
+/// Reads this element from the column `values`, which is computed on `dom` once per geometry.
+fn column_read(dom: &str, values: &str, read: &str) -> String {
+    format!(
+        "g.column_on_domain({dom}, dom, &{COLUMN_MEMO}.get(g, {dom}, [0, 0], || {values}), i).{read}()"
+    )
+}
+
+fn emit_field_on_domain_body(
+    kinds: &[RustValKind],
+    value: GeoReg,
+    domain: AttrDomainIr,
+    ty: FieldValueType,
+) -> String {
+    let dom = domain_tokens(domain);
+    let target_k = rust_kind_for_field_ty(ty);
+    let val = call_field_as(value, kinds, target_k, "g", dom, "k");
+    let own = call_field_as(value, kinds, target_k, "g", dom, "i");
+    let (column, read) = match target_k {
+        RustValKind::Int => ("Int", "as_i32"),
+        RustValKind::Bool => ("Bool", "as_bool"),
+        RustValKind::Vec3 => ("Vec3", "as_vec3"),
+        RustValKind::Color => ("Color", "as_color"),
+        RustValKind::Mat4 => ("Mat4", "as_mat4"),
+        _ => ("Float", "as_f32"),
+    };
+    let item = if target_k == RustValKind::Color {
+        format!("({val}).to_array()")
+    } else {
+        val
+    };
+    let values = format!(
+        "AttrColumn::{column}((0..g.attribute_domain_len({dom})).map(|k| {item}).collect())"
+    );
+    format!(
+        "if dom == {dom} {{ {own} }} else {{ {} }}",
+        column_read(dom, &values, read)
+    )
+}
+
 fn emit_field_stats_or_domain_body(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
     match instr {
         GeoInstr::AccumulateField {
@@ -2664,14 +2718,16 @@ fn emit_field_stats_or_domain_body(kinds: &[RustValKind], instr: &GeoInstr) -> O
             let target_k = rust_kind_for_field_ty(*ty);
             let grp = call_field_as(*group_id, kinds, RustValKind::Int, "g", dom, "k");
             let val = call_field_as(*value, kinds, target_k, "g", dom, "k");
-            let method = match target_k {
-                RustValKind::Int => "accumulate_field_i32",
-                RustValKind::Vec3 => "accumulate_field_vec3",
-                RustValKind::Mat4 => "accumulate_field_mat4",
-                _ => "accumulate_field_f32",
+            let (method, read) = match target_k {
+                RustValKind::Int => ("accumulate_column_i32", "as_i32"),
+                RustValKind::Vec3 => ("accumulate_column_vec3", "as_vec3"),
+                RustValKind::Mat4 => ("accumulate_column_mat4", "as_mat4"),
+                _ => ("accumulate_column_f32", "as_f32"),
             };
-            Some(format!(
-                "g.{method}({dom}, dom, i, {mode_tok}, |k| {grp}, |k| {val})"
+            Some(column_read(
+                dom,
+                &format!("g.{method}({dom}, {mode_tok}, |k| {grp}, |k| {val})"),
+                read,
             ))
         }
         GeoInstr::FieldAtIndex {
@@ -2690,18 +2746,7 @@ fn emit_field_stats_or_domain_body(kinds: &[RustValKind], instr: &GeoInstr) -> O
             ))
         }
         GeoInstr::FieldOnDomain { value, domain, ty } => {
-            let dom = domain_tokens(*domain);
-            let target_k = rust_kind_for_field_ty(*ty);
-            let val = call_field_as(*value, kinds, target_k, "g", dom, "k");
-            let method = match target_k {
-                RustValKind::Int => "field_on_domain_i32",
-                RustValKind::Bool => "field_on_domain_bool",
-                RustValKind::Vec3 => "field_on_domain_vec3",
-                RustValKind::Color => "field_on_domain_color",
-                RustValKind::Mat4 => "field_on_domain_mat4",
-                _ => "field_on_domain_f32",
-            };
-            Some(format!("g.{method}({dom}, dom, i, |k| {val})"))
+            Some(emit_field_on_domain_body(kinds, *value, *domain, *ty))
         }
         GeoInstr::FieldStat {
             value,
@@ -2722,13 +2767,15 @@ fn emit_field_stats_or_domain_body(kinds: &[RustValKind], instr: &GeoInstr) -> O
             let target_k = rust_kind_for_field_ty(*ty);
             let grp = call_field_as(*group_id, kinds, RustValKind::Int, "g", dom, "k");
             let val = call_field_as(*value, kinds, target_k, "g", dom, "k");
-            let method = match target_k {
-                RustValKind::Int => "field_stat_i32",
-                RustValKind::Vec3 => "field_stat_vec3",
-                _ => "field_stat_f32",
+            let (method, read) = match target_k {
+                RustValKind::Int => ("field_stat_column_i32", "as_i32"),
+                RustValKind::Vec3 => ("field_stat_column_vec3", "as_vec3"),
+                _ => ("field_stat_column_f32", "as_f32"),
             };
-            Some(format!(
-                "g.{method}({dom}, dom, i, {op_tok}, |k| {grp}, |k| {val})"
+            Some(column_read(
+                dom,
+                &format!("g.{method}({dom}, {op_tok}, |k| {grp}, |k| {val})"),
+                read,
             ))
         }
         _ => None,

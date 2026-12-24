@@ -386,7 +386,7 @@ pub(crate) fn emit_rust_field_instr(
         );
         let _ = writeln!(
             out,
-            "        let reg_{id} = |_g: &GeoData, _dom: AttrDomainIr, _i: usize| -> {ty} {{ val_{id}.clone() }};"
+            "        let reg_{id} = |_g: &FieldCtx<'_>, _dom: AttrDomainIr, _i: usize| -> {ty} {{ val_{id}.clone() }};"
         );
         return true;
     }
@@ -455,7 +455,7 @@ pub(crate) fn emit_rust_field_instr(
     let _ = writeln!(out, "        }};");
     let _ = writeln!(
         out,
-        "        let reg_{id} = |g: &GeoData, dom: AttrDomainIr, i: usize| -> {ty} {{ val_{id}.clone() }};"
+        "        let reg_{id} = |g: &FieldCtx<'_>, dom: AttrDomainIr, i: usize| -> {ty} {{ val_{id}.clone() }};"
     );
     true
 }

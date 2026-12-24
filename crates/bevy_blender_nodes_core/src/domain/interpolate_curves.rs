@@ -2,6 +2,8 @@
 
 use super::{AttrColumn, AttrDomainIr as Domain, AttrValue, GeoData};
 use crate::curves::ops::CurveType;
+use crate::domain::AttributeMap;
+use crate::domain::FieldCtx;
 use crate::{EvaluatedCurve, EvaluatedSpline};
 use bevy_math::{Mat3, Quat, Vec3};
 use std::{
@@ -319,7 +321,7 @@ impl<'a> Child<'a> {
             let key = (*domain, name.clone());
             let read = |s: &EvaluatedSpline, i: usize| {
                 s.attributes
-                    .get(&(*domain, name.clone()))
+                    .column(*domain, name.as_str())
                     .map_or(*like, |c| c.get(i))
             };
             let values = if *domain == Domain::Curve {
@@ -363,8 +365,8 @@ impl GeoData {
     pub fn interpolate_curves(
         &self,
         points: &Self,
-        guide: impl Fn(&Self, usize) -> UpAndGroup,
-        point: impl Fn(&Self, usize) -> UpAndGroup,
+        guide: impl Fn(&FieldCtx<'_>, usize) -> UpAndGroup,
+        point: impl Fn(&FieldCtx<'_>, usize) -> UpAndGroup,
         max_neighbors: i32,
         outputs: [&str; 2],
     ) -> Self {
@@ -382,8 +384,9 @@ impl GeoData {
         };
         let mut groups = BTreeMap::<i32, Vec<(usize, Vec3)>>::new();
         let mut up = Vec::with_capacity(curve.splines.len());
+        let guide_context_fields = guide_context.fields();
         for (i, spline) in curve.splines.iter().enumerate() {
-            let (guide_up, group) = guide(&guide_context, i);
+            let (guide_up, group) = guide(&guide_context_fields, i);
             up.push(guide_up.normalize_or_zero());
             if let Some(&root) = spline.control_positions.first() {
                 groups.entry(group).or_default().push((i, root));
@@ -415,9 +418,10 @@ impl GeoData {
             })
             .collect();
         let max = max_neighbors.max(1) as usize;
+        let point_context_fields = point_context.fields();
         let splines = (0..table.len())
             .map(|i| {
-                let (point_up, group) = point(&point_context, i);
+                let (point_up, group) = point(&point_context_fields, i);
                 let root = table.positions[i];
                 let near = groups
                     .get(&group)
