@@ -3,6 +3,7 @@
 pub mod analysis;
 pub mod codegen;
 mod curves;
+mod driver_names;
 pub mod geo_lower;
 pub mod interpreter;
 mod map_range;

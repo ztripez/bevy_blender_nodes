@@ -25,7 +25,7 @@ pub use triangulate::QuadSplit;
 /// A generated plugin records the version it was written for and does not compile against another
 /// one. Raise it with every change to the generated code or to a function that code calls, even
 /// when old plugins would still compile.
-pub const CODEGEN_VERSION: u32 = 2;
+pub const CODEGEN_VERSION: u32 = 3;
 
 pub use blender_hash::{
     hash_uint, hash_uint2, hash_uint2_to_unit_f32, hash_uint3, hash_uint4, perlin_3d,

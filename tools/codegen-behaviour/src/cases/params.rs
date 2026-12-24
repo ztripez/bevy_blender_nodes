@@ -1,10 +1,18 @@
 //! Exposed modifier parameters of compound types.
 
 use super::{Case, case, node, sock, store, two_quads, value};
-use bevy_blender_nodes_ir::{AssetInputIr, DynamicItemIr, InputSourceIr, SocketValue, ValueType};
+use bevy_blender_nodes_ir::{
+    AssetInputIr, DriverBinOp, DriverExprIr, DynamicItemIr, InputSourceIr, ModifierInputDriverIr,
+    SocketValue, ValueType,
+};
+use std::collections::BTreeMap;
 
 pub(super) fn all() -> Vec<Case> {
-    vec![color_and_rotation_params(), menu_matrix_string_params()]
+    vec![
+        color_and_rotation_params(),
+        menu_matrix_string_params(),
+        driver_reads_frame(),
+    ]
 }
 
 /// Modifier input `name` on socket `identifier` with its authored `default_value`.
@@ -177,5 +185,42 @@ fn menu_matrix_string_params() -> Case {
             SocketValue::Str("named".into()),
         ),
     ];
+    base
+}
+
+/// A Float parameter driven by `frame / 4`, stored on each point. The asset was saved at frame 30
+/// and has no Scene Time node.
+fn driver_reads_frame() -> Case {
+    let mut base = case(
+        "driver_reads_frame",
+        two_quads(vec![]),
+        vec![store("opened", "POINT", "FLOAT", "Float")],
+        &[
+            ("In.Geometry", "opened.Geometry"),
+            ("In.Socket_1", "opened.Value"),
+            ("opened.Geometry", "Out.Geometry"),
+        ],
+    );
+    let tree = base.project.geo_trees.get_mut("Tree");
+    if let Some(group_in) = tree.and_then(|t| t.nodes.iter_mut().find(|n| n.name == "In")) {
+        group_in.outputs.push(sock("Socket_1", "Float"));
+    }
+    base.project.scene_frame = Some(30.0);
+    base.project.inputs = vec![input(
+        "Opening",
+        "Socket_1",
+        ValueType::Float,
+        SocketValue::Float(0.0),
+    )];
+    base.project.modifier_drivers = vec![ModifierInputDriverIr {
+        socket_identifier: "Socket_1".to_string(),
+        socket_name: "Opening".to_string(),
+        variables: BTreeMap::new(),
+        expr: DriverExprIr::Binary {
+            op: DriverBinOp::Div,
+            lhs: Box::new(DriverExprIr::Var("frame".to_string())),
+            rhs: Box::new(DriverExprIr::Literal(4.0)),
+        },
+    }];
     base
 }

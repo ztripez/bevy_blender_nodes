@@ -157,7 +157,8 @@ pub enum InputSourceIr {
     /// Custom property defined on the root object and referenced by F-Curve drivers.
     #[default]
     CustomProperty,
-    /// Per-asset Blender timeline frame, introduced for a reachable Scene Time node.
+    /// Per-asset Blender timeline frame, introduced for a reachable Scene Time node or a driver
+    /// that reads `frame`.
     SceneFrame,
 }
 

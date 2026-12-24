@@ -202,6 +202,15 @@ impl<'a> InterpState<'a> {
             zones_vol: crate::geo_lower::zones_vol::InterpExt::default(),
         }
     }
+
+    /// A parameter read by a driver, by default the value it was exported with.
+    fn scalar_param(&self, name: &str) -> f32 {
+        let exported = || self.project.inputs.iter().find(|i| i.name == name);
+        self.params
+            .get(name)
+            .copied()
+            .unwrap_or_else(|| exported().map_or(0., |input| input.default_value.as_f32()))
+    }
 }
 
 /// Evaluates the `ExecStage::CpuCreation` boundary registers for `bundle` using `params`.
@@ -2077,9 +2086,9 @@ fn eval_field_leaf_or_query(
         return Some(value);
     }
     match instr {
-        GeoInstr::DrivenParam { variables, expr } => {
-            Some(FieldVal::Float(expr.eval(variables, state.params)))
-        }
+        GeoInstr::DrivenParam { variables, expr } => Some(FieldVal::Float(
+            expr.eval_with(variables, &|name| state.scalar_param(name)),
+        )),
         GeoInstr::ConstFloat(v) => Some(FieldVal::Float(*v)),
         GeoInstr::ConstInt(i) => Some(FieldVal::Int(*i)),
         GeoInstr::ConstBool(b) => Some(FieldVal::Bool(*b)),

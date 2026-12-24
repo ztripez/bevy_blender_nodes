@@ -178,6 +178,7 @@ fn material_project(mat: MaterialIr) -> ProjectIr {
         schema_version: bevy_blender_nodes_ir::BLENDER_NODES_IR_VERSION,
         asset_name: "Probe".into(),
         blender_version: Some("5.2.0".into()),
+        scene_frame: None,
         root_geo_tree: "Root".into(),
         inputs: vec![],
         geo_trees: BTreeMap::from([("Root".into(), geo)]),

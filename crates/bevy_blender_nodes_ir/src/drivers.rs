@@ -82,7 +82,7 @@ pub enum DriverFunc {
 pub enum DriverExprIr {
     /// Floating-point numeric constant.
     Literal(f32),
-    /// Reference to a bound driver variable identifier (e.g. `"value"`).
+    /// A driver variable (e.g. `"value"`) or Blender's built-in `frame`.
     Var(String),
     /// Unary negation `-expr`.
     UnaryNeg(Box<Self>),
@@ -303,6 +303,11 @@ impl DriverExprIr {
         let mut out = BTreeSet::new();
         self.collect_params(variables, &mut out);
         out
+    }
+
+    /// The names this expression uses, such as a driver variable or Blender's `frame`.
+    pub fn names(&self) -> BTreeSet<String> {
+        self.referenced_params(&BTreeMap::new())
     }
 
     fn collect_params(&self, variables: &BTreeMap<String, String>, out: &mut BTreeSet<String>) {

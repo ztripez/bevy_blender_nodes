@@ -39,6 +39,8 @@ mod curve_fields;
 mod curve_nodes;
 #[path = "cases/domain_size.rs"]
 mod domain_size;
+#[path = "cases/driver_names.rs"]
+mod driver_names;
 #[path = "cases/duplicate.rs"]
 mod duplicate;
 #[path = "cases/fields_attrs.rs"]

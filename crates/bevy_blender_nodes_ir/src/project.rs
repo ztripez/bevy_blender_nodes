@@ -339,6 +339,10 @@ pub struct ProjectIr {
     pub asset_name: String,
     /// Optional Blender version string recorded during extraction.
     pub blender_version: Option<String>,
+    /// Timeline frame at which the asset was exported, including a fractional subframe. Older
+    /// exports state it only on their Scene Time and Simulation nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_frame: Option<f32>,
     /// Exposed modifier inputs and driven root custom properties.
     pub inputs: Vec<AssetInputIr>,
     /// Name of the root `GeometryNodeTree` in [`Self::geo_trees`].
@@ -434,6 +438,7 @@ impl ProjectIr {
             schema_version: BLENDER_NODES_IR_VERSION,
             asset_name: asset_name.into(),
             blender_version: None,
+            scene_frame: None,
             inputs: Vec::new(),
             root_geo_tree: root_geo_tree.into(),
             geo_trees: BTreeMap::new(),

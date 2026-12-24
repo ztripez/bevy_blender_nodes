@@ -7,32 +7,49 @@ use super::{
 };
 use bevy_blender_nodes_ir::{AssetInputIr, InputSourceIr, ValueType};
 
+/// The frame read by the project's Scene Time nodes, if it has any.
 /// Existing schema 2 records can predate the optional scene metadata.
 pub(crate) fn frame_input(project: &ProjectIr) -> Option<AssetInputIr> {
-    if let Some(frame) = project
+    declared(project).or_else(|| {
+        nodes(project)
+            .any(|n| n.bl_idname == "GeometryNodeInputSceneTime")
+            .then(|| new_input(project, saved_frame(project).unwrap_or(1.)))
+    })
+}
+
+/// The frame read by drivers, the same input as for Scene Time nodes. `None` if the export does
+/// not state the frame it was saved at.
+pub(crate) fn driver_frame_input(project: &ProjectIr) -> Option<AssetInputIr> {
+    declared(project).or_else(|| Some(new_input(project, saved_frame(project)?)))
+}
+
+fn declared(project: &ProjectIr) -> Option<AssetInputIr> {
+    project
         .inputs
         .iter()
         .find(|p| p.source == InputSourceIr::SceneFrame)
-    {
-        return Some(frame.clone());
-    }
-    let clock = project
-        .geo_trees
-        .values()
-        .flat_map(|t| &t.nodes)
-        .chain(
-            project
-                .materials
-                .iter()
-                .filter_map(|m| m.raw_blender_tree.as_ref())
-                .chain(project.shader_groups.values())
-                .flat_map(|t| &t.nodes),
-        )
-        .find(|n| n.bl_idname == "GeometryNodeInputSceneTime")?;
-    let frame = clock
-        .properties
-        .get("scene_frame")
-        .map_or(1., SocketValue::as_f32);
+        .cloned()
+}
+
+fn nodes(project: &ProjectIr) -> impl Iterator<Item = &GraphNodeIr> {
+    project.geo_trees.values().flat_map(|t| &t.nodes).chain(
+        project
+            .materials
+            .iter()
+            .filter_map(|m| m.raw_blender_tree.as_ref())
+            .chain(project.shader_groups.values())
+            .flat_map(|t| &t.nodes),
+    )
+}
+
+fn saved_frame(project: &ProjectIr) -> Option<f32> {
+    let on_node = || nodes(project).find_map(|n| n.properties.get("scene_frame"));
+    project
+        .scene_frame
+        .or_else(|| on_node().map(SocketValue::as_f32))
+}
+
+fn new_input(project: &ProjectIr, frame: f32) -> AssetInputIr {
     let mut name = "Scene Frame".to_owned();
     let mut rust_ident = "scene_frame".to_owned();
     let mut suffix = 2;
@@ -45,7 +62,7 @@ pub(crate) fn frame_input(project: &ProjectIr) -> Option<AssetInputIr> {
         rust_ident = format!("scene_frame_{suffix}");
         suffix += 1;
     }
-    Some(AssetInputIr {
+    AssetInputIr {
         name,
         rust_ident,
         panel: None,
@@ -56,7 +73,7 @@ pub(crate) fn frame_input(project: &ProjectIr) -> Option<AssetInputIr> {
         description: "Blender timeline position in frames, including a fractional subframe.".into(),
         hidden: false,
         source: InputSourceIr::SceneFrame,
-    })
+    }
 }
 
 pub(super) fn lower(

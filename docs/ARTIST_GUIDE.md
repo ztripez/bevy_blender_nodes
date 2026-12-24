@@ -41,7 +41,7 @@ Inputs that change the geometry go on the asset's creation component, and changi
 
 - Every exposed input in the table above, including counts, sizes, switches, seeds and menu choices.
 - Everything the graph computes from them: fields, attributes, instancing, Random Value, Repeat zones, curves and volumes.
-- Time. If the graph uses Scene Time, the plugin gets a `scene_frame` input the game advances. Simulation zones recompute from their start frame, up to 1024 steps.
+- Time. If the graph uses Scene Time, or a driver uses `frame`, the plugin gets a `scene_frame` input the game advances. It starts at the frame you exported at. Simulation zones recompute from their start frame, up to 1024 steps.
 - Supported drivers on transforms, shape keys and material values.
 
 **Fixed when you export:**
@@ -121,6 +121,8 @@ Errors appear in Blender's status bar, and in full in the **Info** editor. Most 
 | `additional enabled modifiers are outside the export profile` | Another modifier is enabled on the exported object. | Disable it in the viewport, or move its effect into the node tree. |
 | `exposed input names must be distinct` | Two modifier inputs have the same name. | Rename one. |
 | `geometry-node socket drivers are unsupported; expose a modifier input` | A driver sits on a socket inside the tree. | Expose a modifier input and drive that. |
+| `which is neither one of its variables nor` | The expression uses a name Blender has no value for, often a misspelled driver variable. | Correct the expression, or add the variable to the driver. |
+| `this export does not state the frame it was saved at` | The asset was exported before 0.2.2. | Export it again with the current extension. |
 | `muted zone nodes are unsupported`, `muted nodes require bypass wiring` | A muted node has no pass-through Blender can describe as a link. | Delete the node, or unmute it. |
 | `unsupported Object Info target type` | Object Info points at something other than a mesh, curve, `CURVES` object or empty. | Convert the target, or reference its mesh. |
 | `Object Info targets support one enabled Geometry Nodes modifier` | A referenced curve object has other modifiers. | Apply them, or move them into its node tree. |

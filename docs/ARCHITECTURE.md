@@ -56,6 +56,8 @@ Object Info resolves mesh and curve geometry through literal, modifier and group
 
 A reachable Scene Time adds one per-asset float input shared by all uses in nested groups. Its default is the saved Blender frame including subframes. Seconds divides that input by the scene's effective `fps / fps_base`. Earlier schema 2 records without this metadata default to frame 1 at 24 fps. Existing input names take precedence, so a collision with `scene_frame` yields `scene_frame_2` or the next available suffix. The dependency analysis places the clock in the stage required by its consumers. Simulation code can advance, pause or rewind each asset separately.
 
+A driver expression can use its variables and Blender's `frame`. The compiler binds `frame` to the same Scene Frame input before it lowers anything, so geometry, materials, transforms and shape keys agree on the time. A project states its saved frame in `scene_frame`. Any other name without a value is an error. [Driver names](../crates/bevy_blender_nodes_compiler/src/driver_names.rs)
+
 ## Runtime contract
 
 A generated crate provides a plugin, two component types, a creation cache and a material extension. The creation component implements `CompiledNodeAsset`. Adding the plugin registers the components and runtime systems. Spawning that component creates the managed children and the dynamic component. After a rebuild, `ComputedNodeOutput` describes the result and `ProceduralAssetRebuilt` signals the update. Applications supply their own simulation and can drive many instances using ordinary ECS systems. [Runtime API](../crates/bevy_blender_nodes/src/lib.rs)

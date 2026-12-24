@@ -636,6 +636,7 @@ def write_project(root_obj, out_json_path, export_pack):
     transforms, modifier_drivers = drivers.object_drivers(root_obj, root_obj, targets)
     project = {
         "schema_version": 3, "asset_name": root_obj.name, "blender_version": bpy.app.version_string,
+        "scene_frame": bpy.context.scene.frame_current_final,
         "inputs": inputs, "root_geo_tree": root_tree.name, "geo_trees": geo_trees,
         "shader_groups": shader_groups, "materials": material_records,
         # The modifier's input is the original mesh; other enabled modifiers are rejected.

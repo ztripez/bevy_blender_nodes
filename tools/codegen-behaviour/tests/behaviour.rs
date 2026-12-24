@@ -764,6 +764,17 @@ fn menu_matrix_and_string_parameters_reach_the_graph() {
 }
 
 #[test]
+fn a_driver_reads_the_saved_scene_frame() {
+    let geo = both("driver_reads_frame");
+    match geo.points.attributes.get(&(Domain::Point, "opened".into())) {
+        Some(AttrColumn::Float(values)) => {
+            assert!(values.iter().all(|v| (*v - 7.5).abs() < 1e-6), "{values:?}");
+        }
+        other => panic!("opened: expected a float column, got {other:?}"),
+    }
+}
+
+#[test]
 fn object_info_outputs_the_target_transform_and_an_empty_adds_no_geometry() {
     let geo = both("object_info_transform");
     assert_eq!(geo.points.positions.len(), 6);

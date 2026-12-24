@@ -335,9 +335,11 @@ fn collect_creation_params(geo_ssa: &GeoSsaProgram) -> BTreeSet<String> {
 /// Lowers and analyzes a complete [`ProjectIr`], partitioning Geometry Nodes, F-Curve drivers,
 /// and OpenPBR materials across the 4 execution stages by pure dataflow.
 pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
-    let (geo_ssa, mut diagnostics) = lower_geometry_project(project);
     let mut resolved = project.clone();
-    let clock = crate::geo_lower::scene_time::frame_input(project);
+    let mut diagnostics = crate::driver_names::resolve(&mut resolved);
+    let (geo_ssa, geometry_diagnostics) = lower_geometry_project(&resolved);
+    diagnostics.extend(geometry_diagnostics);
+    let clock = crate::geo_lower::scene_time::frame_input(&resolved);
 
     // 1. Identify pure creation parameters by checking all topology/stochastic creation anchors:
     let creation_params = collect_creation_params(&geo_ssa);
@@ -367,7 +369,7 @@ pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
         shader_attributes,
         needs_baked_ao,
         total_baked_textures,
-    ) = lower_all_project_materials(project, clock.as_ref(), &mut diagnostics);
+    ) = lower_all_project_materials(&resolved, clock.as_ref(), &mut diagnostics);
 
     // Keep shader and geometry time on a single caller-controlled frame.
     // Disconnected clocks must not change the generated plugin API.
@@ -457,7 +459,8 @@ pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
     }
 }
 
-/// Builds a map of parameter defaults across `project`.
+/// Builds a map of parameter defaults across `project`. Pass [`CompiledAssetBundle::project`] to
+/// include the Scene Frame input, which the analysis adds.
 pub fn default_param_map(project: &ProjectIr) -> BTreeMap<String, f32> {
     project
         .inputs
