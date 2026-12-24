@@ -325,7 +325,7 @@ fn eval_geo_io_or_control(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
         GeoInstr::EditableGeometry { geo } => {
             let original = eval_geo_reg(state, *geo);
             Some(
-                original.editable_instances(
+                (*original).clone().editable_instances(
                     &state.project.collections,
                     &state.project.referenced_meshes,
                 ),
@@ -393,10 +393,7 @@ fn eval_geo_switch_combine_or_loop(
             inputs.iter().map(|&r| eval_geo_reg(state, r)),
         )),
         GeoInstr::JoinGeometry { inputs } => {
-            let parts: Vec<GeoData> = inputs
-                .iter()
-                .map(|&r| (*eval_geo_reg(state, r)).clone())
-                .collect();
+            let parts: Vec<Arc<GeoData>> = inputs.iter().map(|&r| eval_geo_reg(state, r)).collect();
             Some(GeoData::join(&parts))
         }
         GeoInstr::BoundingBoxMesh { geo, use_radius } => {
@@ -1101,9 +1098,9 @@ fn eval_geo_face_shading_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> O
             let base = (*eval_geo_reg(state, *mesh)).clone();
             // Blender's `foreach_real_geometry`: each mesh, nested instances included, takes the
             // material from fields evaluated on its own faces.
-            Some(base.map_real_geometry(|real| {
+            Some(base.map_owned_real_geometry(|real| {
                 let fc = real.points.face_count();
-                let on = |f| EvalContext::on(real, AttrDomainIr::Face, f);
+                let on = |f| EvalContext::on(&real, AttrDomainIr::Face, f);
                 let mask: Vec<bool> = (0..fc)
                     .map(|f| selection.is_none_or(|sr| eval_field(state, sr, on(f)).as_bool()))
                     .collect();
@@ -1111,7 +1108,7 @@ fn eval_geo_face_shading_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> O
                     .map(|f| eval_field(state, *material_index, on(f)).as_i32().max(0) as u16)
                     .collect();
                 set_material_index(
-                    real.clone(),
+                    real,
                     |f| mask.get(f).copied().unwrap_or(false),
                     |f| mats.get(f).copied().unwrap_or(0),
                 )
@@ -1301,7 +1298,7 @@ fn eval_geo_instance_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> Optio
             let inst_geo = instance.map(|ir| eval_geo_reg(state, ir));
             let base = eval_geo_reg(state, *points);
             // Blender instances on the points of every nested instance as well.
-            Some((*base).clone().map_real_geometry(|real| {
+            Some(base.map_real_geometry(|real| {
                 real.map_point_and_curve_components_ref(|g| {
                     let field =
                         |r, i| eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, i));
@@ -1379,7 +1376,7 @@ fn eval_geo_instance_transform_ops(
                 prewarm_geo_deps(state, r);
             }
             let base = eval_geo_reg(state, *geo);
-            Some(base.realize_instances(
+            Some((*base).clone().realize_instances(
                 &state.project.collections,
                 &state.project.referenced_meshes,
                 |k| {

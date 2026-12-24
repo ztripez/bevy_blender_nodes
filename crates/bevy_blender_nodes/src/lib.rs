@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub use bevy_blender_nodes_core as core;
+pub use bevy_blender_nodes_core::CODEGEN_VERSION;
 pub use bevy_blender_nodes_ir as ir;
 pub use openpbr_core as openpbr;
 
@@ -11,7 +12,8 @@ pub mod runtime;
 
 pub use mesh::{
     ExtraVertexAttrSpec, VertexAttrSource, packed_mesh_to_bevy_mesh,
-    specialize_extra_vertex_attributes, triangulated_part_to_bevy_mesh,
+    specialize_extra_vertex_attributes, triangulated_part_into_bevy_mesh,
+    triangulated_part_to_bevy_mesh,
 };
 pub use pack::{
     AssetPackConfig, EmbeddedBakedImage, EmbeddedMaterialMeta, EmbeddedStaticPayload,

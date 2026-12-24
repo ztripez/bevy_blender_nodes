@@ -590,38 +590,58 @@ where
 
 /// Computes Newell polygon normal for `corners` into `positions`.
 pub fn polygon_normal(positions: &[Vec3], corners: &[u32]) -> Vec3 {
+    let Some((&first, rest)) = corners.split_first() else {
+        return Vec3::ZERO;
+    };
     let mut n = Vec3::ZERO;
-    for k in 0..corners.len() {
-        let p0 = positions[corners[k] as usize];
-        let p1 = positions[corners[(k + 1) % corners.len()] as usize];
+    let mut p0 = positions[first as usize];
+    for &corner in rest.iter().chain([&first]) {
+        let p1 = positions[corner as usize];
         n.x += (p0.y - p1.y) * (p0.z + p1.z);
         n.y += (p0.z - p1.z) * (p0.x + p1.x);
         n.z += (p0.x - p1.x) * (p0.y + p1.y);
+        p0 = p1;
     }
     n.normalize_or_zero()
 }
 
 /// Recomputes area-weighted vertex normals across all faces in `pt`.
 pub fn recompute_vertex_normals(pt: &mut PointTable) {
-    let mut accum = vec![Vec3::ZERO; pt.positions.len()];
-    for f in 0..pt.face_count() {
-        let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
-        let corners = &pt.face_corners[s..e];
-        let fnrm = polygon_normal(&pt.positions, corners);
+    let mut normals = std::mem::take(&mut pt.normals);
+    normals.clear();
+    append_vertex_normals(
+        &pt.positions,
+        &pt.face_offsets,
+        &pt.face_corners,
+        &mut normals,
+    );
+    pt.normals = normals;
+}
+
+/// Appends the area-weighted vertex normals of the mesh with these positions and faces.
+pub(crate) fn append_vertex_normals(
+    positions: &[Vec3],
+    face_offsets: &[u32],
+    face_corners: &[u32],
+    normals: &mut Vec<Vec3>,
+) {
+    let start = normals.len();
+    normals.resize(start + positions.len(), Vec3::ZERO);
+    let normals = &mut normals[start..];
+    for span in face_offsets.windows(2) {
+        let corners = &face_corners[span[0] as usize..span[1] as usize];
+        let face_normal = polygon_normal(positions, corners);
         for &c in corners {
-            accum[c as usize] += fnrm;
+            normals[c as usize] += face_normal;
         }
     }
-    pt.normals = accum
-        .into_iter()
-        .map(|n| {
-            if n.length_squared() > 1e-16 {
-                n.normalize()
-            } else {
-                Vec3::Z
-            }
-        })
-        .collect();
+    for n in normals {
+        *n = if n.length_squared() > 1e-16 {
+            n.normalize()
+        } else {
+            Vec3::Z
+        };
+    }
 }
 
 fn ortho_tangent(n: Vec3) -> [f32; 4] {
@@ -724,85 +744,21 @@ impl GeoData {
         coord_space: CoordSpace,
         tangent_mask: &[bool],
     ) -> Vec<TriangulatedMeshPart> {
-        let pt = &self.points;
-        let fc = pt.face_count();
-        if fc == 0 {
-            return Vec::new();
-        }
-        let mut by_mat: BTreeMap<u16, TriangulatedMeshPart> = BTreeMap::new();
-        let map_pos = |v: Vec3| match coord_space {
-            CoordSpace::BevyYUp => blender_pos_to_bevy(v),
-            CoordSpace::AuthoringZUp => v,
-        };
-        let map_dir = |v: Vec3| match coord_space {
-            CoordSpace::BevyYUp => blender_dir_to_bevy(v),
-            CoordSpace::AuthoringZUp => v,
-        };
-        let attrs = corner_sources(pt);
-
-        for f in 0..fc {
-            let (s, e) = (pt.face_offsets[f] as usize, pt.face_offsets[f + 1] as usize);
-            let corners = &pt.face_corners[s..e];
-            if corners.len() < 3 {
-                continue;
-            }
-            let mat = pt.face_materials.get(f).copied().unwrap_or(0);
-            let smooth = pt.face_smooth.get(f).copied().unwrap_or(false);
-            let flat_n = (!smooth)
-                .then(|| map_dir(polygon_normal(&pt.positions, corners)).normalize_or_zero());
-            let part = by_mat.entry(mat).or_insert_with(|| TriangulatedMeshPart {
-                material_index: mat,
-                positions: Vec::new(),
-                normals: Vec::new(),
-                uvs: Vec::new(),
-                tangents: Vec::new(),
-                custom_vec3_attrs: attrs
-                    .keys()
-                    .map(|name| ((*name).to_owned(), Vec::new()))
-                    .collect(),
-                indices: Vec::new(),
-            });
-            let base = part.positions.len() as u32;
-            for (k, &vi) in corners.iter().enumerate() {
-                part.positions
-                    .push(map_pos(pt.positions[vi as usize]).to_array());
-                let nrm = flat_n.unwrap_or_else(|| {
-                    map_dir(pt.normals.get(vi as usize).copied().unwrap_or(Vec3::Z))
-                        .normalize_or_zero()
-                });
-                part.normals.push(nrm.to_array());
-                let raw_uv = pt.corner_uvs.get(s + k).copied().unwrap_or([0.0, 0.0]);
-                let uv = match coord_space {
-                    CoordSpace::BevyYUp => [raw_uv[0], 1.0 - raw_uv[1]],
-                    CoordSpace::AuthoringZUp => raw_uv,
-                };
-                part.uvs.push(uv);
-            }
-            // Both maps are built from the same sorted keys. Resolve columns once per mesh
-            // and append an entire face at a time without allocating names per corner.
-            for (dest, source) in part.custom_vec3_attrs.values_mut().zip(attrs.values()) {
-                match source {
-                    Some((AttrDomainIr::Corner, col)) => {
-                        dest.extend((s..e).map(|i| col.get(i).as_vec3().to_array()));
-                    }
-                    Some((AttrDomainIr::Point, col)) => dest.extend(
-                        corners
-                            .iter()
-                            .map(|&vi| col.get(vi as usize).as_vec3().to_array()),
-                    ),
-                    _ => dest.resize(dest.len() + corners.len(), [0.; 3]),
-                }
-            }
-            for k in 1..(corners.len() as u32 - 1) {
-                part.indices
-                    .extend_from_slice(&[base, base + k, base + k + 1]);
+        let mut by_material: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
+        for (f, span) in self.points.face_offsets.windows(2).enumerate() {
+            if span[1] - span[0] >= 3 {
+                let material = self.points.face_materials.get(f).copied().unwrap_or(0);
+                by_material.entry(material).or_default().push(f);
             }
         }
-        by_mat
-            .into_values()
-            .map(|mut part| {
+        let attributes = corner_sources(&self.points);
+        by_material
+            .into_iter()
+            .map(|(material, faces)| {
+                let mut part =
+                    triangulate_faces(&self.points, material, &faces, &attributes, coord_space);
                 if tangent_mask
-                    .get(usize::from(part.material_index))
+                    .get(usize::from(material))
                     .copied()
                     .unwrap_or(true)
                 {
@@ -816,6 +772,83 @@ impl GeoData {
                 part
             })
             .collect()
+    }
+}
+
+/// Copies the corners of `faces`, one stream at a time, and fans each face into triangles.
+fn triangulate_faces(
+    pt: &PointTable,
+    material_index: u16,
+    faces: &[usize],
+    attributes: &BTreeMap<&str, Option<(AttrDomainIr, &AttrColumn)>>,
+    coord_space: CoordSpace,
+) -> TriangulatedMeshPart {
+    let map_pos = |v: Vec3| match coord_space {
+        CoordSpace::BevyYUp => blender_pos_to_bevy(v),
+        CoordSpace::AuthoringZUp => v,
+    };
+    let map_dir = |v: Vec3| match coord_space {
+        CoordSpace::BevyYUp => blender_dir_to_bevy(v),
+        CoordSpace::AuthoringZUp => v,
+    };
+    let span = |f: usize| pt.face_offsets[f] as usize..pt.face_offsets[f + 1] as usize;
+    let mut corners: Vec<usize> = Vec::with_capacity(faces.iter().map(|&f| span(f).len()).sum());
+    corners.extend(faces.iter().flat_map(|&f| span(f)));
+    let count = corners.len();
+    let points = || corners.iter().map(|&c| pt.face_corners[c] as usize);
+
+    let mut normals = Vec::with_capacity(count);
+    let mut indices = Vec::with_capacity(3 * (count - 2 * faces.len()));
+    for &f in faces {
+        let face = &pt.face_corners[span(f)];
+        let base = normals.len() as u32;
+        if pt.face_smooth.get(f).copied().unwrap_or(false) {
+            normals.extend(face.iter().map(|&point| {
+                let normal = pt.normals.get(point as usize).copied().unwrap_or(Vec3::Z);
+                map_dir(normal).normalize_or_zero().to_array()
+            }));
+        } else {
+            let normal = map_dir(polygon_normal(&pt.positions, face)).normalize_or_zero();
+            normals.resize(normals.len() + face.len(), normal.to_array());
+        }
+        for k in 1..(face.len() as u32 - 1) {
+            indices.extend_from_slice(&[base, base + k, base + k + 1]);
+        }
+    }
+    TriangulatedMeshPart {
+        material_index,
+        positions: points()
+            .map(|point| map_pos(pt.positions[point]).to_array())
+            .collect(),
+        normals,
+        uvs: corners
+            .iter()
+            .map(|&c| {
+                let [u, v] = pt.corner_uvs.get(c).copied().unwrap_or([0.0, 0.0]);
+                match coord_space {
+                    CoordSpace::BevyYUp => [u, 1.0 - v],
+                    CoordSpace::AuthoringZUp => [u, v],
+                }
+            })
+            .collect(),
+        tangents: Vec::new(),
+        custom_vec3_attrs: attributes
+            .iter()
+            .map(|(name, source)| {
+                let mut values = Vec::with_capacity(count);
+                match source {
+                    Some((AttrDomainIr::Corner, column)) => {
+                        column.extend_vec3s(corners.iter().copied(), &mut values);
+                    }
+                    Some((AttrDomainIr::Point, column)) => {
+                        column.extend_vec3s(points(), &mut values);
+                    }
+                    _ => values.resize(count, [0.; 3]),
+                }
+                ((*name).to_owned(), values)
+            })
+            .collect(),
+        indices,
     }
 }
 

@@ -13,6 +13,7 @@ use bevy_blender_nodes_core::{TriangulatedMeshPart, blender_dir_to_bevy, blender
 use bevy_blender_nodes_ir::{AttributeFormatIr, PackedMesh};
 use bevy_math::Vec3;
 use openpbr_core::expr::GENERATED_ATTRIBUTE;
+use std::collections::BTreeMap;
 
 /// Backing data source for a custom vertex attribute attached to a Bevy [`Mesh`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,13 +175,13 @@ fn insert_extra_attr_from_packed(
                             .collect()
                     },
                 );
-            insert_vec3_as_format(mesh, spec, &deltas);
+            insert_vec3_as_format(mesh, spec, deltas);
         }
         VertexAttrSource::CustomAttribute(attr_name) => {
             if let Some(found) = pm.custom_attributes.iter().find(|a| a.name == attr_name) {
                 insert_raw_packed_floats(mesh, spec, &found.data, found.format, vertex_count);
             } else if attr_name == GENERATED_ATTRIBUTE {
-                insert_vec3_as_format(mesh, spec, &blender_generated(&pm.positions));
+                insert_vec3_as_format(mesh, spec, blender_generated(&pm.positions));
             } else {
                 insert_zero_attribute(mesh, spec, vertex_count);
             }
@@ -190,22 +191,63 @@ fn insert_extra_attr_from_packed(
 
 /// Converts a runtime-triangulated procedural [`TriangulatedMeshPart`] (already in
 /// `CoordSpace::BevyYUp`) into a Bevy `0.20.1` [`Mesh`], populating all `extra_specs`.
+///
+/// Copies the buffers of `part`. Use [`triangulated_part_into_bevy_mesh`] when it is not needed
+/// afterwards.
 pub fn triangulated_part_to_bevy_mesh(
     part: &TriangulatedMeshPart,
     extra_specs: &[ExtraVertexAttrSpec],
 ) -> Mesh {
-    let mut mesh = Mesh::new(
+    let mut mesh = triangle_list();
+    insert_extra_attributes(&mut mesh, part, extra_specs);
+    let streams = TriangulatedMeshPart {
+        material_index: part.material_index,
+        positions: part.positions.clone(),
+        normals: part.normals.clone(),
+        uvs: part.uvs.clone(),
+        tangents: part.tangents.clone(),
+        custom_vec3_attrs: BTreeMap::new(),
+        indices: part.indices.clone(),
+    };
+    insert_streams(&mut mesh, streams);
+    mesh
+}
+
+/// As [`triangulated_part_to_bevy_mesh`], moving the buffers of `part` into the mesh.
+pub fn triangulated_part_into_bevy_mesh(
+    part: TriangulatedMeshPart,
+    extra_specs: &[ExtraVertexAttrSpec],
+) -> Mesh {
+    let mut mesh = triangle_list();
+    insert_extra_attributes(&mut mesh, &part, extra_specs);
+    insert_streams(&mut mesh, part);
+    mesh
+}
+
+fn triangle_list() -> Mesh {
+    Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    let vertex_count = part.positions.len();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, part.positions.clone());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, part.normals.clone());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, part.uvs.clone());
-    if part.tangents.len() == vertex_count {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, part.tangents.clone());
-    }
+    )
+}
 
+fn insert_streams(mesh: &mut Mesh, part: TriangulatedMeshPart) {
+    let vertex_count = part.positions.len();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, part.positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, part.normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, part.uvs);
+    if part.tangents.len() == vertex_count {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, part.tangents);
+    }
+    mesh.insert_indices(Indices::U32(part.indices));
+}
+
+fn insert_extra_attributes(
+    mesh: &mut Mesh,
+    part: &TriangulatedMeshPart,
+    extra_specs: &[ExtraVertexAttrSpec],
+) {
+    let vertex_count = part.positions.len();
     for spec in extra_specs {
         match spec.source {
             VertexAttrSource::CustomAttribute(attr_name) => {
@@ -219,23 +261,20 @@ pub fn triangulated_part_to_bevy_mesh(
                     } else {
                         vals.clone()
                     };
-                    insert_vec3_as_format(&mut mesh, spec, &converted);
+                    insert_vec3_as_format(mesh, spec, converted);
                 } else if attr_name == GENERATED_ATTRIBUTE {
                     let zup: Vec<[f32; 3]> =
                         part.positions.iter().map(|&[x, y, z]| [x, -z, y]).collect();
-                    insert_vec3_as_format(&mut mesh, spec, &blender_generated(&zup));
+                    insert_vec3_as_format(mesh, spec, blender_generated(&zup));
                 } else {
-                    insert_zero_attribute(&mut mesh, spec, vertex_count);
+                    insert_zero_attribute(mesh, spec, vertex_count);
                 }
             }
             VertexAttrSource::MorphTarget(_) => {
-                insert_zero_attribute(&mut mesh, spec, vertex_count);
+                insert_zero_attribute(mesh, spec, vertex_count);
             }
         }
     }
-
-    mesh.insert_indices(Indices::U32(part.indices.clone()));
-    mesh
 }
 
 /// Blender's Generated coordinates for Z-up `positions`: the automatic texture space spans
@@ -277,7 +316,7 @@ fn insert_zero_attribute(mesh: &mut Mesh, spec: &ExtraVertexAttrSpec, vertex_cou
     }
 }
 
-fn insert_vec3_as_format(mesh: &mut Mesh, spec: &ExtraVertexAttrSpec, vecs: &[[f32; 3]]) {
+fn insert_vec3_as_format(mesh: &mut Mesh, spec: &ExtraVertexAttrSpec, vecs: Vec<[f32; 3]>) {
     match spec.format {
         AttributeFormatIr::Float32 => {
             let out: Vec<f32> = vecs.iter().map(|v| v[0]).collect();
@@ -288,7 +327,7 @@ fn insert_vec3_as_format(mesh: &mut Mesh, spec: &ExtraVertexAttrSpec, vecs: &[[f
             mesh.insert_attribute(spec.attribute, out);
         }
         AttributeFormatIr::Float32x3 => {
-            mesh.insert_attribute(spec.attribute, vecs.to_vec());
+            mesh.insert_attribute(spec.attribute, vecs);
         }
         AttributeFormatIr::Float32x4 => {
             let out: Vec<[f32; 4]> = vecs.iter().map(|v| [v[0], v[1], v[2], 1.0]).collect();

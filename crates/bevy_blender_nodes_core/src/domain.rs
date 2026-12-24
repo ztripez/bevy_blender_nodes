@@ -276,6 +276,19 @@ impl AttrColumn {
         }
     }
 
+    /// A column of `n` elements that all hold `value`.
+    pub(crate) fn filled(value: AttrValue, n: usize) -> Self {
+        match value {
+            AttrValue::Float(v) => Self::Float(vec![v; n]),
+            AttrValue::Int(v) => Self::Int(vec![v; n]),
+            AttrValue::Bool(v) => Self::Bool(vec![v; n]),
+            AttrValue::Vec3(v) => Self::Vec3(vec![v; n]),
+            AttrValue::Color(v) => Self::Color(vec![v; n]),
+            AttrValue::Quat(v) => Self::Quat(vec![v; n]),
+            AttrValue::Mat4(v) => Self::Mat4(vec![v; n]),
+        }
+    }
+
     /// Retains only elements where `keep[i]` is `true`.
     #[must_use]
     pub fn filter_keep(&self, keep: &[bool]) -> Self {
@@ -292,50 +305,106 @@ impl AttrColumn {
 
     /// Appends `other_len` coerced elements from `other` onto `self`.
     pub fn extend_from(&mut self, other: &Self, other_len: usize) {
-        match self {
-            Self::Float(dst) => {
-                for i in 0..other_len {
-                    dst.push(other.get(i).as_f32());
-                }
+        match (&mut *self, other) {
+            (Self::Float(dst), Self::Float(src)) => extend_padded(dst, src, other_len, 0.0),
+            (Self::Int(dst), Self::Int(src)) => extend_padded(dst, src, other_len, 0),
+            (Self::Bool(dst), Self::Bool(src)) => extend_padded(dst, src, other_len, false),
+            (Self::Vec3(dst), Self::Vec3(src)) => extend_padded(dst, src, other_len, Vec3::ZERO),
+            (Self::Color(dst), Self::Color(src)) => extend_padded(dst, src, other_len, [0.0; 4]),
+            (Self::Quat(dst), Self::Quat(src)) => {
+                extend_padded(dst, src, other_len, Quat::IDENTITY);
             }
-            Self::Int(dst) => {
-                for i in 0..other_len {
-                    dst.push(other.get(i).as_i32());
-                }
+            (Self::Mat4(dst), Self::Mat4(src)) => {
+                extend_padded(dst, src, other_len, Mat4::IDENTITY);
             }
-            Self::Bool(dst) => {
+            _ => {
                 for i in 0..other_len {
-                    dst.push(other.get(i).as_bool());
-                }
-            }
-            Self::Vec3(dst) => {
-                for i in 0..other_len {
-                    dst.push(other.get(i).as_vec3());
-                }
-            }
-            Self::Color(dst) => {
-                for i in 0..other_len {
-                    dst.push(match other.get(i) {
-                        AttrValue::Color(rgba) => rgba,
-                        value => {
-                            let v = value.as_vec3();
-                            [v.x, v.y, v.z, 1.0]
-                        }
-                    });
-                }
-            }
-            Self::Quat(dst) => {
-                for i in 0..other_len {
-                    dst.push(other.get(i).as_quat());
-                }
-            }
-            Self::Mat4(dst) => {
-                for i in 0..other_len {
-                    dst.push(other.get(i).as_mat4());
+                    self.extend_value(other.get(i), 1);
                 }
             }
         }
     }
+
+    /// Appends `value`, coerced to this column's type, `n` times.
+    pub(crate) fn extend_value(&mut self, value: AttrValue, n: usize) {
+        let len = self.len() + n;
+        match self {
+            Self::Float(dst) => dst.resize(len, value.as_f32()),
+            Self::Int(dst) => dst.resize(len, value.as_i32()),
+            Self::Bool(dst) => dst.resize(len, value.as_bool()),
+            Self::Vec3(dst) => dst.resize(len, value.as_vec3()),
+            Self::Color(dst) => dst.resize(
+                len,
+                match value {
+                    AttrValue::Color(rgba) => rgba,
+                    value => {
+                        let v = value.as_vec3();
+                        [v.x, v.y, v.z, 1.0]
+                    }
+                },
+            ),
+            Self::Quat(dst) => dst.resize(len, value.as_quat()),
+            Self::Mat4(dst) => dst.resize(len, value.as_mat4()),
+        }
+    }
+
+    /// Appends the `n` elements an absent source column stands for.
+    pub(crate) fn extend_zeros(&mut self, n: usize) {
+        let len = self.len() + n;
+        match self {
+            Self::Float(dst) => dst.resize(len, 0.0),
+            Self::Int(dst) => dst.resize(len, 0),
+            Self::Bool(dst) => dst.resize(len, false),
+            Self::Vec3(dst) => dst.resize(len, Vec3::ZERO),
+            Self::Color(dst) => dst.resize(len, [0.0; 4]),
+            Self::Quat(dst) => dst.resize(len, Quat::IDENTITY),
+            Self::Mat4(dst) => dst.resize(len, Mat4::IDENTITY),
+        }
+    }
+
+    pub(crate) fn reserve(&mut self, n: usize) {
+        match self {
+            Self::Float(dst) => dst.reserve(n),
+            Self::Int(dst) => dst.reserve(n),
+            Self::Bool(dst) => dst.reserve(n),
+            Self::Vec3(dst) => dst.reserve(n),
+            Self::Color(dst) => dst.reserve(n),
+            Self::Quat(dst) => dst.reserve(n),
+            Self::Mat4(dst) => dst.reserve(n),
+        }
+    }
+
+    /// Appends the elements at `indices` as vectors, looking the column type up once.
+    pub(crate) fn extend_vec3s(
+        &self,
+        indices: impl Iterator<Item = usize>,
+        out: &mut Vec<[f32; 3]>,
+    ) {
+        macro_rules! each {
+            ($values:expr, $kind:ident, $zero:expr) => {
+                out.extend(indices.map(|i| {
+                    let value = $values.get(i).copied().unwrap_or($zero);
+                    AttrValue::$kind(value).as_vec3().to_array()
+                }))
+            };
+        }
+        match self {
+            Self::Float(v) => each!(v, Float, 0.0),
+            Self::Int(v) => each!(v, Int, 0),
+            Self::Bool(v) => each!(v, Bool, false),
+            Self::Vec3(v) => each!(v, Vec3, Vec3::ZERO),
+            Self::Color(v) => each!(v, Color, [0.0; 4]),
+            Self::Quat(v) => each!(v, Quat, Quat::IDENTITY),
+            Self::Mat4(v) => each!(v, Mat4, Mat4::IDENTITY),
+        }
+    }
+}
+
+/// Appends the first `len` elements of `src`, with `pad` for those it lacks.
+fn extend_padded<T: Copy>(dst: &mut Vec<T>, src: &[T], len: usize, pad: T) {
+    let end = dst.len() + len;
+    dst.extend_from_slice(&src[..len.min(src.len())]);
+    dst.resize(end, pad);
 }
 
 fn filter_slice<T: Copy>(src: &[T], keep: &[bool]) -> Vec<T> {
@@ -393,7 +462,48 @@ pub struct PointTable {
     pub face_smooth: Vec<bool>,
 }
 
+/// The transform of an instance, in the order Blender applies it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Frame {
+    translation: Vec3,
+    rotation: bevy_math::Mat3,
+    scale: Vec3,
+}
+
+impl Frame {
+    pub(crate) fn new(translation: Vec3, rotation_euler_xyz: Vec3, scale: Vec3) -> Self {
+        Self {
+            translation,
+            rotation: euler_xyz_to_mat3(rotation_euler_xyz),
+            scale,
+        }
+    }
+
+    pub(crate) fn point(&self, p: Vec3) -> Vec3 {
+        self.translation + self.rotation * (p * self.scale)
+    }
+
+    /// Turns the normal of a loose point. Meshes derive theirs from the moved faces.
+    pub(crate) fn normal(&self, n: Vec3) -> Vec3 {
+        (self.rotation * n).normalize_or_zero()
+    }
+}
+
 impl PointTable {
+    /// Moves the table to `frame`.
+    fn place(&mut self, frame: &Frame) {
+        for p in &mut self.positions {
+            *p = frame.point(*p);
+        }
+        if self.face_count() > 0 {
+            crate::primitives::recompute_vertex_normals(self);
+        } else {
+            for n in &mut self.normals {
+                *n = frame.normal(*n);
+            }
+        }
+    }
+
     /// Number of points/vertices (`POINT` domain size).
     pub fn len(&self) -> usize {
         self.positions.len()
@@ -981,18 +1091,9 @@ impl GeoData {
         rotation_euler_xyz: Vec3,
         scale: Vec3,
     ) -> Self {
-        let rot_m = euler_xyz_to_mat3(rotation_euler_xyz);
+        let frame = Frame::new(translation, rotation_euler_xyz, scale);
         for table in self.point_tables_mut() {
-            for p in &mut table.positions {
-                *p = translation + rot_m * (*p * scale);
-            }
-            if table.face_count() > 0 {
-                crate::primitives::recompute_vertex_normals(table);
-            } else {
-                for n in &mut table.normals {
-                    *n = (rot_m * *n).normalize_or_zero();
-                }
-            }
+            table.place(&frame);
         }
         if let Some(curve) = &self.curves {
             let splines = curve

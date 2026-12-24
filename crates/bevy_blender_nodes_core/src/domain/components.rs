@@ -1,11 +1,14 @@
 //! Keep independent mesh and cloud attribute domains through joins and field evaluation.
 
-use super::{AttrDomainIr, EvaluatedCurve, GeoData, InstanceSource, PointTable, retain_points};
-use crate::domain::FieldCtx;
+use super::{
+    AttrColumn, AttrDomainIr, AttrValue, EvaluatedCurve, Frame, GeoData, InstanceSource,
+    PointTable, retain_points,
+};
+use crate::domain::{AttributeMap, FieldCtx};
 use bevy_blender_nodes_ir::PrototypeCollectionIr;
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{borrow::Borrow, collections::BTreeMap, sync::Arc};
 
 /// Output component of Blender's Separate Components node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,13 +242,22 @@ impl GeoData {
     /// every level of inline instance nesting, and joins each result after the instances of its
     /// level, which keeps the existing instances first. Packed collection entries stay opaque.
     #[must_use]
-    pub fn map_real_geometry(self, mut f: impl FnMut(&Self) -> Self) -> Self {
+    pub fn map_real_geometry(&self, mut f: impl FnMut(&Self) -> Self) -> Self {
+        if self.instances.is_empty() {
+            return f(self);
+        }
+        self.clone().map_owned_real_geometry(|real| f(&real))
+    }
+
+    /// As [`Self::map_real_geometry`], for an operation that edits the geometry it is given.
+    #[must_use]
+    pub fn map_owned_real_geometry(self, mut f: impl FnMut(Self) -> Self) -> Self {
         self.map_real_levels(&mut f, &mut BTreeMap::new())
     }
 
     fn map_real_levels(
         mut self,
-        f: &mut impl FnMut(&Self) -> Self,
+        f: &mut impl FnMut(Self) -> Self,
         converted: &mut BTreeMap<*const Self, Arc<Self>>,
     ) -> Self {
         let mut instances = std::mem::take(&mut self.instances);
@@ -255,12 +267,12 @@ impl GeoData {
                 if let Some(cached) = converted.get(&key) {
                     Arc::clone_from(child, cached);
                 } else {
-                    *child = Arc::new((**child).clone().map_real_levels(f, converted));
+                    *child = Arc::new(take_shared(child).map_real_levels(f, converted));
                     converted.insert(key, Arc::clone(child));
                 }
             }
         }
-        let real = f(&self);
+        let real = f(self);
         if instances.is_empty() {
             return real;
         }
@@ -288,9 +300,7 @@ impl GeoData {
                 if let Some(cached) = converted.get(&key) {
                     Arc::clone_from(child, cached);
                 } else {
-                    let mapped = (**child)
-                        .clone()
-                        .map_references(f, converted, discard_packed);
+                    let mapped = take_shared(child).map_references(f, converted, discard_packed);
                     *child = Arc::new(mapped);
                     converted.insert(key, Arc::clone(child));
                 }
@@ -308,17 +318,33 @@ impl GeoData {
 
     /// Joins corresponding components in input order, preserving local point domains.
     #[must_use]
-    pub fn join(inputs: &[Self]) -> Self {
-        let meshes = inputs
+    pub fn join<G: Borrow<Self>>(inputs: &[G]) -> Self {
+        let members: Vec<_> = inputs
             .iter()
-            .filter_map(Self::mesh_points)
-            .filter(|p| !p.is_empty())
-            .collect::<Vec<_>>();
-        let clouds = inputs
-            .iter()
-            .filter_map(Self::cloud_points)
-            .filter(|p| !p.is_empty())
-            .collect::<Vec<_>>();
+            .map(|input| Member {
+                geometry: input.borrow(),
+                placement: None,
+            })
+            .collect();
+        Self::join_members(&members)
+    }
+
+    /// Joins geometries, some of which are still to be placed by an instance.
+    pub(super) fn join_members(members: &[Member<'_>]) -> Self {
+        let pieces = |table: fn(&Self) -> Option<&PointTable>| -> Vec<Piece<'_>> {
+            members
+                .iter()
+                .filter_map(|member| {
+                    Some(Piece {
+                        table: table(member.geometry)?,
+                        placement: member.placement.as_ref(),
+                    })
+                })
+                .filter(|piece| !piece.table.is_empty())
+                .collect()
+        };
+        let meshes = pieces(Self::mesh_points);
+        let clouds = pieces(Self::cloud_points);
         let mut result = Self::default();
         if meshes.is_empty() {
             result.points = join_tables(&clouds);
@@ -330,7 +356,7 @@ impl GeoData {
         }
         let mut splines = Vec::new();
         let mut bundles: Vec<&crate::volume::GeoBundle> = Vec::new();
-        for input in inputs {
+        for input in members.iter().map(|member| member.geometry) {
             result.instances.extend_from_slice(&input.instances);
             if let Some(curve) = &input.curves {
                 splines.extend_from_slice(&curve.splines);
@@ -355,34 +381,119 @@ impl GeoData {
     }
 }
 
-fn join_tables(tables: &[&PointTable]) -> PointTable {
-    let Some(first) = tables.first() else {
+/// The geometry in `shared`, copied only when something else still holds it. The caller replaces
+/// `shared` afterwards.
+fn take_shared(shared: &mut Arc<GeoData>) -> GeoData {
+    match Arc::get_mut(shared) {
+        Some(geometry) => std::mem::take(geometry),
+        None => GeoData::clone(shared),
+    }
+}
+
+/// One input of a join.
+pub(super) struct Member<'a> {
+    pub geometry: &'a GeoData,
+    /// Set for the contents of an instance. Only points and faces can be placed while joining.
+    pub placement: Option<Placement<'a>>,
+}
+
+/// What an instance does to its contents when it is realized.
+pub(super) struct Placement<'a> {
+    /// Transforms to apply in order: the frame of a packed object, then the instance's own.
+    pub frames: [Option<Frame>; 2],
+    /// Instance attributes, which fill the point attributes the contents lack.
+    pub attributes: &'a BTreeMap<String, AttrValue>,
+}
+
+impl<'a> Placement<'a> {
+    fn frames(&self) -> impl Iterator<Item = &Frame> {
+        self.frames.iter().flatten()
+    }
+
+    /// The instance attributes `table` does not have on any domain.
+    fn inherited(&self, table: &PointTable) -> Vec<(&'a str, AttrValue)> {
+        self.attributes
+            .iter()
+            .filter(|(name, _)| !table.attributes.keys().any(|(_, k)| k == *name))
+            .map(|(name, value)| (name.as_str(), *value))
+            .collect()
+    }
+}
+
+struct Piece<'a> {
+    table: &'a PointTable,
+    placement: Option<&'a Placement<'a>>,
+}
+
+impl Piece<'_> {
+    /// A copy of the table where its instance puts it.
+    fn to_table(&self) -> PointTable {
+        let mut table = self.table.clone();
+        if let Some(placement) = self.placement {
+            for (name, value) in placement.inherited(self.table) {
+                table.attributes.insert(
+                    (AttrDomainIr::Point, name.to_owned()),
+                    AttrColumn::filled(value, table.positions.len()),
+                );
+            }
+            for frame in placement.frames() {
+                table.place(frame);
+            }
+        }
+        table
+    }
+}
+
+fn join_tables(pieces: &[Piece<'_>]) -> PointTable {
+    let Some(first) = pieces.first() else {
         return PointTable::default();
     };
-    if tables.len() == 1 {
-        return (*first).clone();
+    if pieces.len() == 1 {
+        return first.to_table();
     }
-    let count = tables.iter().map(|t| t.len()).sum();
+    let total = |size: fn(&PointTable) -> usize| pieces.iter().map(|p| size(p.table)).sum();
+    let points: usize = total(PointTable::len);
+    let faces: usize = total(PointTable::face_count);
+    let corners: usize = total(|t| t.face_corners.len());
     let mut joined = PointTable {
-        is_point_cloud: first.is_point_cloud,
-        positions: Vec::with_capacity(count),
-        normals: Vec::with_capacity(count),
+        is_point_cloud: first.table.is_point_cloud,
+        positions: Vec::with_capacity(points),
+        normals: Vec::with_capacity(points),
+        edges: Vec::with_capacity(total(|t| t.edges.len())),
+        face_corners: Vec::with_capacity(corners),
+        face_materials: Vec::with_capacity(faces),
+        face_smooth: Vec::with_capacity(faces),
         ..PointTable::default()
     };
-    let has_radii = tables.iter().any(|t| !t.radii.is_empty());
-    for table in tables {
-        for (key, col) in &table.attributes {
-            joined
-                .attributes
-                .entry(key.clone())
-                .or_insert_with(|| col.zeros_like(0));
+    if faces > 0 {
+        joined.face_offsets.reserve(faces + 1);
+    }
+    let has_radii = pieces.iter().any(|p| !p.table.radii.is_empty());
+    let inherited: Vec<_> = pieces
+        .iter()
+        .map(|p| p.placement.map(|placement| placement.inherited(p.table)))
+        .collect();
+    for (piece, inherited) in pieces.iter().zip(&inherited) {
+        for (key, col) in &piece.table.attributes {
+            if !joined.attributes.contains_key(key) {
+                joined.attributes.insert(key.clone(), col.zeros_like(0));
+            }
+        }
+        for &(name, value) in inherited.iter().flatten() {
+            if !joined.attributes.has_column(AttrDomainIr::Point, name) {
+                joined.attributes.insert(
+                    (AttrDomainIr::Point, name.to_owned()),
+                    AttrColumn::filled(value, 0),
+                );
+            }
         }
     }
-    for table in tables {
-        let base = joined.len() as u32;
-        joined.positions.extend_from_slice(&table.positions);
-        joined.normals.extend_from_slice(&table.normals);
-        joined.normals.resize(joined.len(), Vec3::Z);
+    for (key, col) in &mut joined.attributes {
+        col.reserve(pieces.iter().map(|p| p.table.domain_len(key.0)).sum());
+    }
+    for (Piece { table, placement }, inherited) in pieces.iter().zip(&inherited) {
+        let base = joined.len();
+        joined.append_points(table, *placement);
         if has_radii {
             joined.radii.extend_from_slice(&table.radii);
             joined.radii.resize(joined.len(), 1.0);
@@ -391,41 +502,78 @@ fn join_tables(tables: &[&PointTable]) -> PointTable {
             let len = table.domain_len(key.0);
             if let Some(src) = table.attributes.get(key) {
                 dst.extend_from(src, len);
+            } else if key.0 == AttrDomainIr::Point
+                && let Some(&(_, value)) =
+                    inherited.iter().flatten().find(|(name, _)| *name == key.1)
+            {
+                dst.extend_value(value, len);
             } else {
-                dst.extend_from(&dst.zeros_like(len), len);
+                dst.extend_zeros(len);
             }
         }
-        joined
-            .edges
-            .extend(table.edges.iter().map(|[a, b]| [a + base, b + base]));
-        if table.face_count() > 0 {
-            let corner_base = joined.face_corners.len() as u32;
-            if joined.face_offsets.is_empty() {
-                joined.face_offsets.push(0);
-            }
-            joined
-                .face_offsets
-                .extend(table.face_offsets[1..].iter().map(|v| v + corner_base));
-            joined
-                .face_corners
-                .extend(table.face_corners.iter().map(|v| v + base));
-            // A mesh without UVs joins with zeros, wherever it comes in the join.
-            if !table.corner_uvs.is_empty() || !joined.corner_uvs.is_empty() {
-                joined.corner_uvs.resize(corner_base as usize, [0.0; 2]);
-                joined.corner_uvs.extend_from_slice(&table.corner_uvs);
-                joined
-                    .corner_uvs
-                    .resize(joined.face_corners.len(), [0.0; 2]);
-            }
-            joined
-                .face_materials
-                .extend_from_slice(&table.face_materials);
-            joined.face_materials.resize(joined.face_count(), 0);
-            joined.face_smooth.extend_from_slice(&table.face_smooth);
-            joined.face_smooth.resize(joined.face_count(), false);
-        }
+        joined.append_faces(table, base as u32);
     }
     joined
+}
+
+impl PointTable {
+    /// Appends the positions and normals of `table`, moved to where `placement` puts them.
+    fn append_points(&mut self, table: &Self, placement: Option<&Placement<'_>>) {
+        let base = self.len();
+        self.positions.extend_from_slice(&table.positions);
+        let frames = || placement.iter().flat_map(|p| p.frames());
+        for frame in frames() {
+            for p in &mut self.positions[base..] {
+                *p = frame.point(*p);
+            }
+        }
+        if placement.is_some() && table.face_count() > 0 {
+            crate::primitives::append_vertex_normals(
+                &self.positions[base..],
+                &table.face_offsets,
+                &table.face_corners,
+                &mut self.normals,
+            );
+        } else {
+            self.normals.extend_from_slice(&table.normals);
+            for frame in frames() {
+                for n in &mut self.normals[base..] {
+                    *n = frame.normal(*n);
+                }
+            }
+        }
+        self.normals.resize(self.len(), Vec3::Z);
+    }
+
+    /// Appends the edges and faces of `table`, whose first point is point `base` here.
+    fn append_faces(&mut self, table: &Self, base: u32) {
+        self.edges
+            .extend(table.edges.iter().map(|[a, b]| [a + base, b + base]));
+        if table.face_count() == 0 {
+            return;
+        }
+        let corner_base = self.face_corners.len() as u32;
+        if self.face_offsets.is_empty() {
+            self.face_offsets.push(0);
+        }
+        self.face_offsets
+            .extend(table.face_offsets[1..].iter().map(|v| v + corner_base));
+        self.face_corners
+            .extend(table.face_corners.iter().map(|v| v + base));
+        // A mesh without UVs joins with zeros, wherever it comes in the join.
+        if !table.corner_uvs.is_empty() || !self.corner_uvs.is_empty() {
+            let corners = self.face_corners.capacity();
+            self.corner_uvs
+                .reserve(corners.saturating_sub(self.corner_uvs.len()));
+            self.corner_uvs.resize(corner_base as usize, [0.0; 2]);
+            self.corner_uvs.extend_from_slice(&table.corner_uvs);
+            self.corner_uvs.resize(self.face_corners.len(), [0.0; 2]);
+        }
+        self.face_materials.extend_from_slice(&table.face_materials);
+        self.face_materials.resize(self.face_count(), 0);
+        self.face_smooth.extend_from_slice(&table.face_smooth);
+        self.face_smooth.resize(self.face_count(), false);
+    }
 }
 
 #[cfg(test)]

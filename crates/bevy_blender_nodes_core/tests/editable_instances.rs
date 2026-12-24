@@ -90,8 +90,10 @@ fn editable_static_sources_keep_frames_attributes_and_shared_references() {
         |_, _| Vec3::Z * FRAC_PI_2,
         |_, _| Vec3::splat(2.),
     );
-    let expected = scene.realize_instances(&collections, &meshes, |_| None);
-    let editable = scene.editable_instances(&collections, &meshes);
+    let expected = scene
+        .clone()
+        .realize_instances(&collections, &meshes, |_| None);
+    let editable = scene.clone().editable_instances(&collections, &meshes);
     assert_eq!(editable.instances.len(), 2);
     assert!(Arc::ptr_eq(
         inline(&editable.instances[0]),
@@ -134,8 +136,10 @@ fn sort_operates_on_local_source_fields_once_per_shared_object() {
             |_, _| Vec3::splat(2.),
         )
         .translate_instances(|i| i == 1, |_| Vec3::X, true);
-    let expected = picked.realize_instances(&collections, &meshes, |_| None);
-    let converted = picked.editable_instances(&collections, &meshes);
+    let expected = picked
+        .clone()
+        .realize_instances(&collections, &meshes, |_| None);
+    let converted = picked.clone().editable_instances(&collections, &meshes);
     let calls = std::cell::Cell::new(0);
     let sorted = converted.sort_elements(AttrDomainIr::Point, |g, i| {
         calls.set(calls.get() + 1);
@@ -161,13 +165,17 @@ fn sort_operates_on_local_source_fields_once_per_shared_object() {
 fn missing_sources_remain_packed_for_direct_callers() {
     let (collections, _) = library();
     let geometry = GeoData::from_collection("Rack", 2, true);
-    let converted = geometry.editable_instances(&collections, &BTreeMap::new());
+    let converted = geometry
+        .clone()
+        .editable_instances(&collections, &BTreeMap::new());
     assert!(matches!(
         converted.instances[1].source,
         InstanceSource::CollectionEntry { .. }
     ));
     assert_eq!(converted.instances[1].position_zup, Vec3::ZERO);
-    let untouched = geometry.editable_instances(&BTreeMap::new(), &BTreeMap::new());
+    let untouched = geometry
+        .clone()
+        .editable_instances(&BTreeMap::new(), &BTreeMap::new());
     assert_eq!(untouched.instances.len(), 2);
     assert_eq!(untouched.instances[0].position_zup, Vec3::ZERO);
 }

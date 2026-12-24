@@ -5,6 +5,7 @@
 
 use bevy_blender_nodes::CompiledNodeAsset;
 use bevy_blender_nodes_core::GeoData;
+use std::sync::Arc;
 
 pub mod cases;
 
@@ -15,9 +16,8 @@ where
     let params = A::default();
     let context = A::static_context();
     let cache = params.evaluate_creation(&context);
-    params
-        .evaluate_dynamic(&cache, &A::DynamicParams::default(), &context)
-        .output_geo
+    let scene = params.evaluate_dynamic(&cache, &A::DynamicParams::default(), &context);
+    Arc::unwrap_or_clone(scene.output_geo)
 }
 
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));

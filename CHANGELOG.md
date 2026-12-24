@@ -4,6 +4,9 @@
 
 - Generated plugins evaluate each shared field once per element instead of once per use, and nodes that need a whole domain (Blur Attribute, Accumulate Field, Evaluate on Domain, Field Average, Field Min & Max and Field Variance) run once per geometry instead of once per element. Results are unchanged. How much faster a rebuild gets depends on how often the graph reuses its fields; large node trees and those nodes gain the most. Regenerate plugins to benefit.
 - Reading a named attribute no longer allocates memory for each element.
+- Rebuilds no longer copy a mesh that nothing else reads. A node takes over the geometry of its input when it is the last to use it, Join Geometry and Realize Instances write into the result directly, and unchanged source meshes are shared. Results are unchanged. Assets that realize or join many meshes gain the most: about 1.4 to 1.8 times faster here, with far fewer allocations.
+- A generated plugin now fails to compile when it is paired with a runtime it was not generated for, with a message that asks to generate it again. Before, most such pairs compiled.
+- **Breaking:** `ComputedNodeOutput::output_geo` and `EvaluatedSceneOutput::output_geo` are now an `Arc<GeoData>`, as are the results of `StaticAssetContext::input_geo` and `object_geo`. `GeoData::realize_instances` and `editable_instances` take `self` by value. `CompiledNodeAsset` has a new required constant, `CODEGEN_VERSION`, which generated plugins fill in.
 - **Breaking for generated plugins and direct users of `bevy_blender_nodes_core`:** geometry operations now pass fields a `FieldCtx`, which dereferences to `GeoData`, where they passed `&GeoData`. Regenerate plugins together with the runtime.
 
 ## 0.2.0 · 2026-12-23

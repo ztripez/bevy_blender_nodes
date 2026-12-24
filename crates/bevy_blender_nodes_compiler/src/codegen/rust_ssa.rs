@@ -463,7 +463,7 @@ pub fn emit_evaluate_dynamic_body(bundle: &CompiledAssetBundle) -> String {
         .collect();
     let _ = writeln!(
         out,
-        "        ctx.assemble_scene_output_with_tangent_mask((*reg_{final_idx}).clone(), &param_lookup, Self::MORPH_TARGET_NAMES, &{tangent_mask:?})"
+        "        ctx.assemble_scene_output_with_tangent_mask(Arc::clone(&reg_{final_idx}), &param_lookup, Self::MORPH_TARGET_NAMES, &{tangent_mask:?})"
     );
     out
 }
@@ -578,7 +578,7 @@ fn emit_geo_instr_rust(
         );
         let _ = writeln!(
             out,
-            "                let reg_{bstart} = Arc::clone(&cur_geo);"
+            "                let reg_{bstart}: Arc<GeoData> = cur_geo;"
         );
         let _ = writeln!(
             out,
@@ -606,20 +606,21 @@ fn emit_geo_instr_rust(
 
 fn emit_geo_io_or_attr_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
     match instr {
-        GeoInstr::InputGeometry => Some("Arc::new(ctx.input_geo())".to_string()),
+        GeoInstr::InputGeometry => Some("ctx.input_geo()".to_string()),
         GeoInstr::EditableGeometry { geo } => Some(format!(
-            "Arc::new(reg_{}.editable_instances(&ctx.collections, &ctx.referenced_meshes))",
+            "Arc::new((*reg_{}).clone().editable_instances(&ctx.collections, &ctx.referenced_meshes))",
             geo.0
         )),
         GeoInstr::ObjectInfoGeometry {
             object_name,
             relative_transform,
         } => {
-            let transform = relative_transform.map_or_else(String::new, |matrix| {
-                format!(".in_object_space({matrix:?})")
-            });
-            Some(format!(
-                "Arc::new(ctx.object_geo({object_name:?}){transform})"
+            let object = format!("ctx.object_geo({object_name:?})");
+            Some(relative_transform.map_or_else(
+                || object.clone(),
+                |matrix| {
+                    format!("Arc::new(Arc::unwrap_or_clone({object}).in_object_space({matrix:?}))")
+                },
             ))
         }
         GeoInstr::CollectionInfo {
@@ -665,11 +666,17 @@ fn emit_geo_io_or_attr_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<S
             ))
         }
         GeoInstr::JoinGeometry { inputs } => {
+            if inputs.is_empty() {
+                return Some("Arc::new(GeoData::default())".to_string());
+            }
             let parts: Vec<String> = inputs
                 .iter()
-                .map(|r| format!("(*reg_{}).clone()", r.0))
+                .map(|r| format!("reg_{}.as_ref()", r.0))
                 .collect();
-            Some(format!("Arc::new(GeoData::join(&[{}]))", parts.join(", ")))
+            Some(format!(
+                "Arc::new(GeoData::join::<&GeoData>(&[{}]))",
+                parts.join(", ")
+            ))
         }
         GeoInstr::BoundingBoxMesh { geo, use_radius } => {
             let radius = call_scalar_as(*use_radius, kinds, RustValKind::Bool);
@@ -1047,6 +1054,11 @@ fn emit_element_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> 
     }
 }
 
+/// Element counts of the geometry `snap`, whose fields an instruction evaluates before it edits
+/// that geometry. Evaluating them first lets the instruction take the geometry over uncopied.
+const FACES: &str = "snap.points.face_count()";
+const INSTANCES: &str = "snap.instances.len()";
+
 fn face_field(reg: GeoReg, kinds: &[RustValKind], ty: RustValKind) -> String {
     call_field_as(reg, kinds, ty, "&snap", "AttrDomainIr::Face", "f")
 }
@@ -1261,14 +1273,14 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
                 |r| face_field(r, kinds, RustValKind::Bool),
             );
             Some(format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new((*snap).clone().triangulate_quads(bevy_blender_nodes::core::QuadSplit::{method:?}, |f| {sel})) }}",
+                "{{ let snap = Arc::clone(&reg_{}); let picks: Vec<bool> = (0..{FACES}).map(|f| {sel}).collect(); Arc::new(Arc::unwrap_or_clone(snap).triangulate_quads(bevy_blender_nodes::core::QuadSplit::{method:?}, |f| picks[f])) }}",
                 mesh.0
             ))
         }
         GeoInstr::FlipFaces { mesh, selection } => {
             let sel = face_selection(*selection, kinds);
             Some(format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new(flip_faces((*reg_{0}).clone(), |f| {sel})) }}",
+                "{{ let snap = Arc::clone(&reg_{}); let picks: Vec<bool> = (0..{FACES}).map(|f| {sel}).collect(); Arc::new(flip_faces(Arc::unwrap_or_clone(snap), |f| picks[f])) }}",
                 mesh.0
             ))
         }
@@ -1352,7 +1364,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
             let sel = face_selection(*selection, kinds);
             let sm = face_field(*shade_smooth, kinds, RustValKind::Bool);
             Some(format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new(set_shade_smooth((*reg_{0}).clone(), |f| {sel}, |f| {sm})) }}",
+                "{{ let snap = Arc::clone(&reg_{}); let picks: Vec<Option<bool>> = (0..{FACES}).map(|f| ({sel}).then(|| {sm})).collect(); Arc::new(set_shade_smooth(Arc::unwrap_or_clone(snap), |f| picks[f].is_some(), |f| picks[f] == Some(true))) }}",
                 mesh.0
             ))
         }
@@ -1364,7 +1376,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
             let sel = face_selection(*selection, kinds);
             let mi = face_field(*material_index, kinds, RustValKind::Int);
             Some(format!(
-                "Arc::new((*reg_{0}).clone().map_real_geometry(|snap| set_material_index(snap.clone(), |f| {sel}, |f| ({mi}).max(0) as u16)))",
+                "Arc::new((*reg_{}).clone().map_owned_real_geometry(|snap| {{ let picks: Vec<Option<u16>> = (0..{FACES}).map(|f| ({sel}).then(|| ({mi}).max(0) as u16)).collect(); set_material_index(snap, |f| picks[f].is_some(), |f| picks[f].unwrap_or_default()) }}))",
                 mesh.0
             ))
         }
@@ -1522,7 +1534,7 @@ fn emit_instance_pivot_op(
         |r| instance_field(r, kinds, RustValKind::Vec3),
     );
     format!(
-        "{{ let snap = Arc::clone(&reg_{0}); Arc::new((*reg_{0}).clone().{method}(|k| {sel}, |k| {vector}, |k| {origin}, {local_space})) }}",
+        "{{ let snap = Arc::clone(&reg_{}); let picks: Vec<Option<(Vec3, Vec3)>> = (0..{INSTANCES}).map(|k| ({sel}).then(|| ({vector}, {origin}))).collect(); Arc::new(Arc::unwrap_or_clone(snap).{method}(|k| picks[k].is_some(), |k| picks[k].unwrap_or_default().0, |k| picks[k].unwrap_or_default().1, {local_space})) }}",
         instances.0
     )
 }
@@ -1559,7 +1571,7 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
                 |sr| point_field(sr, kinds, RustValKind::Vec3),
             );
             format!(
-                "Arc::new((*reg_{0}).clone().map_real_geometry(|real| real.map_point_and_curve_components_ref(|pts_g| pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc}))))",
+                "Arc::new(reg_{}.map_real_geometry(|real| real.map_point_and_curve_components_ref(|pts_g| pts_g.instance_on_points({inst_opt}, |_, k| {sel}, {pick_instance}, |_, k| {idx}, |_, k| {rot}, |_, k| {sc}))))",
                 points.0
             )
         }
@@ -1575,7 +1587,7 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
             );
             let tr = instance_field(*translation, kinds, RustValKind::Vec3);
             format!(
-                "{{ let snap = Arc::clone(&reg_{0}); Arc::new((*reg_{0}).clone().translate_instances(|k| {sel}, |k| {tr}, {local_space})) }}",
+                "{{ let snap = Arc::clone(&reg_{}); let picks: Vec<Option<Vec3>> = (0..{INSTANCES}).map(|k| ({sel}).then(|| {tr})).collect(); Arc::new(Arc::unwrap_or_clone(snap).translate_instances(|k| picks[k].is_some(), |k| picks[k].unwrap_or_default(), {local_space})) }}",
                 instances.0
             )
         }
@@ -1615,7 +1627,7 @@ fn emit_geo_instance_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> String 
         } => {
             let levels = realization_depth(kinds, *selection, *realize_all, *depth);
             format!(
-                "{{ let snap = Arc::clone(&reg_{}); Arc::new(snap.realize_instances(&ctx.collections, &ctx.referenced_meshes, |k| {levels})) }}",
+                "{{ let snap = Arc::clone(&reg_{}); let levels: Vec<Option<i32>> = (0..{INSTANCES}).map(|k| {levels}).collect(); Arc::new(Arc::unwrap_or_clone(snap).realize_instances(&ctx.collections, &ctx.referenced_meshes, |k| levels[k])) }}",
                 geo.0
             )
         }

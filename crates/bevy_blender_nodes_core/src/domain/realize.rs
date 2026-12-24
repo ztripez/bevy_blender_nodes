@@ -1,16 +1,52 @@
 //! Realize references one level at a time, keeping deeper instances and their local frames.
 
-use super::{AttrColumn, AttrDomainIr, AttrValue, GeoData, InstanceSource, PlacedInstance};
+use super::components::{Member, Placement};
+use super::{AttrColumn, AttrDomainIr, AttrValue, Frame, GeoData, InstanceSource, PlacedInstance};
 use crate::{euler_xyz_to_mat3, quat_to_euler_xyz};
 use bevy_blender_nodes_ir::{MeshIr, PrototypeCollectionIr, PrototypeEntryIr, PrototypePivotIr};
 use bevy_math::{Mat4, Vec3};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 type Collections = BTreeMap<String, PrototypeCollectionIr>;
 
 struct Sources<'a> {
     collections: &'a Collections,
     meshes: &'a BTreeMap<String, MeshIr>,
+    /// Packed objects converted so far, each once per operation.
+    objects: RefCell<BTreeMap<&'a str, Arc<GeoData>>>,
+}
+
+/// The contents of one instance on their way into the result.
+enum Shape {
+    Owned(GeoData),
+    /// Shared points and faces that are copied straight into the join.
+    Placed {
+        source: Arc<GeoData>,
+        frames: [Option<Frame>; 2],
+        attributes: BTreeMap<String, AttrValue>,
+    },
+}
+
+impl Shape {
+    fn member(&self) -> Member<'_> {
+        match self {
+            Self::Owned(geometry) => Member {
+                geometry,
+                placement: None,
+            },
+            Self::Placed {
+                source,
+                frames,
+                attributes,
+            } => Member {
+                geometry: source,
+                placement: Some(Placement {
+                    frames: *frames,
+                    attributes,
+                }),
+            },
+        }
+    }
 }
 
 // Source identity excludes the placement, edits and per-instance attributes.
@@ -33,30 +69,23 @@ impl GeoData {
     /// Unavailable references supplied by direct callers remain packed.
     #[must_use]
     pub fn editable_instances(
-        &self,
+        mut self,
         collections: &BTreeMap<String, PrototypeCollectionIr>,
         meshes: &BTreeMap<String, MeshIr>,
     ) -> Self {
-        let sources = Sources {
-            collections,
-            meshes,
-        };
-        let mut output = self.clone();
+        let sources = Sources::new(collections, meshes);
         let mut cache = EditableCache::new();
-        for instance in &mut output.instances {
+        for instance in &mut self.instances {
             sources.make_editable(instance, &mut cache);
         }
-        output
+        self
     }
 
     /// Realize all inline geometry while keeping references to external collections intact.
     #[must_use]
     pub fn realize_inline_instances(self) -> Self {
-        let sources = Sources {
-            collections: &BTreeMap::new(),
-            meshes: &BTreeMap::new(),
-        };
-        sources.expand(self, &|_| usize::MAX)
+        let (collections, meshes) = (BTreeMap::new(), BTreeMap::new());
+        Sources::new(&collections, &meshes).expand(self, &|_| usize::MAX)
     }
 
     /// Evaluate the depth field once per original instance. `None` realizes every
@@ -68,16 +97,12 @@ impl GeoData {
     /// for each reachable level before it emits a call to this method.
     #[must_use]
     pub fn realize_instances(
-        &self,
+        self,
         collections: &BTreeMap<String, PrototypeCollectionIr>,
         meshes: &BTreeMap<String, MeshIr>,
         depth: impl Fn(usize) -> Option<i32>,
     ) -> Self {
-        let sources = Sources {
-            collections,
-            meshes,
-        };
-        sources.expand(self.clone(), &|index| {
+        Sources::new(collections, meshes).expand(self, &|index| {
             depth(index).map_or(usize::MAX, |v| v.max(0) as usize)
         })
     }
@@ -109,18 +134,10 @@ impl GeoData {
                     }
                     continue;
                 }
-                let col = match *value {
-                    AttrValue::Float(v) => AttrColumn::Float(vec![v; count]),
-                    AttrValue::Int(v) => AttrColumn::Int(vec![v; count]),
-                    AttrValue::Bool(v) => AttrColumn::Bool(vec![v; count]),
-                    AttrValue::Vec3(v) => AttrColumn::Vec3(vec![v; count]),
-                    AttrValue::Color(v) => AttrColumn::Color(vec![v; count]),
-                    AttrValue::Quat(v) => AttrColumn::Quat(vec![v; count]),
-                    AttrValue::Mat4(v) => AttrColumn::Mat4(vec![v; count]),
-                };
-                table
-                    .attributes
-                    .insert((AttrDomainIr::Point, name.clone()), col);
+                table.attributes.insert(
+                    (AttrDomainIr::Point, name.clone()),
+                    AttrColumn::filled(*value, count),
+                );
             }
         }
     }
@@ -243,6 +260,52 @@ fn rotation_and_scale(basis: bevy_math::Mat3) -> (bevy_math::Quat, Vec3) {
 }
 
 impl<'a> Sources<'a> {
+    fn new(collections: &'a Collections, meshes: &'a BTreeMap<String, MeshIr>) -> Self {
+        Self {
+            collections,
+            meshes,
+            objects: RefCell::default(),
+        }
+    }
+
+    /// The packed object `name` as geometry.
+    fn object(&self, name: &str) -> Option<Arc<GeoData>> {
+        let (name, mesh) = self.meshes.get_key_value(name)?;
+        let mut objects = self.objects.borrow_mut();
+        let geometry = objects
+            .entry(name)
+            .or_insert_with(|| Arc::new(GeoData::from_mesh_ir(mesh)));
+        Some(Arc::clone(geometry))
+    }
+
+    /// The contents of `instance` and their frame, when they can be placed while joining: points
+    /// and faces only, without an attribute that the instance would move to another domain.
+    fn direct(&self, instance: &PlacedInstance) -> Option<(Arc<GeoData>, Option<Frame>)> {
+        let (source, frame) = match &instance.source {
+            InstanceSource::InlineGeometry(geo) => (Arc::clone(geo), None),
+            InstanceSource::CollectionEntry { .. } => {
+                let entry = instance.entry(self.collections)?;
+                let (position, rotation, scale) = instance.local_frame(entry)?;
+                if entry.pivot != Some(PrototypePivotIr::Object) {
+                    return None;
+                }
+                let frame = Frame::new(position, rotation, scale);
+                (self.object(&entry.name)?, Some(frame))
+            }
+        };
+        let points_only = source.instances.is_empty()
+            && source.curves.is_none()
+            && source.named_grids.is_empty()
+            && source.bundle.is_none();
+        let keeps_domains = source.point_tables().all(|table| {
+            !table.attributes.keys().any(|(domain, name)| {
+                matches!(domain, AttrDomainIr::Edge | AttrDomainIr::Face)
+                    && instance.attributes.contains_key(name)
+            })
+        });
+        (points_only && keeps_domains).then_some((source, frame))
+    }
+
     fn make_editable(&self, instance: &mut PlacedInstance, cache: &mut EditableCache<'a>) {
         let (key, frame) = match &instance.source {
             InstanceSource::InlineGeometry(child) => {
@@ -313,6 +376,23 @@ impl<'a> Sources<'a> {
             .enumerate()
         {
             let levels = depth(i);
+            if levels > 0
+                && let Some((source, local)) = self.direct(&instance)
+            {
+                if !source.points.is_empty() || source.point_cloud.is_some() {
+                    let placed = Frame::new(
+                        instance.position_zup,
+                        instance.rotation_euler_zup,
+                        instance.scale_zup,
+                    );
+                    shapes.push(Shape::Placed {
+                        source,
+                        frames: [local, Some(placed)],
+                        attributes: instance.attributes,
+                    });
+                }
+                continue;
+            }
             let Some(mut contents) = levels
                 .checked_sub(1)
                 .and_then(|n| self.contents(&instance, n))
@@ -330,7 +410,7 @@ impl<'a> Sources<'a> {
                 || contents.point_cloud.is_some()
                 || contents.curves.is_some()
             {
-                shapes.push(contents);
+                shapes.push(Shape::Owned(contents));
             }
         }
         // Blender keeps the unselected (including depth-zero) instances first.
@@ -344,13 +424,18 @@ impl<'a> Sources<'a> {
             && output.curves.is_none()
             && let [shape] = shapes.as_mut_slice()
         {
+            let mut shape = match shape {
+                Shape::Owned(geometry) => std::mem::take(geometry),
+                Shape::Placed { .. } => GeoData::join_members(&[shape.member()]),
+            };
             output.points = std::mem::take(&mut shape.points);
             output.point_cloud = shape.point_cloud.take();
             output.curves = shape.curves.take();
             return output;
         }
-        shapes.insert(0, output);
-        GeoData::join(&shapes)
+        shapes.insert(0, Shape::Owned(output));
+        let members: Vec<_> = shapes.iter().map(Shape::member).collect();
+        GeoData::join_members(&members)
     }
 
     fn contents(&self, instance: &PlacedInstance, remaining: usize) -> Option<GeoData> {
@@ -374,7 +459,7 @@ impl<'a> Sources<'a> {
                 let child = self.collections.get(&entry.name)?;
                 GeoData::from_collection(&entry.name, child.entries.len(), true)
             }
-            PrototypePivotIr::Object => GeoData::from_mesh_ir(self.meshes.get(&entry.name)?),
+            PrototypePivotIr::Object => Arc::unwrap_or_clone(self.object(&entry.name)?),
         };
         Some(descend(geo).transform_geometry(position, rotation, scale))
     }

@@ -31,7 +31,7 @@ use std::{
     fs,
     marker::PhantomData,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 /// Filesystem configuration pointing [`crate::CompiledNodePlugin`] to an extracted asset pack
@@ -191,6 +191,16 @@ pub struct StaticAssetContext {
     pub fonts: BTreeMap<String, bevy_blender_nodes_ir::FontIr>,
     /// Volumes of the `.vdb` files read by `Import VDB`, keyed by path.
     pub volume_files: BTreeMap<String, Arc<GeoData>>,
+    /// The input mesh and referenced meshes as geometry, converted on first use.
+    pub converted: ConvertedMeshes,
+}
+
+/// Meshes of a [`StaticAssetContext`] that an evaluation has converted to [`GeoData`]. Every
+/// evaluation of the asset shares them.
+#[derive(Debug, Default)]
+pub struct ConvertedMeshes {
+    input: OnceLock<Arc<GeoData>>,
+    objects: Mutex<BTreeMap<String, Arc<GeoData>>>,
 }
 
 impl StaticAssetContext {
@@ -225,6 +235,7 @@ impl StaticAssetContext {
                     (path.clone(), Arc::new(geo))
                 })
                 .collect(),
+            converted: ConvertedMeshes::default(),
         })
     }
 
@@ -239,21 +250,37 @@ impl StaticAssetContext {
     }
 
     /// Returns the root object's base [`GeoData`] feeding `NodeGroupInput.Geometry`.
-    pub fn input_geo(&self) -> GeoData {
-        self.input_mesh
-            .as_ref()
-            .map_or_else(GeoData::default, GeoData::from_mesh_ir)
+    pub fn input_geo(&self) -> Arc<GeoData> {
+        let geometry = self.converted.input.get_or_init(|| {
+            Arc::new(
+                self.input_mesh
+                    .as_ref()
+                    .map_or_else(GeoData::default, GeoData::from_mesh_ir),
+            )
+        });
+        Arc::clone(geometry)
     }
 
     /// Resolves a `GeometryNodeObjectInfo` reference by object name (checking curves, then meshes).
-    pub fn object_geo(&self, name: &str) -> GeoData {
+    pub fn object_geo(&self, name: &str) -> Arc<GeoData> {
         if let Some(curve) = self.referenced_curves.get(name) {
-            GeoData::from_curves(Arc::clone(curve))
-        } else if let Some(mesh) = self.referenced_meshes.get(name) {
-            GeoData::from_mesh_ir(mesh)
-        } else {
-            GeoData::default()
+            return Arc::new(GeoData::from_curves(Arc::clone(curve)));
         }
+        let Some(mesh) = self.referenced_meshes.get(name) else {
+            return Arc::default();
+        };
+        // A panic during a conversion leaves the map without that entry, so it stays usable.
+        let mut objects = self
+            .converted
+            .objects
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(geometry) = objects.get(name) {
+            return Arc::clone(geometry);
+        }
+        let geometry = Arc::new(GeoData::from_mesh_ir(mesh));
+        objects.insert(name.to_owned(), Arc::clone(&geometry));
+        geometry
     }
 
     /// Resolves a `GeometryNodeCollectionInfo` reference into a [`GeoData`] collection stream.
@@ -297,7 +324,7 @@ impl StaticAssetContext {
     /// Bevy-ready [`EvaluatedSceneOutput`].
     pub fn assemble_scene_output(
         &self,
-        output_geo: GeoData,
+        output_geo: impl Into<Arc<GeoData>>,
         param_lookup: &dyn Fn(&str) -> f32,
         morph_target_names: &[&str],
     ) -> EvaluatedSceneOutput {
@@ -314,11 +341,12 @@ impl StaticAssetContext {
     /// Packed prototypes retain their authored vertex data.
     pub fn assemble_scene_output_with_tangent_mask(
         &self,
-        output_geo: GeoData,
+        output_geo: impl Into<Arc<GeoData>>,
         param_lookup: &dyn Fn(&str) -> f32,
         morph_target_names: &[&str],
         tangent_mask: &[bool],
     ) -> EvaluatedSceneOutput {
+        let output_geo = output_geo.into();
         let Some(root_mat4) = self.eval_root_mat4(param_lookup) else {
             return EvaluatedSceneOutput {
                 procedural_meshes: Vec::new(),
@@ -633,8 +661,9 @@ pub struct EvaluatedSceneOutput {
     pub procedural_meshes: Vec<TriangulatedMeshPart>,
     /// Placed mesh instances (both collection parts and procedural mesh slices).
     pub placed_parts: Vec<EvaluatedPartInstance>,
-    /// Raw evaluated [`GeoData`] (point cloud, splines, instances, and named attributes).
-    pub output_geo: GeoData,
+    /// Raw evaluated [`GeoData`] (point cloud, splines, instances, and named attributes), shared
+    /// with the creation cache when no dynamic instruction changes it.
+    pub output_geo: Arc<GeoData>,
 }
 
 /// Resource storing once-uploaded `BBNDPK02` [`Mesh`] handles, base [`StandardMaterial`]s, and
