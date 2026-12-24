@@ -8,6 +8,7 @@ pub use openpbr_core as openpbr;
 pub mod mesh;
 mod occlusion;
 pub mod pack;
+pub mod rebuild;
 pub mod runtime;
 
 pub use mesh::{
@@ -20,6 +21,7 @@ pub use pack::{
     EmbeddedTextureSlot, EvaluatedMeshSource, EvaluatedPartInstance, EvaluatedSceneOutput,
     LoadedAssetPack, StaticAssetContext, load_asset_pack_into_world,
 };
+pub use rebuild::{RebuildMode, RebuildPending};
 pub use runtime::{
     CompiledNodeAsset, CompiledNodePlugin, ComputedNodeOutput, ManagedProceduralChild,
     ProceduralAssetRebuilt,

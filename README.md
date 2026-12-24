@@ -98,6 +98,27 @@ fn main() {
 
 Provide a camera and lighting in your host scene. The generated crate's `src/lib.rs` lists the exact fields on the creation and dynamic components. Changing creation parameters rebuilds the asset. The dynamic component supplies inputs used by the downstream pose and material stages.
 
+**Rebuilding without holding up the frame.** By default an asset rebuilds inside `Update`, and the new geometry is there in the same frame. A large asset can take longer than a frame. Give it `RebuildMode::Background` to evaluate it on Bevy's async compute threads instead. It keeps its current geometry until the new one is ready, and carries a `RebuildPending` component meanwhile. `ProceduralAssetRebuilt` is triggered when a creation rebuild is on show.
+
+```rust
+use bevy_blender_nodes::RebuildMode;
+
+commands.spawn((CableCreationParams::default(), RebuildMode::Background));
+
+// Or for every cable, after adding the plugin:
+app.register_required_components_with::<CableCreationParams, _>(|| RebuildMode::Background);
+```
+
+You can also evaluate an asset yourself, on any thread and without an app. `evaluate` returns the meshes and placed parts:
+
+```rust
+use bevy_blender_nodes::CompiledNodeAsset;
+
+let scene = CableCreationParams::default().evaluate(&CableDynamicParams::default());
+```
+
+`RebuildMode` and `CompiledNodeAsset` come from the `bevy_blender_nodes` crate, so add the runtime to your game's dependencies as well. Background rebuilds need Bevy's `multi_threaded` feature, which is on by default.
+
 **Driving a timeline.** If the output uses Scene Time, the plugin exposes a floating-point `scene_frame` input. Set it on each asset to drive growth or replay a saved frame. Fractional frames work. Seconds uses the Blender scene's effective frame rate. A graph that changes copy counts or element order with time places the frame on the creation component, so advancing it rebuilds geometry. The host application controls when it advances.
 
 ## Scope and verification

@@ -106,7 +106,7 @@ The colours, textures and material values your shader nodes compute match Blende
 
 A rebuild costs about as much as the same graph costs in Blender, and it runs on the CPU.
 
-- Expect the game to change geometry inputs on spawn or on an edit, not every frame on a heavy graph.
+- Expect the game to change geometry inputs on spawn or on an edit, not every frame on a heavy graph. The game can also rebuild an asset [in the background](../README.md#compile-your-own-object), so that a heavy one does not hold up a frame. It then shows its new shape a little later.
 - Material-only inputs are cheap to change at any time.
 - Repeat zones and Simulation zones re-run in full on each rebuild. Keep their iteration counts reasonable.
 - Instance repeated parts rather than realizing them where you can. Shared meshes stay shared in the game.

@@ -8,21 +8,25 @@ use super::{
 use crate::domain::AttributeMap;
 use bevy_math::{Mat4, Quat, Vec3};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
-    sync::atomic::{AtomicU64, Ordering},
 };
 
-static EVAL_EPOCH: AtomicU64 = AtomicU64::new(1);
-
-/// Advances the per-evaluation cache epoch so thread-local mesh topology caches stay isolated across runs.
-pub fn bump_eval_epoch() {
-    EVAL_EPOCH.fetch_add(1, Ordering::Relaxed);
+thread_local! {
+    /// Belongs to the thread, like the caches it guards: an evaluation stays on one thread, and
+    /// others running at the same time must not clear its caches.
+    static EVAL_EPOCH: Cell<u64> = const { Cell::new(1) };
 }
 
-/// Returns the active evaluation epoch counter.
+/// Advances this thread's cache epoch, so that evaluations do not read each other's cached mesh
+/// topology.
+pub fn bump_eval_epoch() {
+    EVAL_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+}
+
+/// This thread's evaluation epoch.
 pub fn eval_epoch() -> u64 {
-    EVAL_EPOCH.load(Ordering::Relaxed)
+    EVAL_EPOCH.with(Cell::get)
 }
 
 /// Marks that a geometry step finished on this thread, so caches stop trusting table addresses.

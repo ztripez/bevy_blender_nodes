@@ -35,5 +35,9 @@ openpbr-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+# Background rebuilds leave the frame only with threads.
+bevy = { workspace = true, features = ["multi_threaded"] }
+
 [lints]
 workspace = true

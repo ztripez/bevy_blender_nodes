@@ -1056,3 +1056,25 @@ fn value_to_string_formats_each_list_item_in_both_backends() {
     let geo = both("list_text");
     assert_eq!(ints(&geo, Domain::Point, "parsed"), [0, 3, 6, 0, 0, 0]);
 }
+
+/// Background rebuilds evaluate several assets at once, on threads that keep caches between them.
+#[test]
+fn evaluations_on_several_threads_do_not_disturb_each_other() {
+    let names: Vec<String> = cases::all()
+        .into_iter()
+        .map(|case| case.project.asset_name)
+        .collect();
+    let evaluate = |name: &String| format!("{:?}", generated(name));
+    let expected: Vec<String> = names.iter().map(evaluate).collect();
+    std::thread::scope(|scope| {
+        for thread in 0..4 {
+            let (names, expected) = (&names, &expected);
+            scope.spawn(move || {
+                for i in 0..names.len() {
+                    let case = (i + thread * names.len() / 4) % names.len();
+                    assert_eq!(evaluate(&names[case]), expected[case], "{}", names[case]);
+                }
+            });
+        }
+    });
+}
