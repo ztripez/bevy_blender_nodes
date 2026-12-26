@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 · 2026-12-26
 
 - The game can give each asset its own input mesh, for example the polygon of a building lot. Put the new `ProceduralInputGeometry` component on an asset's root entity, and its graph receives that mesh in place of the exported object's, with any attributes that you set on points, edges, faces or corners. Inserting, replacing or removing the component rebuilds the asset, immediately or in the background. An asset without it works as before.
 - `CompiledNodeAsset::evaluate_with_input` does the same without a Bevy app. To run the two stages separately, give both the context `static_context().with_input(&input)`.
