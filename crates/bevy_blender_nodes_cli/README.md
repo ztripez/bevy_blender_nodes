@@ -1,6 +1,6 @@
 # `bevy_blender_nodes_cli`
 
-Command-line compiler, validator, and MaterialX inspector for [`bevy_blender_nodes`](https://github.com/Ztripez/bevy_blender_nodes) (`0.3.0-alpha.1`) targeting **Bevy `0.20.1`**.
+Command-line compiler, validator, and MaterialX inspector for [`bevy_blender_nodes`](https://github.com/Ztripez/bevy_blender_nodes) (`0.3.0-alpha.2`) targeting **Bevy `0.20.1`**.
 
 ## Subcommands
 

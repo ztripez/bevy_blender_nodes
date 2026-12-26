@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0-alpha.2 · 2026-12-26
+
+- Fixed a syntax error that prevented the node coverage script from running.
+- Removed an unused modifier parser and simplified geometry expressions for Rust 1.101 Clippy.
+
 ## 0.3.0-alpha.1 · 2026-12-26
 
 This preview follows the swarm-matrix-parity branch. It does not include all changes from the stable 0.2.2 line. Use its matching compiler and runtime together.
