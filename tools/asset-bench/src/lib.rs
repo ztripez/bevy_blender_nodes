@@ -47,7 +47,7 @@ struct Oracle {
 
 /// Runs the registered plugin through the artist's 47, 703, 47 seed sequence on one ECS entity.
 /// The first callback sets the generated Seed and Export sockets inputs. The second drives Bend
-/// and Wilt on a visible entity, preserving its creation cache between pose samples.
+/// and Wilt on a visible entity, which keeps the geometry that no pose sample changes.
 ///
 /// # Errors
 ///

@@ -3,8 +3,8 @@
 use super::{link, node, sock};
 use anyhow::Result;
 use bevy_blender_nodes_compiler::{
-    analyze_project, codegen::generate_plugin, default_param_map, eval_creation_boundary,
-    eval_dynamic_from_boundary, eval_full_geometry,
+    RegionCache, analyze_project, codegen::generate_plugin, default_param_map, eval_full_geometry,
+    eval_regions,
 };
 use bevy_blender_nodes_core::{
     AttrColumn, AttrValue, EvaluatedCurve, GeoData, InstanceSource, curve_to_mesh, curve_to_points,
@@ -135,10 +135,11 @@ fn linked_selection_amount_and_duplicate_index_match_blender() -> Result<()> {
         bundle.report.diagnostics
     );
     let params = default_param_map(&input);
-    let cache = eval_creation_boundary(&bundle, &params);
+    let mut cache = RegionCache::default();
+    eval_regions(&bundle, &mut cache, &params);
     for copies in [
         eval_full_geometry(&bundle, &params),
-        eval_dynamic_from_boundary(&bundle, &cache, &params),
+        eval_regions(&bundle, &mut cache, &params),
     ] {
         assert_eq!(
             copies.points.positions,
@@ -186,10 +187,11 @@ fn point_fields_control_edge_copies_and_endpoint_indices_follow_each_copy() {
         bundle.report.diagnostics
     );
     let params = default_param_map(&input);
-    let cache = eval_creation_boundary(&bundle, &params);
+    let mut cache = RegionCache::default();
+    eval_regions(&bundle, &mut cache, &params);
     for copies in [
         eval_full_geometry(&bundle, &params),
-        eval_dynamic_from_boundary(&bundle, &cache, &params),
+        eval_regions(&bundle, &mut cache, &params),
     ] {
         assert_eq!(copies.points.edges, [[0, 1], [2, 3]]);
         integers(&copies, Domain::Point, "member", &[0, 0, 1, 1]);

@@ -5,8 +5,8 @@
 use super::{link, mod_input, node, sock};
 use anyhow::{Context, Result};
 use bevy_blender_nodes_compiler::{
-    analyze_project, codegen::generate_plugin, default_param_map, eval_creation_boundary,
-    eval_dynamic_from_boundary, eval_full_geometry,
+    RegionCache, analyze_project, codegen::generate_plugin, default_param_map, eval_full_geometry,
+    eval_regions,
 };
 use bevy_blender_nodes_core::InstanceSource;
 use bevy_blender_nodes_ir::{
@@ -311,12 +311,13 @@ fn collections_are_bound_at_export_but_selectors_remain_parameters() -> Result<(
     );
     let files = generate_plugin(&bundle, "test_studio", None, None)?;
     assert!(!files.lib_rs.contains("pub parts:"));
-    let cache = eval_creation_boundary(&bundle, &params);
+    let mut cache = RegionCache::default();
+    eval_regions(&bundle, &mut cache, &params);
     for (alternate, separate, expected) in [(0., 1., 1), (1., 1., 2), (1., 0., 1), (0., 1., 1)] {
         params.insert("Alternate".into(), alternate);
         params.insert("Separate".into(), separate);
         let full = eval_full_geometry(&bundle, &params);
-        let split = eval_dynamic_from_boundary(&bundle, &cache, &params);
+        let split = eval_regions(&bundle, &mut cache, &params);
         assert_eq!(full.instances.len(), expected);
         assert_eq!(split.instances.len(), expected);
     }
@@ -635,8 +636,9 @@ fn fields_control_the_original_instance_domain_and_keep_site_attributes() -> Res
     for (full, expected) in [(0., 1), (1., 2), (0., 1)] {
         let mut params = default_param_map(&project);
         params.insert("Full".into(), full);
-        let cache = eval_creation_boundary(&bundle, &params);
-        let g = eval_dynamic_from_boundary(&bundle, &cache, &params);
+        let mut cache = RegionCache::default();
+        eval_regions(&bundle, &mut cache, &params);
+        let g = eval_regions(&bundle, &mut cache, &params);
         assert_eq!(g.instances.len(), 3 - expected);
         assert_eq!(g.points.face_count(), expected);
         assert_eq!(g.points.len(), expected * 3);

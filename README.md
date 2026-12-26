@@ -107,7 +107,7 @@ fn main() {
 }
 ```
 
-Provide a camera and lighting in your host scene. The generated crate's `src/lib.rs` lists the exact fields on the creation and dynamic components. Changing creation parameters rebuilds the asset. The dynamic component supplies inputs used by the downstream pose and material stages.
+Provide a camera and lighting in your host scene. The generated crate's `src/lib.rs` lists the exact fields on the creation and dynamic components. Creation parameters change what the asset is made of. Dynamic parameters only pose it or change its materials. After a change, only the nodes that depend on it are evaluated again.
 
 **Rebuilding without holding up the frame.** By default an asset rebuilds inside `Update`, and the new geometry is there in the same frame. A large asset can take longer than a frame. Give it `RebuildMode::Background` to evaluate it on Bevy's async compute threads instead. It keeps its current geometry until the new one is ready, and carries a `RebuildPending` component meanwhile. `ProceduralAssetRebuilt` is triggered when a creation rebuild is on show.
 
@@ -127,6 +127,36 @@ use bevy_blender_nodes::CompiledNodeAsset;
 
 let scene = CableCreationParams::default().evaluate(&CableDynamicParams::default());
 ```
+
+To evaluate the same asset again with other values, use a `GraphEvaluator`. Like the plugin, it keeps the geometry that the change does not affect:
+
+```rust
+use bevy_blender_nodes::{AssetInputs, GraphEvaluator};
+
+let mut evaluator = GraphEvaluator::<CableCreationParams>::default();
+let mut inputs = AssetInputs::new(CableCreationParams::default(), CableDynamicParams::default());
+let first = evaluator.evaluate(inputs.clone());
+inputs.creation.sag = 0.4;
+let second = evaluator.evaluate(inputs);
+```
+
+**Attaching game logic to parts.** Each part of an asset is a child entity of its root, with a `ProceduralInstance` component that holds the part's name and instance attributes. When the asset is rebuilt, a part that is still there keeps its entity, together with every component and child that the game gave it. A part that is gone is despawned. Parts are recognized by the integer attribute `id` of their instance, which Blender's **Set ID** node writes, or otherwise by their name and their position among the parts with that name. Set an ID in the graph if parts can be added or removed anywhere but at the end.
+
+```rust
+use bevy_blender_nodes::{ProceduralInstance, ProceduralOverride};
+
+fn light_the_lamps(mut commands: Commands, parts: Query<(Entity, &ProceduralInstance), Added<ProceduralInstance>>) {
+    for (part, instance) in &parts {
+        if &*instance.name == "Lamp" {
+            commands.entity(part).insert(Burning).with_child(PointLight::default());
+        }
+    }
+}
+```
+
+The graph decides where a part is and whether it is visible. To move or hide one yourself, give it a `ProceduralOverride`. It stays in effect through rebuilds, and removing it returns the part to its generated pose.
+
+**Ordering systems.** The plugin works in `Update`, in the order of `ProceduralSet`. Put systems that write parameters in `ProceduralSet::Inputs` to see the change in the same frame, and run systems that read parts or `ComputedNodeOutput` after `ProceduralSet::Reconcile`.
 
 **Giving an asset its own input mesh.** An asset starts from the mesh of the Blender object it was exported from. A game can replace that mesh for each entity, for example to fit a building to its lot. `ProceduralInputGeometry` takes a mesh in Blender's units and axes (metres, Z up), with attributes that the graph reads by name:
 
@@ -154,7 +184,7 @@ commands.spawn((HouseCreationParams::default(), input));
 
 Faces can have any number of corners, and `edges` must hold every side of every face. Set `shade_smooth` for faces that are not flat. A mesh that breaks a rule is an error that names the rule. Insert a new value to rebuild the asset, or remove the component to return to the exported mesh. `evaluate_with_input` does the same without an app. In Blender, model the graph on a placeholder object with the same attributes.
 
-`RebuildMode`, `ProceduralInputGeometry` and `CompiledNodeAsset` come from the `bevy_blender_nodes` crate, so add the runtime to your game's dependencies as well. Background rebuilds need Bevy's `multi_threaded` feature, which is on by default.
+All these types come from the `bevy_blender_nodes` crate, so add the runtime to your game's dependencies as well. Background rebuilds need Bevy's `multi_threaded` feature, which is on by default.
 
 **Driving a timeline.** If the output uses Scene Time, the plugin exposes a floating-point `scene_frame` input. Set it on each asset to drive growth or replay a saved frame. Fractional frames work. Seconds uses the Blender scene's effective frame rate. A graph that changes copy counts or element order with time places the frame on the creation component, so advancing it rebuilds geometry. The host application controls when it advances.
 

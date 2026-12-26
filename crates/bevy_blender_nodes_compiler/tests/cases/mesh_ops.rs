@@ -1,10 +1,10 @@
-//! Compiler, interpreter, two-stage evaluation, and codegen tests for Track 2 mesh primitives,
+//! Compiler, interpreter, evaluation by region, and codegen tests for Track 2 mesh primitives,
 //! mesh topology queries, and mesh operations.
 
 use super::{link, node, sock};
 use bevy_blender_nodes_compiler::{
-    analyze_project, default_param_map, eval_creation_boundary, eval_dynamic_from_boundary,
-    eval_full_geometry, generate_bevy_plugin_crate,
+    RegionCache, analyze_project, default_param_map, eval_full_geometry, eval_regions,
+    generate_bevy_plugin_crate,
 };
 use bevy_blender_nodes_core::{AttrColumn, GeoData};
 use bevy_blender_nodes_ir::{AttrDomainIr, GeoTreeIr, NodeSocketIr, ProjectIr, SocketValue};
@@ -100,8 +100,9 @@ fn eval_store_prim_attr(
     );
     let params = default_param_map(&project);
     let full = eval_full_geometry(&bundle, &params);
-    let boundary = eval_creation_boundary(&bundle, &params);
-    let staged = eval_dynamic_from_boundary(&bundle, &boundary, &params);
+    let mut boundary = RegionCache::default();
+    eval_regions(&bundle, &mut boundary, &params);
+    let staged = eval_regions(&bundle, &mut boundary, &params);
     assert_eq!(full.points.positions, staged.points.positions);
     assert_eq!(full.points.face_offsets, staged.points.face_offsets);
     assert_eq!(full.points.face_corners, staged.points.face_corners);
@@ -312,7 +313,7 @@ fn mesh_circle_triangle_fan_matches_blender_indices() {
     assert_eq!(&geo.points.face_corners[0..3], &[0, 1, 4]);
 }
 
-fn run_two_stage_and_codegen(name: &str, tree: GeoTreeIr) -> GeoData {
+fn run_regions_and_codegen(name: &str, tree: GeoTreeIr) -> GeoData {
     let mut project = ProjectIr::new(name, &tree.name);
     project.geo_trees.insert(tree.name.clone(), tree);
     let bundle = analyze_project(&project);
@@ -323,8 +324,9 @@ fn run_two_stage_and_codegen(name: &str, tree: GeoTreeIr) -> GeoData {
     );
     let params = default_param_map(&project);
     let full = eval_full_geometry(&bundle, &params);
-    let boundary = eval_creation_boundary(&bundle, &params);
-    let staged = eval_dynamic_from_boundary(&bundle, &boundary, &params);
+    let mut boundary = RegionCache::default();
+    eval_regions(&bundle, &mut boundary, &params);
+    let staged = eval_regions(&bundle, &mut boundary, &params);
     assert_eq!(full.points.positions, staged.points.positions);
     assert_eq!(full.points.edges, staged.points.edges);
     assert_eq!(full.points.face_offsets, staged.points.face_offsets);
@@ -346,7 +348,7 @@ fn run_two_stage_and_codegen(name: &str, tree: GeoTreeIr) -> GeoData {
 #[test]
 fn split_edges_cube_detaches_all_faces() {
     // Split Edges on all edges of a 2x2x2 cube -> 6 disconnected quads = 24 verts, 24 edges, 6 faces.
-    let split = run_two_stage_and_codegen(
+    let split = run_regions_and_codegen(
         "SplitCube",
         GeoTreeIr {
             name: "SplitTree".into(),
@@ -392,7 +394,7 @@ fn split_edges_cube_detaches_all_faces() {
 
 #[test]
 fn dual_mesh_cube_becomes_octahedron() {
-    let dual = run_two_stage_and_codegen(
+    let dual = run_regions_and_codegen(
         "DualCube",
         GeoTreeIr {
             name: "DualTree".into(),
@@ -439,7 +441,7 @@ fn dual_mesh_cube_becomes_octahedron() {
 #[test]
 fn extrude_mesh_region_and_edges_modes() {
     // Extrude Mesh FACES region (`Individual = false`) on 3x3 grid: 4 faces -> 8 side faces + 4 top faces = 12 faces.
-    let extrude_region = run_two_stage_and_codegen(
+    let extrude_region = run_regions_and_codegen(
         "ExtrudeRegion",
         GeoTreeIr {
             name: "ExtrudeRegionTree".into(),
@@ -491,7 +493,7 @@ fn extrude_mesh_region_and_edges_modes() {
     assert_eq!(extrude_region.points.face_count(), 12);
 
     // Extrude Mesh EDGES on a 2x2 grid: 4 edges -> 4 new side quads = 5 faces total.
-    let extrude_edges = run_two_stage_and_codegen(
+    let extrude_edges = run_regions_and_codegen(
         "ExtrudeEdges",
         GeoTreeIr {
             name: "ExtrudeEdgesTree".into(),
@@ -545,7 +547,7 @@ fn extrude_mesh_region_and_edges_modes() {
 
 #[test]
 fn triangulate_ngon_beauty_and_clip() {
-    let tri = run_two_stage_and_codegen(
+    let tri = run_regions_and_codegen(
         "TriangulateNgon",
         GeoTreeIr {
             name: "TriTree".into(),
@@ -599,7 +601,7 @@ fn triangulate_ngon_beauty_and_clip() {
 
 #[test]
 fn subdivide_and_subdivision_surface_and_mesh_to_curve() {
-    let sub = run_two_stage_and_codegen(
+    let sub = run_regions_and_codegen(
         "SubdivideCube",
         GeoTreeIr {
             name: "SubdivideTree".into(),
@@ -642,7 +644,7 @@ fn subdivide_and_subdivision_surface_and_mesh_to_curve() {
     assert_eq!(sub.points.edges.len(), 48);
     assert_eq!(sub.points.face_count(), 24);
 
-    let subsurf = run_two_stage_and_codegen(
+    let subsurf = run_regions_and_codegen(
         "SubsurfCube",
         GeoTreeIr {
             name: "SubsurfTree".into(),
@@ -702,7 +704,7 @@ fn subdivide_and_subdivision_surface_and_mesh_to_curve() {
 
 #[test]
 fn mesh_to_curve_faces_mode() {
-    let curves = run_two_stage_and_codegen(
+    let curves = run_regions_and_codegen(
         "MeshToCurveFaces",
         GeoTreeIr {
             name: "M2CTree".into(),
@@ -876,7 +878,7 @@ fn topology_query_tree() -> GeoTreeIr {
 
 #[test]
 fn topology_queries_and_face_group_boundaries() {
-    let geo = run_two_stage_and_codegen("TopoQueries", topology_query_tree());
+    let geo = run_regions_and_codegen("TopoQueries", topology_query_tree());
     assert!(matches!(
         geo.points.attributes.get(&(AttrDomainIr::Point, "cov_tot".into())),
         Some(AttrColumn::Int(v)) if v.iter().all(|&x| x == 3)
@@ -893,7 +895,7 @@ fn topology_queries_and_face_group_boundaries() {
 
 #[test]
 fn separate_edge_domain_and_face_group_boundaries() {
-    let sep = run_two_stage_and_codegen(
+    let sep = run_regions_and_codegen(
         "FaceGroupSep",
         GeoTreeIr {
             name: "FgTree".into(),

@@ -71,7 +71,6 @@ pub(super) fn emit(
     kinds: &[RustValKind],
     id: u32,
     run: &ForeachRun<'_>,
-    has_dynamic: bool,
 ) {
     let dom = rust_ssa::domain_tokens(run.domain);
     let _ = writeln!(out, "        let val_{id}: DynamicVal = {{");
@@ -101,14 +100,7 @@ pub(super) fn emit(
     let body_regs: BTreeSet<GeoReg> = (run.body_start.0..=run.body_max_reg.0)
         .map(GeoReg)
         .collect();
-    rust_ssa::emit_ssa_region(
-        out,
-        bundle,
-        kinds,
-        &body_regs,
-        &BTreeSet::new(),
-        has_dynamic,
-    );
+    rust_ssa::emit_ssa_region(out, bundle, kinds, &body_regs);
     emit_element_outputs(out, kinds, run);
     let _ = writeln!(out, "                }}");
     emit_main_columns(out, run);

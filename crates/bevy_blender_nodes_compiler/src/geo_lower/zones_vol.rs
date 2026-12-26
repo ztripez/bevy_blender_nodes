@@ -2771,7 +2771,6 @@ pub(crate) fn emit_rust_geo_instr(
     kinds: &[RustValKind],
     r: GeoReg,
     zv: &ZonesVolInstr,
-    has_dynamic: bool,
 ) {
     let id = r.0;
     match zv {
@@ -2815,7 +2814,6 @@ pub(crate) fn emit_rust_geo_instr(
         ZonesVolInstr::Cb(cb) => super::closures_bundles::emit_rust_geo_instr(out, kinds, r, cb),
         ZonesVolInstr::Str(s) => string_ops::emit_rust_geo(out, kinds, id, s),
         _ => {
-            let _ = has_dynamic;
             let _ = bundle;
             let _ = writeln!(
                 out,
@@ -2931,12 +2929,11 @@ pub(crate) fn emit_rust_field_instr(
     r: GeoReg,
     kind: RustValKind,
     zv: &ZonesVolInstr,
-    has_dynamic: bool,
 ) -> bool {
     let id = r.0;
     let ty = kind.rust_type_str();
     if let Some(run) = foreach_emit::ForeachRun::from_instr(zv) {
-        foreach_emit::emit(out, bundle, kinds, id, &run, has_dynamic);
+        foreach_emit::emit(out, bundle, kinds, id, &run);
         return true;
     }
     match zv {
@@ -2961,7 +2958,6 @@ pub(crate) fn emit_rust_field_instr(
                 *body_start,
                 body_out_regs,
                 *body_max_reg,
-                has_dynamic,
                 None,
                 &format!("            let iters = ({iters}).clamp(0, 1024);"),
                 "0.0_f32",
@@ -3009,7 +3005,6 @@ pub(crate) fn emit_rust_field_instr(
                 *body_start,
                 body_out_regs,
                 *body_max_reg,
-                has_dynamic,
                 *skip_reg,
                 &setup,
                 &dt_expr,
@@ -3019,15 +3014,9 @@ pub(crate) fn emit_rust_field_instr(
             emit_zone_result_reg(out, id, ty);
             true
         }
-        ZonesVolInstr::Cb(cb) => super::closures_bundles::emit_rust_field_instr(
-            out,
-            bundle,
-            kinds,
-            r,
-            kind,
-            cb,
-            has_dynamic,
-        ),
+        ZonesVolInstr::Cb(cb) => {
+            super::closures_bundles::emit_rust_field_instr(out, bundle, kinds, r, kind, cb)
+        }
         _ => false,
     }
 }
@@ -3044,7 +3033,6 @@ fn emit_rust_zone_loop(
     body_start: GeoReg,
     body_out_regs: &[GeoReg],
     body_max_reg: GeoReg,
-    has_dynamic: bool,
     skip_reg: Option<GeoReg>,
     steps_setup: &str,
     dt_expr: &str,
@@ -3114,14 +3102,7 @@ fn emit_rust_zone_loop(
     let body_regs =
         collect_zone_body_regs(bundle, body_start, body_out_regs, body_max_reg, skip_reg);
 
-    rust_ssa::emit_ssa_region(
-        out,
-        bundle,
-        kinds,
-        &body_regs,
-        &BTreeSet::new(),
-        has_dynamic,
-    );
+    rust_ssa::emit_ssa_region(out, bundle, kinds, &body_regs);
 
     if let Some(sr) = skip_reg {
         let sc = rust_ssa::call_scalar_as(sr, kinds, RustValKind::Bool);

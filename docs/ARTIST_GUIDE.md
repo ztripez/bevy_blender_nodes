@@ -33,7 +33,7 @@ Every input on the modifier's group interface becomes a field on the generated c
 | String | The value it had when you exported. The compiler warns. | No |
 | Object, Collection | The object or collection it pointed to when you exported | No |
 
-Inputs that change the geometry go on the asset's creation component, and changing one rebuilds the mesh. Inputs that only reach materials or driven poses go on a separate dynamic component, and the game can change them every frame without a rebuild.
+Inputs that change the geometry go on the asset's creation component, and changing one rebuilds what depends on it. Inputs that only reach materials or driven poses go on a separate dynamic component, and the game can change them every frame without a rebuild.
 
 ## What stays procedural and what is fixed
 
@@ -80,6 +80,12 @@ commands.spawn(PicketFenceCreationParams {
 
 The defaults are the values the inputs had when you exported, so an unchanged asset looks exactly like your Blender file.
 
+### Parts the game can recognize
+
+Every instance in the result is an object of its own in the game, so programmers can attach things to it: a light on a lamp, a script on a door. When the asset is rebuilt, the game looks for the same parts again. By default it goes by the name of the instanced object and counts: the third post stays the third post. If you insert a post in front of it, the attached things move to its neighbour.
+
+To avoid that, use **Set ID** on the instances, or on the points before Instance on Points, with a value that stays with the part, such as an index along the full length. The game then finds each part by its ID. The point distribution nodes write such IDs themselves.
+
 ## When to export again
 
 | You changed… | Export again? |
@@ -108,6 +114,7 @@ A rebuild costs about as much as the same graph costs in Blender, and it runs on
 
 - Expect the game to change geometry inputs on spawn or on an edit, not every frame on a heavy graph. The game can also rebuild an asset [in the background](../README.md#compile-your-own-object), so that a heavy one does not hold up a frame. It then shows its new shape a little later.
 - Material-only inputs are cheap to change at any time.
+- When an input changes, only the nodes that depend on it run again. Connect an input as late in the graph as you can, and keep parts with different inputs in separate branches that you join at the end. `bevy-blender-nodes inspect asset.bbn.json` lists the regions of the graph and the inputs of each.
 - Repeat zones and Simulation zones re-run in full on each rebuild. Keep their iteration counts reasonable.
 - Instance repeated parts rather than realizing them where you can. Shared meshes stay shared in the game.
 

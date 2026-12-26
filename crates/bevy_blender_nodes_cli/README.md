@@ -12,7 +12,7 @@ bevy-blender-nodes eval        <asset.bbn.json> --out <geometry.json> [--realize
 bevy-blender-nodes import-mtlx <material.mtlx>  [--material <name>]
 ```
 
-- **`inspect`** — Prints the 4-stage execution partition (`CompileTime`, `CpuCreation`, `Simulation`, `GpuVertex`, `GpuFragment`), baked static UV textures, SSA cut statistics, and diagnostics.
+- **`inspect`** — Prints the 4-stage execution partition (`CompileTime`, `CpuCreation`, `Simulation`, `GpuVertex`, `GpuFragment`), baked static UV textures, the regions of the geometry graph with the inputs that make each evaluate again, and diagnostics.
 - **`validate`** — Analyzes the reachable geometry and surface graphs and reports node, driver and interface diagnostics. A compiler error returns a failing exit status.
 - **`compile`** — Generates a standalone, publishable Bevy `0.20.1` plugin crate containing native Rust SSA evaluation, WESL vertex and OpenPBR `1.1.2` fragment shaders, and compile-time baked textures.
 - **`eval`** — Evaluates the geometry on the CPU and writes it as JSON, in Blender's Z-up axes. A failure writes no file and returns a failing exit status.

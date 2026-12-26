@@ -1,6 +1,5 @@
-//! Direct SSA interpreter for [`CompiledAssetBundle`], supporting both full single-pass
-//! evaluation ([`eval_full_geometry`]) and two-stage boundary verification
-//! ([`eval_creation_boundary`] + [`eval_dynamic_from_boundary`]).
+//! Direct SSA interpreter for [`CompiledAssetBundle`]. It evaluates the whole graph at once
+//! ([`eval_full_geometry`]), or region by region as a generated plugin does ([`eval_regions`]).
 
 use crate::{
     analysis::CompiledAssetBundle,
@@ -10,6 +9,7 @@ use crate::{
         RandomDataType, SampleCurveOutput, SeparateTransformOut, SplineParamKind, StatisticKind,
         TransferPatternsSource,
     },
+    regions::RegionInput,
 };
 use bevy_blender_nodes_core::{
     AccumulateMode, AttrColumn, AttrValue, DistributeMode, DistributeOptions, EvaluatedCurve,
@@ -213,34 +213,47 @@ impl<'a> InterpState<'a> {
     }
 }
 
-/// Evaluates the `ExecStage::CpuCreation` boundary registers for `bundle` using `params`.
-pub fn eval_creation_boundary(
-    bundle: &CompiledAssetBundle,
-    params: &BTreeMap<String, f32>,
-) -> BTreeMap<GeoReg, Arc<GeoData>> {
-    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
-    let mut state = InterpState::new(&bundle.project, &bundle.geo_ssa, params);
-    let mut out = BTreeMap::new();
-    for &b_reg in &bundle.boundary_geo_regs {
-        let g = eval_geo_reg(&mut state, b_reg);
-        out.insert(b_reg, g);
-    }
-    out
+/// Geometry that the regions of a graph keep from one evaluation to the next.
+#[derive(Clone, Debug, Default)]
+pub struct RegionCache {
+    params: BTreeMap<String, f32>,
+    geometry: BTreeMap<GeoReg, Arc<GeoData>>,
 }
 
-/// Evaluates `bundle.cpu_final_output` starting from pre-computed `boundary` registers without
-/// re-executing `ExecStage::CpuCreation`.
-pub fn eval_dynamic_from_boundary(
+/// Evaluates `bundle.cpu_final_output` region by region, as a generated plugin does. A region whose
+/// parameters are the same as in the last call keeps the geometry in `cache`.
+///
+/// A cache belongs to one bundle and one input mesh.
+pub fn eval_regions(
     bundle: &CompiledAssetBundle,
-    boundary: &BTreeMap<GeoReg, Arc<GeoData>>,
+    cache: &mut RegionCache,
     params: &BTreeMap<String, f32>,
 ) -> GeoData {
-    bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
-    let mut state = InterpState::new(&bundle.project, &bundle.geo_ssa, params);
-    for (&k, v) in boundary {
-        state.geo_cache.insert(k, Arc::clone(v));
+    let changed = |input: &RegionInput| match input {
+        RegionInput::Param(name) => cache.params.get(name) != params.get(name),
+        RegionInput::Geometry => false,
+    };
+    for region in &bundle.regions {
+        let kept = region
+            .outputs
+            .iter()
+            .all(|reg| cache.geometry.contains_key(reg));
+        if kept && !region.inputs.iter().any(changed) {
+            continue;
+        }
+        bevy_blender_nodes_core::domain::mesh_topology::bump_eval_epoch();
+        let mut state = InterpState::new(&bundle.project, &bundle.geo_ssa, params);
+        for reg in &region.reads {
+            state
+                .geo_cache
+                .insert(*reg, Arc::clone(&cache.geometry[reg]));
+        }
+        for &reg in &region.outputs {
+            cache.geometry.insert(reg, eval_geo_reg(&mut state, reg));
+        }
     }
-    (*eval_geo_reg(&mut state, bundle.cpu_final_output)).clone()
+    cache.params.clone_from(params);
+    GeoData::clone(&cache.geometry[&bundle.cpu_final_output])
 }
 
 /// Evaluates the complete Geometry Nodes graph (`geo_ssa.final_output`, including any tail

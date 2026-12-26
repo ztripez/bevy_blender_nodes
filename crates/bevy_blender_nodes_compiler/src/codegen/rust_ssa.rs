@@ -1,8 +1,8 @@
-//! Transpiles [`GeoSsaProgram`] stages (`CpuCreation` and `DynamicPose`) and Blender
-//! [`DriverExprIr`] expressions into native, zero-overhead Rust source code.
+//! Transpiles [`GeoSsaProgram`] instructions and Blender [`DriverExprIr`] expressions into native,
+//! zero-overhead Rust source code.
 
 use crate::{
-    analysis::{CompiledAssetBundle, CompiledMaterialEntry},
+    analysis::{CompiledAssetBundle, InputClassification},
     geo_lower::{
         ArcDefinition, ArcMeasurement, AttrStorageType, CurveResampleMode, DomainSizeComponent,
         GeoInstr, GeoReg, GeoSsaProgram, HashDataType, MatrixSvdOut, RadialTilingOut,
@@ -68,7 +68,7 @@ impl RustValKind {
     }
 }
 
-fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
+pub(crate) fn infer_register_kinds(prog: &GeoSsaProgram) -> Vec<RustValKind> {
     let mut kinds = Vec::with_capacity(prog.instructions.len());
     for instr in &prog.instructions {
         let kind = if instr.produces_geometry() {
@@ -388,93 +388,12 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
     }
 }
 
-/// Emits the `<Pascal>CreationCache` struct holding all `GeoData` registers across the
-/// `CpuCreation` -> `DynamicPose` SSA cut.
-pub fn emit_creation_cache_struct(bundle: &CompiledAssetBundle, pascal: &str) -> String {
-    let mut fields = String::new();
-    for &b_reg in &bundle.boundary_geo_regs {
-        let _ = writeln!(
-            fields,
-            "    /// Geometry carried from creation into dynamic evaluation.\n    pub reg_{}: Arc<GeoData>,",
-            b_reg.0
-        );
-    }
-    format!(
-        "/// Reusable upstream geometry for this asset instance.\n#[derive(Clone, Debug)]\npub struct {pascal}CreationCache {{\n{fields}}}\n"
-    )
-}
-
-/// Emits the body of `CompiledNodeAsset::evaluate_creation(&self, ctx: &StaticAssetContext)`.
-pub fn emit_evaluate_creation_body(bundle: &CompiledAssetBundle, pascal: &str) -> String {
-    let kinds = infer_register_kinds(&bundle.geo_ssa);
-    let mut out = String::from(
-        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_data = GeoData::default();\n        let empty_geo = FieldCtx::new(&empty_data);\n",
-    );
-    emit_ssa_region(
-        &mut out,
-        bundle,
-        &kinds,
-        &bundle.creation_stage_regs,
-        &BTreeSet::new(),
-        false,
-    );
-    let _ = writeln!(out, "        {pascal}CreationCache {{");
-    for &b_reg in &bundle.boundary_geo_regs {
-        let _ = writeln!(out, "            reg_{0}: reg_{0},", b_reg.0);
-    }
-    let _ = writeln!(out, "        }}");
-    out
-}
-
-/// Emits the body of `CompiledNodeAsset::evaluate_dynamic(&self, cache, dynamic, ctx)`.
-pub fn emit_evaluate_dynamic_body(bundle: &CompiledAssetBundle) -> String {
-    let kinds = infer_register_kinds(&bundle.geo_ssa);
-    let mut out = String::from(
-        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_data = GeoData::default();\n        let empty_geo = FieldCtx::new(&empty_data);\n",
-    );
-    let mut prebound = BTreeSet::new();
-    for &b_reg in &bundle.boundary_geo_regs {
-        let _ = writeln!(
-            out,
-            "        let reg_{0} = Arc::clone(&cache.reg_{0});",
-            b_reg.0
-        );
-        prebound.insert(b_reg);
-    }
-    if !bundle.dynamic_stage_regs.is_empty() {
-        emit_ssa_region(
-            &mut out,
-            bundle,
-            &kinds,
-            &bundle.dynamic_stage_regs,
-            &prebound,
-            true,
-        );
-    }
-    let final_idx = bundle.cpu_final_output.0;
-    let _ = writeln!(
-        out,
-        "        let param_lookup = |name: &str| -> f32 {{ self.lookup_param(dynamic, name) }};"
-    );
-    let tangent_mask: Vec<_> = bundle
-        .materials
-        .iter()
-        .map(CompiledMaterialEntry::requires_tangents)
-        .collect();
-    let _ = writeln!(
-        out,
-        "        ctx.assemble_scene_output_with_tangent_mask(Arc::clone(&reg_{final_idx}), &param_lookup, Self::MORPH_TARGET_NAMES, &{tangent_mask:?})"
-    );
-    out
-}
-
+/// Emits the instructions `region_regs`. Registers they read from elsewhere are in scope already.
 pub(crate) fn emit_ssa_region(
     out: &mut String,
     bundle: &CompiledAssetBundle,
     kinds: &[RustValKind],
     region_regs: &BTreeSet<GeoReg>,
-    prebound: &BTreeSet<GeoReg>,
-    has_dynamic_struct: bool,
 ) {
     // Identify registers owned inside zone loop bodies so they are emitted inside their loop:
     let repeat_owned = crate::geo_lower::zones_vol::collect_owned_body_regs(
@@ -483,10 +402,9 @@ pub(crate) fn emit_ssa_region(
     );
 
     for &r in region_regs {
-        if prebound.contains(&r) || repeat_owned.contains(&r) {
-            continue;
+        if !repeat_owned.contains(&r) {
+            emit_single_ssa_instr(out, bundle, kinds, r);
         }
-        emit_single_ssa_instr(out, bundle, kinds, r, has_dynamic_struct);
     }
 }
 
@@ -495,20 +413,19 @@ fn emit_single_ssa_instr(
     bundle: &CompiledAssetBundle,
     kinds: &[RustValKind],
     r: GeoReg,
-    has_dynamic: bool,
 ) {
     let Some(instr) = bundle.geo_ssa.instructions.get(r.0 as usize) else {
         return;
     };
     let kind = kinds[r.0 as usize];
     if kind == RustValKind::Geo {
-        emit_geo_instr_rust(out, bundle, kinds, r, instr, has_dynamic);
+        emit_geo_instr_rust(out, bundle, kinds, r, instr);
         // Mirrors the interpreter: caches stop trusting table addresses after each step.
         out.push_str(
             "        bevy_blender_nodes::core::domain::mesh_topology::bump_geometry_step();\n",
         );
     } else {
-        emit_field_instr_rust(out, bundle, kinds, r, kind, instr, has_dynamic);
+        emit_field_instr_rust(out, bundle, kinds, r, kind, instr);
     }
 }
 
@@ -545,11 +462,10 @@ fn emit_geo_instr_rust(
     kinds: &[RustValKind],
     r: GeoReg,
     instr: &GeoInstr,
-    has_dynamic: bool,
 ) {
     let id = r.0;
     if let GeoInstr::ZonesVol(zv) = instr {
-        crate::geo_lower::zones_vol::emit_rust_geo_instr(out, bundle, kinds, r, zv, has_dynamic);
+        crate::geo_lower::zones_vol::emit_rust_geo_instr(out, bundle, kinds, r, zv);
         return;
     }
     if let GeoInstr::RepeatZone {
@@ -585,7 +501,7 @@ fn emit_geo_instr_rust(
             "                let reg_{biter} = |_g: &FieldCtx<'_>, _dom: AttrDomainIr, _i: usize| -> i32 {{ step }};"
         );
         for sub_i in (bstart + 2)..=bout {
-            emit_single_ssa_instr(out, bundle, kinds, GeoReg(sub_i), has_dynamic);
+            emit_single_ssa_instr(out, bundle, kinds, GeoReg(sub_i));
         }
         let _ = writeln!(out, "                cur_geo = reg_{bout};");
         let _ = writeln!(out, "            }}");
@@ -2096,21 +2012,12 @@ fn emit_field_instr_rust(
     r: GeoReg,
     kind: RustValKind,
     instr: &GeoInstr,
-    has_dynamic: bool,
 ) {
     let id = r.0;
     let ty = kind.rust_type_str();
 
     if let GeoInstr::ZonesVol(zv) = instr
-        && crate::geo_lower::zones_vol::emit_rust_field_instr(
-            out,
-            bundle,
-            kinds,
-            r,
-            kind,
-            zv,
-            has_dynamic,
-        )
+        && crate::geo_lower::zones_vol::emit_rust_field_instr(out, bundle, kinds, r, kind, zv)
     {
         return;
     }
@@ -2179,7 +2086,7 @@ fn emit_field_instr_rust(
         return;
     }
 
-    let body = if let Some(b) = emit_field_leaf_body(bundle, kinds, instr, has_dynamic) {
+    let body = if let Some(b) = emit_field_leaf_body(bundle, kinds, instr) {
         b
     } else if let Some(b) = emit_field_math_body(kinds, instr) {
         b
@@ -2198,24 +2105,19 @@ fn emit_field_instr_rust(
     );
 }
 
-/// The generated field holding parameter `name`, or `None` when it is fixed at its default.
-fn param_access(
-    bundle: &CompiledAssetBundle,
-    name: &str,
-    rust_ident: &str,
-    has_dynamic: bool,
-) -> Option<String> {
-    if bundle
-        .report
-        .inputs
-        .iter()
-        .any(|c| c.input.name == name && c.primary_stage == ExecStage::CpuCreation)
-    {
-        Some(format!("self.{rust_ident}"))
-    } else if has_dynamic {
-        Some(format!("dynamic.{rust_ident}"))
+/// Reads parameter `name` from the inputs of a region, or `None` when it is fixed at its default.
+fn param_access(bundle: &CompiledAssetBundle, name: &str) -> Option<String> {
+    let inputs = &bundle.report.inputs;
+    let input = inputs.iter().find(|c| c.input.name == name)?;
+    Some(format!("{}.{}", param_owner(input), input.input.rust_ident))
+}
+
+/// The field of [`AssetInputs`](https://docs.rs/bevy_blender_nodes) that holds a parameter.
+pub(crate) fn param_owner(input: &InputClassification) -> &'static str {
+    if input.primary_stage == ExecStage::CpuCreation {
+        "creation"
     } else {
-        None
+        "dynamic"
     }
 }
 
@@ -2223,91 +2125,53 @@ fn emit_field_leaf_body(
     bundle: &CompiledAssetBundle,
     kinds: &[RustValKind],
     instr: &GeoInstr,
-    has_dynamic: bool,
 ) -> Option<String> {
     match instr {
         GeoInstr::InputParam {
             name,
-            rust_ident,
             default_value,
             is_int,
             is_bool,
-        } => {
-            let in_creation = bundle
-                .report
-                .inputs
-                .iter()
-                .find(|c| c.input.name == *name)
-                .is_some_and(|c| c.primary_stage == ExecStage::CpuCreation);
-            let expr = if in_creation {
-                format!("self.{rust_ident}")
-            } else if has_dynamic {
-                format!("dynamic.{rust_ident}")
-            } else if *is_bool {
+            ..
+        } => Some(param_access(bundle, name).unwrap_or_else(|| {
+            if *is_bool {
                 format!("{}", *default_value != 0.0)
             } else if *is_int {
                 format!("{}_i32", default_value.round() as i32)
             } else {
                 format!("{default_value:?}_f32")
-            };
-            Some(expr)
-        }
+            }
+        })),
         GeoInstr::VectorParam {
             name,
-            rust_ident,
             default_value: [x, y, z],
-        } => {
-            if bundle
-                .report
-                .inputs
-                .iter()
-                .any(|c| c.input.name == *name && c.primary_stage == ExecStage::CpuCreation)
-            {
-                Some(format!("self.{rust_ident}"))
-            } else if has_dynamic {
-                Some(format!("dynamic.{rust_ident}"))
-            } else {
-                Some(format!("Vec3::new({x:?}_f32, {y:?}_f32, {z:?}_f32)"))
-            }
-        }
+            ..
+        } => Some(
+            param_access(bundle, name)
+                .unwrap_or_else(|| format!("Vec3::new({x:?}_f32, {y:?}_f32, {z:?}_f32)")),
+        ),
         GeoInstr::ColorParam {
             name,
-            rust_ident,
             default_value: [r, g, b, a],
+            ..
         } => {
-            if bundle
-                .report
-                .inputs
-                .iter()
-                .any(|c| c.input.name == *name && c.primary_stage == ExecStage::CpuCreation)
-            {
-                Some(format!("self.{rust_ident}"))
-            } else if has_dynamic {
-                Some(format!("dynamic.{rust_ident}"))
-            } else {
-                Some(format!(
-                    "Vec4::new({r:?}_f32, {g:?}_f32, {b:?}_f32, {a:?}_f32)"
-                ))
-            }
+            Some(param_access(bundle, name).unwrap_or_else(|| {
+                format!("Vec4::new({r:?}_f32, {g:?}_f32, {b:?}_f32, {a:?}_f32)")
+            }))
         }
         GeoInstr::MenuParam {
-            name,
-            rust_ident,
-            default_tag,
-        } => Some(
-            param_access(bundle, name, rust_ident, has_dynamic)
-                .unwrap_or_else(|| format!("{default_tag}_i32")),
-        ),
+            name, default_tag, ..
+        } => Some(param_access(bundle, name).unwrap_or_else(|| format!("{default_tag}_i32"))),
         GeoInstr::MatrixParam {
             name,
-            rust_ident,
             default_value,
+            ..
         } => Some(
-            param_access(bundle, name, rust_ident, has_dynamic)
+            param_access(bundle, name)
                 .unwrap_or_else(|| format!("Mat4::from_cols_array(&{default_value:?})")),
         ),
         GeoInstr::DrivenParam { variables, expr } => {
-            Some(emit_driver_expr_rust(expr, variables, bundle, has_dynamic))
+            Some(emit_driver_expr_rust(expr, variables, bundle))
         }
         GeoInstr::ConstFloat(v) => Some(format!("{v:?}_f32")),
         GeoInstr::ConstInt(v) => Some(format!("{v}_i32")),
@@ -3563,21 +3427,13 @@ pub fn emit_driver_expr_rust(
     expr: &DriverExprIr,
     variables: &BTreeMap<String, String>,
     bundle: &CompiledAssetBundle,
-    has_dynamic: bool,
 ) -> String {
     match expr {
         DriverExprIr::Literal(v) => format!("{v:?}_f32"),
         DriverExprIr::Var(vname) => {
             let pname = variables.get(vname).map_or(vname.as_str(), String::as_str);
             if let Some(cls) = bundle.report.inputs.iter().find(|c| c.input.name == pname) {
-                let ident = &cls.input.rust_ident;
-                let accessor = if cls.primary_stage == ExecStage::CpuCreation {
-                    format!("self.{ident}")
-                } else if has_dynamic {
-                    format!("dynamic.{ident}")
-                } else {
-                    return format!("{:?}_f32", cls.input.default_value.as_f32());
-                };
+                let accessor = format!("{}.{}", param_owner(cls), cls.input.rust_ident);
                 match cls.input.value_type {
                     bevy_blender_nodes_ir::ValueType::Bool => {
                         format!("(if {accessor} {{ 1.0_f32 }} else {{ 0.0_f32 }})")
@@ -3593,14 +3449,11 @@ pub fn emit_driver_expr_rust(
             }
         }
         DriverExprIr::UnaryNeg(inner) => {
-            format!(
-                "(-({}))",
-                emit_driver_expr_rust(inner, variables, bundle, has_dynamic)
-            )
+            format!("(-({}))", emit_driver_expr_rust(inner, variables, bundle))
         }
         DriverExprIr::Binary { op, lhs, rhs } => {
-            let a = emit_driver_expr_rust(lhs, variables, bundle, has_dynamic);
-            let b = emit_driver_expr_rust(rhs, variables, bundle, has_dynamic);
+            let a = emit_driver_expr_rust(lhs, variables, bundle);
+            let b = emit_driver_expr_rust(rhs, variables, bundle);
             match op {
                 DriverBinOp::Add => format!("({a} + {b})"),
                 DriverBinOp::Sub => format!("({a} - {b})"),
@@ -3617,7 +3470,7 @@ pub fn emit_driver_expr_rust(
         DriverExprIr::Call { func, args } => {
             let ea: Vec<String> = args
                 .iter()
-                .map(|x| emit_driver_expr_rust(x, variables, bundle, has_dynamic))
+                .map(|x| emit_driver_expr_rust(x, variables, bundle))
                 .collect();
             emit_driver_call_rust(*func, ea)
         }
@@ -3628,10 +3481,10 @@ pub fn emit_driver_expr_rust(
             if_true,
             if_false,
         } => {
-            let a = emit_driver_expr_rust(lhs, variables, bundle, has_dynamic);
-            let b = emit_driver_expr_rust(rhs, variables, bundle, has_dynamic);
-            let t = emit_driver_expr_rust(if_true, variables, bundle, has_dynamic);
-            let f = emit_driver_expr_rust(if_false, variables, bundle, has_dynamic);
+            let a = emit_driver_expr_rust(lhs, variables, bundle);
+            let b = emit_driver_expr_rust(rhs, variables, bundle);
+            let t = emit_driver_expr_rust(if_true, variables, bundle);
+            let f = emit_driver_expr_rust(if_false, variables, bundle);
             let cmp = match cond_op {
                 DriverCmpOp::Lt => format!("({a} < {b})"),
                 DriverCmpOp::Le => format!("({a} <= {b})"),

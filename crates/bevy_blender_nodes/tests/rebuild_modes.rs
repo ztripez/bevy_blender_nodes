@@ -8,10 +8,11 @@ use bevy::{
     render::render_resource::AsBindGroup,
 };
 use bevy_blender_nodes::{
-    CODEGEN_VERSION, CompiledNodeAsset, CompiledNodePlugin, ComputedNodeOutput,
+    AssetInputs, CODEGEN_VERSION, CompiledNodeAsset, CompiledNodePlugin, ComputedNodeOutput,
     EvaluatedMeshSource, EvaluatedPartInstance, EvaluatedSceneOutput, ExtraVertexAttrSpec,
-    InputHasInstances, ProceduralAssetRebuilt, ProceduralInputGeometry, RebuildMode,
-    RebuildPending, StaticAssetContext,
+    GraphRegion, InputHasInstances, ProceduralAssetRebuilt, ProceduralInputGeometry,
+    ProceduralInstanceId, RebuildMode, RebuildPending, RegionBundle, RegionRun, StaticAssetContext,
+    add_region,
     core::{CoordSpace, GeoData, mesh_cube, mesh_line},
     ir::{InvalidMesh, MeshIr},
 };
@@ -122,9 +123,53 @@ fn wide(width: f32) -> ProceduralInputGeometry {
 
 type Materials = Assets<ExtendedMaterial<StandardMaterial, BlockMaterial>>;
 
+/// The one region of a [`Block`].
+#[derive(Component, Clone, Default)]
+struct Cube(Arc<GeoData>);
+
+impl GraphRegion for Cube {
+    type Asset = Block;
+    type Reads = ();
+    const IS_DYNAMIC: bool = false;
+
+    fn is_stale(old: &AssetInputs<Block>, new: &AssetInputs<Block>) -> bool {
+        old.creation.size != new.creation.size || !old.geometry.shares_with(&new.geometry)
+    }
+
+    fn evaluate(inputs: &AssetInputs<Block>, (): (), ctx: &StaticAssetContext) -> Self {
+        let size = inputs.creation.width(ctx);
+        inputs.creation.gate.pass(format!("create {size}"));
+        Self(Arc::new(mesh_cube(Vec3::splat(size), 2, 2, 2)))
+    }
+}
+
+#[derive(Bundle, Clone, Default)]
+struct BlockRegions(Cube);
+
+impl RegionBundle for BlockRegions {
+    type Asset = Block;
+    type Query = &'static Cube;
+
+    fn from_query(cube: &Cube) -> Self {
+        Self(cube.clone())
+    }
+
+    fn update(&mut self, run: &RegionRun<'_, Block>) {
+        run.update(&mut self.0, ());
+    }
+
+    fn output(&self) -> &Arc<GeoData> {
+        &self.0.0
+    }
+
+    fn register(app: &mut App) {
+        add_region::<Cube>(app);
+    }
+}
+
 impl CompiledNodeAsset for Block {
     type DynamicParams = BlockDynamic;
-    type CreationCache = f32;
+    type Regions = BlockRegions;
     type MaterialExt = BlockMaterial;
 
     const CODEGEN_VERSION: u32 = CODEGEN_VERSION;
@@ -143,34 +188,32 @@ impl CompiledNodeAsset for Block {
         Arc::clone(CONTEXT.get_or_init(Arc::default))
     }
 
-    fn evaluate_creation(&self, ctx: &StaticAssetContext) -> f32 {
-        let size = self.width(ctx);
-        self.gate.pass(format!("create {size}"));
-        size
-    }
-
-    fn evaluate_dynamic(
-        &self,
-        size: &f32,
-        dynamic: &BlockDynamic,
+    fn assemble_scene(
+        inputs: &AssetInputs<Self>,
+        cube: Arc<GeoData>,
         ctx: &StaticAssetContext,
     ) -> EvaluatedSceneOutput {
-        assert_eq!(*size, self.width(ctx), "the stages read different inputs");
-        self.gate
+        let AssetInputs {
+            creation, dynamic, ..
+        } = inputs;
+        let size = cube.points.positions[0].x.abs() * 2.;
+        assert_eq!(size, creation.width(ctx), "the steps read different inputs");
+        creation
+            .gate
             .pass(format!("place {size} at {}", dynamic.height));
-        let cube = mesh_cube(Vec3::splat(*size), 2, 2, 2);
         EvaluatedSceneOutput {
             procedural_meshes: cube.triangulate_by_material(CoordSpace::BevyYUp),
             placed_parts: vec![EvaluatedPartInstance {
-                name: "cube".to_owned(),
+                id: ProceduralInstanceId::first("cube".into(), None),
+                name: "cube".into(),
                 mesh_source: EvaluatedMeshSource::ProceduralMesh(0),
                 material_index: 0,
                 transform: Transform::from_xyz(0., dynamic.height, 0.),
                 visibility: Visibility::Inherited,
                 morph_weights: [0.; 4],
-                instance_attributes: BTreeMap::new(),
+                instance_attributes: Arc::default(),
             }],
-            output_geo: Arc::new(cube),
+            output_geo: cube,
         }
     }
 

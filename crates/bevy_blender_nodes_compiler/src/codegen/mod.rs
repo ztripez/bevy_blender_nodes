@@ -2,7 +2,8 @@
 //! - [`material_ext`]: `<Asset>ShaderUniforms` + `<Asset>MaterialExt` + custom `@location(8..)` layout
 //! - [`wesl_vertex`]: WESL vertex shader (`shaders/vertex.wesl`)
 //! - [`wesl_fragment`]: OpenPBR `1.1.2` WESL fragment shader (`shaders/fragment.wesl`)
-//! - [`rust_ssa`]: Two-stage pure-Rust SSA (`evaluate_creation` + `evaluate_dynamic`)
+//! - `regions`: one Bevy component and kernel for each group of nodes with the same inputs
+//! - [`rust_ssa`]: the Rust code of the nodes in a kernel
 
 mod closure_erasure;
 mod field_sharing;
@@ -10,17 +11,16 @@ mod last_use;
 pub mod material_ext;
 mod menu_items;
 pub use menu_items::menu_items;
+mod regions;
 pub mod rust_ssa;
 pub mod wesl_fragment;
 pub mod wesl_vertex;
 
 use crate::{
-    analysis::{CompiledAssetBundle, ResolvedTexSlot},
+    analysis::{CompiledAssetBundle, CompiledMaterialEntry, ResolvedTexSlot},
     codegen::{
         material_ext::{emit_build_material_ext_body, emit_rust_material_ext_defs, fnv1a_u32},
-        rust_ssa::{
-            emit_creation_cache_struct, emit_evaluate_creation_body, emit_evaluate_dynamic_body,
-        },
+        regions::emit_regions,
         wesl_fragment::emit_fragment_wesl,
         wesl_vertex::emit_vertex_wesl,
     },
@@ -587,10 +587,11 @@ const LIB_RS_PREAMBLE: &str = r#"#![allow(
     clippy::pedantic
 )]
 
-use bevy::prelude::*;
+use bevy::{ecs::query::QueryItem, prelude::*};
 use bevy_blender_nodes::{
-    AssetPackConfig, CompiledNodeAsset, CompiledNodePlugin, EvaluatedSceneOutput,
-    ExtraVertexAttrSpec, StaticAssetContext, VertexAttrSource,
+    AssetInputs, AssetPackConfig, CompiledNodeAsset, CompiledNodePlugin, EvaluatedSceneOutput,
+    ExtraVertexAttrSpec, GraphRegion, RegionBundle, RegionRun, StaticAssetContext,
+    VertexAttrSource, add_region,
     core::{
         AccumulateMode, AlignAxis, AlignPivot, AttrColumn, AttrValue, AttributeFilterSpec, BlenderMathOp,
         BlenderVecMathOp, BooleanMathOp, CircleFillType, ColumnMemo, CompareOp, CoordSpace, DeleteMode,
@@ -659,6 +660,44 @@ fn dynamic_geometry_comparison(bundle: &CompiledAssetBundle) -> String {
     geometry_changes.join(" || ")
 }
 
+/// Whether the parameters that the material in a slot reads differ, as `match` arms by slot.
+fn material_comparison(bundle: &CompiledAssetBundle) -> String {
+    let comparison = |reads: &dyn Fn(&str) -> bool| {
+        let changes: Vec<_> = bundle
+            .report
+            .inputs
+            .iter()
+            .filter(|input| reads(&input.input.name) && param_field(&input.input).is_some())
+            .map(|input| {
+                let (owner, field) = (rust_ssa::param_owner(input), &input.input.rust_ident);
+                format!("old_{owner}.{field} != {owner}.{field}")
+            })
+            .collect();
+        if changes.is_empty() {
+            "false".into()
+        } else {
+            changes.join(" || ")
+        }
+    };
+    let hoisted = bundle
+        .hoisted_vertex_offset
+        .map(|offset| bundle.geo_ssa.param_dependencies(offset))
+        .unwrap_or_default();
+    let mut arms = String::new();
+    for (slot, material) in bundle.materials.iter().enumerate() {
+        let changes = comparison(&|name| {
+            hoisted.contains(name)
+                || material.vertex_displacement_params.contains(name)
+                || material.fragment_params.contains(name)
+        });
+        let _ = writeln!(arms, "            {slot} => {changes},");
+    }
+    let uniforms = &bundle.gpu_layout.uniform_params;
+    let any = comparison(&|name| uniforms.iter().any(|(uniform, _)| uniform == name));
+    let _ = writeln!(arms, "            _ => {any},");
+    arms
+}
+
 // Emit a typed trait item only for assets that require this runtime feature.
 // An older runtime would silently ignore an unknown field in the JSON payload.
 fn emit_occlusion_queries(bundle: &CompiledAssetBundle) -> String {
@@ -701,6 +740,40 @@ fn shader_uuids([package, vertex, fragment]: [u32; 3]) -> [String; 2] {
     ]
 }
 
+/// The methods that place the parts of an asset and tell which of its materials to update.
+fn emit_scene_methods(bundle: &CompiledAssetBundle) -> String {
+    let tangent_mask: Vec<_> = bundle
+        .materials
+        .iter()
+        .map(CompiledMaterialEntry::requires_tangents)
+        .collect();
+    let material_changes = material_comparison(bundle);
+    format!(
+        r"    fn assemble_scene(
+        AssetInputs {{ creation, dynamic, .. }}: &AssetInputs<Self>,
+        output: Arc<GeoData>,
+        ctx: &StaticAssetContext,
+    ) -> EvaluatedSceneOutput {{
+        let param_lookup = |name: &str| -> f32 {{ creation.lookup_param(dynamic, name) }};
+        ctx.assemble_scene_output_with_tangent_mask(
+            output,
+            &param_lookup,
+            Self::MORPH_TARGET_NAMES,
+            &{tangent_mask:?},
+        )
+    }}
+
+    fn material_changed(
+        slot: u32,
+        (old_creation, old_dynamic): (&Self, &Self::DynamicParams),
+        (creation, dynamic): (&Self, &Self::DynamicParams),
+    ) -> bool {{
+        match slot {{
+{material_changes}        }}
+    }}"
+    )
+}
+
 fn emit_plugin_lib_rs(
     bundle: &CompiledAssetBundle,
     pascal: &str,
@@ -709,7 +782,6 @@ fn emit_plugin_lib_rs(
 ) -> String {
     let creation_struct = format!("{pascal}CreationParams");
     let dynamic_struct = format!("{pascal}DynamicParams");
-    let cache_struct = format!("{pascal}CreationCache");
     let ext_struct = format!("{pascal}MaterialExt");
     let plugin_struct = format!("{pascal}Plugin");
 
@@ -726,9 +798,8 @@ fn emit_plugin_lib_rs(
     } = format_param_structs(bundle);
 
     let mat_ext_defs = emit_rust_material_ext_defs(bundle, pascal, &vtx_uuid, &frag_uuid);
-    let cache_def = emit_creation_cache_struct(bundle, pascal);
-    let eval_creation_body = emit_evaluate_creation_body(bundle, pascal);
-    let eval_dynamic_body = emit_evaluate_dynamic_body(bundle);
+    let regions = emit_regions(bundle, pascal);
+    let scene_methods = emit_scene_methods(bundle);
     let build_mat_ext_body = emit_build_material_ext_body(bundle, pascal);
     let asset_name = &bundle.project.asset_name;
     let geometry_changes = dynamic_geometry_comparison(bundle);
@@ -742,7 +813,6 @@ fn emit_plugin_lib_rs(
 {preamble}
 
 {mat_ext_defs}
-{cache_def}
 
 /// `ExecStage::CpuCreation` parameters for `{display_name}`.
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
@@ -785,7 +855,7 @@ impl {creation_struct} {{
 
 impl CompiledNodeAsset for {creation_struct} {{
     type DynamicParams = {dynamic_struct};
-    type CreationCache = {cache_struct};
+    type Regions = {pascal}Regions;
     type MaterialExt = {ext_struct};
 
     const CODEGEN_VERSION: u32 = {CODEGEN_VERSION};
@@ -808,16 +878,7 @@ impl CompiledNodeAsset for {creation_struct} {{
         Arc::clone(static_asset_context())
     }}
 
-    fn evaluate_creation(&self, ctx: &StaticAssetContext) -> Self::CreationCache {{
-{eval_creation_body}    }}
-
-    fn evaluate_dynamic(
-        &self,
-        cache: &Self::CreationCache,
-        dynamic: &Self::DynamicParams,
-        ctx: &StaticAssetContext,
-    ) -> EvaluatedSceneOutput {{
-{eval_dynamic_body}    }}
+{scene_methods}
 
     fn build_material_ext(
         &self,
@@ -828,7 +889,7 @@ impl CompiledNodeAsset for {creation_struct} {{
     ) -> Self::MaterialExt {{
 {build_mat_ext_body}    }}
 }}
-",
+{regions}",
     ) + &emit_plugin_struct_tail(&plugin_struct, &creation_struct, &dynamic_struct)
 }
 
@@ -840,7 +901,7 @@ fn emit_plugin_struct_tail(
     format!(
         r"
 /// Bevy `0.20.1` plugin registering `{creation_struct}`, `{dynamic_struct}`, WESL shaders,
-/// OpenPBR `ExtendedMaterial`, and reactive two-stage ECS systems.
+/// OpenPBR `ExtendedMaterial`, and the systems that evaluate the node graph.
 #[derive(Default, Clone, Debug)]
 pub struct {plugin_struct} {{
     /// Optional directory containing external asset sidecars.

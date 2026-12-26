@@ -132,7 +132,7 @@ fn compare_pose<A: CompiledNodeAsset>(pose: &Pose, scene: &ComputedNodeOutput) -
         let index = unmatched
             .iter()
             .enumerate()
-            .filter(|(_, part)| part.name == expected.name)
+            .filter(|(_, part)| *part.name == *expected.name)
             .min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)))
             .map(|(i, _)| i)
             .with_context(|| format!("no remaining native instance of {}", expected.name))?;

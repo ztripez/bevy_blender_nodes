@@ -7,9 +7,13 @@ Multi-stage dataflow compiler lowering Blender **Geometry Nodes**, **Shader Node
 `analyze_project` partitions every asset automatically by pure dataflow:
 
 1. **`CompileTime`**: Pre-discretizes referenced splines, folds constant expressions, bakes static `ShaderNodeAmbientOcclusion` queries, and rasterizes parameter-free UV procedural noise/bump subgraphs into `256×256` RGBA8 textures and tangent-space normal maps.
-2. **`CpuCreation`**: Compiles topology, curve, mesh, and stochastic PCG32 operations into native Rust, caching intermediate `GeoData` streams across the SSA cut in `<Asset>CreationCache`.
-3. **`Simulation` (`DynamicPose`)**: Compiles downstream instance selection, transforms, and F-Curve drivers so scrubbing dynamic parameters never re-runs `CpuCreation`.
+2. **`CpuCreation`**: Compiles topology, curve, mesh, and stochastic PCG32 operations into native Rust.
+3. **`Simulation` (`DynamicPose`)**: Compiles downstream instance selection, transforms, and F-Curve drivers.
 4. **`GpuVertex` & `GpuFragment`**: Hoists eligible tail `SetPosition` deformations, shape-key morph targets, and `ShaderNodeDisplacement` (`base_height`) into `vertex.wesl`, and compiles `Principled BSDF` material graphs into OpenPBR `1.1.2` `fragment.wesl` targeting Bevy `0.20.1`'s native `PbrInput`.
+
+## Regions
+
+The stages say where an input takes effect. To evaluate no more than a change requires, the compiler also splits the geometry graph into regions, each made of the nodes that depend on the same inputs. A plugin gets one component and one kernel for every region. Only geometry crosses from one region to the next. Fields are compiled into each region that uses them. `eval_regions` evaluates a bundle in the same way with the interpreter.
 
 ## Quick Example
 

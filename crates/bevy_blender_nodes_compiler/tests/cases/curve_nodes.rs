@@ -5,8 +5,8 @@
 use super::{link, node, sock};
 use anyhow::{Context, Result};
 use bevy_blender_nodes_compiler::{
-    analyze_project, codegen::generate_plugin, default_param_map, eval_creation_boundary,
-    eval_dynamic_from_boundary, eval_full_geometry,
+    RegionCache, analyze_project, codegen::generate_plugin, default_param_map, eval_full_geometry,
+    eval_regions,
 };
 use bevy_blender_nodes_core::GeoData;
 use bevy_blender_nodes_ir::{
@@ -163,10 +163,11 @@ fn evaluate(input: &ProjectIr) -> Result<([GeoData; 2], String)> {
         bundle.report.diagnostics
     );
     let params = default_param_map(input);
-    let cache = eval_creation_boundary(&bundle, &params);
+    let mut cache = RegionCache::default();
+    eval_regions(&bundle, &mut cache, &params);
     let geometries = [
         eval_full_geometry(&bundle, &params),
-        eval_dynamic_from_boundary(&bundle, &cache, &params),
+        eval_regions(&bundle, &mut cache, &params),
     ];
     let code = generate_plugin(&bundle, "test_curve_nodes", None, None)?.lib_rs;
     Ok((geometries, code))

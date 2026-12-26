@@ -1,13 +1,13 @@
 //! End-to-end integration tests for `bevy_blender_nodes_compiler` covering:
 //! 1. Blender 5.x bit-exact PCG32 `RandomValue` & geodesic rotation probes,
 //! 2. Archetype 1: Hard-surface extruded prop + static UV bump normal baking + hoisted `GpuVertex` `SetPosition`,
-//! 3. Archetype 2: `CurveBezierSegment -> Resample -> CurveToMesh` + modular inline `InstanceOnPoints` two-stage SSA cut,
+//! 3. Archetype 2: `CurveBezierSegment -> Resample -> CurveToMesh` + modular inline `InstanceOnPoints` in regions,
 //! 4. Archetype 3: Iterative `RepeatZone` + `DistributePointsOnFaces` (`POISSON`) + thin-film OpenPBR material,
 //! 5. Strict diagnostic rejection on out-of-profile Geometry and Cycles Shader nodes.
 
 use bevy_blender_nodes_compiler::{
-    analyze_project, default_param_map, eval_creation_boundary, eval_dynamic_from_boundary,
-    eval_full_geometry, generate_bevy_plugin_crate, lower_blender_material,
+    RegionCache, analyze_project, default_param_map, eval_full_geometry, eval_regions,
+    generate_bevy_plugin_crate, lower_blender_material,
 };
 use bevy_blender_nodes_core::{
     CoordSpace, align_rotation_to_vector_z_auto, quat_to_euler_xyz, random_value_float,
@@ -797,21 +797,27 @@ fn build_archetype_2_project() -> ProjectIr {
 }
 
 #[test]
-fn archetype_2_curve_to_mesh_and_modular_array_two_stage_ssa_cut() {
+fn archetype_2_curve_to_mesh_and_modular_array_keep_regions() {
     let project = build_archetype_2_project();
     let bundle = analyze_project(&project);
     assert_valid_shader_syntax(&bundle);
     assert!(!bundle.report.has_errors());
 
     let mut params = default_param_map(&project);
-    let boundary = eval_creation_boundary(&bundle, &params);
+    let mut boundary = RegionCache::default();
+    eval_regions(&bundle, &mut boundary, &params);
     assert!(
-        bundle.boundary_geo_regs.len() >= 2,
-        "SSA cut should cache swept cable mesh, carrier points, and clamp cylinder"
+        bundle
+            .regions
+            .iter()
+            .map(|r| r.outputs.len())
+            .sum::<usize>()
+            > 2,
+        "the regions keep the swept cable mesh, the carrier points and the clamp cylinder"
     );
 
     params.insert("ClampScale".to_string(), 1.75);
-    let dyn_geo = eval_dynamic_from_boundary(&bundle, &boundary, &params);
+    let dyn_geo = eval_regions(&bundle, &mut boundary, &params);
     let full_geo = eval_full_geometry(&bundle, &params);
     assert_eq!(dyn_geo.instances.len(), 6);
     assert_eq!(dyn_geo.points.len(), full_geo.points.len());

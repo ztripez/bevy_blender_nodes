@@ -3,8 +3,8 @@
 use super::{link, node, sock};
 use anyhow::Result;
 use bevy_blender_nodes_compiler::{
-    analyze_project, codegen::generate_plugin, default_param_map, eval_creation_boundary,
-    eval_dynamic_from_boundary, eval_full_geometry,
+    RegionCache, analyze_project, codegen::generate_plugin, default_param_map, eval_full_geometry,
+    eval_regions,
 };
 use bevy_blender_nodes_core::{AttrColumn, EvaluatedCurve};
 use bevy_blender_nodes_ir::{AttrDomainIr, GeoTreeIr, ProjectIr, SocketValue};
@@ -97,10 +97,11 @@ fn menu_and_short_segment_modes_match_across_stages() -> Result<()> {
             bundle.report.diagnostics
         );
         let params = default_param_map(&input);
-        let cache = eval_creation_boundary(&bundle, &params);
+        let mut cache = RegionCache::default();
+        eval_regions(&bundle, &mut cache, &params);
         for geo in [
             eval_full_geometry(&bundle, &params),
-            eval_dynamic_from_boundary(&bundle, &cache, &params),
+            eval_regions(&bundle, &mut cache, &params),
         ] {
             let curves = geo
                 .curves
@@ -179,10 +180,11 @@ fn selection_and_count_use_each_splines_own_index() -> Result<()> {
         bundle.report.diagnostics
     );
     let params = default_param_map(&input);
-    let cache = eval_creation_boundary(&bundle, &params);
+    let mut cache = RegionCache::default();
+    eval_regions(&bundle, &mut cache, &params);
     for geo in [
         eval_full_geometry(&bundle, &params),
-        eval_dynamic_from_boundary(&bundle, &cache, &params),
+        eval_regions(&bundle, &mut cache, &params),
     ] {
         let curves = geo
             .curves

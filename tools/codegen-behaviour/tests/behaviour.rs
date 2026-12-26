@@ -5,8 +5,7 @@ use bevy_blender_nodes::{
     ComputedNodeOutput, ProceduralInputGeometry, RebuildMode, RebuildPending,
 };
 use bevy_blender_nodes_compiler::{
-    CompiledAssetBundle, analyze_project, default_param_map, eval_creation_boundary,
-    eval_dynamic_from_boundary, geo_lower::GeoInstr,
+    CompiledAssetBundle, RegionCache, analyze_project, default_param_map, eval_regions,
 };
 use bevy_blender_nodes_core::{AttrColumn, GeoData};
 use bevy_blender_nodes_ir::{
@@ -29,8 +28,9 @@ fn both(name: &str) -> GeoData {
     let project = case.project;
     let bundle = analyze_project(&project);
     let params = default_param_map(&project);
-    let boundary = eval_creation_boundary(&bundle, &params);
-    let interpreted = eval_dynamic_from_boundary(&bundle, &boundary, &params);
+    let mut boundary = RegionCache::default();
+    eval_regions(&bundle, &mut boundary, &params);
+    let interpreted = eval_regions(&bundle, &mut boundary, &params);
     let generated = generated(name).unwrap_or_default();
     assert_eq!(
         format!("{generated:#?}"),
@@ -1195,8 +1195,9 @@ fn a_replaced_input_geometry_evaluates_like_an_exported_one() {
 
         let interpret = |bundle: &CompiledAssetBundle| {
             let params = default_param_map(&bundle.project);
-            let boundary = eval_creation_boundary(bundle, &params);
-            eval_dynamic_from_boundary(bundle, &boundary, &params)
+            let mut boundary = RegionCache::default();
+            eval_regions(bundle, &mut boundary, &params);
+            eval_regions(bundle, &mut boundary, &params)
         };
         let mut bundle = analyze_project(&case.project);
         let exported = format!("{:?}", interpret(&bundle));
@@ -1236,17 +1237,18 @@ fn on_lot(corners: &[[f32; 3]]) -> ProceduralInputGeometry {
 }
 
 #[test]
-fn both_stages_read_the_replaced_input_geometry() {
+fn regions_of_both_kinds_read_the_replaced_input_geometry() {
     let case = cases::all()
         .into_iter()
         .find(|c| c.project.asset_name == "lot");
     let bundle = case.map(|c| analyze_project(&c.project));
     assert!(
-        bundle.is_some_and(|b| b.dynamic_stage_regs.iter().any(|r| matches!(
-            b.geo_ssa.instructions[r.0 as usize],
-            GeoInstr::InputGeometry
-        ))),
-        "the fixture no longer reads its input in the dynamic stage"
+        bundle.is_some_and(|b| [0, 1].iter().all(|&params| b
+            .report
+            .regions
+            .iter()
+            .any(|r| r.reads_input_geometry && r.params.len() == params))),
+        "the fixture no longer reads its input with and without a parameter"
     );
     for corners in LOTS {
         let geo = generated_with_input("lot", &on_lot(corners)).unwrap_or_default();

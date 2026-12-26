@@ -248,7 +248,7 @@ fn another_input_mesh_replaces_the_exported_one() -> Result<()> {
         ],
     });
     fs::write(dir.join("lot.json"), lot.to_string())?;
-    let arguments = ["--input-mesh", "lot.json", "--check-two-stage"];
+    let arguments = ["--input-mesh", "lot.json", "--check-regions"];
     let mesh = &result(&arguments)?["mesh"];
     assert_eq!(mesh["positions"], lot["positions"]);
     assert_eq!(

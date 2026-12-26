@@ -8,10 +8,12 @@ use bevy::{
     prelude::{
         App, AssetApp, AssetId, AssetPlugin, Assets, Children, DetectChangesMut, Entity,
         GlobalTransform, ImagePlugin, Mesh, Mesh3d, MeshMaterial3d, MinimalPlugins, Shader,
-        StandardMaterial, TransformPlugin, Vec3, Visibility, World,
+        StandardMaterial, Transform, TransformPlugin, Vec3, Visibility, World,
     },
 };
-use bevy_blender_nodes::{ComputedNodeOutput, ManagedProceduralChild};
+use bevy_blender_nodes::{
+    ComputedNodeOutput, ManagedProceduralChild, ProceduralInstance, ProceduralOverride,
+};
 use bevy_transferdeck_plugin::{
     TransferDeckCreationParams as Creation, TransferDeckDynamicParams as Weather,
     TransferDeckMaterialExt, TransferDeckPlugin, static_asset_context,
@@ -254,6 +256,14 @@ fn check(out: &Path) -> Result<()> {
                 last_bindings == bindings,
                 "weather replaced child, mesh or material"
             );
+        } else if !last_bindings.is_empty() {
+            ensure!(
+                last_bindings.iter().all(|(slot, (child, _, mat))| (
+                    bindings[slot].0,
+                    bindings[slot].2
+                ) == (*child, *mat)),
+                "resize replaced child or material"
+            );
         }
         if case.creation() == Creation::default() {
             let bytes = serde_json::to_vec(&mesh)?;
@@ -275,6 +285,47 @@ fn check(out: &Path) -> Result<()> {
         previous = Some(case.creation());
         last_bindings = bindings;
     }
+    let (child, _, _) = last_bindings.values().next().context("no parts")?;
+    check_override(&mut app, root, *child)
+}
+
+/// A game places a part itself, keeps it in place through a resize, and then gives it back.
+fn check_override(app: &mut App, root: Entity, child: Entity) -> Result<()> {
+    let placed = |app: &App| {
+        let part = app.world().entity(child);
+        part.get::<Transform>()
+            .copied()
+            .zip(part.get::<Visibility>().copied())
+    };
+    let own = (Transform::from_xyz(3.0, 4.0, 5.0), Visibility::Hidden);
+    app.world_mut()
+        .entity_mut(child)
+        .insert(ProceduralOverride {
+            transform: Some(own.0),
+            visibility: Some(own.1),
+        });
+    app.world_mut()
+        .get_mut::<Creation>(root)
+        .context("missing geometry controls")?
+        .roller_count = 24;
+    app.update();
+    ensure!(
+        placed(app) == Some(own),
+        "a resize moved a part that the game had placed"
+    );
+    app.world_mut()
+        .entity_mut(child)
+        .remove::<ProceduralOverride>();
+    app.update();
+    let part = app
+        .world()
+        .get::<ProceduralInstance>(child)
+        .context("missing generated pose")?;
+    ensure!(
+        placed(app) == Some((part.transform, part.visibility)),
+        "the part did not return to its generated pose"
+    );
+    println!("A part placed by the game stayed in place through a resize");
     Ok(())
 }
 
@@ -301,7 +352,7 @@ fn profile() -> Result<()> {
             .collect();
         app.update();
         for mode in ["idle", "rain", "resize"] {
-            if mode == "resize" && count > 1 {
+            if mode == "resize" && count > 8 {
                 continue;
             }
             let n = if mode == "resize" { 100 } else { 500 };

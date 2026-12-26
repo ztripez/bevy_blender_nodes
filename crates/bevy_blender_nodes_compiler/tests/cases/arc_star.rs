@@ -1,6 +1,6 @@
-//! Verify Arc and Star through lowering, staged evaluation and generated Rust.
+//! Verify Arc and Star through lowering, evaluation by region and generated Rust.
 
-use super::{eval_and_check_two_stage, link, node, single_node_project, sock};
+use super::{eval_and_check_regions, link, node, single_node_project, sock};
 use bevy_blender_nodes_compiler::{analyze_project, generate_bevy_plugin_crate};
 use bevy_blender_nodes_core::{EvaluatedCurve, GeoData};
 use bevy_blender_nodes_ir::{AttrDomainIr, NodeSocketIr, ProjectIr, SocketValue};
@@ -50,7 +50,7 @@ fn capture(project: &mut ProjectIr, output: &str, ty: &str, socket: &str) {
 }
 
 fn check(project: &ProjectIr, method: &str) -> GeoData {
-    let geo = eval_and_check_two_stage(project);
+    let geo = eval_and_check_regions(project);
     let bundle = analyze_project(project);
     let files = generate_bevy_plugin_crate(&bundle, "arc_probe", Path::new("../.."))
         .unwrap_or_else(|e| panic!("code generation failed: {e}"));

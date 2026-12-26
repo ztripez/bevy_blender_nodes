@@ -1,6 +1,6 @@
 //! Integer and comparison fields should agree across interpretation and generated Rust.
 
-use super::{eval_and_check_two_stage, link, node, single_node_project, sock};
+use super::{eval_and_check_regions, link, node, single_node_project, sock};
 use bevy_blender_nodes_compiler::{analyze_project, generate_bevy_plugin_crate};
 use bevy_blender_nodes_core::AttrValue;
 use bevy_blender_nodes_ir::{AttrDomainIr, GraphNodeIr, NodeSocketIr, SocketValue};
@@ -70,7 +70,7 @@ fn probe_project(
     tree.nodes.push(function);
     edit(tree);
     edit_project(&mut project);
-    let geo = eval_and_check_two_stage(&project);
+    let geo = eval_and_check_regions(&project);
     let files = generate_bevy_plugin_crate(
         &analyze_project(&project),
         "function_probe",

@@ -684,7 +684,7 @@ mod tests {
         points
     }
 
-    /// The hull is a function of its input, so the two-stage evaluation that rebuilds it
+    /// The hull is a function of its input, so an evaluation that rebuilds it
     /// matches the full evaluation.
     #[test]
     fn hull_topology_is_deterministic() {

@@ -3,9 +3,9 @@
 use crate::set_inputs;
 use anyhow::{Context, bail, ensure};
 use bevy_blender_nodes_compiler::{
-    analyze_project,
+    RegionCache, analyze_project,
     codegen::{wesl_fragment::emit_fragment_wesl, wesl_vertex::emit_vertex_wesl},
-    default_param_map, eval_creation_boundary, eval_dynamic_from_boundary, eval_full_geometry,
+    default_param_map, eval_full_geometry, eval_regions,
 };
 use bevy_blender_nodes_core::{AttrColumn, GeoData, PointTable, domain::packed::PackedLibrary};
 use bevy_blender_nodes_ir::{
@@ -139,9 +139,9 @@ fn serialize_mesh(table: &PointTable) -> MeshOutput {
     }
 }
 
-fn check_mesh_parity(full: &GeoData, staged: &GeoData) -> anyhow::Result<()> {
+fn check_mesh_parity(full: &GeoData, by_region: &GeoData) -> anyhow::Result<()> {
     let fm = full.mesh_points();
-    let sm = staged.mesh_points();
+    let sm = by_region.mesh_points();
     match (fm, sm) {
         (Some(a), Some(b)) => {
             if a.positions.len() != b.positions.len()
@@ -150,7 +150,7 @@ fn check_mesh_parity(full: &GeoData, staged: &GeoData) -> anyhow::Result<()> {
                 || a.face_corners != b.face_corners
             {
                 bail!(
-                    "two-stage evaluation topology diverged from full evaluation (verts {} vs {}, faces {} vs {})",
+                    "topology of the evaluation by region diverged from full evaluation (verts {} vs {}, faces {} vs {})",
                     a.positions.len(),
                     b.positions.len(),
                     a.face_count(),
@@ -159,18 +159,18 @@ fn check_mesh_parity(full: &GeoData, staged: &GeoData) -> anyhow::Result<()> {
             }
             for (i, (pa, pb)) in a.positions.iter().zip(&b.positions).enumerate() {
                 if pa.distance(*pb) > 1e-5 {
-                    bail!("two-stage vertex {i} diverged: {pa:?} vs {pb:?}");
+                    bail!("evaluated by region, vertex {i} diverged: {pa:?} vs {pb:?}");
                 }
             }
         }
         (None, None) => {}
-        _ => bail!("two-stage mesh presence diverged from full evaluation"),
+        _ => bail!("evaluated by region, mesh presence diverged from full evaluation"),
     }
-    if full.instances.len() != staged.instances.len() {
+    if full.instances.len() != by_region.instances.len() {
         bail!(
-            "two-stage instance count diverged: {} vs {}",
+            "evaluated by region, the instance count diverged: {} vs {}",
             full.instances.len(),
-            staged.instances.len()
+            by_region.instances.len()
         );
     }
     Ok(())
@@ -232,7 +232,7 @@ pub fn cmd_eval(
     realize_instances: bool,
     settings: &[String],
     input_mesh: Option<&Path>,
-    check_two_stage: bool,
+    check_regions: bool,
 ) -> anyhow::Result<()> {
     let mut proj = ProjectIr::load_json(ir_path)?;
     if !settings.is_empty() {
@@ -267,10 +267,9 @@ pub fn cmd_eval(
 
     let params = default_param_map(&bundle.project);
     let mut geo = eval_full_geometry(&bundle, &params);
-    if check_two_stage {
-        let boundary = eval_creation_boundary(&bundle, &params);
-        let staged = eval_dynamic_from_boundary(&bundle, &boundary, &params);
-        check_mesh_parity(&geo, &staged)?;
+    if check_regions {
+        let by_region = eval_regions(&bundle, &mut RegionCache::default(), &params);
+        check_mesh_parity(&geo, &by_region)?;
     }
 
     let raw_instance_count = geo.instances.len();

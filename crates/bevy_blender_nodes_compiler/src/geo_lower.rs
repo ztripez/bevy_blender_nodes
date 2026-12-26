@@ -1967,26 +1967,11 @@ impl GeoSsaProgram {
 
     /// Collects all canonical asset parameter names that transitively influence `root`.
     pub fn param_dependencies(&self, root: GeoReg) -> BTreeSet<String> {
-        let reachable = self.reachable_from(root);
-        let mut out = BTreeSet::new();
-        for r in reachable {
-            match self.instructions.get(r.0 as usize) {
-                Some(
-                    GeoInstr::InputParam { name, .. }
-                    | GeoInstr::VectorParam { name, .. }
-                    | GeoInstr::ColorParam { name, .. }
-                    | GeoInstr::MenuParam { name, .. }
-                    | GeoInstr::MatrixParam { name, .. },
-                ) => {
-                    out.insert(name.clone());
-                }
-                Some(GeoInstr::DrivenParam { variables, expr }) => {
-                    out.extend(expr.referenced_params(variables));
-                }
-                _ => {}
-            }
-        }
-        out
+        self.reachable_from(root)
+            .into_iter()
+            .filter_map(|r| self.instructions.get(r.0 as usize))
+            .flat_map(GeoInstr::params)
+            .collect()
     }
 
     fn visit_reachable(&self, r: GeoReg, visited: &mut BTreeSet<GeoReg>) {
@@ -2003,6 +1988,19 @@ impl GeoSsaProgram {
 }
 
 impl GeoInstr {
+    /// The names of the asset parameters that this instruction itself reads.
+    pub fn params(&self) -> BTreeSet<String> {
+        match self {
+            Self::InputParam { name, .. }
+            | Self::VectorParam { name, .. }
+            | Self::ColorParam { name, .. }
+            | Self::MenuParam { name, .. }
+            | Self::MatrixParam { name, .. } => BTreeSet::from([name.clone()]),
+            Self::DrivenParam { variables, expr } => expr.referenced_params(variables),
+            _ => BTreeSet::new(),
+        }
+    }
+
     /// Returns `true` when this instruction produces a `GeoData` stream rather than a scalar/vector field.
     pub const fn produces_geometry(&self) -> bool {
         if let Self::ZonesVol(zv) = self {

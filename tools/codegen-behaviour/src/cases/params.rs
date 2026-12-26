@@ -2,8 +2,8 @@
 
 use super::{Case, case, node, sock, store, two_quads, value};
 use bevy_blender_nodes_ir::{
-    AssetInputIr, DriverBinOp, DriverExprIr, DynamicItemIr, InputSourceIr, ModifierInputDriverIr,
-    SocketValue, ValueType,
+    AssetInputIr, DriverBinOp, DriverExprIr, DynamicItemIr, GraphNodeIr, InputSourceIr,
+    ModifierInputDriverIr, SocketValue, ValueType,
 };
 use std::collections::BTreeMap;
 
@@ -12,6 +12,7 @@ pub(super) fn all() -> Vec<Case> {
         color_and_rotation_params(),
         menu_matrix_string_params(),
         driver_reads_frame(),
+        parameters_of_separate_parts(),
     ]
 }
 
@@ -222,5 +223,151 @@ fn driver_reads_frame() -> Case {
             rhs: Box::new(DriverExprIr::Literal(4.0)),
         },
     }];
+    base
+}
+
+/// A grid of 3 × 3 vertices and 2 × 2 metres, with input `linked` of type `ty` left to a link.
+fn grid(name: &str, linked: &str, ty: &str) -> GraphNodeIr {
+    let size = |ident: &str| (ident.to_string(), SocketValue::Float(2.0));
+    let count = |ident: &str| (ident.to_string(), SocketValue::Int(3));
+    let sockets = [
+        size("Size X"),
+        size("Size Y"),
+        count("Vertices X"),
+        count("Vertices Y"),
+    ]
+    .into_iter()
+    .map(|(ident, default)| {
+        if ident == linked {
+            sock(&ident, ty)
+        } else {
+            value(&ident, default)
+        }
+    })
+    .collect();
+    node(
+        name,
+        "GeometryNodeMeshGrid",
+        &[],
+        sockets,
+        vec![sock("Mesh", "Geometry"), sock("UV Map", "Vector")],
+    )
+}
+
+fn nodes_of_separate_parts() -> Vec<GraphNodeIr> {
+    vec![
+        grid("First", "Vertices X", "Int"),
+        grid("Other", "Size X", "Float"),
+        node(
+            "Raise",
+            "GeometryNodeSetPosition",
+            &[],
+            vec![sock("Geometry", "Geometry"), sock("Offset", "Vector")],
+            vec![sock("Geometry", "Geometry")],
+        ),
+        node(
+            "Position",
+            "GeometryNodeInputPosition",
+            &[],
+            vec![],
+            vec![sock("Position", "Vector")],
+        ),
+        node(
+            "Total",
+            "GeometryNodeAttributeStatistic",
+            &[("data_type", "FLOAT_VECTOR"), ("domain", "POINT")],
+            vec![
+                sock("Geometry", "Geometry"),
+                sock("Selection", "Bool"),
+                sock("Attribute", "Vector"),
+            ],
+            vec![sock("Sum", "Vector")],
+        ),
+        node(
+            "Beside",
+            "GeometryNodeTransform",
+            &[],
+            vec![
+                sock("Geometry", "Geometry"),
+                sock("Translation", "Vector"),
+                value("Rotation", SocketValue::Vec3([0.; 3])),
+                value("Scale", SocketValue::Vec3([1.; 3])),
+            ],
+            vec![sock("Geometry", "Geometry")],
+        ),
+        node(
+            "Choose",
+            "GeometryNodeSwitch",
+            &[("input_type", "GEOMETRY")],
+            vec![
+                sock("Switch", "Bool"),
+                sock("False", "Geometry"),
+                sock("True", "Geometry"),
+            ],
+            vec![sock("Output", "Geometry")],
+        ),
+        node(
+            "Join",
+            "GeometryNodeJoinGeometry",
+            &[],
+            vec![sock("Geometry", "Geometry")],
+            vec![sock("Geometry", "Geometry")],
+        ),
+    ]
+}
+
+/// Four parameters that each reach only a part of the graph:
+///
+/// - `Columns` sets the size of a grid, whose summed position also moves the input geometry.
+/// - `Lift` moves the grid.
+/// - `Width` sets the size of a second grid.
+/// - `Second` chooses between the grids.
+fn parameters_of_separate_parts() -> Case {
+    let mut base = case(
+        "parameters_of_separate_parts",
+        two_quads(vec![]),
+        nodes_of_separate_parts(),
+        &[
+            ("In.Columns", "First.Vertices X"),
+            ("First.Mesh", "Raise.Geometry"),
+            ("In.Lift", "Raise.Offset"),
+            ("In.Width", "Other.Size X"),
+            ("First.Mesh", "Total.Geometry"),
+            ("Position.Position", "Total.Attribute"),
+            ("In.Geometry", "Beside.Geometry"),
+            ("Total.Sum", "Beside.Translation"),
+            ("In.Second", "Choose.Switch"),
+            ("Raise.Geometry", "Choose.False"),
+            ("Other.Mesh", "Choose.True"),
+            ("Choose.Output", "Join.Geometry"),
+            ("Beside.Geometry", "Join.Geometry"),
+            ("Join.Geometry", "Out.Geometry"),
+        ],
+    );
+    let tree = base.project.geo_trees.get_mut("Tree");
+    if let Some(group_in) = tree.and_then(|t| t.nodes.iter_mut().find(|n| n.name == "In")) {
+        group_in.outputs.extend([
+            sock("Columns", "Int"),
+            sock("Lift", "Vector"),
+            sock("Width", "Float"),
+            sock("Second", "Bool"),
+        ]);
+    }
+    base.project.inputs = vec![
+        input("Columns", "Columns", ValueType::Int, SocketValue::Int(4)),
+        input(
+            "Lift",
+            "Lift",
+            ValueType::Vec3,
+            SocketValue::Vec3([0., 0., 1.]),
+        ),
+        input("Width", "Width", ValueType::Float, SocketValue::Float(3.0)),
+        input(
+            "Second",
+            "Second",
+            ValueType::Bool,
+            SocketValue::Bool(false),
+        ),
+    ];
     base
 }

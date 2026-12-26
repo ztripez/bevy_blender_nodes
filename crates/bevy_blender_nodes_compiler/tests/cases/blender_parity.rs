@@ -3,8 +3,7 @@
 
 use super::{assert_valid_shader_syntax, link, node, sock};
 use bevy_blender_nodes_compiler::{
-    analyze_project, default_param_map, eval_creation_boundary, eval_dynamic_from_boundary,
-    eval_full_geometry,
+    RegionCache, analyze_project, default_param_map, eval_full_geometry, eval_regions,
 };
 use bevy_blender_nodes_core::GeoData;
 use bevy_blender_nodes_ir::{
@@ -19,7 +18,7 @@ mod arc_star;
 #[path = "bit_compare.rs"]
 mod bit_compare;
 
-fn eval_and_check_two_stage(project: &ProjectIr) -> GeoData {
+fn eval_and_check_regions(project: &ProjectIr) -> GeoData {
     let bundle = analyze_project(project);
     assert!(
         !bundle.report.has_errors(),
@@ -29,22 +28,23 @@ fn eval_and_check_two_stage(project: &ProjectIr) -> GeoData {
     );
     let params = default_param_map(project);
     let full = eval_full_geometry(&bundle, &params);
-    let boundary = eval_creation_boundary(&bundle, &params);
-    let staged = eval_dynamic_from_boundary(&bundle, &boundary, &params);
+    let mut boundary = RegionCache::default();
+    eval_regions(&bundle, &mut boundary, &params);
+    let staged = eval_regions(&bundle, &mut boundary, &params);
     assert_eq!(
         full.points.positions.len(),
         staged.points.positions.len(),
-        "two-stage vertex count mismatch on `{}`",
+        "vertex count of the evaluation by region mismatch on `{}`",
         project.asset_name
     );
     assert_eq!(
         full.points.face_offsets, staged.points.face_offsets,
-        "two-stage face_offsets mismatch on `{}`",
+        "face_offsets of the evaluation by region mismatch on `{}`",
         project.asset_name
     );
     assert_eq!(
         full.points.face_corners, staged.points.face_corners,
-        "two-stage face_corners mismatch on `{}`",
+        "face_corners of the evaluation by region mismatch on `{}`",
         project.asset_name
     );
     full
@@ -110,7 +110,7 @@ fn parity_integer_multiply_add_preserves_the_third_socket() {
     ));
     tree.links
         .push(link("Count", "Value", "Op", "Vertices X", 0));
-    let geometry = eval_and_check_two_stage(&project);
+    let geometry = eval_and_check_regions(&project);
     assert_eq!(
         geometry
             .mesh_points()
@@ -211,7 +211,7 @@ fn parity_mesh_primitives_cube_grid_line_circle() {
     let vec3 = |n, v| sock(n, "NodeSocketVector", Some(SocketValue::Vec3(v)));
 
     // Cube (2x2x2) -> 8 verts, 6 quad faces
-    let cube = eval_and_check_two_stage(&single_node_project(
+    let cube = eval_and_check_regions(&single_node_project(
         "ParityCube",
         "GeometryNodeMeshCube",
         &[],
@@ -235,7 +235,7 @@ fn parity_mesh_primitives_cube_grid_line_circle() {
     }
 
     // Grid (3x4) -> 12 verts, 6 quad faces
-    let grid = eval_and_check_two_stage(&single_node_project(
+    let grid = eval_and_check_regions(&single_node_project(
         "ParityGrid",
         "GeometryNodeMeshGrid",
         &[],
@@ -254,7 +254,7 @@ fn parity_mesh_primitives_cube_grid_line_circle() {
     assert_eq!(gm.face_count(), 6);
 
     // Mesh Line (mirrors mesh_primitives/mesh_line.blend: 10 verts, 9 edges, 0 faces)
-    let line = eval_and_check_two_stage(&single_node_project(
+    let line = eval_and_check_regions(&single_node_project(
         "ParityLine",
         "GeometryNodeMeshLine",
         &[("mode", SocketValue::Str("OFFSET".into()))],
@@ -274,7 +274,7 @@ fn parity_mesh_primitives_cube_grid_line_circle() {
     assert!((lm.positions[9] - Vec3::new(0.0, 0.0, 9.0)).length() < 1e-5);
 
     // Mesh Circle NONE (mirrors mesh_primitives/mesh_circle_empty.blend: 15 verts, 15 edges, 0 faces)
-    let circle_empty = eval_and_check_two_stage(&single_node_project(
+    let circle_empty = eval_and_check_regions(&single_node_project(
         "ParityCircleEmpty",
         "GeometryNodeMeshCircle",
         &[("fill_type", SocketValue::Str("NONE".into()))],
@@ -289,7 +289,7 @@ fn parity_mesh_primitives_cube_grid_line_circle() {
     assert_eq!(cem.face_count(), 0);
 
     // Mesh Circle TRIANGLE_FAN (mirrors mesh_primitives/mesh_circle_fill.blend: 16 verts, 15 tris)
-    let circle_fan = eval_and_check_two_stage(&single_node_project(
+    let circle_fan = eval_and_check_regions(&single_node_project(
         "ParityCircleFan",
         "GeometryNodeMeshCircle",
         &[("fill_type", SocketValue::Str("TRIANGLE_FAN".into()))],
@@ -361,7 +361,7 @@ fn parity_triangulate_all_four_deterministic_quad_methods() {
             ],
         };
         project.geo_trees.insert(tree.name.clone(), tree);
-        let out = eval_and_check_two_stage(&project);
+        let out = eval_and_check_regions(&project);
         let m = out
             .mesh_points()
             .unwrap_or_else(|| panic!("expected a mesh"));
@@ -433,7 +433,7 @@ fn parity_extrude_and_separate_geometry() {
         ],
     };
     project.geo_trees.insert(tree.name.clone(), tree);
-    let out = eval_and_check_two_stage(&project);
+    let out = eval_and_check_regions(&project);
     let m = out
         .mesh_points()
         .unwrap_or_else(|| panic!("expected a mesh"));
@@ -588,7 +588,7 @@ fn parity_curve_to_mesh_and_shader_principled_wesl() {
     project.geo_trees.insert(tree.name.clone(), tree);
     project.materials.push(parity_material());
 
-    let out = eval_and_check_two_stage(&project);
+    let out = eval_and_check_regions(&project);
     let m = out
         .mesh_points()
         .unwrap_or_else(|| panic!("expected a mesh"));

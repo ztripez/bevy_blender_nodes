@@ -32,13 +32,13 @@ fn main() -> Result<()> {
         )?;
         writeln!(
             arms,
-            "{name:?} => Some(evaluate::<{name}::{pascal}CreationParams>(input)),"
+            "{name:?} => Some(visitor.visit::<{name}::{pascal}CreationParams>({name}::{pascal}Plugin::default())),"
         )?;
     }
     fs::write(
         out.join("generated.rs"),
         format!(
-            "{modules}\n/// As [`generated`], with another input geometry than the exported one.\npub fn generated_with_input(name: &str, input: &ProceduralInputGeometry) -> Option<GeoData> {{ match name {{ {arms} _ => None }} }}\n"
+            "{modules}\n/// Calls `visitor` with the plugin generated from fixture `name`.\npub fn visit<V: PluginVisitor>(name: &str, visitor: V) -> Option<V::Output> {{ match name {{ {arms} _ => None }} }}\n"
         ),
     )?;
     Ok(())

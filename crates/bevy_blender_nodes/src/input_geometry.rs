@@ -9,8 +9,8 @@ use std::{fmt, sync::Arc};
 /// entity, so that each entity can have its own.
 ///
 /// Without this component, or with its default value, an asset uses the mesh of the Blender object
-/// it was exported from. Inserting, replacing, changing or removing the component evaluates both
-/// stages again, in the entity's [`RebuildMode`](crate::RebuildMode).
+/// it was exported from. Inserting, replacing, changing or removing the component evaluates the
+/// nodes that depend on it again, in the entity's [`RebuildMode`](crate::RebuildMode).
 ///
 /// Clones share the geometry, so one value can go on many entities. A new value starts a rebuild
 /// even when its geometry equals the old one: keep the value while the geometry stays the same.
@@ -52,7 +52,7 @@ impl ProceduralInputGeometry {
     }
 
     /// Whether both hold the same shared geometry, or none. Does not compare its contents.
-    pub(crate) fn shares_with(&self, other: &Self) -> bool {
+    pub fn shares_with(&self, other: &Self) -> bool {
         self.0.as_ref().map(Arc::as_ptr) == other.0.as_ref().map(Arc::as_ptr)
     }
 }

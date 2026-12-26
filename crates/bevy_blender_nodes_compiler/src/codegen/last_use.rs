@@ -5,7 +5,7 @@
 //! statement with the last use of each register and there replaces
 //!
 //! - `(*reg_N).clone()` with `Arc::unwrap_or_clone(reg_N)`, which copies only when something else,
-//!   such as the creation cache, still holds the geometry, and
+//!   such as the component of a region, still holds the geometry, and
 //! - `Arc::clone(&reg_N)` with `reg_N`, so that the next register is the only holder.
 //!
 //! A use counts whether it names the register or a variable that borrows from it, such as a field

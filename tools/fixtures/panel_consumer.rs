@@ -56,7 +56,7 @@ fn check_tiles(app: &mut App, tiles: Entity) {
             let index = expected
                 .iter()
                 .position(|tile| {
-                    tile.name == part.name
+                    *tile.name == *part.name
                         && points
                             .iter()
                             .zip(tile.points)

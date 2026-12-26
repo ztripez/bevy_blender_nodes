@@ -80,9 +80,9 @@ enum Commands {
         /// side of a face.
         #[arg(long, value_name = "FILE")]
         input_mesh: Option<PathBuf>,
-        /// Also verify that two-stage creation/dynamic evaluation matches single-pass evaluation.
+        /// Also verify that evaluating the graph region by region, as a plugin does, gives the same.
         #[arg(long)]
-        check_two_stage: bool,
+        check_regions: bool,
     },
     /// Evaluate lowered shader expressions at probe coordinates and write sampled channels as JSON.
     EvalShader {
@@ -115,14 +115,14 @@ fn main() -> anyhow::Result<()> {
             realize_instances,
             settings,
             input_mesh,
-            check_two_stage,
+            check_regions,
         } => eval::cmd_eval(
             &ir,
             &out,
             realize_instances,
             &settings,
             input_mesh.as_deref(),
-            check_two_stage,
+            check_regions,
         ),
         Commands::EvalShader { ir, probes, out } => eval::cmd_eval_shader(&ir, &probes, &out),
     }
@@ -148,11 +148,24 @@ fn print_stage_report(report: &StageAnalysisReport) {
         report.compile_time_materials
     );
     println!(
-        "SSA Graph:   {} CpuCreation ops, {} DynamicPose ops (hoisted GpuVertex SetPosition: {})",
-        report.cpu_creation_ssa_ops,
-        report.dynamic_pose_ssa_ops,
+        "Geometry:    {} regions, each evaluated again when one of its inputs changes (hoisted GpuVertex SetPosition: {})",
+        report.regions.len(),
         report.hoisted_gpu_vertex_set_position
     );
+    for region in &report.regions {
+        let geometry = region.reads_input_geometry.then_some("input geometry");
+        let params = region.params.iter().map(String::as_str);
+        let inputs: Vec<_> = geometry.into_iter().chain(params).collect();
+        println!(
+            "  {:>5} operations on {}",
+            region.operations,
+            if inputs.is_empty() {
+                "no input".into()
+            } else {
+                inputs.join(", ")
+            }
+        );
+    }
     println!(
         "\n{:<24} {:<15} {:<8} {:<8} {:<8}",
         "Input", "PrimaryStage", "CpuGen", "GpuVtx", "GpuFrag"

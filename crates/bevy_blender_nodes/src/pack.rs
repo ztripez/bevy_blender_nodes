@@ -2,8 +2,8 @@
 //! scene assembly from [`GeoData`] and F-Curve drivers.
 
 use crate::{
-    input_geometry::ProceduralInputGeometry, mesh::packed_mesh_to_bevy_mesh,
-    occlusion::OcclusionData, runtime::CompiledNodeAsset,
+    input_geometry::ProceduralInputGeometry, instances::ProceduralInstanceId,
+    mesh::packed_mesh_to_bevy_mesh, occlusion::OcclusionData, runtime::CompiledNodeAsset,
 };
 use anyhow::Context;
 use bevy::{
@@ -268,8 +268,6 @@ impl StaticAssetContext {
     }
 
     /// The same exported data with `input` at the Group Input.
-    ///
-    /// Give both evaluation stages the same context: a graph can read its input geometry in each.
     #[must_use]
     pub fn with_input(&self, input: &ProceduralInputGeometry) -> Self {
         Self {
@@ -395,6 +393,7 @@ impl StaticAssetContext {
             .collect();
         while let Some((parent, inst, mut attrs)) = pending.pop() {
             attrs.extend(inst.attributes.clone());
+            let shared_attrs = Arc::new(attrs);
             let inst_mat4 = parent
                 * zup_trs_to_mat4(inst.position_zup, inst.rotation_euler_zup, inst.scale_zup);
             match &inst.source {
@@ -419,7 +418,7 @@ impl StaticAssetContext {
                             part,
                             parent,
                             object_edit,
-                            &attrs,
+                            &shared_attrs,
                             param_lookup,
                             morph_target_names,
                         ));
@@ -429,7 +428,7 @@ impl StaticAssetContext {
                     append_inline_geo_instance(
                         geo_arc,
                         inst_mat4,
-                        &attrs,
+                        &shared_attrs,
                         tangent_mask,
                         &mut inline_cache,
                         &mut procedural_meshes,
@@ -440,7 +439,7 @@ impl StaticAssetContext {
                             .instances
                             .iter()
                             .rev()
-                            .map(|i| (inst_mat4, i, attrs.clone())),
+                            .map(|i| (inst_mat4, i, (*shared_attrs).clone())),
                     );
                 }
             }
@@ -453,17 +452,20 @@ impl StaticAssetContext {
                 let mat_idx = u32::from(part.material_index);
                 let proc_idx = procedural_meshes.len();
                 procedural_meshes.push(part);
+                let name: Arc<str> = format!("procedural_{proc_idx}").into();
                 placed_parts.push(EvaluatedPartInstance {
-                    name: format!("procedural_{proc_idx}"),
+                    id: ProceduralInstanceId::first(Arc::clone(&name), None),
+                    name,
                     mesh_source: EvaluatedMeshSource::ProceduralMesh(proc_idx),
                     material_index: mat_idx,
                     transform: tf,
                     visibility: vis,
                     morph_weights: [0.0; 4],
-                    instance_attributes: BTreeMap::new(),
+                    instance_attributes: Arc::default(),
                 });
             }
         }
+        ProceduralInstanceId::number(&mut placed_parts);
 
         EvaluatedSceneOutput {
             procedural_meshes,
@@ -490,7 +492,7 @@ fn mat4_to_bevy_transform_vis(mat_zup: Mat4) -> (Transform, Visibility) {
 fn append_inline_geo_instance(
     geo_arc: &Arc<GeoData>,
     inst_mat4: Mat4,
-    inst_attrs: &BTreeMap<String, AttrValue>,
+    inst_attrs: &Arc<BTreeMap<String, AttrValue>>,
     tangent_mask: &[bool],
     inline_cache: &mut BTreeMap<usize, Vec<(usize, u32)>>,
     procedural_meshes: &mut Vec<TriangulatedMeshPart>,
@@ -514,14 +516,16 @@ fn append_inline_geo_instance(
 
     let (tf, vis) = mat4_to_bevy_transform_vis(inst_mat4);
     for (proc_idx, mat_idx) in slices {
+        let name: Arc<str> = format!("inline_{proc_idx}").into();
         placed_parts.push(EvaluatedPartInstance {
-            name: format!("inline_{proc_idx}"),
+            id: ProceduralInstanceId::of(&name, inst_attrs),
+            name,
             mesh_source: EvaluatedMeshSource::ProceduralMesh(proc_idx),
             material_index: mat_idx,
             transform: tf,
             visibility: vis,
             morph_weights: [0.0; 4],
-            instance_attributes: inst_attrs.clone(),
+            instance_attributes: Arc::clone(inst_attrs),
         });
     }
 }
@@ -530,7 +534,7 @@ fn eval_collection_part_instance(
     part: &PrototypePartIr,
     inst_mat4: Mat4,
     object_edit: Option<&CollectionEdits>,
-    inst_attrs: &BTreeMap<String, AttrValue>,
+    inst_attrs: &Arc<BTreeMap<String, AttrValue>>,
     param_lookup: &dyn Fn(&str) -> f32,
     morph_target_names: &[&str],
 ) -> EvaluatedPartInstance {
@@ -558,14 +562,16 @@ fn eval_collection_part_instance(
         None => (Transform::default(), Visibility::Hidden),
     };
 
+    let name: Arc<str> = part.name.as_str().into();
     EvaluatedPartInstance {
-        name: part.name.clone(),
+        id: ProceduralInstanceId::of(&name, inst_attrs),
+        name,
         mesh_source: EvaluatedMeshSource::PackedMesh(part.mesh_id),
         material_index: part.material_index,
         transform,
         visibility,
         morph_weights,
-        instance_attributes: inst_attrs.clone(),
+        instance_attributes: Arc::clone(inst_attrs),
     }
 }
 
@@ -578,11 +584,13 @@ pub enum EvaluatedMeshSource {
     ProceduralMesh(usize),
 }
 
-/// One placed mesh entity produced by [`CompiledNodeAsset::evaluate_dynamic`].
+/// One placed mesh of an [`EvaluatedSceneOutput`].
 #[derive(Debug, Clone)]
 pub struct EvaluatedPartInstance {
+    /// Tells the part from the others, and recognizes it in the next evaluation.
+    pub id: ProceduralInstanceId,
     /// Source part or slice name.
-    pub name: String,
+    pub name: Arc<str>,
     /// Mesh handle source (`PackedMesh` or `ProceduralMesh`).
     pub mesh_source: EvaluatedMeshSource,
     /// Index into the asset's material table.
@@ -594,10 +602,10 @@ pub struct EvaluatedPartInstance {
     /// Evaluated shape-key morph target weights `morph_0..morph_3`.
     pub morph_weights: [f32; 4],
     /// Propagated `INSTANCE`-domain attributes from `InstanceOnPoints`.
-    pub instance_attributes: BTreeMap<String, AttrValue>,
+    pub instance_attributes: Arc<BTreeMap<String, AttrValue>>,
 }
 
-/// Complete scene output returned by [`CompiledNodeAsset::evaluate_dynamic`].
+/// The evaluated geometry of an asset, as [`CompiledNodeAsset::evaluate`] returns it.
 #[derive(Debug, Clone, Default)]
 pub struct EvaluatedSceneOutput {
     /// Deduplicated runtime-triangulated procedural mesh slices.
@@ -605,7 +613,7 @@ pub struct EvaluatedSceneOutput {
     /// Placed mesh instances (both collection parts and procedural mesh slices).
     pub placed_parts: Vec<EvaluatedPartInstance>,
     /// Raw evaluated [`GeoData`] (point cloud, splines, instances, and named attributes), shared
-    /// with the creation cache when no dynamic instruction changes it.
+    /// with the graph region it comes from.
     pub output_geo: Arc<GeoData>,
 }
 

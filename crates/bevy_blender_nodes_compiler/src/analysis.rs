@@ -1,13 +1,14 @@
 //! Cross-domain 4-stage dataflow analyzer partitioning a [`ProjectIr`]'s parameters,
 //! Geometry Nodes SSA instructions, F-Curve drivers, and OpenPBR `1.1.2` material graphs across:
 //! - [`ExecStage::CompileTime`] (constant folding, static splines/collections, UV procedural texture baking)
-//! - [`ExecStage::CpuCreation`] (seed- & topology-dependent SSA prefix cached in `CreationCache`)
-//! - [`ExecStage::Simulation`] (fast dynamic SSA continuation + object/shape-key F-Curve drivers)
+//! - [`ExecStage::CpuCreation`] (inputs of topology and random nodes)
+//! - [`ExecStage::Simulation`] (other inputs of the geometry graph, and of object and shape-key F-Curve drivers)
 //! - [`ExecStage::GpuVertex`] (morph targets, hoisted tail `SetPosition`, OpenPBR `base_height`)
 //! - [`ExecStage::GpuFragment`] (OpenPBR `1.1.2` fragment evaluation onto Bevy `0.20.1` `PbrInput`)
 
 use crate::{
     geo_lower::{GeoInstr, GeoReg, GeoSsaProgram, lower_geometry_project},
+    regions::{Region, RegionInput, partition},
     shader_lower::{CompiledBakedTexture, DisplacementSpace, lower_material_with_clock},
 };
 use bevy_blender_nodes_ir::{
@@ -172,6 +173,31 @@ impl GpuShaderLayout {
     }
 }
 
+/// A part of the geometry graph that is evaluated again when one of its inputs changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegionReport {
+    /// The parameters that the region depends on.
+    pub params: Vec<String>,
+    /// Whether the region depends on the geometry at the Group Input.
+    pub reads_input_geometry: bool,
+    /// Number of operations in the region.
+    pub operations: usize,
+}
+
+impl From<&Region> for RegionReport {
+    fn from(region: &Region) -> Self {
+        let params = region.inputs.iter().filter_map(|input| match input {
+            RegionInput::Param(name) => Some(name.clone()),
+            RegionInput::Geometry => None,
+        });
+        Self {
+            params: params.collect(),
+            reads_input_geometry: region.inputs.contains(&RegionInput::Geometry),
+            operations: region.instructions.len(),
+        }
+    }
+}
+
 /// Summary report produced by [`analyze_project`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StageAnalysisReport {
@@ -185,10 +211,8 @@ pub struct StageAnalysisReport {
     pub compile_time_baked_textures: usize,
     /// Number of lowered OpenPBR `1.1.2` materials.
     pub compile_time_materials: usize,
-    /// Number of SSA instructions in `ExecStage::CpuCreation`.
-    pub cpu_creation_ssa_ops: usize,
-    /// Number of SSA instructions in the downstream `DynamicPose` continuation.
-    pub dynamic_pose_ssa_ops: usize,
+    /// The regions of the geometry graph, each after those whose geometry it reads.
+    pub regions: Vec<RegionReport>,
     /// Whether a tail `SetPosition` node was hoisted from CPU into `vertex.wesl` (`GpuVertex`).
     pub hoisted_gpu_vertex_set_position: bool,
     /// Per-input classifications.
@@ -217,12 +241,8 @@ pub struct CompiledAssetBundle {
     pub cpu_final_output: GeoReg,
     /// Optional `SetPosition.offset` SSA register hoisted into `vertex.wesl` (`GpuVertex`).
     pub hoisted_vertex_offset: Option<GeoReg>,
-    /// SSA registers belonging to `ExecStage::CpuCreation`.
-    pub creation_stage_regs: BTreeSet<GeoReg>,
-    /// `GeoData`-producing registers cached across the `CpuCreation` -> `DynamicPose` boundary.
-    pub boundary_geo_regs: Vec<GeoReg>,
-    /// SSA registers evaluated during `evaluate_dynamic` (`DynamicPose`).
-    pub dynamic_stage_regs: BTreeSet<GeoReg>,
+    /// The regions that compute `cpu_final_output`, each after those whose geometry it reads.
+    pub regions: Vec<Region>,
     /// Lowered OpenPBR `1.1.2` materials.
     pub materials: Vec<CompiledMaterialEntry>,
     /// Unified GPU uniform, vertex-attribute, morph-target, and extra-texture layout.
@@ -363,9 +383,8 @@ pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
     let (cpu_final_output, hoisted_vertex_offset) =
         try_hoist_tail_set_position(&geo_ssa, &creation_params);
 
-    // 3. Compute the exact `CpuCreation` vs `DynamicPose` SSA cut on `cpu_final_output`:
-    let (creation_stage_regs, boundary_geo_regs, dynamic_stage_regs) =
-        compute_ssa_stage_cut(&geo_ssa, cpu_final_output, &creation_params);
+    // 3. Group the nodes behind `cpu_final_output` by the inputs they depend on:
+    let regions = partition(&geo_ssa, cpu_final_output);
 
     let cpu_dynamic_params: BTreeSet<String> = geo_ssa
         .param_dependencies(cpu_final_output)
@@ -434,11 +453,6 @@ pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
         &all_frag_params,
     );
 
-    let cpu_creation_ops = creation_stage_regs
-        .iter()
-        .filter(|r| !is_compile_time_const_instr(geo_ssa.instructions.get(r.0 as usize)))
-        .count();
-
     let report = StageAnalysisReport {
         asset_name: project.asset_name.clone(),
         compile_time_curves: project
@@ -453,8 +467,7 @@ pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
             .sum(),
         compile_time_baked_textures: total_baked_textures,
         compile_time_materials: materials.len(),
-        cpu_creation_ssa_ops: cpu_creation_ops,
-        dynamic_pose_ssa_ops: dynamic_stage_regs.len(),
+        regions: regions.iter().map(RegionReport::from).collect(),
         hoisted_gpu_vertex_set_position: hoisted_vertex_offset.is_some(),
         inputs: input_classifications,
         diagnostics,
@@ -465,9 +478,7 @@ pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
         geo_ssa,
         cpu_final_output,
         hoisted_vertex_offset,
-        creation_stage_regs,
-        boundary_geo_regs,
-        dynamic_stage_regs,
+        regions,
         materials,
         gpu_layout,
         report,
@@ -483,21 +494,6 @@ pub fn default_param_map(project: &ProjectIr) -> BTreeMap<String, f32> {
         .filter(|i| !matches!(i.value_type, ValueType::Collection | ValueType::Object))
         .map(|i| (i.name.clone(), i.default_value.as_f32()))
         .collect()
-}
-
-const fn is_compile_time_const_instr(instr: Option<&GeoInstr>) -> bool {
-    matches!(
-        instr,
-        Some(
-            GeoInstr::ConstFloat(_)
-                | GeoInstr::ConstInt(_)
-                | GeoInstr::ConstBool(_)
-                | GeoInstr::ConstVec3(_)
-                | GeoInstr::ConstMat4(_)
-                | GeoInstr::ObjectInfoGeometry { .. }
-                | GeoInstr::CollectionInfo { .. }
-        )
-    )
 }
 
 fn try_hoist_tail_set_position(
@@ -552,84 +548,6 @@ pub fn can_lower_geo_field_to_wgsl(prog: &GeoSsaProgram, root: GeoReg) -> bool {
             .get(reg.0 as usize)
             .is_some_and(crate::codegen::wesl_vertex::supports_vertex_instruction)
     })
-}
-
-fn compute_ssa_stage_cut(
-    prog: &GeoSsaProgram,
-    cpu_final: GeoReg,
-    creation_params: &BTreeSet<String>,
-) -> (BTreeSet<GeoReg>, Vec<GeoReg>, BTreeSet<GeoReg>) {
-    let reachable = prog.reachable_from(cpu_final);
-    let is_creation_inv = |r: GeoReg| prog.param_dependencies(r).is_subset(creation_params);
-
-    if is_creation_inv(cpu_final) {
-        return (reachable, vec![cpu_final], BTreeSet::new());
-    }
-
-    let mut dynamic_regs = BTreeSet::new();
-    for &r in &reachable {
-        if !is_creation_inv(r) {
-            dynamic_regs.insert(r);
-        }
-    }
-
-    let zone_owned = crate::geo_lower::zones_vol::collect_owned_body_regs(
-        prog,
-        (0..prog.instructions.len() as u32).map(GeoReg),
-    );
-    let mut boundary_set = BTreeSet::new();
-    for &dr in &dynamic_regs {
-        if let Some(instr) = prog.instructions.get(dr.0 as usize) {
-            for dep in instr.operand_regs() {
-                if let Some(dep_instr) = prog.instructions.get(dep.0 as usize)
-                    && dep_instr.produces_geometry()
-                    && !zone_owned.contains(&dep)
-                    && is_creation_inv(dep)
-                {
-                    boundary_set.insert(dep);
-                }
-            }
-        }
-    }
-
-    let mut creation_regs = BTreeSet::new();
-    for &b in &boundary_set {
-        creation_regs.extend(prog.reachable_from(b));
-    }
-
-    // Any creation-invariant non-geometry helper registers referenced by `dynamic_regs` that are
-    // not already in `creation_regs` are evaluated inline inside `evaluate_dynamic`:
-    let mut extra_dyn_helpers = BTreeSet::new();
-    for &dr in &dynamic_regs {
-        if let Some(instr) = prog.instructions.get(dr.0 as usize) {
-            for dep in instr.operand_regs() {
-                collect_non_boundary_helpers(prog, dep, &boundary_set, &mut extra_dyn_helpers);
-            }
-        }
-    }
-    dynamic_regs.extend(extra_dyn_helpers);
-
-    (
-        creation_regs,
-        boundary_set.into_iter().collect(),
-        dynamic_regs,
-    )
-}
-
-fn collect_non_boundary_helpers(
-    prog: &GeoSsaProgram,
-    r: GeoReg,
-    boundary: &BTreeSet<GeoReg>,
-    out: &mut BTreeSet<GeoReg>,
-) {
-    if boundary.contains(&r) || !out.insert(r) {
-        return;
-    }
-    if let Some(instr) = prog.instructions.get(r.0 as usize) {
-        for dep in instr.operand_regs() {
-            collect_non_boundary_helpers(prog, dep, boundary, out);
-        }
-    }
 }
 
 fn lower_and_classify_material(

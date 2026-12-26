@@ -138,7 +138,7 @@ def run_geo_suite(
                 "--out",
                 str(geo_path),
                 "--realize-instances",
-                "--check-two-stage",
+                "--check-regions",
             ],
             capture_output=True,
             text=True,

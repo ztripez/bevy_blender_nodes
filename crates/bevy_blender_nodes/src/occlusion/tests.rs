@@ -1,6 +1,7 @@
 // The expected values are exactly representable, so bit equality is intended.
 #![allow(clippy::float_cmp)]
 use super::*;
+use crate::ProceduralInstanceId;
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
@@ -36,13 +37,14 @@ fn plate() -> Mesh {
 
 fn part(y: f32, scale: Vec3) -> EvaluatedPartInstance {
     EvaluatedPartInstance {
+        id: ProceduralInstanceId::first("Panel".into(), None),
         name: "Panel".into(),
         mesh_source: EvaluatedMeshSource::PackedMesh(0),
         material_index: 0,
         transform: Transform::from_xyz(0., y, 0.).with_scale(scale),
         visibility: Visibility::Inherited,
         morph_weights: [0.; 4],
-        instance_attributes: BTreeMap::new(),
+        instance_attributes: std::sync::Arc::default(),
     }
 }
 

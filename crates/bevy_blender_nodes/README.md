@@ -4,13 +4,15 @@ Asset-agnostic **Bevy `0.20.1`** runtime for procedural assets compiled from Ble
 
 ## Features
 
-- **`CompiledNodeAsset` and `CompiledNodePlugin<A>`** separate seed and topology rebuilds (`Changed<A>`) from dynamic pose, F-Curve driver, vertex displacement and OpenPBR material updates (`Changed<A::DynamicParams>`).
-- **Immediate or background rebuilds**: `RebuildMode` on an asset chooses between a rebuild inside `Update` and one on `AsyncComputeTaskPool` that keeps the current geometry on show until it is done. `CompiledNodeAsset::evaluate` returns the geometry without an `App`, on any thread.
+- **A graph in ECS terms**: `CompiledNodePlugin<A>` runs each region of a compiled graph, meaning the nodes that depend on the same inputs, as a system of its own. The region's geometry is a component on the asset's root. A change evaluates only the regions that depend on it, independent regions and separate assets run in parallel, and `ProceduralSet` orders the game's systems around them.
+- **Children that last**: every part is a child entity with a stable `ProceduralInstanceId`. It survives rebuilds with everything the game attached to it. `ProceduralOverride` replaces its generated pose.
+- **Minimal updates**: a rebuild uploads only the meshes whose data changed, and writes only the materials that read a changed parameter.
+- **Immediate or background rebuilds**: `RebuildMode` on an asset chooses between a rebuild inside `Update` and one on `AsyncComputeTaskPool` that keeps the current geometry on show until it is done. `CompiledNodeAsset::evaluate` returns the geometry without an `App`, on any thread, and a `GraphEvaluator` keeps unaffected regions between evaluations.
 - **Input geometry for each entity**: `ProceduralInputGeometry` on an asset replaces the exported object's mesh at the Group Input, and `CompiledNodeAsset::evaluate_with_input` does so without an `App`.
 - **Directional ambient occlusion** estimates shelter from sibling parts at four points per packed instance. Assets that request this feature reserve `MeshTag` on managed children and incur an extra CPU pass after geometry or orientation changes. Translation and material-only updates reuse visibility.
 - **Per-Asset WESL Shaders & `ExtendedMaterial`**: Registers each asset's generated WESL vertex and OpenPBR `1.1.2` fragment shaders under unique shader handles, allowing arbitrarily many compiled procedural plugins to coexist in the same Bevy `App`.
 - **Uniform Custom Vertex Layouts**: Populates custom vertex attributes and shape-key morph target deltas (`@location(8..)`) across both `BBNDPK02` binary mesh packs and runtime-triangulated procedural meshes.
-- **Zero Botanical or Asset-Specific Logic**: Handles direct procedural polygon meshes, inline instanced procedural geometry, and multi-entry `CollectionInfo` prototype banks uniformly.
+- **No asset-specific logic**: Handles direct procedural polygon meshes, inline instanced procedural geometry, and multi-entry `CollectionInfo` prototype banks uniformly.
 
 ## Quick Example
 

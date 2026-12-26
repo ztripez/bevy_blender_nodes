@@ -369,7 +369,6 @@ pub(crate) fn emit_rust_field_instr(
     r: GeoReg,
     kind: RustValKind,
     cb: &CbInstr,
-    has_dynamic: bool,
 ) -> bool {
     if matches!(
         cb,
@@ -431,14 +430,7 @@ pub(crate) fn emit_rust_field_instr(
     } else {
         BTreeSet::new()
     };
-    rust_ssa::emit_ssa_region(
-        out,
-        bundle,
-        kinds,
-        &body_regs,
-        &BTreeSet::new(),
-        has_dynamic,
-    );
+    rust_ssa::emit_ssa_region(out, bundle, kinds, &body_regs);
     for (k, &reg) in out_regs.iter().enumerate() {
         let expr = if kinds[reg.0 as usize] == RustValKind::Geo {
             format!("DynamicVal::Geometry(Arc::clone(&reg_{}))", reg.0)
