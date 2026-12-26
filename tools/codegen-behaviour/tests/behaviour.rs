@@ -1,12 +1,22 @@
 //! Generated code and the interpreter must produce identical geometry.
 
+use bevy::{MinimalPlugins, prelude::*};
+use bevy_blender_nodes::{
+    ComputedNodeOutput, ProceduralInputGeometry, RebuildMode, RebuildPending,
+};
 use bevy_blender_nodes_compiler::{
-    analyze_project, default_param_map, eval_creation_boundary, eval_dynamic_from_boundary,
+    CompiledAssetBundle, analyze_project, default_param_map, eval_creation_boundary,
+    eval_dynamic_from_boundary, geo_lower::GeoInstr,
 };
 use bevy_blender_nodes_core::{AttrColumn, GeoData};
-use bevy_blender_nodes_ir::AttrDomainIr as Domain;
+use bevy_blender_nodes_ir::{
+    AttrDomainIr as Domain, AttributeValuesIr, MeshIr, NamedAttributeIr, ProjectIr,
+};
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec4};
-use codegen_behaviour::{cases, generated};
+use codegen_behaviour::{
+    cases::{self, input_geometry::polygon},
+    generated, generated_with_input, lot,
+};
 
 /// Interpreted geometry of fixture `name`, after checking that the generated plugin agrees.
 fn both(name: &str) -> GeoData {
@@ -1088,4 +1098,173 @@ fn evaluations_on_several_threads_do_not_disturb_each_other() {
             });
         }
     });
+}
+
+/// `mesh` scaled, with one more face, a pentagon apart from the others. Attributes and face data
+/// start over on the added elements.
+fn larger(mesh: &MeshIr) -> MeshIr {
+    fn repeat<T: Clone>(values: &mut Vec<T>, more: usize) {
+        *values = values
+            .iter()
+            .cycle()
+            .take(values.len() + more)
+            .cloned()
+            .collect();
+    }
+    let mut mesh = mesh.clone();
+    let first = u32::try_from(mesh.positions.len()).unwrap_or(u32::MAX);
+    for position in &mut mesh.positions {
+        *position = [position[0] * 1.5, position[1] * 0.75, position[2] + 0.25];
+    }
+    let corners = [[9., 0.], [11., 0.], [12., 2.], [10., 3.], [8., 2.]];
+    mesh.positions.extend(corners.map(|[x, y]| [x, y, 0.25]));
+    mesh.edges
+        .extend((0..5).map(|i| [first + i, first + (i + 1) % 5]));
+    if mesh.face_offsets.is_empty() {
+        mesh.face_offsets.push(0);
+    }
+    mesh.face_corners.extend(first..first + 5);
+    mesh.face_offsets
+        .push(u32::try_from(mesh.face_corners.len()).unwrap_or(u32::MAX));
+    repeat(&mut mesh.corner_uvs, 5);
+    repeat(&mut mesh.face_materials, 1);
+    repeat(&mut mesh.shade_smooth, 1);
+    for NamedAttributeIr { domain, values, .. } in &mut mesh.attributes {
+        let more = if *domain == Domain::Face { 1 } else { 5 };
+        match values {
+            AttributeValuesIr::Float(v) => repeat(v, more),
+            AttributeValuesIr::Int(v) => repeat(v, more),
+            AttributeValuesIr::Bool(v) => repeat(v, more),
+            AttributeValuesIr::Vec2(v) => repeat(v, more),
+            AttributeValuesIr::Vec3(v) => repeat(v, more),
+            AttributeValuesIr::Color(v) => repeat(v, more),
+        }
+    }
+    mesh
+}
+
+/// The exported mesh must not shape the program: another mesh gives what a plugin exported with
+/// that mesh would give, also when the first had no polygon with more than four corners.
+#[test]
+fn a_replaced_input_geometry_evaluates_like_an_exported_one() {
+    let mut moved = 0;
+    // The interpreter needs seconds for `shared_operand_chain` on a mesh of this size.
+    let cases = cases::all()
+        .into_iter()
+        .filter(|c| c.project.asset_name != "shared_operand_chain");
+    for case in cases {
+        let name = case.project.asset_name.clone();
+        let mesh = larger(&case.project.input_mesh.clone().unwrap_or_default());
+        let input = ProceduralInputGeometry::from_mesh_ir(&mesh)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let generated = generated_with_input(&name, &input).unwrap_or_default();
+
+        let interpret = |bundle: &CompiledAssetBundle| {
+            let params = default_param_map(&bundle.project);
+            let boundary = eval_creation_boundary(bundle, &params);
+            eval_dynamic_from_boundary(bundle, &boundary, &params)
+        };
+        let mut bundle = analyze_project(&case.project);
+        let exported = format!("{:?}", interpret(&bundle));
+        assert_eq!(bundle.set_input_mesh(mesh.clone()), Ok(()));
+        let replaced = format!("{:?}", interpret(&bundle));
+        let project = ProjectIr {
+            input_mesh: Some(mesh),
+            ..case.project
+        };
+        let expected = format!("{:?}", interpret(&analyze_project(&project)));
+        assert!(replaced == expected, "the interpreter differs for {name}");
+        assert!(
+            format!("{generated:?}") == expected,
+            "generated code differs for {name}"
+        );
+        moved += usize::from(expected != exported);
+    }
+    assert!(
+        moved > 40,
+        "only {moved} fixtures read their input geometry"
+    );
+}
+
+const LOTS: [&[[f32; 3]]; 2] = [
+    &[
+        [0., 0., 0.],
+        [6., 0., 0.],
+        [7., 4., 0.],
+        [3., 6., 1.],
+        [-1., 4., 0.],
+    ],
+    &[[0., 0., 0.], [5., 0., 0.], [2., 4., 0.]],
+];
+
+fn on_lot(corners: &[[f32; 3]]) -> ProceduralInputGeometry {
+    ProceduralInputGeometry::from_mesh_ir(&polygon(corners)).unwrap_or_default()
+}
+
+#[test]
+fn both_stages_read_the_replaced_input_geometry() {
+    let case = cases::all()
+        .into_iter()
+        .find(|c| c.project.asset_name == "lot");
+    let bundle = case.map(|c| analyze_project(&c.project));
+    assert!(
+        bundle.is_some_and(|b| b.dynamic_stage_regs.iter().any(|r| matches!(
+            b.geo_ssa.instructions[r.0 as usize],
+            GeoInstr::InputGeometry
+        ))),
+        "the fixture no longer reads its input in the dynamic stage"
+    );
+    for corners in LOTS {
+        let geo = generated_with_input("lot", &on_lot(corners)).unwrap_or_default();
+        assert_eq!(geo.points.face_count(), corners.len() - 2);
+        let height = 0.5 * corners.len() as f32;
+        assert!((geo.points.positions[0].z - height).abs() < 1e-6);
+        let doors = geo.cloud_points().map(|p| p.positions.clone());
+        let middle = Vec3::from_array(corners[1]) / 2.;
+        assert_eq!(doors, Some(vec![middle]), "one frontage edge");
+    }
+}
+
+/// Entities of one generated plugin, each on a lot of its own, in an app.
+#[test]
+fn a_generated_plugin_fits_each_entity_to_its_own_lot() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, lot::LotPlugin::default()));
+    let spawn = |app: &mut App, mode| {
+        app.world_mut()
+            .spawn((lot::LotCreationParams::default(), mode))
+            .id()
+    };
+    let entities = [
+        RebuildMode::Immediate,
+        RebuildMode::Background,
+        RebuildMode::Immediate,
+    ]
+    .map(|mode| spawn(&mut app, mode));
+    let settle = |app: &mut App| -> [usize; 3] {
+        for _ in 0..1000 {
+            app.update();
+            let mut pending = app.world_mut().query::<&RebuildPending>();
+            if pending.iter(app.world()).next().is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        entities.map(|e| {
+            let output = app.world().get::<ComputedNodeOutput>(e);
+            output.map_or(0, |o| o.active_triangles)
+        })
+    };
+    assert_eq!(settle(&mut app), [2, 2, 2], "the exported lot");
+    for (entity, corners) in entities.into_iter().zip(LOTS) {
+        app.world_mut().entity_mut(entity).insert(on_lot(corners));
+    }
+    assert_eq!(settle(&mut app), [3, 1, 2]);
+    app.world_mut()
+        .entity_mut(entities[1])
+        .insert(on_lot(LOTS[0]));
+    app.world_mut()
+        .entity_mut(entities[0])
+        .remove::<ProceduralInputGeometry>();
+    assert_eq!(settle(&mut app), [2, 3, 2]);
 }

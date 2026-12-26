@@ -9,6 +9,7 @@ mod caches;
 mod colors;
 mod conversions;
 mod curves;
+pub mod input_geometry;
 mod instances;
 mod lists;
 mod mesh_bevel;
@@ -58,6 +59,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(object_modifiers::all());
     cases.extend(conversions::all());
     cases.extend(lists::all());
+    cases.extend(input_geometry::all());
     cases
 }
 

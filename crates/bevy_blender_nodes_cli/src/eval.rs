@@ -231,6 +231,7 @@ pub fn cmd_eval(
     out_path: &Path,
     realize_instances: bool,
     settings: &[String],
+    input_mesh: Option<&Path>,
     check_two_stage: bool,
 ) -> anyhow::Result<()> {
     let mut proj = ProjectIr::load_json(ir_path)?;
@@ -239,7 +240,16 @@ pub fn cmd_eval(
         proj.inputs = analyze_project(&proj).project.inputs;
         set_inputs::apply(&mut proj, settings)?;
     }
-    let bundle = analyze_project(&proj);
+    let mut bundle = analyze_project(&proj);
+    if let Some(path) = input_mesh {
+        let json =
+            fs::read(path).with_context(|| format!("reading input mesh {}", path.display()))?;
+        let mesh = serde_json::from_slice(&json)
+            .with_context(|| format!("{} is not a mesh", path.display()))?;
+        bundle
+            .set_input_mesh(mesh)
+            .with_context(|| format!("{} cannot be the input mesh", path.display()))?;
+    }
     if bundle.report.has_errors() {
         for d in &bundle.report.diagnostics {
             if d.severity == DiagnosticSeverity::Error {

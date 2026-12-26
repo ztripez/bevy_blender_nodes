@@ -116,6 +116,20 @@ pub enum AttributeValuesIr {
     Color(Vec<[f32; 4]>),
 }
 
+impl AttributeValuesIr {
+    /// Number of values.
+    pub(crate) const fn count(&self) -> usize {
+        match self {
+            Self::Float(v) => v.len(),
+            Self::Int(v) => v.len(),
+            Self::Bool(v) => v.len(),
+            Self::Vec2(v) => v.len(),
+            Self::Vec3(v) => v.len(),
+            Self::Color(v) => v.len(),
+        }
+    }
+}
+
 /// Named attribute column attached to a [`MeshIr`] on a specific [`AttrDomainIr`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NamedAttributeIr {

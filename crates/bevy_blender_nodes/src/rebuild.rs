@@ -1,6 +1,7 @@
 //! One evaluation of an asset, and the choice of where it runs.
 
 use crate::{
+    input_geometry::ProceduralInputGeometry,
     mesh::triangulated_part_into_bevy_mesh,
     pack::{EvaluatedPartInstance, EvaluatedSceneOutput},
     runtime::CompiledNodeAsset,
@@ -72,7 +73,9 @@ impl Stale {
 pub(crate) struct Job<A: CompiledNodeAsset> {
     pub creation: A,
     pub dynamic: A::DynamicParams,
-    /// The result of the creation stage for `creation`, when an earlier evaluation left it.
+    pub input: ProceduralInputGeometry,
+    /// The result of the creation stage for `creation` and `input`, when an earlier evaluation
+    /// left it.
     pub cache: Option<Arc<A::CreationCache>>,
     /// Whether the app has a mesh store. Without one, only triangle counts are kept.
     pub build_meshes: bool,
@@ -94,7 +97,7 @@ pub(crate) struct Evaluation<A: CompiledNodeAsset> {
 
 impl<A: CompiledNodeAsset> Job<A> {
     pub fn run(self) -> Evaluation<A> {
-        let ctx = A::static_context();
+        let ctx = A::static_context().with_input(&self.input);
         let (cache, creation_us) = self.cache.map_or_else(
             || {
                 let start = Instant::now();

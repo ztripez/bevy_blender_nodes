@@ -6,6 +6,7 @@ Asset-agnostic **Bevy `0.20.1`** runtime for procedural assets compiled from Ble
 
 - **`CompiledNodeAsset` and `CompiledNodePlugin<A>`** separate seed and topology rebuilds (`Changed<A>`) from dynamic pose, F-Curve driver, vertex displacement and OpenPBR material updates (`Changed<A::DynamicParams>`).
 - **Immediate or background rebuilds**: `RebuildMode` on an asset chooses between a rebuild inside `Update` and one on `AsyncComputeTaskPool` that keeps the current geometry on show until it is done. `CompiledNodeAsset::evaluate` returns the geometry without an `App`, on any thread.
+- **Input geometry for each entity**: `ProceduralInputGeometry` on an asset replaces the exported object's mesh at the Group Input, and `CompiledNodeAsset::evaluate_with_input` does so without an `App`.
 - **Directional ambient occlusion** estimates shelter from sibling parts at four points per packed instance. Assets that request this feature reserve `MeshTag` on managed children and incur an extra CPU pass after geometry or orientation changes. Translation and material-only updates reuse visibility.
 - **Per-Asset WESL Shaders & `ExtendedMaterial`**: Registers each asset's generated WESL vertex and OpenPBR `1.1.2` fragment shaders under unique shader handles, allowing arbitrarily many compiled procedural plugins to coexist in the same Bevy `App`.
 - **Uniform Custom Vertex Layouts**: Populates custom vertex attributes and shape-key morph target deltas (`@location(8..)`) across both `BBNDPK02` binary mesh packs and runtime-triangulated procedural meshes.
@@ -28,4 +29,37 @@ assert_eq!(scene.placed_parts.len(), 1);
 
 let bevy_mesh = triangulated_part_to_bevy_mesh(&scene.procedural_meshes[0], &[]);
 assert_eq!(bevy_mesh.count_vertices(), 24);
+```
+
+## Input geometry
+
+A mesh for the Group Input is in Blender's units and axes. It lists its edges, and `from_mesh_ir` refuses a mesh that breaks a rule of `MeshIr::validate`.
+
+```rust
+use bevy_blender_nodes::{
+    ProceduralInputGeometry,
+    ir::{AttrDomainIr, AttributeValuesIr, MeshIr, NamedAttributeIr},
+};
+
+let mut lot = MeshIr {
+    positions: vec![[0., 0., 0.], [9., 0., 0.], [11., 7., 0.], [6., 9., 0.], [0., 8., 0.]],
+    edges: vec![[0, 1], [1, 2], [2, 3], [3, 4], [4, 0]],
+    face_offsets: vec![0, 5],
+    face_corners: vec![0, 1, 2, 3, 4],
+    attributes: vec![NamedAttributeIr {
+        name: "frontage".into(),
+        domain: AttrDomainIr::Edge,
+        values: AttributeValuesIr::Bool(vec![true, false, false, false, false]),
+    }],
+    ..MeshIr::default()
+};
+// Goes on the entity next to the asset's creation parameters.
+let input = ProceduralInputGeometry::from_mesh_ir(&lot)?;
+assert!(input.geometry().is_some());
+
+lot.edges.pop();
+lot.attributes.clear();
+let error = ProceduralInputGeometry::from_mesh_ir(&lot).unwrap_err();
+assert_eq!(error.to_string(), "face 0 has the side [4, 0], which is not in edges");
+# Ok::<(), bevy_blender_nodes::ir::InvalidMesh>(())
 ```

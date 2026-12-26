@@ -10,8 +10,10 @@ use bevy::{
 use bevy_blender_nodes::{
     CODEGEN_VERSION, CompiledNodeAsset, CompiledNodePlugin, ComputedNodeOutput,
     EvaluatedMeshSource, EvaluatedPartInstance, EvaluatedSceneOutput, ExtraVertexAttrSpec,
-    ProceduralAssetRebuilt, RebuildMode, RebuildPending, StaticAssetContext,
-    core::{CoordSpace, mesh_cube},
+    InputHasInstances, ProceduralAssetRebuilt, ProceduralInputGeometry, RebuildMode,
+    RebuildPending, StaticAssetContext,
+    core::{CoordSpace, GeoData, mesh_cube, mesh_line},
+    ir::{InvalidMesh, MeshIr},
 };
 use std::{
     collections::BTreeMap,
@@ -76,7 +78,7 @@ impl Gate {
     }
 }
 
-/// A cube of `size` that floats at `height`.
+/// A cube of `size`, or as wide as its input geometry, that floats at `height`.
 #[derive(Component, Reflect, Clone, PartialEq, Default)]
 #[reflect(no_auto_register)]
 struct Block {
@@ -101,6 +103,23 @@ struct BlockMaterial {
 
 impl MaterialExtension for BlockMaterial {}
 
+impl Block {
+    /// The first vertex of the input geometry states a width. The exported asset has no input.
+    fn width(&self, ctx: &StaticAssetContext) -> f32 {
+        let input = ctx.input_geo();
+        input.points.positions.first().map_or(self.size, |v| v.x)
+    }
+}
+
+/// Input geometry that makes a [`Block`] `width` wide.
+fn wide(width: f32) -> ProceduralInputGeometry {
+    ProceduralInputGeometry::from_mesh_ir(&MeshIr {
+        positions: vec![[width, 0., 0.]],
+        ..MeshIr::default()
+    })
+    .unwrap()
+}
+
 type Materials = Assets<ExtendedMaterial<StandardMaterial, BlockMaterial>>;
 
 impl CompiledNodeAsset for Block {
@@ -124,17 +143,19 @@ impl CompiledNodeAsset for Block {
         Arc::clone(CONTEXT.get_or_init(Arc::default))
     }
 
-    fn evaluate_creation(&self, _: &StaticAssetContext) -> f32 {
-        self.gate.pass(format!("create {}", self.size));
-        self.size
+    fn evaluate_creation(&self, ctx: &StaticAssetContext) -> f32 {
+        let size = self.width(ctx);
+        self.gate.pass(format!("create {size}"));
+        size
     }
 
     fn evaluate_dynamic(
         &self,
         size: &f32,
         dynamic: &BlockDynamic,
-        _: &StaticAssetContext,
+        ctx: &StaticAssetContext,
     ) -> EvaluatedSceneOutput {
+        assert_eq!(*size, self.width(ctx), "the stages read different inputs");
         self.gate
             .pass(format!("place {size} at {}", dynamic.height));
         let cube = mesh_cube(Vec3::splat(*size), 2, 2, 2);
@@ -214,6 +235,10 @@ impl Stage {
             .get_mut::<Block>(self.block)
             .unwrap()
             .size = size;
+    }
+
+    fn set_input(&mut self, input: ProceduralInputGeometry) {
+        self.app.world_mut().entity_mut(self.block).insert(input);
     }
 
     fn dynamic(&mut self) -> Mut<'_, BlockDynamic> {
@@ -443,4 +468,137 @@ fn evaluate_needs_no_app() {
     });
     assert_eq!(scene.placed_parts[0].transform.translation.y, 1.);
     assert_eq!(scene.output_geo.points.positions.len(), 8);
+}
+
+#[test]
+fn inserting_changing_and_removing_the_input_geometry_rebuild_the_asset() {
+    for mode in [RebuildMode::Immediate, RebuildMode::Background] {
+        let mut stage = Stage::new(mode, Gate::default());
+        stage.finish();
+        assert_eq!(stage.size(), Some(1.), "the exported asset");
+
+        stage.set_input(wide(3.));
+        stage.finish();
+        assert_eq!(stage.size(), Some(3.));
+
+        let world = stage.app.world_mut();
+        *world.get_mut(stage.block).unwrap() = wide(4.);
+        stage.finish();
+        assert_eq!(stage.size(), Some(4.));
+
+        stage.set_input(ProceduralInputGeometry::default());
+        stage.finish();
+        assert_eq!(stage.size(), Some(1.), "reset to the exported asset");
+
+        stage.set_input(wide(5.));
+        stage.finish();
+        let world = stage.app.world_mut();
+        world
+            .entity_mut(stage.block)
+            .remove::<ProceduralInputGeometry>();
+        stage.finish();
+        assert_eq!(stage.size(), Some(1.), "removed");
+
+        stage.finish();
+        assert_eq!(stage.output().generation_count, 6, "nothing else changed");
+        assert_eq!(stage.app.world().resource::<Rebuilt>().0, 6);
+    }
+}
+
+#[test]
+fn a_dynamic_change_keeps_the_input_geometry_and_its_creation_result() {
+    let mut stage = Stage::new(RebuildMode::Immediate, Gate::default());
+    stage.set_input(wide(3.));
+    stage.app.update();
+    stage.dynamic().height = 2.;
+    stage.app.update();
+    assert_eq!((stage.size(), stage.height()), (Some(3.), 2.));
+    assert_eq!(
+        stage.gate.began(),
+        ["create 3", "place 3 at 0", "place 3 at 2"]
+    );
+}
+
+#[test]
+fn assets_of_one_type_keep_their_own_input_geometry() {
+    let mut stage = Stage::new(RebuildMode::Immediate, Gate::default());
+    let mut blocks = vec![(stage.block, 1.)];
+    for (mode, width) in [(RebuildMode::Immediate, 3.), (RebuildMode::Background, 4.)] {
+        let block = Block {
+            size: 1.,
+            gate: Gate::default(),
+        };
+        let world = stage.app.world_mut();
+        blocks.push((world.spawn((block, mode, wide(width))).id(), width));
+    }
+    let sizes = |stage: &mut Stage| -> Vec<_> {
+        let size = |&(block, _): &(Entity, f32)| {
+            stage.block = block;
+            stage.finish();
+            stage.size()
+        };
+        blocks.iter().map(size).collect()
+    };
+    assert_eq!(sizes(&mut stage), [Some(1.), Some(3.), Some(4.)]);
+    stage.block = blocks[1].0;
+    stage.set_input(wide(6.));
+    assert_eq!(sizes(&mut stage), [Some(1.), Some(6.), Some(4.)]);
+}
+
+#[test]
+fn an_input_geometry_set_during_a_background_rebuild_comes_next() {
+    let mut stage = Stage::shown();
+    for width in [2., 3., 4.] {
+        stage.set_input(wide(width));
+        stage.app.update();
+        stage.gate.wait_for(3);
+        assert_eq!(stage.size(), Some(1.), "the old block stays on show");
+    }
+    stage.gate.set_closed(false);
+    stage.finish();
+    assert_eq!(stage.size(), Some(4.));
+    assert_eq!(
+        stage.gate.began()[2..],
+        ["create 2", "place 2 at 0", "create 4", "place 4 at 0"]
+    );
+}
+
+#[test]
+fn evaluate_with_input_needs_no_app() {
+    let block = Block {
+        size: 2.,
+        gate: Gate::default(),
+    };
+    let width = |input: &ProceduralInputGeometry| {
+        let scene = block.evaluate_with_input(&BlockDynamic::default(), input);
+        scene.output_geo.points.positions[0].x.abs() * 2.
+    };
+    assert_eq!(width(&wide(3.)), 3.);
+    assert_eq!(width(&ProceduralInputGeometry::default()), 2.);
+}
+
+#[test]
+fn unusable_input_geometry_is_refused() {
+    let mesh = MeshIr {
+        positions: vec![[0.; 3]],
+        edges: vec![[0, 1]],
+        ..MeshIr::default()
+    };
+    assert_eq!(
+        ProceduralInputGeometry::from_mesh_ir(&mesh).unwrap_err(),
+        InvalidMesh::Edge {
+            edge: 0,
+            vertices: [0, 1],
+            count: 1
+        }
+    );
+
+    let line = mesh_line(2, Vec3::ZERO, Vec3::X);
+    let input = ProceduralInputGeometry::from_geometry(line.clone()).unwrap();
+    assert_eq!(input.geometry().unwrap().points.positions.len(), 2);
+    let instances = GeoData::geometry_to_instances([Arc::new(line)]);
+    assert_eq!(
+        ProceduralInputGeometry::from_geometry(instances).unwrap_err(),
+        InputHasInstances(1)
+    );
 }

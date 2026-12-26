@@ -1,7 +1,10 @@
 //! Static asset context, embedded material/texture metadata, `BBNDPK02` pack loading, and
 //! scene assembly from [`GeoData`] and F-Curve drivers.
 
-use crate::{mesh::packed_mesh_to_bevy_mesh, occlusion::OcclusionData, runtime::CompiledNodeAsset};
+use crate::{
+    input_geometry::ProceduralInputGeometry, mesh::packed_mesh_to_bevy_mesh,
+    occlusion::OcclusionData, runtime::CompiledNodeAsset,
+};
 use anyhow::Context;
 use bevy::{
     asset::{Handle, RenderAssetUsages},
@@ -32,6 +35,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     marker::PhantomData,
+    ops::Deref,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError},
 };
@@ -171,10 +175,28 @@ pub struct EmbeddedStaticPayload {
     pub volume_files: BTreeMap<String, Vec<bevy_blender_nodes_ir::GridIr>>,
 }
 
+/// What the evaluations of a [`CompiledNodeAsset`] read besides its parameters: the exported data,
+/// which all of them share, and the geometry at the Group Input.
+///
+/// Cloning is cheap. The exported data can be read as fields, through [`Deref`].
+#[derive(Debug, Clone, Default)]
+pub struct StaticAssetContext {
+    assets: Arc<StaticAssets>,
+    input: ProceduralInputGeometry,
+}
+
+impl Deref for StaticAssetContext {
+    type Target = StaticAssets;
+
+    fn deref(&self) -> &StaticAssets {
+        &self.assets
+    }
+}
+
 /// Pre-parsed static geometry, prototype collection tables, material metadata, and root drivers
 /// shared across all instances of a [`CompiledNodeAsset`].
 #[derive(Debug, Default)]
-pub struct StaticAssetContext {
+pub struct StaticAssets {
     /// Pre-discretized referenced `CURVE` objects keyed by Blender object name.
     pub referenced_curves: BTreeMap<String, Arc<EvaluatedCurve>>,
     /// Referenced `MESH` objects keyed by Blender object name.
@@ -197,7 +219,7 @@ pub struct StaticAssetContext {
     pub converted: ConvertedMeshes,
 }
 
-/// Meshes of a [`StaticAssetContext`] that an evaluation has converted to [`GeoData`]. Every
+/// Meshes of a [`StaticAssets`] that an evaluation has converted to [`GeoData`]. Every
 /// evaluation of the asset shares them.
 #[derive(Debug, Default)]
 pub struct ConvertedMeshes {
@@ -218,7 +240,7 @@ impl StaticAssetContext {
             .into_iter()
             .map(|(k, v)| (k, Arc::new(EvaluatedCurve::from_ir(&v))))
             .collect();
-        Ok(Self {
+        let assets = StaticAssets {
             referenced_curves,
             referenced_meshes: payload.referenced_meshes,
             input_mesh: payload.input_mesh,
@@ -238,7 +260,22 @@ impl StaticAssetContext {
                 })
                 .collect(),
             converted: ConvertedMeshes::default(),
+        };
+        Ok(Self {
+            assets: Arc::new(assets),
+            input: ProceduralInputGeometry::default(),
         })
+    }
+
+    /// The same exported data with `input` at the Group Input.
+    ///
+    /// Give both evaluation stages the same context: a graph can read its input geometry in each.
+    #[must_use]
+    pub fn with_input(&self, input: &ProceduralInputGeometry) -> Self {
+        Self {
+            assets: Arc::clone(&self.assets),
+            input: input.clone(),
+        }
     }
 
     /// The glyph table of a font read by `String to Curves`.
@@ -251,8 +288,12 @@ impl StaticAssetContext {
         self.volume_files.get(path).cloned().unwrap_or_default()
     }
 
-    /// Returns the root object's base [`GeoData`] feeding `NodeGroupInput.Geometry`.
+    /// Returns the [`GeoData`] feeding `NodeGroupInput.Geometry`: the geometry given to
+    /// [`Self::with_input`], or else the root object's base mesh.
     pub fn input_geo(&self) -> Arc<GeoData> {
+        if let Some(geometry) = self.input.geometry() {
+            return Arc::clone(geometry);
+        }
         let geometry = self.converted.input.get_or_init(|| {
             Arc::new(
                 self.input_mesh
@@ -299,8 +340,8 @@ impl StaticAssetContext {
         GeoData::from_collection(name, count, separate_children)
     }
 
-    /// Evaluates [`Self::root_drivers`] into an authoring Z-up 4×4 matrix (`None` if hidden by a
-    /// visibility driver).
+    /// Evaluates [`StaticAssets::root_drivers`] into an authoring Z-up 4×4 matrix (`None` if
+    /// hidden by a visibility driver).
     pub fn eval_root_mat4(&self, param_lookup: &dyn Fn(&str) -> f32) -> Option<Mat4> {
         let authored = [[0.0; 3], [0.0; 3], [1.0; 3]];
         driven_matrix(&self.root_drivers, authored, None, param_lookup)

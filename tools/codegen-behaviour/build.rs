@@ -28,17 +28,17 @@ fn main() -> Result<()> {
         let pascal = to_pascal_case(&name);
         writeln!(
             modules,
-            "#[allow(warnings, clippy::all, clippy::pedantic, clippy::expect_used, clippy::unwrap_used)]\n#[path = {lib:?}]\nmod {name};"
+            "/// Plugin generated from the fixture of this name.\n#[allow(warnings, clippy::all, clippy::pedantic, clippy::expect_used, clippy::unwrap_used)]\n#[path = {lib:?}]\npub mod {name};"
         )?;
         writeln!(
             arms,
-            "{name:?} => Some(evaluate::<{name}::{pascal}CreationParams>()),"
+            "{name:?} => Some(evaluate::<{name}::{pascal}CreationParams>(input)),"
         )?;
     }
     fs::write(
         out.join("generated.rs"),
         format!(
-            "{modules}\n/// Runs both evaluation stages of the generated plugin for fixture `name`.\npub fn generated(name: &str) -> Option<GeoData> {{ match name {{ {arms} _ => None }} }}\n"
+            "{modules}\n/// As [`generated`], with another input geometry than the exported one.\npub fn generated_with_input(name: &str, input: &ProceduralInputGeometry) -> Option<GeoData> {{ match name {{ {arms} _ => None }} }}\n"
         ),
     )?;
     Ok(())

@@ -16,7 +16,7 @@ pub(super) fn all() -> Vec<Case> {
 }
 
 /// Modifier input `name` on socket `identifier` with its authored `default_value`.
-fn input(
+pub(super) fn input(
     name: &str,
     identifier: &str,
     value_type: ValueType,

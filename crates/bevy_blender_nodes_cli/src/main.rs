@@ -75,6 +75,11 @@ enum Commands {
         /// Vectors, rotations (XYZ, in radians) and colors are numbers separated by commas.
         #[arg(long = "set", value_name = "NAME=VALUE")]
         settings: Vec<String>,
+        /// Evaluate the mesh in this JSON file in place of the exported object's own. It has the
+        /// form of `input_mesh` in the export: Blender's units and axes, with `edges` for every
+        /// side of a face.
+        #[arg(long, value_name = "FILE")]
+        input_mesh: Option<PathBuf>,
         /// Also verify that two-stage creation/dynamic evaluation matches single-pass evaluation.
         #[arg(long)]
         check_two_stage: bool,
@@ -109,8 +114,16 @@ fn main() -> anyhow::Result<()> {
             out,
             realize_instances,
             settings,
+            input_mesh,
             check_two_stage,
-        } => eval::cmd_eval(&ir, &out, realize_instances, &settings, check_two_stage),
+        } => eval::cmd_eval(
+            &ir,
+            &out,
+            realize_instances,
+            &settings,
+            input_mesh.as_deref(),
+            check_two_stage,
+        ),
         Commands::EvalShader { ir, probes, out } => eval::cmd_eval_shader(&ir, &probes, &out),
     }
 }

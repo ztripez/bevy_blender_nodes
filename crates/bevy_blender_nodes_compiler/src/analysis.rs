@@ -11,8 +11,8 @@ use crate::{
     shader_lower::{CompiledBakedTexture, DisplacementSpace, lower_material_with_clock},
 };
 use bevy_blender_nodes_ir::{
-    AlphaModeIr, AssetInputIr, CompilerDiagnostic, ExecStage, MaterialIr, MaterialTextureSlotIr,
-    ProjectIr, ValueType,
+    AlphaModeIr, AssetInputIr, CompilerDiagnostic, ExecStage, InvalidMesh, MaterialIr,
+    MaterialTextureSlotIr, MeshIr, ProjectIr, ValueType,
 };
 use openpbr_core::{
     Input, OpenPbrSurface, TextureBinding, TextureEncoding, TextureSwizzle, WrapMode,
@@ -229,6 +229,21 @@ pub struct CompiledAssetBundle {
     pub gpu_layout: GpuShaderLayout,
     /// Stage analysis and diagnostic report.
     pub report: StageAnalysisReport,
+}
+
+impl CompiledAssetBundle {
+    /// Replaces the mesh that enters the graph at its Group Input. The next evaluation uses it.
+    ///
+    /// The compiled program does not depend on this mesh, so nothing is analyzed again.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first rule of [`MeshIr::validate`] that `mesh` breaks, and keeps the old mesh.
+    pub fn set_input_mesh(&mut self, mesh: MeshIr) -> Result<(), InvalidMesh> {
+        mesh.validate()?;
+        self.project.input_mesh = Some(mesh);
+        Ok(())
+    }
 }
 
 fn validate_asset_inputs(project: &ProjectIr, diagnostics: &mut Vec<CompilerDiagnostic>) {

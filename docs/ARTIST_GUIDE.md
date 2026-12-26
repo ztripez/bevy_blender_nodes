@@ -13,7 +13,7 @@ This guide covers what to expose, what stays adjustable in the game, how to expo
 ## Build the asset
 
 - **One object, one Geometry Nodes modifier.** The object you export carries exactly one Geometry Nodes modifier. Any other modifier on it must be disabled in the viewport.
-- **The object's own mesh is the input geometry.** Whatever the modifier receives in Blender, the game receives too.
+- **The object's own mesh is the input geometry.** Whatever the modifier receives in Blender, the game receives too. A game can also supply its own mesh, for example a building lot. Then your object is a placeholder: give it the attributes that the game will set, under the same names and on the same domains, and try the graph on several shapes.
 - **Materials use nodes.** Assign node-based materials, built around Principled BSDF. Set Material and material slots work as in Blender.
 - **Use Blender's units and axes.** Model in metres with Z up. The game receives the asset converted to Bevy's Y-up axes.
 - **Check the node matrix early.** A node marked partial accepts only some modes or inputs. It is quicker to check before building a large graph around it.

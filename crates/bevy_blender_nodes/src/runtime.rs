@@ -1,6 +1,7 @@
 //! Bevy `0.20.1` plugin, [`CompiledNodeAsset`] trait, and reactive two-stage ECS systems.
 
 use crate::{
+    input_geometry::ProceduralInputGeometry,
     mesh::ExtraVertexAttrSpec,
     pack::{
         AssetPackConfig, EvaluatedMeshSource, EvaluatedPartInstance, EvaluatedSceneOutput,
@@ -99,7 +100,20 @@ pub trait CompiledNodeAsset:
     /// procedural mesh into a Bevy [`Mesh`]. To evaluate again for other dynamic parameters only,
     /// keep the result of [`Self::evaluate_creation`] and call [`Self::evaluate_dynamic`].
     fn evaluate(&self, dynamic: &Self::DynamicParams) -> EvaluatedSceneOutput {
-        let ctx = Self::static_context();
+        self.evaluate_with_input(dynamic, &ProceduralInputGeometry::default())
+    }
+
+    /// Runs both stages like [`Self::evaluate`], with `input` in place of the mesh that the asset
+    /// was exported with.
+    ///
+    /// To keep the result of [`Self::evaluate_creation`] for other dynamic parameters, give both
+    /// stages the context `Self::static_context().with_input(input)`.
+    fn evaluate_with_input(
+        &self,
+        dynamic: &Self::DynamicParams,
+        input: &ProceduralInputGeometry,
+    ) -> EvaluatedSceneOutput {
+        let ctx = Self::static_context().with_input(input);
         self.evaluate_dynamic(&self.evaluate_creation(&ctx), dynamic, &ctx)
     }
 
@@ -178,6 +192,9 @@ struct EntityRuntimeState<A: CompiledNodeAsset> {
     shown: Option<(A, Arc<A::CreationCache>)>,
     /// The dynamic parameters that the materials show.
     dynamic: A::DynamicParams,
+    /// The input geometry when the plugin last looked. Unless the creation stage is stale, the
+    /// geometry on show was made from it.
+    input: ProceduralInputGeometry,
     stale: Stale,
     running: Option<RunningJob<A>>,
     material_buckets: MaterialBuckets<A>,
@@ -190,6 +207,7 @@ impl<A: CompiledNodeAsset> Default for EntityRuntimeState<A> {
         Self {
             shown: None,
             dynamic: A::DynamicParams::default(),
+            input: ProceduralInputGeometry::default(),
             stale: Stale::EVERYTHING,
             running: None,
             material_buckets: BTreeMap::new(),
@@ -323,6 +341,7 @@ struct AssetRoot<A: CompiledNodeAsset> {
     entity: Entity,
     creation: Ref<'static, A>,
     dynamic: Ref<'static, A::DynamicParams>,
+    input: Option<&'static ProceduralInputGeometry>,
     mode: Option<&'static RebuildMode>,
     pending: Has<RebuildPending>,
     output: &'static mut ComputedNodeOutput,
@@ -354,9 +373,15 @@ fn update_assets<A: CompiledNodeAsset>(
     mut children: Query<ManagedChild<A>>,
     mut assets: RenderAssets<A>,
 ) {
+    let exported = ProceduralInputGeometry::default();
     for mut root in &mut roots {
         let state = &mut *root.state;
         state.stale.creation |= root.creation.is_changed();
+        let input = root.input.unwrap_or(&exported);
+        if !state.input.shares_with(input) {
+            state.stale.creation = true;
+            state.input.clone_from(input);
+        }
         if root.dynamic.is_changed() && state.dynamic != *root.dynamic {
             state.stale.dynamic |= A::dynamic_geometry_changed(&state.dynamic, &root.dynamic);
             state.dynamic.clone_from(&root.dynamic);
@@ -395,6 +420,7 @@ fn update_assets<A: CompiledNodeAsset>(
                     .map_or(&*root.creation, |(creation, _)| creation)
                     .clone(),
                 dynamic: state.dynamic.clone(),
+                input: state.input.clone(),
                 cache: shown.map(|(_, cache)| Arc::clone(cache)),
                 build_meshes: assets.meshes.is_some(),
             };

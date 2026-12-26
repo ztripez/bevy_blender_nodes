@@ -68,7 +68,7 @@ cargo check --manifest-path "$WORK/cable-plugin/Cargo.toml"
 
 If the materials use ambient occlusion, the exporter bakes it for each part of a referenced collection. That can take most of the export time. Add `--no-ao` after `--object Cable` to leave it out, for example while you work on the geometry or when your renderer computes its own. The materials then render unoccluded, and `validate` warns about each one.
 
-To look at the geometry without building a plugin, `eval` runs the graph and writes the result as JSON. `--set` tries other input values, and `--realize-instances` turns all instances into one mesh.
+To look at the geometry without building a plugin, `eval` runs the graph and writes the result as JSON. `--set` tries other input values, `--input-mesh` another mesh at the Group Input, and `--realize-instances` turns all instances into one mesh.
 
 ```sh
 bevy-blender-nodes eval "$WORK/cable/cable.bbn.json" --out "$WORK/cable/geometry.json" \
@@ -128,7 +128,33 @@ use bevy_blender_nodes::CompiledNodeAsset;
 let scene = CableCreationParams::default().evaluate(&CableDynamicParams::default());
 ```
 
-`RebuildMode` and `CompiledNodeAsset` come from the `bevy_blender_nodes` crate, so add the runtime to your game's dependencies as well. Background rebuilds need Bevy's `multi_threaded` feature, which is on by default.
+**Giving an asset its own input mesh.** An asset starts from the mesh of the Blender object it was exported from. A game can replace that mesh for each entity, for example to fit a building to its lot. `ProceduralInputGeometry` takes a mesh in Blender's units and axes (metres, Z up), with attributes that the graph reads by name:
+
+```rust
+use bevy_blender_nodes::{
+    ProceduralInputGeometry,
+    ir::{AttrDomainIr, AttributeValuesIr, MeshIr, NamedAttributeIr},
+};
+
+let lot = MeshIr {
+    positions: vec![[0., 0., 0.], [9., 0., 0.], [11., 7., 0.], [2., 8., 0.]],
+    edges: vec![[0, 1], [1, 2], [2, 3], [3, 0]],
+    face_offsets: vec![0, 4],
+    face_corners: vec![0, 1, 2, 3],
+    attributes: vec![NamedAttributeIr {
+        name: "frontage".into(),
+        domain: AttrDomainIr::Edge,
+        values: AttributeValuesIr::Bool(vec![true, false, false, false]),
+    }],
+    ..default()
+};
+let input = ProceduralInputGeometry::from_mesh_ir(&lot)?;
+commands.spawn((HouseCreationParams::default(), input));
+```
+
+Faces can have any number of corners, and `edges` must hold every side of every face. Set `shade_smooth` for faces that are not flat. A mesh that breaks a rule is an error that names the rule. Insert a new value to rebuild the asset, or remove the component to return to the exported mesh. `evaluate_with_input` does the same without an app. In Blender, model the graph on a placeholder object with the same attributes.
+
+`RebuildMode`, `ProceduralInputGeometry` and `CompiledNodeAsset` come from the `bevy_blender_nodes` crate, so add the runtime to your game's dependencies as well. Background rebuilds need Bevy's `multi_threaded` feature, which is on by default.
 
 **Driving a timeline.** If the output uses Scene Time, the plugin exposes a floating-point `scene_frame` input. Set it on each asset to drive growth or replay a saved frame. Fractional frames work. Seconds uses the Blender scene's effective frame rate. A graph that changes copy counts or element order with time places the frame on the creation component, so advancing it rebuilds geometry. The host application controls when it advances.
 

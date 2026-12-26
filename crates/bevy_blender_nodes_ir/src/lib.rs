@@ -4,6 +4,7 @@ pub mod drivers;
 pub mod font;
 pub mod graph;
 pub mod grid;
+mod mesh_check;
 pub mod pack;
 pub mod project;
 
@@ -18,6 +19,7 @@ pub use graph::{
     GraphNodeIr, InputSourceIr, NodeLinkIr, NodeSocketIr, RawShaderTreeIr, SocketValue, ValueType,
 };
 pub use grid::GridIr;
+pub use mesh_check::InvalidMesh;
 pub use pack::{
     AttributeFormatIr, IrIoError, PACK_MAGIC, PackedMesh, PackedMorphTarget, PackedVertexAttribute,
     load_mesh_pack, save_mesh_pack,

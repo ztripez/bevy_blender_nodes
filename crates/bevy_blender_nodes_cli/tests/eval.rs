@@ -196,3 +196,82 @@ fn a_misspelled_driver_name_stops_the_evaluation() -> Result<()> {
     );
     Ok(())
 }
+
+/// An asset that is only the mesh it was exported with, one vertex.
+fn plain() -> Result<ProjectIr> {
+    let mut project = ProjectIr::new("Plain", "Layout");
+    let geometry = json!({"identifier": "Geometry", "name": "Geometry",
+                          "bl_idname": "NodeSocketGeometry", "default_value": null});
+    let tree = json!({
+        "name": "Layout",
+        "interface_inputs": [],
+        "nodes": [
+            {"name": "In", "label": "", "bl_idname": "NodeGroupInput", "properties": {},
+             "inputs": [], "outputs": [geometry]},
+            {"name": "Out", "label": "", "bl_idname": "NodeGroupOutput", "properties": {},
+             "inputs": [geometry], "outputs": []},
+        ],
+        "links": [{
+            "from_node": "In", "from_socket": "Geometry", "from_socket_name": "Geometry",
+            "to_node": "Out", "to_socket": "Geometry", "to_socket_name": "Geometry",
+            "multi_input_sort_id": 0,
+        }],
+    });
+    project
+        .geo_trees
+        .insert("Layout".into(), serde_json::from_value(tree)?);
+    project.input_mesh = Some(serde_json::from_value(
+        json!({"name": "Exported", "positions": [[1.0, 2.0, 3.0]]}),
+    )?);
+    Ok(project)
+}
+
+#[test]
+fn another_input_mesh_replaces_the_exported_one() -> Result<()> {
+    let dir = export("input-mesh", &plain()?)?;
+    let result = |arguments: &[&str]| -> Result<Value> {
+        let output = eval(&dir, arguments)?;
+        let message = String::from_utf8_lossy(&output.stderr).into_owned();
+        anyhow::ensure!(output.status.success(), "{message}");
+        Ok(serde_json::from_slice(&fs::read(dir.join("out.json"))?)?)
+    };
+    assert_eq!(result(&[])?["mesh"]["positions"], json!([[1.0, 2.0, 3.0]]));
+
+    let lot = json!({
+        "name": "Lot",
+        "positions": [[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [2.0, 4.0, 1.0]],
+        "edges": [[0, 1], [1, 2], [2, 0]],
+        "face_offsets": [0, 3],
+        "face_corners": [0, 1, 2],
+        "attributes": [
+            {"name": "frontage", "domain": "Edge", "values": {"Bool": [true, false, false]}},
+        ],
+    });
+    fs::write(dir.join("lot.json"), lot.to_string())?;
+    let arguments = ["--input-mesh", "lot.json", "--check-two-stage"];
+    let mesh = &result(&arguments)?["mesh"];
+    assert_eq!(mesh["positions"], lot["positions"]);
+    assert_eq!(
+        mesh["attributes"],
+        json!([{"domain": "EDGE", "name": "frontage", "data_type": "BOOLEAN",
+                "values": [true, false, false]}])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_broken_input_mesh_fails_without_a_result() -> Result<()> {
+    let dir = export("broken-input-mesh", &plain()?)?;
+    let missing = failure(&dir, &["--input-mesh", "lot.json"])?;
+    assert!(missing.contains("reading input mesh lot.json"), "{missing}");
+    fs::write(
+        dir.join("lot.json"),
+        r#"{"name": "Lot", "positions": [[0, 0, 0]], "edges": [[0, 1]]}"#,
+    )?;
+    let broken = failure(&dir, &["--input-mesh", "lot.json"])?;
+    assert!(
+        broken.contains("lot.json") && broken.contains("edge 0 joins [0, 1]"),
+        "{broken}"
+    );
+    Ok(())
+}
