@@ -32,7 +32,7 @@ pub enum MeshField {
     EdgeAngle(bool),
     /// Face planarity using the threshold field evaluated on faces.
     Planar,
-    /// Face uses this material slot.
+    /// Face uses a slot that holds this material of the project.
     MaterialSelection(i32),
 }
 
@@ -151,10 +151,13 @@ impl MeshField {
         let face = || m.face_vertices(i);
         let edge = || m.edges[i];
         let pos = |v: u32| m.positions[v as usize];
-        let material = || i32::from(m.face_materials.get(i).copied().unwrap_or(0));
+        let slot = || m.face_materials.get(i).copied().unwrap_or(0);
         match self {
-            Self::MaterialIndex => AttrValue::Int(material()),
-            Self::MaterialSelection(slot) => AttrValue::Bool(material() == slot),
+            Self::MaterialIndex => AttrValue::Int(i32::from(slot())),
+            Self::MaterialSelection(material) => {
+                let held = m.material_slots.get(usize::from(slot()));
+                AttrValue::Bool(held.is_some_and(|&held| i32::from(held) == material))
+            }
             Self::FaceSmooth => AttrValue::Bool(m.face_smooth.get(i).copied().unwrap_or(false)),
             Self::EdgeSmooth => {
                 AttrValue::Bool(!m.attr_on_domain(Domain::Edge, "sharp_edge", i).as_bool())

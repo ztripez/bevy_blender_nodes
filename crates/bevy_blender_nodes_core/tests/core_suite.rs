@@ -8,7 +8,7 @@ use bevy_blender_nodes_core::{
     AttrColumn, CoordSpace, DistributeMode, DistributeOptions, EvaluatedCurve,
     blender_mat4_to_bevy_trs, blender_matrix_to_bevy_transform, blender_pos_to_bevy, curve_to_mesh,
     distribute_points_on_faces, extrude_faces, mesh_cube, mesh_grid, random_value_float,
-    scale_elements_faces, set_material_index, subdivide_mesh, zup_trs_to_mat4,
+    scale_elements_faces, subdivide_mesh, zup_trs_to_mat4,
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
@@ -41,7 +41,7 @@ fn curve_to_mesh_sweeps_closed_profile_with_caps() {
         Vec3::new(1.0, 0.0, 1.5),
     );
     let profile = EvaluatedCurve::circle(8, 0.12);
-    let swept = curve_to_mesh(&path, Some(&profile), 1.0, true);
+    let swept = curve_to_mesh(&path, Some(&profile), &[], true);
     assert!(swept.points.len() >= 16 * 8);
     assert!(swept.points.face_count() > 15 * 8);
     let parts = swept.triangulate_by_material(CoordSpace::BevyYUp);
@@ -73,12 +73,8 @@ fn extrude_subdivide_and_multi_domain_attributes_preserve_topology() {
         |f| top_mask.get(f).copied().unwrap_or(false),
         |_| 0.85,
     );
-    let with_top_mat = set_material_index(
-        scaled,
-        |f| side_mask.get(f).copied().unwrap_or(false),
-        |_| 1,
-    );
-    let parts = with_top_mat.triangulate_by_material(CoordSpace::BevyYUp);
+    let with_side_mat = scaled.set_material(1, &side_mask);
+    let parts = with_side_mat.triangulate_by_material(CoordSpace::BevyYUp);
     assert_eq!(parts.len(), 2);
     assert!(parts[0].custom_vec3_attrs.contains_key("wear"));
 }
@@ -189,6 +185,7 @@ fn tangent_mask_preserves_other_streams_and_defaults_missing_slots_to_full() {
             AttrColumn::Int(vec![4; 3]),
         )
         .store_attribute("_extrude_top", AttrColumn::Bool(vec![true; 8]));
+    surface.points.material_slots = vec![0, 1, 2];
     surface.points.face_materials = vec![2, 0, 1];
     surface.points.face_smooth = vec![true, false, true];
     for space in [CoordSpace::BevyYUp, CoordSpace::AuthoringZUp] {

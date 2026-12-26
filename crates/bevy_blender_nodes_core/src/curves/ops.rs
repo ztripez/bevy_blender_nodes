@@ -4,7 +4,7 @@ use super::{EvaluatedCurve, EvaluatedSpline, normalize_div};
 use crate::domain::FieldCtx;
 use crate::domain::{AttrColumn, GeoData, PointTable};
 use bevy_blender_nodes_ir::AttrDomainIr;
-use bevy_math::{Mat4, Quat, Vec3, Vec4};
+use bevy_math::{Mat3, Mat4, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -1159,7 +1159,9 @@ fn evaluate_spline_handles(sp: &mut EvaluatedSpline, recalculate_handles: bool) 
         return;
     }
     if sp.control_radii.len() != n {
-        sp.control_radii.resize(n, 1.0);
+        // Blender's default for the points of a curve that has the attribute.
+        let missing = if sp.has_radius { 1.0 } else { 0.0 };
+        sp.control_radii.resize(n, missing);
     }
     if sp.control_tilts.len() != n {
         sp.control_tilts.resize(n, 0.0);
@@ -1340,8 +1342,9 @@ pub fn set_curve_positions(geo: GeoData, field: &impl Fn(&FieldCtx<'_>, usize) -
         global += n;
         splines.push(next);
     }
+    let edited = curve.with_splines(splines);
     let mut out = geo;
-    out.curves = Some(Arc::new(EvaluatedCurve { splines }));
+    out.curves = Some(Arc::new(edited));
     out
 }
 
@@ -1422,12 +1425,9 @@ pub fn delete_curve_points(
         evaluate_spline(&mut next);
         splines.push(next);
     }
+    let kept = (!splines.is_empty()).then(|| Arc::new(curve.with_splines(splines)));
     let mut out = geo;
-    out.curves = if splines.is_empty() {
-        None
-    } else {
-        Some(Arc::new(EvaluatedCurve { splines }))
-    };
+    out.curves = kept;
     out
 }
 
@@ -1445,12 +1445,9 @@ pub fn delete_curves(geo: GeoData, delete_mask: &impl Fn(&FieldCtx<'_>, usize) -
         .filter(|(i, _)| !delete_mask(&curve_ctx_fields, *i))
         .map(|(_, sp)| sp.clone())
         .collect();
+    let kept = (!splines.is_empty()).then(|| Arc::new(curve.with_splines(splines)));
     let mut out = geo;
-    out.curves = if splines.is_empty() {
-        None
-    } else {
-        Some(Arc::new(EvaluatedCurve { splines }))
-    };
+    out.curves = kept;
     out
 }
 
@@ -1544,6 +1541,9 @@ pub fn curve_to_points_with_fields(
         active.append_attributes(&mut points, start);
     }
 
+    if !curve.splines.iter().any(|spline| spline.has_radius) {
+        radii.clear();
+    }
     GeoData {
         points: crate::domain::PointTable {
             normals: normals.clone(),
@@ -1620,14 +1620,12 @@ pub fn circle_from_points(resolution: i32, p1: Vec3, p2: Vec3, p3: Vec3) -> (Vec
     }
     (
         center,
-        EvaluatedCurve {
-            splines: vec![EvaluatedSpline::from_polyline(
-                pts,
-                vec![1.0; res],
-                vec![0.0; res],
-                true,
-            )],
-        },
+        EvaluatedCurve::from(vec![EvaluatedSpline::from_polyline(
+            pts,
+            Vec::new(),
+            vec![0.0; res],
+            true,
+        )]),
     )
 }
 
@@ -1686,14 +1684,12 @@ pub fn quadrilateral_mode(mode: QuadMode, a: Vec3, b: Vec3, c: Vec3, d: Vec3) ->
         }
         QuadMode::Points => vec![a, b, c, d],
     };
-    EvaluatedCurve {
-        splines: vec![EvaluatedSpline::from_polyline(
-            pts,
-            vec![1.0; 4],
-            vec![0.0; 4],
-            true,
-        )],
-    }
+    EvaluatedCurve::from(vec![EvaluatedSpline::from_polyline(
+        pts,
+        Vec::new(),
+        vec![0.0; 4],
+        true,
+    )])
 }
 
 /// Resolves `(spline_idx, control_offset, eval_i0, eval_i1, frac)` for `SampleCurve`.
@@ -1889,6 +1885,7 @@ fn blank_spline_like(sp: &EvaluatedSpline, curve_type: CurveType) -> EvaluatedSp
         curve_type,
         resolution_u: sp.resolution_u,
         control_positions: Vec::new(),
+        has_radius: sp.has_radius,
         control_radii: Vec::new(),
         control_tilts: Vec::new(),
         bezier_handles: None,
@@ -2350,8 +2347,9 @@ pub fn set_spline_type_with_selection(
             splines.push(sp.clone());
         }
     }
+    let edited = curve.with_splines(splines);
     let mut out = geo;
-    out.curves = Some(Arc::new(EvaluatedCurve { splines }));
+    out.curves = Some(Arc::new(edited));
     out
 }
 
@@ -2572,248 +2570,200 @@ pub fn subdivide_curves_with_field(geo: GeoData, cuts_fn: CurveIntField<'_>) -> 
         pt_offset += n;
         splines.push(subdivide_spline(sp, &cuts_slice));
     }
+    let edited = curve.with_splines(splines);
     let mut out = geo;
-    out.curves = Some(Arc::new(EvaluatedCurve { splines }));
+    out.curves = Some(Arc::new(edited));
     out
 }
 
-#[derive(Clone, Copy)]
-struct FilletCorner {
-    active: bool,
-    u: Vec3,
-    v: Vec3,
-    dist: f32,
-    radius: f32,
-    phi: f32,
+/// `math::safe_divide`.
+fn safe_divide(a: f32, b: f32) -> f32 {
+    if b == 0.0 { 0.0 } else { a / b }
 }
 
-fn compute_fillet_corners(
-    sp: &EvaluatedSpline,
-    radii: &[f32],
-    limit_radius: bool,
-) -> Vec<FilletCorner> {
-    let n = sp.control_positions.len();
-    let empty = FilletCorner {
-        active: false,
-        u: Vec3::X,
-        v: Vec3::Y,
-        dist: 0.0,
-        radius: 0.0,
-        phi: 0.0,
-    };
-    let mut corners = vec![empty; n];
-    if n < 3 {
-        return corners;
-    }
-    for (i, corner) in corners.iter_mut().enumerate().take(n) {
-        if !sp.cyclic && (i == 0 || i + 1 == n) {
-            continue;
-        }
-        let r = radii.get(i).copied().unwrap_or(0.0).max(0.0);
-        if r <= 1e-6 {
-            continue;
-        }
-        let p_prev = sp.control_positions[(i + n - 1) % n];
-        let p_curr = sp.control_positions[i];
-        let p_next = sp.control_positions[(i + 1) % n];
-        let len_p = p_prev.distance(p_curr);
-        let len_n = p_next.distance(p_curr);
-        if len_p <= 1e-6 || len_n <= 1e-6 {
-            continue;
-        }
-        let u = (p_prev - p_curr) / len_p;
-        let v = (p_next - p_curr) / len_n;
-        let dot = u.dot(v).clamp(-1.0, 1.0);
-        if dot <= -1.0 + 1e-5 || dot >= 1.0 - 1e-5 {
-            continue;
-        }
-        let alpha = dot.acos();
-        let half_alpha = 0.5 * alpha;
-        let tan_half = half_alpha.tan();
-        if tan_half <= 1e-5 {
-            continue;
-        }
-        *corner = FilletCorner {
-            active: true,
-            u,
-            v,
-            dist: r / tan_half,
-            radius: r,
-            phi: std::f32::consts::PI - alpha,
+/// `angle_v3v3` between the directions to both neighbors, as the turn of the corner
+/// (`calculate_angles`). The subtraction is in double precision.
+fn turn_angle(to_previous: Vec3, to_next: Vec3) -> f32 {
+    let angle = angle_normalized_v3v3(normalize_v3_mul(to_previous), normalize_v3_mul(to_next));
+    (std::f64::consts::PI - f64::from(angle)) as f32
+}
+
+/// The corners of one spline, as `fillet_curves.cc` computes them.
+struct FilletCorners {
+    /// Unit direction from each point to the next, cyclic.
+    directions: Vec<Vec3>,
+    /// Turn at each point: zero on a straight line, half a turn at a fold.
+    angles: Vec<f32>,
+    /// Radius at each point, reduced where neighboring arcs would overlap.
+    radii: Vec<f32>,
+}
+
+impl FilletCorners {
+    fn new(sp: &EvaluatedSpline, radii: &[f32], limit_radius: bool) -> Self {
+        let positions = &sp.control_positions;
+        let n = positions.len();
+        let directions: Vec<Vec3> = (0..n)
+            .map(|i| normalize_div(positions[(i + 1) % n] - positions[i]))
+            .collect();
+        let angles: Vec<f32> = (0..n)
+            .map(|i| turn_angle(-directions[(i + n - 1) % n], directions[i]))
+            .collect();
+        let radii = if limit_radius {
+            limit_radii(positions, &angles, radii, sp.cyclic)
+        } else {
+            radii.to_vec()
         };
-    }
-    if limit_radius {
-        let mut scale = vec![1.0_f32; n];
-        for i in 0..n {
-            if !sp.cyclic && i + 1 >= n {
-                continue;
-            }
-            let j = (i + 1) % n;
-            let edge_len = sp.control_positions[j].distance(sp.control_positions[i]);
-            let sum_d = corners[i].dist + corners[j].dist;
-            if sum_d > edge_len && sum_d > 1e-7 {
-                let s = edge_len / sum_d;
-                scale[i] = scale[i].min(s);
-                scale[j] = scale[j].min(s);
-            }
-        }
-        for (i, c) in corners.iter_mut().enumerate() {
-            if c.active {
-                c.dist *= scale[i];
-                c.radius *= scale[i];
-                if c.radius <= 1e-6 {
-                    c.active = false;
-                }
-            }
+        Self {
+            directions,
+            angles,
+            radii,
         }
     }
-    corners
+
+    /// Directions from point `i` to the previous and to the next point.
+    fn to_neighbors(&self, i: usize) -> [Vec3; 2] {
+        let n = self.directions.len();
+        [-self.directions[(i + n - 1) % n], self.directions[i]]
+    }
+
+    /// The points that replace `point`, the `i`-th, with an arc of `count` points
+    /// (`calculate_fillet_positions`). A straight or folded corner gives coincident or far
+    /// points; Blender does not skip it.
+    fn arc(&self, i: usize, point: Vec3, count: usize) -> Vec<Vec3> {
+        let [to_previous, to_next] = self.to_neighbors(i);
+        let (angle, radius) = (self.angles[i], self.radii[i]);
+        let displacement = radius * (angle / 2.0).tan();
+        let start = point + to_previous * displacement;
+        let end = point + to_next * displacement;
+        let axis = -normalize_div(to_previous.cross(to_next));
+        let to_center = normalize_div((to_next + to_previous) * 0.5);
+        let center = point + to_center * (radius * radius + displacement * displacement).sqrt();
+        let segment = angle / (count - 1) as f32;
+        (0..count)
+            .map(|k| match k {
+                0 => start,
+                k if k + 1 == count => end,
+                k => rotate_around_axis(start, center, axis, segment * k as f32),
+            })
+            .collect()
+    }
 }
 
-fn recompute_vector_handles_only(
-    cyclic: bool,
-    types: &[[HandleType; 2]],
-    positions: &[Vec3],
-    handles: &mut [[Vec3; 2]],
-) {
+/// `math::rotate_around_axis`, through the matrix of `axis_angle_normalized_to_mat3`. With a
+/// zero axis, as at a straight or folded corner, that matrix scales by the cosine.
+fn rotate_around_axis(point: Vec3, center: Vec3, axis: Vec3, angle: f32) -> Vec3 {
+    let (sin, cos) = angle.sin_cos();
+    let ico = 1.0 - cos;
+    let nsi = axis * sin;
+    let n_00 = (axis.x * axis.x) * ico;
+    let n_01 = (axis.x * axis.y) * ico;
+    let n_11 = (axis.y * axis.y) * ico;
+    let n_02 = (axis.x * axis.z) * ico;
+    let n_12 = (axis.y * axis.z) * ico;
+    let n_22 = (axis.z * axis.z) * ico;
+    let matrix = Mat3::from_cols(
+        Vec3::new(n_00 + cos, n_01 + nsi.z, n_02 - nsi.y),
+        Vec3::new(n_01 - nsi.z, n_11 + cos, n_12 + nsi.x),
+        Vec3::new(n_02 + nsi.y, n_12 - nsi.x, n_22 + cos),
+    );
+    matrix * (point - center) + center
+}
+
+/// Reduces each radius so that the arcs at both ends of a segment meet at most (`limit_radii`).
+/// The ends of an open spline have no arc.
+fn limit_radii(positions: &[Vec3], angles: &[f32], radii: &[f32], cyclic: bool) -> Vec<f32> {
     let n = positions.len();
-    if n <= 1 {
-        return;
-    }
-    for i in 0..n {
-        let prev = if i == 0 {
-            if cyclic {
-                positions[n - 1]
-            } else {
-                2.0 * positions[0] - positions[1]
+    let is_end = |i: usize| !cyclic && (i == 0 || i + 1 == n);
+    let displacement = |i: usize| {
+        let radius = if is_end(i) { 0.0 } else { radii[i] };
+        radius * (angles[i] / 2.0).tan()
+    };
+    (0..n)
+        .map(|i| {
+            if is_end(i) {
+                return 0.0;
             }
-        } else {
-            positions[i - 1]
-        };
-        let next = if i + 1 == n {
-            if cyclic {
-                positions[0]
-            } else {
-                2.0 * positions[n - 1] - positions[n - 2]
-            }
-        } else {
-            positions[i + 1]
-        };
-        if types[i][0] == HandleType::Vector {
-            handles[i][0] = calculate_vector_handle(positions[i], prev);
-        }
-        if types[i][1] == HandleType::Vector {
-            handles[i][1] = calculate_vector_handle(positions[i], next);
-        }
-    }
+            let factor = |neighbor: usize| {
+                let length = positions[i].distance(positions[neighbor]);
+                let total = displacement(neighbor) + displacement(i);
+                safe_divide(length, total).clamp(0.0, 1.0)
+            };
+            radii[i] * factor((i + n - 1) % n).min(factor((i + 1) % n))
+        })
+        .collect()
 }
 
+/// `radii` and `counts` hold one value per control point; `counts` is the number of points
+/// added to a corner.
 fn fillet_spline(
     sp: &EvaluatedSpline,
     mode: FilletMode,
     limit_radius: bool,
     radii: &[f32],
-    counts: &[usize],
+    counts: &[i32],
 ) -> EvaluatedSpline {
     let n = sp.control_positions.len();
-    if n < 3 {
-        return sp.clone();
-    }
-    let corners = compute_fillet_corners(sp, radii, limit_radius);
-    if corners.iter().all(|c| !c.active) {
-        return sp.clone();
-    }
-    let src_handles = sp.bezier_handles.as_deref().unwrap_or(&[]);
-    let src_types = sp.bezier_handle_types.as_deref().unwrap_or(&[]);
-    let src_nw = sp.nurbs_weights.as_deref();
-
+    let corners = FilletCorners::new(sp, radii, limit_radius);
+    let bezier = sp.curve_type == CurveType::Bezier;
     let mut out = blank_spline_like(sp, sp.curve_type);
-    let mut dst_handles = Vec::new();
-    let mut dst_types = Vec::new();
-    let mut w_rows = Vec::new();
-    let mut dst_nw = Vec::new();
-
-    for (i, c) in corners.iter().enumerate() {
-        let p = sp.control_positions[i];
-        let nw_i = src_nw.and_then(|w| w.get(i).copied()).unwrap_or(1.0);
-        if !c.active {
-            out.control_positions.push(p);
-            if sp.curve_type == CurveType::Bezier {
-                dst_handles.push(src_handles.get(i).copied().unwrap_or([p, p]));
-                dst_types.push(src_types.get(i).copied().unwrap_or([HandleType::Align; 2]));
-            }
-            w_rows.push(vec![(i, 1.0)]);
-            if src_nw.is_some() {
-                dst_nw.push(nw_i);
+    let mut handles = Vec::new();
+    let mut types = Vec::new();
+    let mut sources = Vec::new();
+    for (i, &point) in sp.control_positions.iter().enumerate() {
+        let is_end = !sp.cyclic && (i == 0 || i + 1 == n);
+        // The radius before the limit decides: a corner limited to nothing keeps its points.
+        let added = if is_end || radii[i] == 0.0 {
+            0
+        } else {
+            counts[i].max(0) as usize
+        };
+        sources.extend(std::iter::repeat_n(i, added + 1));
+        if added == 0 {
+            out.control_positions.push(point);
+            if bezier {
+                let old = sp.bezier_handles.as_ref().and_then(|h| h.get(i));
+                let old_types = sp.bezier_handle_types.as_ref().and_then(|t| t.get(i));
+                handles.push(old.copied().unwrap_or([point; 2]));
+                types.push(old_types.copied().unwrap_or([HandleType::Free; 2]));
             }
             continue;
         }
-        let p_start = p + c.u * c.dist;
-        let p_end = p + c.v * c.dist;
-        match mode {
-            FilletMode::Bezier => {
-                out.control_positions.extend_from_slice(&[p_start, p_end]);
-                if sp.curve_type == CurveType::Bezier {
-                    let h_len = (4.0 / 3.0) * (c.phi * 0.25).tan() * c.radius;
-                    let hr_start = p_start - c.u * h_len;
-                    let hl_end = p_end - c.v * h_len;
-                    dst_handles.push([p_start, hr_start]);
-                    dst_handles.push([hl_end, p_end]);
-                    dst_types.push([HandleType::Vector, HandleType::Align]);
-                    dst_types.push([HandleType::Align, HandleType::Vector]);
-                }
-                w_rows.extend_from_slice(&[vec![(i, 1.0)], vec![(i, 1.0)]]);
-                if src_nw.is_some() {
-                    dst_nw.extend_from_slice(&[nw_i, nw_i]);
-                }
-            }
-            FilletMode::Poly => {
-                let count = counts.get(i).copied().unwrap_or(1).max(1);
-                let dot = c.u.dot(c.v);
-                let dir_perp = (c.v - c.u * dot).normalize_or_zero();
-                let center = p_start + dir_perp * c.radius;
-                let a0 = p_start - center;
-                let a1 = p_end - center;
-                let axis = a0.cross(a1).normalize_or_zero();
-                for k in 0..=count {
-                    let pt = if k == 0 {
-                        p_start
-                    } else if k == count || axis.length_squared() < 1e-12 {
-                        p_end
-                    } else {
-                        let theta = c.phi * (k as f32) / (count as f32);
-                        center + Quat::from_axis_angle(axis, theta) * a0
-                    };
-                    out.control_positions.push(pt);
-                    if sp.curve_type == CurveType::Bezier {
-                        dst_handles.push([pt, pt]);
-                        dst_types.push([HandleType::Vector, HandleType::Vector]);
-                    }
-                    w_rows.push(vec![(i, 1.0)]);
-                    if src_nw.is_some() {
-                        dst_nw.push(nw_i);
-                    }
-                }
+        let arc = corners.arc(i, point, added + 1);
+        if bezier {
+            // Evaluating the spline places the vector handles, which need the points of the
+            // neighboring corners.
+            let first = handles.len();
+            handles.extend(arc.iter().map(|&p| [p; 2]));
+            types.extend(std::iter::repeat_n([HandleType::Vector; 2], arc.len()));
+            if mode == FilletMode::Bezier {
+                let [to_previous, to_next] = corners.to_neighbors(i);
+                let length = (4.0 / 3.0) * corners.radii[i] * (corners.angles[i] / 4.0).tan();
+                handles[first][1] = arc[0] - to_previous * length;
+                handles[first + 1][0] = arc[1] - to_next * length;
+                types[first][1] = HandleType::Align;
+                types[first + 1][0] = HandleType::Align;
             }
         }
+        out.control_positions.extend(arc);
     }
-    if sp.curve_type == CurveType::Bezier {
-        recompute_vector_handles_only(
-            sp.cyclic,
-            &dst_types,
-            &out.control_positions,
-            &mut dst_handles,
+    if bezier {
+        out.bezier_handles = Some(handles);
+        out.bezier_handle_types = Some(types);
+    }
+    if let Some(weights) = &sp.nurbs_weights {
+        out.nurbs_weights = Some(
+            sources
+                .iter()
+                .map(|&i| weights.get(i).copied().unwrap_or(1.0))
+                .collect(),
         );
-        out.bezier_handles = Some(dst_handles);
-        out.bezier_handle_types = Some(dst_types);
     }
-    if src_nw.is_some() {
-        out.nurbs_weights = Some(dst_nw);
-    }
-    finish_remixed_spline(sp, out, &w_rows)
+    let rows: Vec<_> = sources.iter().map(|&i| vec![(i, 1.0)]).collect();
+    finish_remixed_spline(sp, out, &rows)
 }
 
-/// Fillets curve corners (`GeometryNodeFilletCurve`).
+/// Fillets curve corners on every real geometry, also inside instances
+/// (`GeometryNodeFilletCurve`). `count_fn` is used by [`FilletMode::Poly`].
 pub fn fillet_curves_with_fields(
     geo: GeoData,
     mode: FilletMode,
@@ -2821,29 +2771,31 @@ pub fn fillet_curves_with_fields(
     radius_fn: CurveFloatField<'_>,
     count_fn: Option<CurveIntField<'_>>,
 ) -> GeoData {
-    let Some(curve) = &geo.curves else {
-        return geo;
-    };
-    let mut splines = Vec::with_capacity(curve.splines.len());
-    let mut pt_offset = 0usize;
-    let geo_fields = geo.fields();
-    for sp in &curve.splines {
-        let n = sp.control_point_count;
-        let radii: Vec<f32> = (0..n)
-            .map(|i| radius_fn(&geo_fields, pt_offset + i))
-            .collect();
-        let counts: Vec<usize> = match count_fn {
-            Some(cf) => (0..n)
-                .map(|i| cf(&geo_fields, pt_offset + i).max(1) as usize)
-                .collect(),
-            None => vec![1; n],
+    geo.map_owned_real_geometry(|mut real| {
+        let Some(curves) = real.curves.take() else {
+            return real;
         };
-        pt_offset += n;
-        splines.push(fillet_spline(sp, mode, limit_radius, &radii, &counts));
-    }
-    let mut out = geo;
-    out.curves = Some(Arc::new(EvaluatedCurve { splines }));
-    out
+        // Point fields of mixed geometry would read the mesh.
+        let input = GeoData::from_curves(Arc::clone(&curves));
+        let fields = input.fields();
+        let mut first_point = 0;
+        let splines = curves
+            .splines
+            .iter()
+            .map(|sp| {
+                let points = first_point..first_point + sp.control_point_count;
+                first_point = points.end;
+                let radii: Vec<f32> = points.clone().map(|i| radius_fn(&fields, i)).collect();
+                let counts: Vec<i32> = match (mode, count_fn) {
+                    (FilletMode::Poly, Some(count)) => points.map(|i| count(&fields, i)).collect(),
+                    _ => vec![1; radii.len()],
+                };
+                fillet_spline(sp, mode, limit_radius, &radii, &counts)
+            })
+            .collect();
+        real.curves = Some(Arc::new(curves.with_splines(splines)));
+        real
+    })
 }
 
 fn orient2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
@@ -3427,7 +3379,7 @@ pub fn points_to_curves_with_fields(
         let positions: Vec<Vec3> = idxs.iter().map(|&i| pt.positions[i]).collect();
         let radii: Vec<f32> = idxs
             .iter()
-            .map(|&i| pt.radii.get(i).copied().unwrap_or(1.0))
+            .filter_map(|&i| pt.radii.get(i).copied())
             .collect();
         let tilts = vec![0.0_f32; idxs.len()];
         let mut sp = EvaluatedSpline::from_polyline(positions, radii, tilts, false);
@@ -3439,5 +3391,5 @@ pub fn points_to_curves_with_fields(
         }
         splines.push(sp);
     }
-    GeoData::from_curves(Arc::new(EvaluatedCurve { splines }))
+    GeoData::from_curves(Arc::new(splines.into()))
 }

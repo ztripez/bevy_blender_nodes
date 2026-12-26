@@ -210,7 +210,7 @@ fn spline_resolution_stays_on_the_curve() {
     let path = EvaluatedCurve::bezier_segment(8, Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::ONE);
     let profile = EvaluatedCurve::circle(4, 0.1);
     for sweep in [None, Some(&profile)] {
-        let mesh = bevy_blender_nodes_core::curve_to_mesh(&path, sweep, 1., false);
+        let mesh = bevy_blender_nodes_core::curve_to_mesh(&path, sweep, &[], false);
         assert_eq!(
             mesh.points.edges.len(),
             if sweep.is_some() { 68 } else { 8 }
@@ -431,7 +431,7 @@ fn catmull_rom_point_attributes_follow_the_spline_basis() {
     let Some(curves) = &geo.curves else {
         panic!("curves")
     };
-    let wire = bevy_blender_nodes_core::curve_to_mesh(curves, None, 1., false);
+    let wire = bevy_blender_nodes_core::curve_to_mesh(curves, None, &[], false);
     let Some(AttrColumn::Float(f)) = wire
         .points
         .attributes

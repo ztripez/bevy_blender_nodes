@@ -24,6 +24,8 @@ mod field_ctx;
 pub mod fields_ops;
 mod instance_nodes;
 mod interpolate_curves;
+mod materials;
+pub use materials::material_slot_number;
 pub mod mesh_bevel;
 pub mod mesh_boolean;
 mod mesh_fields;
@@ -470,7 +472,10 @@ pub struct PointTable {
     pub face_corners: Vec<u32>,
     /// Primary UV0 for each polygon corner.
     pub corner_uvs: Vec<[f32; 2]>,
-    /// Material index for each polygon face.
+    /// The material of each slot, as an index into the project's materials. `0` is an empty slot.
+    pub material_slots: Vec<u16>,
+    /// Slot number of each polygon face, Blender's `material_index`. It can lie past the last
+    /// slot. [`Self::face_material`] looks up the material.
     pub face_materials: Vec<u16>,
     /// Smooth-shading flag for each polygon face.
     pub face_smooth: Vec<bool>,
@@ -566,6 +571,9 @@ impl PointTable {
         let lookup = |domain| self.attributes.column(domain, name);
         if let Some(col) = lookup(target_domain) {
             return col.get(idx);
+        }
+        if !self.attributes.keys().any(|(_, key)| key == name) {
+            return self.builtin_attr(target_domain, name, idx);
         }
         if target_domain == AttrDomainIr::Point {
             if let Some(edges) = lookup(AttrDomainIr::Edge) {
@@ -838,7 +846,13 @@ impl GeoData {
         let positions: Vec<Vec3> = ir.positions.iter().copied().map(Vec3::from_array).collect();
         let normals = vec![Vec3::Z; positions.len()];
         let mut attributes = BTreeMap::new();
+        let mut slot_numbers = None;
         for attr in &ir.attributes {
+            if attr.domain == AttrDomainIr::Face && attr.name == materials::MATERIAL_INDEX {
+                // `face_materials` holds it, apart from exports without material slots.
+                slot_numbers = Some(AttrColumn::from_ir(&attr.values));
+                continue;
+            }
             attributes.insert(
                 (attr.domain, attr.name.clone()),
                 AttrColumn::from_ir(&attr.values),
@@ -855,6 +869,10 @@ impl GeoData {
         } else {
             vec![false; face_count]
         };
+        let (material_slots, face_materials) = match &ir.material_slots {
+            Some(slots) => (slots.clone(), face_materials),
+            None => materials::slots_from_faces(face_materials, slot_numbers.as_ref()),
+        };
         let mut pt = PointTable {
             is_point_cloud: false,
             positions,
@@ -865,6 +883,7 @@ impl GeoData {
             face_offsets: ir.face_offsets.clone(),
             face_corners: ir.face_corners.clone(),
             corner_uvs: ir.corner_uvs.clone(),
+            material_slots,
             face_materials,
             face_smooth,
         };
@@ -1127,7 +1146,7 @@ impl GeoData {
                 .iter()
                 .map(|sp| sp.transformed(matrix))
                 .collect();
-            self.curves = Some(Arc::new(EvaluatedCurve { splines }));
+            self.curves = Some(Arc::new(curve.with_splines(splines)));
         }
         for inst in &mut self.instances {
             inst.place_in(translation, rotation_euler_xyz, scale);
@@ -1169,7 +1188,7 @@ impl GeoData {
                 .iter()
                 .map(|sp| sp.transformed(matrix))
                 .collect();
-            self.curves = Some(Arc::new(EvaluatedCurve { splines }));
+            self.curves = Some(Arc::new(curve.with_splines(splines)));
         }
         let (translation, mut rotation, mut scale) = crate::matrix_ops::separate_transform(matrix);
         if m3.determinant() < 0.0 {
@@ -1211,14 +1230,29 @@ impl GeoData {
             || (domain == AttrDomainIr::Point && self.points.is_empty() && self.curves.is_some())
         {
             self.store_spline_attribute(domain, &name_s, &col);
+        } else if name_s == materials::MATERIAL_INDEX && !self.points.is_point_cloud {
+            self.points.store_slot_numbers(domain, &col);
         } else if name_s == "position" {
-            // A builtin attribute is written only on its own domain and type
-            // (`try_capture_fields_on_geometry`): point positions move, anything else is skipped.
+            // A builtin attribute like this and the next two is written only on its own domain
+            // and type (`try_capture_fields_on_geometry`), and anything else is skipped.
             if let (AttrDomainIr::Point, AttrColumn::Vec3(values)) = (domain, col)
                 && values.len() == self.points.positions.len()
             {
                 self.points.positions = values;
                 crate::primitives::recompute_vertex_normals(&mut self.points);
+            }
+        } else if name_s == "radius" && self.points.is_point_cloud {
+            if let (AttrDomainIr::Point, AttrColumn::Float(radii)) = (domain, col)
+                && radii.len() == self.points.len()
+            {
+                self.points.radii = radii;
+            }
+        } else if name_s == "sharp_face" && !self.points.is_point_cloud {
+            if let (AttrDomainIr::Face, AttrColumn::Bool(sharp)) = (domain, &col)
+                && sharp.len() == self.points.face_count()
+            {
+                self.points.face_smooth = sharp.iter().map(|&sharp| !sharp).collect();
+                self.points.attributes.insert((domain, name_s), col);
             }
         } else {
             // A name exists once, so storing it on another domain moves it there.
@@ -1259,12 +1293,18 @@ impl GeoData {
             for spline in &mut Arc::make_mut(curve).splines {
                 spline.attributes.retain(|(_, k), _| !matches(k));
                 if matches("radius") {
-                    spline.radii.fill(0.01);
+                    spline.clear_radius();
+                }
+                if matches("tilt") {
+                    spline.clear_tilt();
                 }
             }
         }
         for table in self.point_tables_mut() {
             table.attributes.retain(|(_, k), _| !matches(k));
+            if !table.is_point_cloud && matches(materials::MATERIAL_INDEX) {
+                table.face_materials.fill(0);
+            }
             if table.is_point_cloud && matches("radius") {
                 table.radii.clear();
             }
@@ -1606,7 +1646,10 @@ impl GeoData {
         }
         if let Some(c) = &self.curves {
             for sp in &c.splines {
-                include(&sp.polyline, &sp.radii, true, &sp.attributes);
+                // Without radii Blender pads the points by 0.01.
+                let radii = sp.has_radius.then_some(sp.radii.as_slice());
+                let radii = radii.unwrap_or_default();
+                include(&sp.polyline, radii, true, &sp.attributes);
             }
         }
         lo.is_finite().then_some((lo, hi))
@@ -1625,12 +1668,10 @@ impl GeoData {
                 return Self::default();
             };
             let size = hi - lo;
-            // Blender's `create_cuboid_mesh(scale, 2, 2, 2, "uv_map")`.
-            mesh_ops::mesh_cube_with_attrs(size, 2, 2, 2, Some("uv_map")).transform_geometry(
-                lo + size * 0.5,
-                Vec3::ZERO,
-                Vec3::ONE,
-            )
+            // Blender's `create_cuboid_mesh(scale, 2, 2, 2, "uv_map")`, which has no material slots.
+            let mut cuboid = mesh_ops::mesh_cube_with_attrs(size, 2, 2, 2, Some("uv_map"));
+            cuboid.points.material_slots.clear();
+            cuboid.transform_geometry(lo + size * 0.5, Vec3::ZERO, Vec3::ONE)
         });
         let (lo, hi) = bounds.unwrap_or_default();
         (mesh, lo, hi)

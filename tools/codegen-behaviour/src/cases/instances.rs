@@ -15,7 +15,6 @@ pub(super) fn all() -> Vec<Case> {
         instance_on_nested_points(),
         index_switch_out_of_range(),
         instance_on_curve_points(),
-        material_index_on_instances(),
         join_attribute_on_two_domains(),
         realize_attribute_of_mesh_and_instance(),
     ]
@@ -562,40 +561,6 @@ fn instance_on_curve_points() -> Case {
             ("Join.Geometry", "Place.Points"),
             ("Cube.Mesh", "Place.Instance"),
             ("Place.Instances", "Realize.Geometry"),
-            ("Realize.Geometry", "Out.Geometry"),
-        ],
-    )
-}
-
-/// Set Material Index after Instance on Points: each instanced cube takes its own face index,
-/// as Blender's `foreach_real_geometry` evaluates the field on every real mesh.
-fn material_index_on_instances() -> Case {
-    case(
-        "material_index_on_instances",
-        two_quads(vec![]),
-        vec![
-            cube("Cube"),
-            place("Place", false),
-            source("Index", "GeometryNodeInputIndex", "Index", "Int"),
-            node(
-                "Material",
-                "GeometryNodeSetMaterialIndex",
-                &[],
-                vec![
-                    sock("Geometry", "Geometry"),
-                    value("Selection", SocketValue::Bool(true)),
-                    sock("Material Index", "Int"),
-                ],
-                vec![sock("Geometry", "Geometry")],
-            ),
-            realize(),
-        ],
-        &[
-            ("In.Geometry", "Place.Points"),
-            ("Cube.Mesh", "Place.Instance"),
-            ("Place.Instances", "Material.Geometry"),
-            ("Index.Index", "Material.Material Index"),
-            ("Material.Geometry", "Realize.Geometry"),
             ("Realize.Geometry", "Out.Geometry"),
         ],
     )

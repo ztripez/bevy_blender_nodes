@@ -241,7 +241,8 @@ fn length_sockets_and_selections_distinguish_splines_from_points() -> Result<()>
         assert_eq!(a.polyline, [0., 2., 4., 6.].map(|x| Vec3::X * x));
         assert_eq!(b.polyline, [5., 4., 2., 1., 5.].map(|x| Vec3::X * x));
         assert_eq!(b.tilts, [4., 0., 0., 7., 4.]);
-        assert_eq!(b.radii, [4., 1., 1., 7., 4.]);
+        // The line has no radius, so Blender starts the points that are not selected at zero.
+        assert_eq!(b.radii, [4., 0., 0., 7., 4.]);
         assert_eq!(
             geo.attr_on_domain(Domain::Curve, "resolution", 1).as_i32(),
             8

@@ -651,7 +651,7 @@
       "detail": "The geometries are the same up to a change of indices"
     },
     "geo:curves/fillet_bezier_and_cyclic": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCurveToMesh",
         "GeometryNodeFilletCurve",
@@ -660,7 +660,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "The number of points is different"
+      "detail": "Same"
     },
     "geo:curves/fillet_three_point": {
       "status": "PASS",
@@ -2995,7 +2995,7 @@
       "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/boolean/manifold_boolean_diff": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeMeshBoolean",
         "GeometryNodeObjectInfo",
@@ -3003,7 +3003,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the face attributes are different"
+      "detail": "The geometries are the same up to a change of indices"
     },
     "geo:mesh/dual_mesh_2poly_verts": {
       "status": "PASS",

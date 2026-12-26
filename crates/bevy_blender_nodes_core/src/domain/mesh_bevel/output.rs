@@ -408,6 +408,7 @@ pub(super) fn build_output(
     let s = Survivors::new(&state.emesh);
     let mut out = PointTable {
         is_point_cloud: false,
+        material_slots: src.material_slots.clone(),
         radii: Vec::new(),
         ..PointTable::default()
     };

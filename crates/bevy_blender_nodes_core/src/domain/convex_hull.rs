@@ -22,8 +22,9 @@ pub fn convex_hull(geo: GeoData) -> GeoData {
             return GeoData::default();
         }
         let mut hull = convex_hull_points(&pts);
-        if let Some(mesh) = g.mesh_points() {
-            carry_mesh_layout(mesh, &mut hull);
+        match g.mesh_points() {
+            Some(mesh) => carry_mesh_layout(mesh, &mut hull),
+            None => hull.ensure_default_slot(),
         }
         GeoData {
             points: hull,
@@ -33,8 +34,8 @@ pub fn convex_hull(geo: GeoData) -> GeoData {
 }
 
 /// Blender builds the hull from the input mesh as a template
-/// (`BKE_mesh_new_nomain_from_template`): it has every attribute of the mesh, and its UV map,
-/// on the same domains with default values.
+/// (`BKE_mesh_new_nomain_from_template`): it has the material slots and every attribute of the
+/// mesh, and its UV map, on the same domains with default values.
 fn carry_mesh_layout(mesh: &PointTable, hull: &mut PointTable) {
     for ((domain, name), column) in &mesh.attributes {
         let len = hull.domain_len(*domain);
@@ -42,6 +43,7 @@ fn carry_mesh_layout(mesh: &PointTable, hull: &mut PointTable) {
             .entry((*domain, name.clone()))
             .or_insert_with(|| column.zeros_like(len));
     }
+    hull.material_slots.clone_from(&mesh.material_slots);
     if !mesh.corner_uvs.is_empty() {
         hull.corner_uvs = vec![[0.0; 2]; hull.face_corners.len()];
     }

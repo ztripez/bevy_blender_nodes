@@ -8,7 +8,7 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 
 | Suite | Total | ✅ PASS | ⚠️ XFAIL_COMPARE (Parity Bug) | 🟡 XFAIL_UNSUPPORTED (Validate) | 🟠 XFAIL_UNSUPPORTED (Export) | ⚪ SKIP | Pass / Runnable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Geometry Nodes** | 387 | **306** | 49 | 12 | 13 | 7 | **306/355 (86.2%)** |
+| **Geometry Nodes** | 387 | **308** | 47 | 12 | 13 | 7 | **308/355 (86.8%)** |
 | **Shader Nodes** | 134 | **109** | 0 | 17 | 0 | 8 | **109/109 (100.0%)** |
 
 ## 2. Geometry Nodes Breakdown by Blender Directory
@@ -19,7 +19,7 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `attributes` | 15 | 13 | 1 | 0 | 1 | 0 |
 | `closure` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `curve_primitives` | 7 | 7 | 0 | 0 | 0 | 0 |
-| `curves` | 38 | 32 | 4 | 1 | 1 | 0 |
+| `curves` | 38 | 33 | 3 | 1 | 1 | 0 |
 | `curves/interpolate_curves` | 6 | 4 | 2 | 0 | 0 | 0 |
 | `empty_object` | 1 | 0 | 0 | 0 | 1 | 0 |
 | `essentials` | 2 | 0 | 1 | 1 | 0 | 0 |
@@ -31,7 +31,7 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `list` | 7 | 4 | 0 | 3 | 0 | 0 |
 | `mesh` | 33 | 22 | 7 | 0 | 4 | 0 |
 | `mesh/bevel` | 78 | 77 | 0 | 1 | 0 | 0 |
-| `mesh/boolean` | 3 | 0 | 3 | 0 | 0 | 0 |
+| `mesh/boolean` | 3 | 1 | 2 | 0 | 0 | 0 |
 | `mesh/extrude` | 30 | 23 | 7 | 0 | 0 | 0 |
 | `mesh/split_edges` | 9 | 8 | 1 | 0 | 0 | 0 |
 | `mesh/subdivision` | 7 | 6 | 0 | 0 | 1 | 0 |
@@ -56,7 +56,7 @@ Automated parity scoreboard running upstream **Blender `v5.2.0`** test suites ag
 | `shader` | 51 | 47 | 0 | 4 | 0 | 0 |
 | `texture` | 42 | 30 | 0 | 4 | 0 | 8 |
 
-## 4. Known Parity Divergences (`XFAIL_COMPARE`: 49)
+## 4. Known Parity Divergences (`XFAIL_COMPARE`: 47)
 
 Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge from Blender's ground-truth oracle:
 
@@ -66,7 +66,6 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `closure/closure_to_list_anonymous_attributes` | Some values of the point attributes are different |
 | geo | `curves/curve_to_points` | Some values of the point attributes are different |
 | geo | `curves/fill_non_cyclic` | The geometries are the same up to a change of indices |
-| geo | `curves/fillet_bezier_and_cyclic` | The number of points is different |
 | geo | `curves/interpolate_curves/one_neighbor` | The sets of attribute ids are different |
 | geo | `curves/interpolate_curves/separate_groups` | The sets of attribute ids are different |
 | geo | `curves/set_handle_position_topology_change` | The sets of attribute ids are different |
@@ -86,7 +85,6 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `instance/realize_instances_depth` | The number of points is different |
 | geo | `mesh/boolean/boolean_diff` | Some values of the point attributes are different |
 | geo | `mesh/boolean/boolean_intersect` | Some values of the point attributes are different |
-| geo | `mesh/boolean/manifold_boolean_diff` | Some values of the face attributes are different |
 | geo | `mesh/extrude/edge_corner_propagation` | Some values of the point attributes are different |
 | geo | `mesh/extrude/edge_edge_selection_propagation_1` | Some values of the corner attributes are different |
 | geo | `mesh/extrude/edge_edge_selection_propagation_2` | Some values of the corner attributes are different |
@@ -112,7 +110,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `volume/mesh_to_volume` | The number of points is different |
 | geo | `volume/sdf_grid_filtering` | The number of points is different |
 
-## 5. Divergence clusters (23)
+## 5. Divergence clusters (22)
 
 `XFAIL_COMPARE` failures grouped by root cause, largest first. Attribute-set clusters list the attributes Blender has that geo-bevy lacks (missing) and the reverse (extra); count clusters list the domains whose sizes differ.
 
@@ -120,7 +118,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | --- | --- | --- | ---: | --- |
 | geo | count | domain POINT, EDGE, FACE, CORNER | 10 | `geometry/merge_by_distance`, `geometry/merge_geometry_simple`, `geometry/set_grid_transform`, `utilities/invalid_trees`, `volume/clip_grid`, `volume/cube_grid_topology`, `volume/grid_advect`, `volume/grid_to_points`, `volume/mesh_to_volume`, `volume/sdf_grid_filtering` |
 | geo | value | POINT `position` | 9 | `curves/fill_non_cyclic`, `geometry/convex_hull`, `mesh/boolean/boolean_diff`, `mesh/boolean/boolean_intersect`, `mesh/extrude/edge_corner_propagation`, `mesh/extrude/edge_edge_selection_propagation_1`, `mesh/fill_curve_edges_deduplication`, `simulation/anonymous_attribute_through_border`, `volume/grid_dilate` |
-| geo | count | domain POINT, EDGE | 4 | `curves/fillet_bezier_and_cyclic`, `geometry/delete_geometry`, `mesh/face_group_boundaries`, `mesh/split_edges/partial_selection` |
+| geo | count | domain POINT, EDGE | 3 | `geometry/delete_geometry`, `mesh/face_group_boundaries`, `mesh/split_edges/partial_selection` |
 | geo | value | EDGE `sharp_edge` | 3 | `mesh/extrude/edge_edge_selection_propagation_2`, `mesh/extrude/region_edge_propagation`, `mesh/extrude/vertex_extrude_and_propagate` |
 | geo | value | POINT `Col` | 3 | `mesh/sample_nearest_mesh`, `mesh/sample_nearest_surface`, `mesh/sample_uv_surface` |
 | geo | attribute set | missing [rest_position] / extra [] | 2 | `curves/interpolate_curves/one_neighbor`, `curves/interpolate_curves/separate_groups` |
@@ -134,7 +132,6 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | count | domain POINT | 1 | `geometry/merge_by_distance_distribute_points` |
 | geo | value | CORNER `Angle` | 1 | `mesh/uv_unwrap` |
 | geo | value | EDGE `top_edge` | 1 | `foreach_geometry_element_zone/propagate_in_zone` |
-| geo | value | FACE `material_index` | 1 | `mesh/boolean/manifold_boolean_diff` |
 | geo | value | POINT `A` | 1 | `closure/closure_to_list_anonymous_attributes` |
 | geo | value | POINT `color` | 1 | `curves/curve_to_points` |
 | geo | value | POINT `hit_normal` | 1 | `geometry/raycast` |
@@ -142,7 +139,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | value | POINT `idx` | 1 | `foreach_geometry_element_zone/multiple_components` |
 | geo | value | POINT `value` | 1 | `attributes/bake_anonymous_attribute_reference` |
 
-## 6. Passing Upstream Blender Tests (415)
+## 6. Passing Upstream Blender Tests (417)
 
 | Suite | Test ID | Oracle Result |
 | --- | --- | --- |
@@ -185,6 +182,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `curves/curve_topology` | Same |
 | geo | `curves/curve_trim` | Same |
 | geo | `curves/deform_curves_on_surface` | Same |
+| geo | `curves/fillet_bezier_and_cyclic` | Same |
 | geo | `curves/fillet_three_point` | Same |
 | geo | `curves/handle_type_selection` | Same |
 | geo | `curves/interpolate_curves/group_mismatch` | Same |
@@ -327,6 +325,7 @@ Tests that export, validate, and evaluate cleanly in `geo-bevy`, but diverge fro
 | geo | `mesh/bevel/tri_test_7` | Same |
 | geo | `mesh/bevel/tri_test_8` | Same |
 | geo | `mesh/bevel/tri_test_9` | Same |
+| geo | `mesh/boolean/manifold_boolean_diff` | The geometries are the same up to a change of indices |
 | geo | `mesh/dual_mesh_2poly_verts` | Same |
 | geo | `mesh/dual_mesh_flipped_normals` | Same |
 | geo | `mesh/dual_mesh_non_manifold_edge` | Same |

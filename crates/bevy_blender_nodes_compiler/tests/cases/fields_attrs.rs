@@ -433,10 +433,11 @@ fn attr_ops_nodes() -> Vec<GraphNodeIr> {
 #[test]
 fn blur_rename_set_id_replace_material_and_sample_nearest_domains() -> Result<()> {
     let mut project = line_grid_project("AttrOps");
-    project.materials = vec![make_mat("MatA"), make_mat("MatB")];
+    project.materials = vec![make_mat(""), make_mat("MatA"), make_mat("MatB")];
     if let Some(m) = &mut project.input_mesh {
         m.face_offsets = vec![0, 4];
         m.face_corners = vec![0, 1, 2, 3];
+        m.material_slots = Some(vec![1]);
         m.face_materials = vec![0];
     }
     let tree = GeoTreeIr {
@@ -491,7 +492,8 @@ fn blur_rename_set_id_replace_material_and_sample_nearest_domains() -> Result<()
         out.points.attributes.get(&(Domain::Point, "id".into())),
         Some(&AttrColumn::Int(vec![77; 4]))
     );
-    assert_eq!(out.points.face_materials, vec![1]);
+    assert_eq!(out.points.material_slots, vec![2]);
+    assert_eq!(out.points.face_materials, vec![0]);
     assert_eq!(
         out.points
             .attributes
@@ -983,22 +985,20 @@ fn merge_and_delete_on_point_clouds_and_curves() {
         cloud.merge_by_distance_with_mode(MergeDistanceMode::Connected, 1.0, |_, _| true);
     assert_eq!(cloud_conn.points.len(), 4);
 
-    let two_splines = GeoData::from_curves(std::sync::Arc::new(EvaluatedCurve {
-        splines: vec![
-            EvaluatedSpline::from_polyline(
-                vec![Vec3::ZERO, Vec3::X, Vec3::X * 2.0, Vec3::X * 3.0],
-                vec![1.0; 4],
-                vec![0.0; 4],
-                true,
-            ),
-            EvaluatedSpline::from_polyline(
-                vec![Vec3::Y, Vec3::Y * 2.0],
-                vec![1.0; 2],
-                vec![0.0; 2],
-                false,
-            ),
-        ],
-    }));
+    let two_splines = GeoData::from_curves(std::sync::Arc::new(EvaluatedCurve::from(vec![
+        EvaluatedSpline::from_polyline(
+            vec![Vec3::ZERO, Vec3::X, Vec3::X * 2.0, Vec3::X * 3.0],
+            vec![1.0; 4],
+            vec![0.0; 4],
+            true,
+        ),
+        EvaluatedSpline::from_polyline(
+            vec![Vec3::Y, Vec3::Y * 2.0],
+            vec![1.0; 2],
+            vec![0.0; 2],
+            false,
+        ),
+    ])));
     let del_curve = two_splines
         .clone()
         .delete_geometry(Domain::Curve, DeleteMode::All, |_, c| c == 0);

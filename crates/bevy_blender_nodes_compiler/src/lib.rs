@@ -8,6 +8,7 @@ pub mod geo_lower;
 pub mod interpreter;
 mod map_range;
 mod mix;
+mod old_exports;
 pub mod regions;
 pub mod shader_lower;
 mod sockets;

@@ -44,6 +44,9 @@ struct MeshOutput {
     face_offsets: Vec<u32>,
     face_corners: Vec<u32>,
     corner_uvs: Vec<[f32; 2]>,
+    /// Index into `materials` for each material slot of the mesh.
+    material_slots: Vec<u16>,
+    /// Slot of each face. One past the last slot shows the material of the last.
     face_materials: Vec<u16>,
     face_smooth: Vec<bool>,
     attributes: Vec<AttrOutput>,
@@ -133,6 +136,7 @@ fn serialize_mesh(table: &PointTable) -> MeshOutput {
         face_offsets: table.face_offsets.clone(),
         face_corners: table.face_corners.clone(),
         corner_uvs: table.corner_uvs.clone(),
+        material_slots: table.material_slots.clone(),
         face_materials: table.face_materials.clone(),
         face_smooth: table.face_smooth.clone(),
         attributes: serialize_attrs(&table.attributes),

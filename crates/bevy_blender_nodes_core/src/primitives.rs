@@ -44,10 +44,10 @@ impl CircleFillType {
     }
 }
 
-/// Triangulated mesh sub-part grouped by `material_index`, ready for direct upload to Bevy `Mesh`.
+/// Triangulated mesh sub-part of one material, ready for direct upload to Bevy `Mesh`.
 #[derive(Debug, Clone)]
 pub struct TriangulatedMeshPart {
-    /// Material slot index (`0`-based).
+    /// Index into the project's materials, taken from the slot of the faces. `0` stands for none.
     pub material_index: u16,
     /// Vertex positions in the requested [`CoordSpace`].
     pub positions: Vec<[f32; 3]>,
@@ -83,6 +83,7 @@ pub(crate) fn complete_edges(pt: &mut PointTable) {
 
 pub(crate) fn finish_mesh_geo(mut pt: PointTable) -> GeoData {
     complete_edges(&mut pt);
+    pt.ensure_default_slot();
     let fc = pt.face_count();
     if pt.face_materials.len() != fc {
         pt.face_materials.resize(fc, 0);
@@ -162,6 +163,7 @@ pub fn mesh_circle(vertices: u32, radius: f32, fill: CircleFillType) -> GeoData 
 pub fn mesh_line(count: u32, start: Vec3, step_offset: Vec3) -> GeoData {
     let n = count.max(1);
     let mut pt = PointTable::default();
+    pt.ensure_default_slot();
     for i in 0..n {
         pt.positions.push(start + step_offset * (i as f32));
         pt.normals.push(Vec3::Z);
@@ -562,11 +564,15 @@ where
             *dst = smooth_fn(f);
         }
     }
+    let sharp = (AttrDomainIr::Face, "sharp_face".to_owned());
+    if let Some(stored) = geo.points.attributes.get_mut(&sharp) {
+        *stored = AttrColumn::Bool(geo.points.face_smooth.iter().map(|&s| !s).collect());
+    }
     recompute_vertex_normals(&mut geo.points);
     geo
 }
 
-/// Sets per-face material slot index (`GeometryNodeSetMaterialIndex` / `GeometryNodeSetMaterial`).
+/// Sets the slot number of faces (`GeometryNodeSetMaterialIndex`).
 #[must_use]
 pub fn set_material_index<FSel, FMat>(mut geo: GeoData, select_face: FSel, mat_fn: FMat) -> GeoData
 where
@@ -580,11 +586,6 @@ where
             *dst = mat_fn(f);
         }
     }
-    // A stored `material_index` column would shadow the new indices on read.
-    geo.points.attributes.remove(&(
-        bevy_blender_nodes_ir::AttrDomainIr::Face,
-        "material_index".to_owned(),
-    ));
     geo
 }
 
@@ -728,7 +729,7 @@ fn corner_sources(pt: &PointTable) -> BTreeMap<&str, Option<(AttrDomainIr, &Attr
 }
 
 impl GeoData {
-    /// Fan-triangulates all polygon faces partitioned by `material_index`, transforming positions,
+    /// Fan-triangulates all polygon faces partitioned by material, transforming positions,
     /// smooth/flat normals, tangents, UVs, and named attributes into `coord_space`.
     pub fn triangulate_by_material(&self, coord_space: CoordSpace) -> Vec<TriangulatedMeshPart> {
         self.triangulate_with_tangent_mask(coord_space, &[])
@@ -747,7 +748,7 @@ impl GeoData {
         let mut by_material: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
         for (f, span) in self.points.face_offsets.windows(2).enumerate() {
             if span[1] - span[0] >= 3 {
-                let material = self.points.face_materials.get(f).copied().unwrap_or(0);
+                let material = self.points.face_material(f);
                 by_material.entry(material).or_default().push(f);
             }
         }

@@ -806,8 +806,10 @@ pub fn extract_single_element(geo: &GeoData, domain: AttrDomainIr, idx: usize) -
             .as_ref()
             .and_then(|c| c.splines.get(idx))
             .map_or_else(GeoData::default, |sp| {
+                let slots = geo.curves.iter().flat_map(|c| &c.material_slots);
                 GeoData::from_curves(Arc::new(EvaluatedCurve {
                     splines: vec![sp.clone()],
+                    material_slots: slots.copied().collect(),
                 }))
             }),
         AttrDomainIr::Edge => extract_single_edge(&geo.points, idx),
@@ -852,9 +854,10 @@ fn extract_single_point(geo: &GeoData, idx: usize) -> GeoData {
                     0
                 };
                 let p = sp.polyline.get(sample_idx).copied().unwrap_or(Vec3::ZERO);
-                let r = sp.radii.get(sample_idx).copied().unwrap_or(0.01);
+                let r = sp.radii.get(sample_idx).copied().unwrap_or(0.0);
                 let t = sp.tilts.get(sample_idx).copied().unwrap_or(0.0);
                 let mut single = EvaluatedSpline::from_polyline(vec![p], vec![r], vec![t], false);
+                single.has_radius = sp.has_radius;
                 for ((dom, name), col) in &sp.attributes {
                     let g = match dom {
                         AttrDomainIr::Point => col.gather(&[cursor]),
@@ -863,9 +866,7 @@ fn extract_single_point(geo: &GeoData, idx: usize) -> GeoData {
                     };
                     single.attributes.insert((*dom, name.clone()), g);
                 }
-                return GeoData::from_curves(Arc::new(EvaluatedCurve {
-                    splines: vec![single],
-                }));
+                return GeoData::from_curves(Arc::new(curve.with_splines(vec![single])));
             }
             cursor -= n;
         }
@@ -878,6 +879,7 @@ fn extract_single_point(geo: &GeoData, idx: usize) -> GeoData {
     let norm = pt.normals.get(idx).copied().unwrap_or(Vec3::Z);
     let mut out = PointTable {
         is_point_cloud: pt.is_point_cloud,
+        material_slots: pt.material_slots.clone(),
         positions: vec![pos],
         normals: vec![norm],
         attributes: gather_table_attrs(pt, &[idx], &[], &[], &[]),
@@ -906,6 +908,7 @@ fn extract_single_edge(pt: &PointTable, idx: usize) -> GeoData {
     let na = pt.normals.get(ai).copied().unwrap_or(Vec3::Z);
     let nb = pt.normals.get(bi).copied().unwrap_or(Vec3::Z);
     let out = PointTable {
+        material_slots: pt.material_slots.clone(),
         positions: vec![pa, pb],
         normals: vec![na, nb],
         edges: vec![[0, 1]],
@@ -985,6 +988,7 @@ fn extract_single_face(pt: &PointTable, idx: usize) -> GeoData {
         face_offsets: vec![0, new_corners.len() as u32],
         face_corners: new_corners,
         corner_uvs,
+        material_slots: pt.material_slots.clone(),
         face_materials: vec![pt.face_materials.get(idx).copied().unwrap_or(0)],
         face_smooth: vec![pt.face_smooth.get(idx).copied().unwrap_or(false)],
         attributes: attrs,

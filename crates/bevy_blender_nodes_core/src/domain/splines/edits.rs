@@ -8,6 +8,8 @@ use bevy_blender_nodes_ir::BezierPointIr;
 impl GeoData {
     /// Evaluate a selected radius or tilt field at global control indices, then interpolate
     /// the edited controls over the evaluated samples of the affected splines.
+    ///
+    /// Setting radii gives every spline a `radius` attribute, also where nothing is selected.
     #[must_use]
     pub fn set_curve_values(
         self,
@@ -32,7 +34,12 @@ impl GeoData {
                 }
                 start += 1;
             }
-            changed.then(|| sp.rebuild(&points, sp.cyclic, sp.resolution()))
+            let has_radius = sp.has_radius || !tilt;
+            (changed || has_radius != sp.has_radius).then(|| {
+                let mut edited = sp.rebuild(&points, sp.cyclic, sp.resolution());
+                edited.has_radius = has_radius;
+                edited
+            })
         })
     }
 }
@@ -63,7 +70,7 @@ impl EvaluatedSpline {
                     .and_then(|ht| ht.get(i).copied())
                     .unwrap_or([HandleType::Free, HandleType::Free]);
                 let radius = if self.curve_type == CurveType::Nurbs {
-                    self.control_radii.get(i).copied().unwrap_or(1.0)
+                    self.control_radii.get(i).copied().unwrap_or(0.0)
                 } else {
                     self.radii[j]
                 };
@@ -237,12 +244,6 @@ impl EvaluatedSpline {
             keys.push(b);
         }
         let controls = self.controls();
-        // Blender only interpolates attributes that exist; a curve without a radius keeps
-        // reading the default instead of drifting to `(1 - t) + t`.
-        let default_radius = self
-            .control_radii
-            .iter()
-            .all(|r| r.to_bits() == 1.0_f32.to_bits());
         let source = |(i, t): (usize, f32)| (i % n, (i + 1) % n, t);
         let mut points = keys
             .iter()
@@ -251,9 +252,7 @@ impl EvaluatedSpline {
                 let mut p = controls[i].clone();
                 if t > 0. {
                     // Blender's `attribute_math::mix2`.
-                    if !default_radius {
-                        p.radius = (1. - t) * p.radius + t * controls[j].radius;
-                    }
+                    p.radius = (1. - t) * p.radius + t * controls[j].radius;
                     p.tilt = (1. - t) * p.tilt + t * controls[j].tilt;
                     p.co = segment(&controls[i], &controls[j], t, self.bezier_handles.is_some())
                         .0

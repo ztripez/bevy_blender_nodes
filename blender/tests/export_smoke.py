@@ -195,6 +195,58 @@ def check_fonts(directory):
     assert not extractor.extract_project(plain, directory / "Unlettered.bbn.json", export_pack=False)["fonts"]
 
 
+def check_curve_normals(directory):
+    """A curve object exports the normals of its twist mode; Blender treats Tangent as Z-Up."""
+    for twist, expected in (("MINIMUM", None), ("Z_UP", "Z_UP"), ("TANGENT", "Z_UP")):
+        data = bpy.data.curves.new(f"Rail{twist}", "CURVE")
+        data.dimensions, data.twist_mode = "3D", twist
+        data.splines.new("POLY").points.add(2)
+        rail = bpy.data.objects.new(data.name, data)
+        bpy.context.scene.collection.objects.link(rail)
+        obj, _, tree, output = make_graph(f"Rails{twist}")
+        info = tree.nodes.new("GeometryNodeObjectInfo")
+        info.inputs["Object"].default_value = rail
+        tree.links.new(info.outputs["Geometry"], output.inputs[0])
+        project = extractor.extract_project(obj, directory / f"{twist}.bbn.json", export_pack=False)
+        (spline,) = project["referenced_curves"][rail.name]["splines"]
+        assert spline.get("normal_mode") == expected, (twist, spline.get("normal_mode"))
+
+
+def check_material_slots(directory):
+    """Meshes export the slots of their own data and the slot numbers as they are stored."""
+    paints = [bpy.data.materials.new(name) for name in ("Slate", "Ochre", "Fern")]
+    data = bpy.data.meshes.new("Slotted")
+    data.from_pydata([(x, y, 0) for x in range(4) for y in range(2)], [],
+                     [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(3)])
+    for paint in (paints[0], None, paints[1]):
+        data.materials.append(paint)
+    data.attributes.new("material_index", "INT", "FACE").data.foreach_set("value", [2, 0, 7])
+    slotted = bpy.data.objects.new("Slotted", data)
+    bpy.context.scene.collection.objects.link(slotted)
+    # A material that is linked to the object covers the one of the mesh.
+    slotted.material_slots[1].link = "OBJECT"
+    slotted.material_slots[1].material = paints[2]
+    obj, _, tree, output = make_graph("Tiled")
+    info = tree.nodes.new("GeometryNodeObjectInfo")
+    info.inputs["Object"].default_value = slotted
+    tree.links.new(info.outputs["Geometry"], output.inputs[0])
+    project = extractor.extract_project(obj, directory / "Tiled.bbn.json", export_pack=False)
+    record = project["referenced_meshes"]["Slotted"]
+    names = [project["materials"][slot]["name"] for slot in record["material_slots"]]
+    assert names == ["Slate", "Fern", "Ochre"], names
+    assert record["face_materials"] == [2, 0, 7], record["face_materials"]
+
+    curve = bpy.data.curves.new("Trim", "CURVE")
+    curve.splines.new("POLY").points.add(1)
+    curve.materials.append(paints[2])
+    trim = bpy.data.objects.new("Trim", curve)
+    bpy.context.scene.collection.objects.link(trim)
+    info.inputs["Object"].default_value = trim
+    project = extractor.extract_project(obj, directory / "Trimmed.bbn.json", export_pack=False)
+    (slot,) = project["referenced_curves"]["Trim"]["material_slots"]
+    assert project["materials"][slot]["name"] == "Fern"
+
+
 def check_collection_children(directory):
     """Collection Children exports the hierarchy, the child collections and their objects."""
     shelf = bpy.data.collections.new("Shelf")
@@ -1051,6 +1103,8 @@ def main():
     check_attribute_inputs()
     check_evaluated_meshes()
     check_curves_targets(out / "curves")
+    check_curve_normals(out / "curves")
+    check_material_slots(out / "slots")
     check_repeated_input_names(out / "repeated")
     check_fonts(out / "fonts")
     check_collection_children(out / "children")

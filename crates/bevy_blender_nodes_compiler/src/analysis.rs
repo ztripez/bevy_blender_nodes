@@ -372,6 +372,7 @@ fn collect_creation_params(geo_ssa: &GeoSsaProgram) -> BTreeSet<String> {
 pub fn analyze_project(project: &ProjectIr) -> CompiledAssetBundle {
     let mut resolved = project.clone();
     let mut diagnostics = crate::driver_names::resolve(&mut resolved);
+    diagnostics.extend(crate::old_exports::diagnose(&resolved));
     let (geo_ssa, geometry_diagnostics) = lower_geometry_project(&resolved);
     diagnostics.extend(geometry_diagnostics);
     let clock = crate::geo_lower::scene_time::frame_input(&resolved);

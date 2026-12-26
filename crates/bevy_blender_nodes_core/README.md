@@ -23,6 +23,6 @@ assert!(!extruded.triangulate_by_material(CoordSpace::BevyYUp).is_empty());
 // Sweep a circular profile along a spiral curve (`CurveToMesh`):
 let path = EvaluatedCurve::spiral(24, 1.5, 0.4, 0.2, 1.2, false);
 let profile = EvaluatedCurve::circle(12, 0.05);
-let pipe = curve_to_mesh(&path, Some(&profile), 1.0, true);
+let pipe = curve_to_mesh(&path, Some(&profile), &[], true);
 assert!(!pipe.points.is_empty());
 ```

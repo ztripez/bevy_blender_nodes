@@ -4,6 +4,8 @@ use bevy_blender_nodes_ir::{BezierPointIr, BezierSplineIr, GlyphIr};
 /// A font with Blender's default metrics where every glyph is a unit square of `width`.
 fn font(widths: &[(char, f32)]) -> FontIr {
     let square = |w: f32| CurveObjectIr {
+        material_slots: Vec::new(),
+        without_radius: false,
         name: String::new(),
         splines: vec![BezierSplineIr {
             spline_type: Some("POLY".into()),

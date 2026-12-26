@@ -140,6 +140,26 @@ def geo_edge_order(mesh, geo_edges: list) -> list[int] | None:
     return order
 
 
+def slot_names(geo: dict) -> list[str]:
+    """Material names in the slots of the evaluated mesh; an empty slot is "".
+
+    Its slots index the project-wide `materials` name table, whose first entry is for no material.
+    """
+    names = geo.get("materials", [])
+    slots = (geo.get("mesh") or {}).get("material_slots", [])
+    return [names[slot] if slot < len(names) else "" for slot in slots]
+
+
+def material_named(name: str):
+    return bpy.data.materials.get(name) or bpy.data.materials.new(name)
+
+
+def shown_materials(mesh) -> list[str]:
+    """Material name each face shows; a slot number past the last slot shows the last one."""
+    names = [material.name if material else "" for material in mesh.materials] or [""]
+    return [names[min(face.material_index, len(names) - 1)] for face in mesh.polygons]
+
+
 def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     """Reconstruct a Blender Mesh datablock from geo-bevy's evaluated GeoData JSON."""
     mesh = bpy.data.meshes.new("_GeoBevyActual")
@@ -198,45 +218,14 @@ def build_mesh_from_geo(geo: dict, expected_mesh) -> bpy.types.Mesh:
     if len(mesh.vertices) == 0 and "position" in expected_mesh.attributes and "position" not in mesh.attributes:
         mesh.attributes.new("position", "FLOAT_VECTOR", "POINT")
 
-    # geo-bevy's face materials index the project-wide `materials` name table, while Blender's
-    # `material_index` is local to each mesh's slot list. Rebuild the slots from the expected
-    # mesh and point every face at the slot holding its material, appending materials Blender
-    # does not have; a face with a different material still gets a different index.
-    exp_mats = list(expected_mesh.materials)
-    for mat in exp_mats:
-        mesh.materials.append(mat)
-    slot_of = {}
-    for slot, mat in enumerate(exp_mats):
-        if mat is not None:
-            slot_of.setdefault(mat.name, slot)
-    geo_mats = geo.get("materials", [])
-    local_index = {}
-    for global_index, mat_name in enumerate(geo_mats):
-        if mat_name == "":
-            continue
-        if mat_name not in slot_of:
-            mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(mat_name)
-            mesh.materials.append(mat)
-            slot_of[mat_name] = len(mesh.materials) - 1
-        local_index[global_index] = slot_of[mat_name]
-    # The exporter's "no material" entry (empty name) is Blender's empty slot. A mesh without
-    # one gives faces that have no material index 0, as Blender does.
-    if "" in geo_mats:
-        slots = list(mesh.materials)
-        local_index[geo_mats.index("")] = slots.index(None) if None in slots else 0
-
-    face_materials = [local_index.get(m, m) for m in mesh_data.get("face_materials", [])]
-    # A stored `material_index` attribute already holds slot indices, as in Blender.
-    for attr in mesh_data.get("attributes", []):
-        if attr["name"] == "material_index" and attr["domain"] == "FACE":
-            values = attr["values"]
-            if isinstance(values, dict):
-                values = next(iter(values.values()), [])
-            if len(values) == len(face_materials):
-                face_materials = [int(v) for v in values]
+    # Both programs keep a slot list per mesh and slot numbers on the faces.
+    for name in slot_names(geo):
+        mesh.materials.append(material_named(name) if name else None)
+    face_materials = mesh_data.get("face_materials", [])
     if len(face_materials) == len(mesh.polygons) and len(mesh.polygons) > 0:
-        if any(m != 0 for m in face_materials) or "material_index" in expected_mesh.attributes:
-            mesh.polygons.foreach_set("material_index", face_materials)
+        if any(face_materials) or "material_index" in expected_mesh.attributes:
+            slots = mesh.attributes.get("material_index") or mesh.attributes.new("material_index", "INT", "FACE")
+            slots.data.foreach_set("value", face_materials)
 
     # `from_pydata` shades every face flat, creating `sharp_face`. In Blender a missing
     # `sharp_face` means every face is smooth, and geo-bevy's `face_smooth` has no separate
@@ -501,6 +490,10 @@ def run_compare(jobs: list[dict], out_path: Path) -> None:
                             lambda: snapshot_geometry(exp_obj.data, [vg.name for vg in exp_obj.vertex_groups]),
                             lambda: snapshot_geometry(actual_mesh),
                         )
+                    # `unit_test_compare` reads slot numbers and not what is in the slots.
+                    if cmp_result == "Same" and shown_materials(actual_mesh) != shown_materials(exp_obj.data):
+                        cmp_result = "Faces show other materials"
+                        record["diff"] = {"error": cmp_result}
                     invalid = actual_mesh.validate(verbose=False)
                 finally:
                     bpy.data.meshes.remove(actual_mesh)

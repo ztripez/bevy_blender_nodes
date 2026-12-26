@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use bevy_blender_nodes_ir::{
-    ProjectIr,
+    NodeLinkIr, ProjectIr,
     pack::{PackedMesh, PackedMorphTarget, save_mesh_pack},
 };
 use serde_json::{Value, json};
@@ -273,5 +273,48 @@ fn a_broken_input_mesh_fails_without_a_result() -> Result<()> {
         broken.contains("lot.json") && broken.contains("edge 0 joins [0, 1]"),
         "{broken}"
     );
+    Ok(())
+}
+
+/// Set Material Index in an export from before the material slots of each object were in it.
+#[test]
+fn an_older_export_is_read_unless_it_counts_material_slots() -> Result<()> {
+    let mut project = plain()?;
+    project.schema_version = 3;
+    let dir = export("older-export", &project)?;
+    let output = eval(&dir, &[])?;
+    assert!(output.status.success(), "{output:?}");
+    fs::remove_file(dir.join("out.json"))?;
+
+    let tree = project.geo_trees.get_mut("Layout").context("tree")?;
+    let geometry = tree.nodes[0].outputs.clone();
+    tree.nodes.push(serde_json::from_value(json!({
+        "name": "Paint", "label": "", "bl_idname": "GeometryNodeSetMaterialIndex",
+        "properties": {}, "inputs": geometry, "outputs": geometry,
+    }))?);
+    let link = tree.links[0].clone();
+    tree.links[0].to_node = "Paint".into();
+    tree.links.push(NodeLinkIr {
+        from_node: "Paint".into(),
+        ..link
+    });
+    fs::write(dir.join("bloom.bbn.json"), serde_json::to_vec(&project)?)?;
+    let message = failure(&dir, &[])?;
+    assert!(
+        message.contains("Paint") && message.contains("Export the asset again"),
+        "{message}"
+    );
+
+    project.schema_version = 4;
+    fs::write(dir.join("bloom.bbn.json"), serde_json::to_vec(&project)?)?;
+    let output = eval(&dir, &[])?;
+    assert!(output.status.success(), "{output:?}");
+    fs::remove_file(dir.join("out.json"))?;
+
+    for unreadable in [2, 5] {
+        project.schema_version = unreadable;
+        fs::write(dir.join("bloom.bbn.json"), serde_json::to_vec(&project)?)?;
+        failure(&dir, &[])?;
+    }
     Ok(())
 }

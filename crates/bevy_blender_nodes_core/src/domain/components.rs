@@ -1,6 +1,7 @@
 //! Keep independent mesh and cloud attribute domains through joins and field evaluation.
 
 use super::attribute_kinds::{Kind, Kinds};
+use super::materials::JoinedSlots;
 use super::{
     AttrColumn, AttrDomainIr, AttrValue, EvaluatedCurve, Frame, GeoData, InstanceSource,
     PointTable, retain_points,
@@ -383,7 +384,8 @@ impl GeoData {
             .collect();
         if !curves.is_empty() {
             let splines = join_splines(&curves, instances);
-            result.curves = Some(Arc::new(EvaluatedCurve { splines }));
+            // Joined curves have the materials of the first ones.
+            result.curves = Some(Arc::new(curves[0].source.with_splines(splines)));
         }
         let mut bundles: Vec<&crate::volume::GeoBundle> = Vec::new();
         for member in members {
@@ -519,6 +521,11 @@ fn join_tables(pieces: &[Piece<'_, PointTable>], instances: &Kinds) -> PointTabl
         }
     }
     kinds.add_realized(instances, AttrDomainIr::Point);
+    let slots = if joined.is_point_cloud {
+        JoinedSlots::default()
+    } else {
+        JoinedSlots::of(pieces.iter().map(|piece| piece.source))
+    };
     joined.attributes = kinds.into_columns();
     for ((domain, _), col) in &mut joined.attributes {
         col.reserve(pieces.iter().map(|p| p.source.domain_len(*domain)).sum());
@@ -529,7 +536,7 @@ fn join_tables(pieces: &[Piece<'_, PointTable>], instances: &Kinds) -> PointTabl
         joined.append_points(piece);
         if has_radii {
             joined.radii.extend_from_slice(&table.radii);
-            joined.radii.resize(joined.len(), 1.0);
+            joined.radii.resize(joined.len(), 0.01);
         }
         for ((domain, name), dst) in &mut joined.attributes {
             let len = table.domain_len(*domain);
@@ -543,8 +550,9 @@ fn join_tables(pieces: &[Piece<'_, PointTable>], instances: &Kinds) -> PointTabl
                 dst.extend_zeros(len);
             }
         }
-        joined.append_faces(table, base as u32);
+        joined.append_faces(table, base as u32, &slots);
     }
+    joined.material_slots = slots.into_slots();
     joined
 }
 
@@ -574,12 +582,19 @@ fn join_splines(pieces: &[Piece<'_, EvaluatedCurve>], instances: &Kinds) -> Vec<
         kinds.add_realized(instances, AttrDomainIr::Curve);
     }
     kinds.retain(|name| !is_curve_builtin(name));
+    let splines = || pieces.iter().flat_map(|piece| &piece.source.splines);
+    let has_radius = splines().any(|spline| spline.has_radius);
     let mut joined = Vec::with_capacity(pieces.iter().map(|p| p.source.splines.len()).sum());
     for (piece, own) in pieces.iter().zip(&own) {
         for spline in &piece.source.splines {
             let mut spline = piece.frames().fold(spline.clone(), |spline, frame| {
                 spline.transformed(frame.matrix())
             });
+            if has_radius && !spline.has_radius {
+                spline.has_radius = true;
+                spline.control_radii.fill(1.0);
+                spline.recompute_evaluation();
+            }
             for (name, kind) in kinds.iter() {
                 // A name that other splines of the piece have is not missing from its curves.
                 spline.settle_attribute(name, kind, || {
@@ -690,7 +705,7 @@ impl PointTable {
     }
 
     /// Appends the edges and faces of `table`, whose first point is point `base` here.
-    fn append_faces(&mut self, table: &Self, base: u32) {
+    fn append_faces(&mut self, table: &Self, base: u32, slots: &JoinedSlots) {
         self.edges
             .extend(table.edges.iter().map(|[a, b]| [a + base, b + base]));
         if table.face_count() == 0 {
@@ -713,8 +728,8 @@ impl PointTable {
             self.corner_uvs.extend_from_slice(&table.corner_uvs);
             self.corner_uvs.resize(self.face_corners.len(), [0.0; 2]);
         }
-        self.face_materials.extend_from_slice(&table.face_materials);
-        self.face_materials.resize(self.face_count(), 0);
+        self.face_materials
+            .extend_from_slice(&slots.face_slots(table));
         self.face_smooth.extend_from_slice(&table.face_smooth);
         self.face_smooth.resize(self.face_count(), false);
     }

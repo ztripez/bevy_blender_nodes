@@ -116,7 +116,7 @@ def minimal_shader_project(asset_name: str, materials: list, out_dir: Path) -> d
         ],
     }
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "asset_name": asset_name,
         "blender_version": ".".join(str(x) for x in bpy.app.version),
         "root_geo_tree": "ShaderParityRoot",

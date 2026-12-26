@@ -129,6 +129,7 @@ def run_geo_suite(
     print(f"[geo] Evaluating {len(to_eval)} exported IR bundles via bevy-blender-nodes eval...", flush=True)
 
     def eval_one(rec: dict) -> tuple[str, str, str, str]:
+        # Blender's expected mesh leaves out the instances next to it, so do not realize them.
         geo_path = geo_work / "eval" / f"{rec['test_id']}.geo.json"
         res = subprocess.run(
             [
@@ -137,7 +138,6 @@ def run_geo_suite(
                 rec["ir_path"],
                 "--out",
                 str(geo_path),
-                "--realize-instances",
                 "--check-regions",
             ],
             capture_output=True,

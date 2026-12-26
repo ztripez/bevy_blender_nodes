@@ -2,7 +2,7 @@
 //! attributes) and mesh geometry operations.
 
 use super::{
-    AttrColumn, EvaluatedCurve, GeoData, PointTable,
+    AttrColumn, GeoData, PointTable,
     mesh_topology::{corner_edges_from_table, default_column_like, gather_column, mix_column},
     subdiv_order::{self, SubdivOrder},
 };
@@ -37,6 +37,7 @@ pub struct ConeAttrNames {
 
 fn finish_primitive(mut pt: PointTable, uv_attr: Option<&str>) -> GeoData {
     complete_edges(&mut pt);
+    pt.ensure_default_slot();
     let fc = pt.face_count();
     pt.face_materials.resize(fc, 0);
     pt.face_smooth.resize(fc, false);
@@ -134,6 +135,7 @@ pub fn mesh_cube_with_attrs(
             points: PointTable {
                 positions: vec![Vec3::ZERO],
                 normals: vec![Vec3::Z],
+                material_slots: vec![0],
                 ..PointTable::default()
             },
             ..GeoData::default()
@@ -401,6 +403,7 @@ pub fn mesh_cone_with_attrs(
 
     if !has_top && !has_bot {
         let mut pt = PointTable::default();
+        pt.ensure_default_slot();
         for r in 0..=s_segs {
             let t = (r as f32) / (s_segs as f32);
             let z = z_top + (z_bot - z_top) * t;
@@ -4129,7 +4132,7 @@ pub(crate) fn push_adapted_point_attrs(
             continue;
         }
         match dom {
-            AttrDomainIr::Face => {
+            AttrDomainIr::Face if !is_curve_point_builtin(name) => {
                 spline.attributes.insert(
                     (AttrDomainIr::Curve, name.clone()),
                     gather_column(col, &[f]),
@@ -4147,14 +4150,25 @@ pub(crate) fn push_adapted_point_attrs(
     }
 }
 
+/// Whether a curve holds the attribute itself, as one float for each point.
+fn is_curve_point_builtin(name: &str) -> bool {
+    matches!(name, "radius" | "tilt")
+}
+
 /// Stores a point attribute on a curve. `radius` and `tilt` are builtin on curves, so they set
-/// the spline's own radii and tilts (returns true: the evaluation must be redone).
+/// the spline's own radii and tilts (returns true: the evaluation must be redone), and values of
+/// another type are left out.
 fn store_curve_point_attr(spline: &mut EvaluatedSpline, name: &str, values: AttrColumn) -> bool {
-    let floats = || (0..values.len()).map(|i| values.get(i).as_f32()).collect();
-    match name {
-        "radius" => spline.control_radii = floats(),
-        "tilt" => spline.control_tilts = floats(),
-        _ => {
+    match (name, values) {
+        ("radius", AttrColumn::Float(radii)) => {
+            spline.control_radii = radii;
+            spline.has_radius = true;
+        }
+        ("tilt", AttrColumn::Float(tilts)) => spline.control_tilts = tilts,
+        (_, values) => {
+            if is_curve_point_builtin(name) {
+                return false;
+            }
             spline
                 .attributes
                 .insert((AttrDomainIr::Point, name.to_owned()), values);
@@ -4197,7 +4211,7 @@ fn push_edge_curve_chain(
     }
     let pts: Vec<Vec3> = chain.iter().map(|&v| src.pt.positions[v]).collect();
     let n = pts.len();
-    let mut sp = EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], cyclic);
+    let mut sp = EvaluatedSpline::from_polyline(pts, Vec::new(), vec![0.0; n], cyclic);
     push_adapted_point_attrs(src.pt, src.sources, &chain, None, &mut sp);
     splines.push(sp);
 }
@@ -4250,12 +4264,12 @@ pub fn edge_paths_to_curves(
             }
             let pts: Vec<Vec3> = path_verts.iter().map(|&v| g.points.positions[v]).collect();
             let n = pts.len();
-            let mut sp = EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], false);
+            let mut sp = EvaluatedSpline::from_polyline(pts, Vec::new(), vec![0.0; n], false);
             push_adapted_point_attrs(&g.points, &sources, &path_verts, None, &mut sp);
             splines.push(sp);
         }
         g.points = PointTable::default();
-        g.curves = (!splines.is_empty()).then(|| Arc::new(EvaluatedCurve { splines }));
+        g.curves = (!splines.is_empty()).then(|| Arc::new(splines.into()));
         g
     })
 }
@@ -4348,7 +4362,7 @@ pub fn mesh_to_curve(
                     let pts: Vec<Vec3> = verts.iter().map(|&v| g.points.positions[v]).collect();
                     let n = pts.len();
                     let mut sp =
-                        EvaluatedSpline::from_polyline(pts, vec![1.0; n], vec![0.0; n], true);
+                        EvaluatedSpline::from_polyline(pts, Vec::new(), vec![0.0; n], true);
                     push_adapted_point_attrs(
                         &g.points,
                         &sources,
@@ -4361,7 +4375,7 @@ pub fn mesh_to_curve(
             }
         }
         g.points = PointTable::default();
-        g.curves = (!splines.is_empty()).then(|| Arc::new(EvaluatedCurve { splines }));
+        g.curves = (!splines.is_empty()).then(|| Arc::new(splines.into()));
         g
     })
 }

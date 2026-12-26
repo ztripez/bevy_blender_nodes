@@ -1,4 +1,4 @@
-"""Export a Geometry Nodes modifier, referenced datablocks and shader graphs to schema 3 IR."""
+"""Export a Geometry Nodes modifier, referenced datablocks and shader graphs to schema 4 IR."""
 
 import copy
 import json
@@ -216,8 +216,9 @@ def collect_references(geo_trees, root, modifier, object_modifiers=()):
             if (item.item_type == "SOCKET" and item.in_out == "INPUT"
                     and item.socket_type in {"NodeSocketObject", "NodeSocketCollection", "NodeSocketMaterial"}):
                 add(graphs.interface_value(item, tree_modifier(tree, modifier, object_modifiers)))
-    for obj in [root, *references[bpy.types.Object]]:
-        references[bpy.types.Material].update(slot.material for slot in obj.material_slots if slot.material)
+    references[bpy.types.Material].update(slot.material for slot in root.material_slots if slot.material)
+    for obj in references[bpy.types.Object]:
+        references[bpy.types.Material].update(mat for mat in slot_materials(obj) if mat)
     collection_excluded = references[bpy.types.Material].copy()
     object_targets = references[bpy.types.Object].copy()
     if references[bpy.types.Collection]:
@@ -237,7 +238,7 @@ def collect_references(geo_trees, root, modifier, object_modifiers=()):
             object_targets.update(targets)
     for collection in references[bpy.types.Collection]:
         for obj in collection.all_objects:
-            references[bpy.types.Material].update(slot.material for slot in obj.material_slots if slot.material)
+            references[bpy.types.Material].update(mat for mat in slot_materials(obj) if mat)
     return (*references.values(), collection_excluded, object_targets)
 
 
@@ -467,6 +468,31 @@ def object_mesh(obj):
     return _EVALUATED_MESHES[obj.name]
 
 
+def slot_materials(obj):
+    """The material of each slot of an object; None is an empty slot.
+
+    Modifiers can change the slots of the mesh or curves that nodes read. A material linked to the
+    object itself still covers the one in its data.
+    """
+    if obj.type == "MESH":
+        data = object_mesh(obj)
+    elif obj.type == "CURVES":
+        geometry = evaluated_geometry(obj)
+        data = geometry.mesh or geometry.curves or obj.data
+    else:
+        data = obj.data
+    materials = [mat.original if mat else None for mat in getattr(data, "materials", [])]
+    for i, slot in enumerate(obj.material_slots):
+        if slot.link == "OBJECT" and i < len(materials):
+            materials[i] = slot.material
+    return materials
+
+
+def evaluated_geometry(obj):
+    """The geometry of an object after its modifiers."""
+    return obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).evaluated_geometry()
+
+
 def release_evaluated_meshes():
     """Remove the temporary evaluated meshes created by `object_mesh`."""
     for evaluated in _EVALUATED_MESHES.values():
@@ -494,7 +520,7 @@ def collection_record(col, root, targets, material_index, mesh_ids, blobs, expor
                 # Shape keys apply before modifiers, so the evaluated mesh cannot carry them.
                 raise ValueError(f"{col.name}.{obj.name}: driven shape keys on a prototype with modifiers "
                                  "are unsupported")
-            source = object_mesh(obj)
+            source, slots = object_mesh(obj), slot_materials(obj)
             loc, rot, scale = obj.matrix_world.decompose()
             loc -= offset
             transforms, _ = drivers.object_drivers(obj, root, targets)
@@ -505,7 +531,8 @@ def collection_record(col, root, targets, material_index, mesh_ids, blobs, expor
                     driver["expr"] = f"({driver['expr']}) - ({delta!r})"
             morphs = drivers.morph_drivers(source.shape_keys, root, targets)
             for slot in sorted({p.material_index for p in source.polygons} or {0}):
-                mat = obj.material_slots[slot].material if slot < len(obj.material_slots) else None
+                # A face past the last slot shows the last material, as in Blender's renderers.
+                mat = slots[min(slot, len(slots) - 1)] if slots else None
                 ao_bake = ao_bakes.get(mat)
                 key = (source, slot, ao_bake)
                 if key not in mesh_ids:
@@ -525,15 +552,14 @@ def collection_record(col, root, targets, material_index, mesh_ids, blobs, expor
             "binary_pack_file": "prototypes.pack" if export_pack and any(e["parts"] for e in entries) else None}
 
 
-def curves_target(obj, read_mesh):
+def curves_target(obj, read_mesh, read_slots):
     """Export what Object Info reads from a `CURVES` object: its geometry after its modifiers.
 
     Returns `("curves", record)` or `("mesh", record)`, for a modifier stack that outputs a mesh.
     Geometry with more than one component, or with point clouds, volumes, Grease Pencil or
     instances, raises an error.
     """
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    geometry = obj.evaluated_get(depsgraph).evaluated_geometry()
+    geometry = evaluated_geometry(obj)
     others = {"point cloud": geometry.pointcloud, "volume": geometry.volume,
               "Grease Pencil": geometry.grease_pencil, "instances": geometry.instances_pointcloud()}
     present = [name for name, part in others.items() if part is not None]
@@ -546,11 +572,11 @@ def curves_target(obj, read_mesh):
         return "mesh", read_mesh(obj, geometry.mesh)
     if geometry.curves is None:
         return "curves", {"name": obj.name, "splines": [], "attributes": []}
-    return "curves", mesh.curves_geometry(obj.name, geometry.curves)
+    return "curves", {**mesh.curves_geometry(obj.name, geometry.curves), "material_slots": read_slots(obj)}
 
 
 def extract_project(root_obj, out_json_path, export_pack=True, bake_ao=True):
-    """Write the selected modifier and its referenced geometry and materials as a schema 3 project.
+    """Write the selected modifier and its referenced geometry and materials as a schema 4 project.
 
     Without `bake_ao`, materials that use ambient occlusion are exported as unoccluded. The bake is
     often the longest step.
@@ -595,19 +621,20 @@ def write_project(root_obj, out_json_path, export_pack, bake_ao):
     material_records = [material_record(mat, root_obj, targets, out_dir, export_pack, shader_groups, image_paths)
                         if mat is not None else None for mat in materials]
 
-    def read_mesh(obj, data=None):
-        slots = [material_index.get(s.material, 0) for s in obj.material_slots]
-        source = data if data is not None else object_mesh(obj)
-        return mesh.geometry_mesh(source, slots, [vg.name for vg in obj.vertex_groups])
+    def read_slots(obj):
+        return [material_index.get(mat, 0) for mat in slot_materials(obj)]
+
+    def read_mesh(obj, source):
+        return mesh.geometry_mesh(source, read_slots(obj), [vg.name for vg in obj.vertex_groups])
 
     curves, meshes = {}, {}
     for obj in sorted(objects, key=lambda o: o.name):
         if obj.type == "CURVE":
-            curves[obj.name] = mesh.curve_object(obj)
+            curves[obj.name] = {**mesh.curve_object(obj), "material_slots": read_slots(obj)}
         elif obj.type == "MESH":
-            meshes[obj.name] = read_mesh(obj)
+            meshes[obj.name] = read_mesh(obj, object_mesh(obj))
         elif obj.type == "CURVES" and obj in object_targets:
-            kind, record = curves_target(obj, read_mesh)
+            kind, record = curves_target(obj, read_mesh, read_slots)
             (curves if kind == "curves" else meshes)[obj.name] = record
         elif obj.type == "EMPTY" and obj in object_targets:
             # Object Info reads only the transform of a plain empty. Geometry produced by its
@@ -645,13 +672,17 @@ def write_project(root_obj, out_json_path, export_pack, bake_ao):
             for blob in blobs:
                 stream.write(blob)
     transforms, modifier_drivers = drivers.object_drivers(root_obj, root_obj, targets)
+    input_mesh = None
+    if root_obj.type == "MESH":
+        # The modifier's input is the original mesh; other enabled modifiers are rejected.
+        slots = [material_index.get(slot.material, 0) for slot in root_obj.material_slots]
+        input_mesh = mesh.geometry_mesh(root_obj.data, slots, [vg.name for vg in root_obj.vertex_groups])
     project = {
-        "schema_version": 3, "asset_name": root_obj.name, "blender_version": bpy.app.version_string,
+        "schema_version": 4, "asset_name": root_obj.name, "blender_version": bpy.app.version_string,
         "scene_frame": bpy.context.scene.frame_current_final,
         "inputs": inputs, "root_geo_tree": root_tree.name, "geo_trees": geo_trees,
         "shader_groups": shader_groups, "materials": material_records,
-        # The modifier's input is the original mesh; other enabled modifiers are rejected.
-        "input_mesh": read_mesh(root_obj, root_obj.data) if root_obj.type == "MESH" else None,
+        "input_mesh": input_mesh,
         "referenced_curves": curves, "referenced_meshes": meshes,
         "referenced_modifiers": {name: {"tree": m.node_group.name, "inputs": graphs.tree_inputs(m.node_group, m)}
                                  for name, m in sorted(object_modifiers.items())},

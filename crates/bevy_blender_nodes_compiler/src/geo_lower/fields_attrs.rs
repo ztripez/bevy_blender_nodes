@@ -411,7 +411,7 @@ fn lower_replace_material(
             .position(|m| m.name == old_name)
             .map(|i| i as u16)
     };
-    let new_index = material_slot(&new_name, node, scope, ctx) as u16;
+    let new_index = material_named(&new_name, node, scope, ctx);
     Some(ctx.prog.push(GeoInstr::ReplaceMaterial {
         geo,
         old_index,
@@ -563,14 +563,14 @@ fn resolve_bool_literal(
         .is_some_and(SocketValue::as_bool))
 }
 
-/// Slot of the material assigned by Set Material.
-pub(super) fn set_material_slot(
+/// The material assigned by Set Material, as an index into the project's materials.
+pub(super) fn assigned_material(
     node: &GraphNodeIr,
     scope: &TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
-) -> i32 {
+) -> u16 {
     match resolve_material_name(scope.tree, node, "Material") {
-        Ok(name) => material_slot(&name, node, scope, ctx),
+        Ok(name) => material_named(&name, node, scope, ctx),
         Err(message) => {
             node_error(message, node, scope, ctx);
             0
@@ -578,13 +578,13 @@ pub(super) fn set_material_slot(
     }
 }
 
-/// Slot of material `name`. No material keeps slot 0; an unknown name is an error.
-fn material_slot(
+/// Index of material `name`. No material is index 0; an unknown name is an error.
+fn material_named(
     name: &str,
     node: &GraphNodeIr,
     scope: &TreeScope<'_>,
     ctx: &mut GeoLowerCtx<'_>,
-) -> i32 {
+) -> u16 {
     if name.is_empty() {
         return 0;
     }
@@ -594,7 +594,7 @@ fn material_slot(
             node_error(format!("unknown material `{name}`"), node, scope, ctx);
             0
         },
-        |slot| slot as i32,
+        |index| index as u16,
     )
 }
 

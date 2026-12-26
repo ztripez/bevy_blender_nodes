@@ -232,6 +232,7 @@ impl Copies {
         if !source.corner_uvs.is_empty() {
             output.corner_uvs = gather_indices(&source.corner_uvs, &self.corners);
         }
+        // The slot numbers are copied, but Blender's new mesh has no material slots.
         if !source.face_materials.is_empty() {
             output.face_materials = gather_indices(&source.face_materials, &self.faces);
         }

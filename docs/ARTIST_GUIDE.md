@@ -136,6 +136,7 @@ Errors appear in Blender's status bar, and in full in the **Info** editor. Most 
 | `a node-based surface material is required` | A material does not use nodes. | Enable **Use Nodes** on it. |
 | `cannot measure the glyph` | String to Curves needs a character the font lacks. | Change the font or the text. |
 | `[Error] Tree::Node (…): … unsupported` | That node is used in a mode or with an input the compiler does not handle. | Check the node's row in the [node matrix](NODE_MATRIX.md) and pick a supported mode, or build the effect another way. |
+| `this export does not hold the material slots of its objects` | The asset uses material indices and was exported before 0.3.0. | Export it again with the current extension. |
 | `unsupported project schema` | The asset was exported by an older release. | Export it again with the current extension. |
 
 An error means the asset would not have matched Blender, so nothing is produced. A warning means it was produced but differs in the way the warning describes.

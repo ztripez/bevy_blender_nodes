@@ -13,9 +13,9 @@ use crate::{
 };
 use bevy_blender_nodes_core::{
     AccumulateMode, AttrColumn, AttrValue, DistributeMode, DistributeOptions, EvaluatedCurve,
-    FieldStatOp, FieldValueType, GeoData, PointTable, TransferDomainIds, TransferPatternMode,
-    align_euler_to_vector, align_rotation_to_vector, axes_to_rotation,
-    blackbody_temperature_to_rgb, combine_matrix, combine_transform, curve_to_mesh,
+    FieldCtx, FieldStatOp, FieldValueType, GeoData, PointTable, TransferDomainIds,
+    TransferPatternMode, align_euler_to_vector, align_rotation_to_vector, axes_to_rotation,
+    blackbody_temperature_to_rgb, combine_matrix, combine_transform,
     curves::ops as curve_ops,
     distribute_points_on_faces, euler_xyz_to_quat, eval_blender_math, eval_blender_vec_math,
     eval_boolean_math, eval_compare_f32, eval_integer_math, flip_faces, hash_value_color,
@@ -1092,6 +1092,23 @@ fn eval_geo_face_shading_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> O
                 |f| sm.get(f).copied().unwrap_or(false),
             ))
         }
+        GeoInstr::SetMaterial {
+            geo,
+            selection,
+            material,
+        } => {
+            if let Some(s) = selection {
+                prewarm_geo_deps(state, *s);
+            }
+            let base = (*eval_geo_reg(state, *geo)).clone();
+            Some(base.map_owned_real_geometry(|real| {
+                let on = |f| EvalContext::on(&real, AttrDomainIr::Face, f);
+                let selected: Vec<bool> = (0..real.points.face_count())
+                    .map(|f| selection.is_none_or(|sr| eval_field(state, sr, on(f)).as_bool()))
+                    .collect();
+                real.set_material(*material, &selected)
+            }))
+        }
         GeoInstr::SetMaterialIndex {
             mesh,
             selection,
@@ -1103,7 +1120,7 @@ fn eval_geo_face_shading_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> O
             prewarm_geo_deps(state, *material_index);
             let base = (*eval_geo_reg(state, *mesh)).clone();
             // Blender's `foreach_real_geometry`: each mesh, nested instances included, takes the
-            // material from fields evaluated on its own faces.
+            // slot numbers from fields evaluated on its own faces.
             Some(base.map_owned_real_geometry(|real| {
                 let fc = real.points.face_count();
                 let on = |f| EvalContext::on(&real, AttrDomainIr::Face, f);
@@ -1111,7 +1128,11 @@ fn eval_geo_face_shading_ops(state: &mut InterpState<'_>, instr: &GeoInstr) -> O
                     .map(|f| selection.is_none_or(|sr| eval_field(state, sr, on(f)).as_bool()))
                     .collect();
                 let mats: Vec<u16> = (0..fc)
-                    .map(|f| eval_field(state, *material_index, on(f)).as_i32().max(0) as u16)
+                    .map(|f| {
+                        bevy_blender_nodes_core::domain::material_slot_number(
+                            eval_field(state, *material_index, on(f)).as_i32(),
+                        )
+                    })
                     .collect();
                 set_material_index(
                     real,
@@ -1769,14 +1790,13 @@ fn eval_geo_curve_value_or_convert_ops(
             scale,
             fill_caps,
         } => {
-            let sc = eval_scalar(state, *scale).as_f32();
+            prewarm_geo_deps(state, *scale);
             let prof_geo = profile_curve.map(|pr| eval_geo_reg(state, pr));
             let prof_c = prof_geo.as_ref().and_then(|g| g.curves.as_deref());
             let base = eval_geo_reg(state, *curves);
-            let Some(c) = &base.curves else {
-                return Some(GeoData::default());
-            };
-            Some(curve_to_mesh(c, prof_c, sc, *fill_caps))
+            Some(base.sweep_curves(prof_c, *fill_caps, |g, k| {
+                eval_field(state, *scale, EvalContext::on(g, AttrDomainIr::Point, k)).as_f32()
+            }))
         }
         GeoInstr::CurveToPoints {
             curves,
@@ -1887,36 +1907,15 @@ fn eval_curve_ops_tier1(state: &mut InterpState<'_>, instr: &GeoInstr) -> Option
             prewarm_geo_deps(state, *count);
             let lim = eval_scalar(state, *limit_radius).as_bool();
             let base = (*eval_geo_reg(state, *curves)).clone();
-            let np = base
-                .curves
-                .as_ref()
-                .map_or(0, |c| c.splines.iter().map(|s| s.control_point_count).sum());
-            let radii: Vec<f32> = (0..np)
-                .map(|pi| {
-                    eval_field(
-                        state,
-                        *radius,
-                        EvalContext::on(&base, AttrDomainIr::Point, pi),
-                    )
-                    .as_f32()
-                })
-                .collect();
-            let counts: Vec<i32> = (0..np)
-                .map(|pi| {
-                    eval_field(
-                        state,
-                        *count,
-                        EvalContext::on(&base, AttrDomainIr::Point, pi),
-                    )
-                    .as_i32()
-                })
-                .collect();
+            let point = |r, g: &FieldCtx<'_>, k| {
+                eval_field(state, r, EvalContext::on(g, AttrDomainIr::Point, k))
+            };
             Some(curve_ops::fillet_curves_with_fields(
                 base,
                 *mode,
                 lim,
-                &|_, pi| radii[pi],
-                Some(&|_, pi| counts[pi]),
+                &|g, k| point(*radius, g, k).as_f32(),
+                Some(&|g, k| point(*count, g, k).as_i32()),
             ))
         }
         _ => eval_curve_fill_or_build_ops(state, instr),

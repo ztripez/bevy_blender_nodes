@@ -3,6 +3,7 @@
 use super::{AttrColumn, AttrDomainIr, AttrValue, EvaluatedCurve, GeoData, PointTable};
 use crate::domain::AttributeMap;
 use crate::domain::FieldCtx;
+use crate::domain::materials::MATERIAL_INDEX;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -288,9 +289,19 @@ impl PointTable {
         {
             return self.adapt_column_at(src_domain, target_domain, col, idx);
         }
+        self.builtin_attr(target_domain, name, idx)
+    }
+
+    /// An attribute that the table holds in a field of its own, or zero without such a one.
+    pub(crate) fn builtin_attr(
+        &self,
+        target_domain: AttrDomainIr,
+        name: &str,
+        idx: usize,
+    ) -> AttrValue {
         match name {
             "position" => AttrValue::Vec3(self.domain_position(target_domain, idx)),
-            "material_index" if !self.is_point_cloud && self.face_count() > 0 => {
+            MATERIAL_INDEX if !self.is_point_cloud && self.face_count() > 0 => {
                 crate::domain::MeshField::MaterialIndex.read(self, target_domain, idx, |_| 0.0)
             }
             "sharp_face" if !self.is_point_cloud && self.face_count() > 0 => {
@@ -1081,9 +1092,9 @@ impl GeoData {
                 return false;
             }
             return name == "position"
-                || name == "radius"
                 || curve.splines.iter().any(|sp| {
                     sp.attributes.keys().any(|(_, k)| k == name)
+                        || (name == "radius" && sp.has_radius)
                         || (name == "cyclic" && sp.cyclic)
                         || (name == "tilt" && sp.tilts.iter().any(|&t| t != 0.0))
                 });
@@ -1094,7 +1105,7 @@ impl GeoData {
         if name == "position" {
             return !self.points.is_empty();
         }
-        if name == "material_index" && self.points.face_materials.iter().any(|&m| m != 0) {
+        if name == MATERIAL_INDEX && self.points.has_slot_numbers() {
             return true;
         }
         if name == "radius" && self.points.is_point_cloud && !self.points.radii.is_empty() {
@@ -1400,10 +1411,8 @@ impl GeoData {
             if has_pos && matches_filter(AttrDomainIr::Point, "FLOAT_VECTOR", filter) {
                 names.insert("position".to_owned());
             }
-            if table.face_materials.iter().any(|&m| m != 0)
-                && matches_filter(AttrDomainIr::Face, "INT", filter)
-            {
-                names.insert("material_index".to_owned());
+            if table.has_slot_numbers() && matches_filter(AttrDomainIr::Face, "INT", filter) {
+                names.insert(MATERIAL_INDEX.to_owned());
             }
             if table.is_point_cloud
                 && !table.radii.is_empty()
@@ -1426,10 +1435,10 @@ impl GeoData {
             if matches_filter(AttrDomainIr::Point, "FLOAT_VECTOR", filter) {
                 names.insert("position".to_owned());
             }
-            if matches_filter(AttrDomainIr::Point, "FLOAT", filter) {
-                names.insert("radius".to_owned());
-            }
             for sp in &curve.splines {
+                if sp.has_radius && matches_filter(AttrDomainIr::Point, "FLOAT", filter) {
+                    names.insert("radius".to_owned());
+                }
                 if sp.cyclic && matches_filter(AttrDomainIr::Curve, "BOOLEAN", filter) {
                     names.insert("cyclic".to_owned());
                 }
@@ -1611,23 +1620,6 @@ impl GeoData {
         }
         self
     }
-
-    /// Replaces material slot `old_index` with `new_index` across inline meshes
-    /// (`GeometryNodeReplaceMaterial`).
-    #[must_use]
-    pub fn replace_material(self, old_index: Option<u16>, new_index: u16) -> Self {
-        let Some(old) = old_index else {
-            return self;
-        };
-        self.map_inline_geometry(|mut g| {
-            for m in &mut g.points.face_materials {
-                if *m == old {
-                    *m = new_index;
-                }
-            }
-            g
-        })
-    }
 }
 
 fn eval_point_id_col<FSel, FId>(snap: &GeoData, select: &FSel, id_fn: &FId) -> Vec<i32>
@@ -1712,7 +1704,7 @@ fn matches_filter(dom: AttrDomainIr, ty: &str, filter: &AttributeFilterSpec) -> 
 fn mesh_builtin_spec(name: &str) -> Option<(AttrDomainIr, &'static str, bool)> {
     match name {
         "position" => Some((AttrDomainIr::Point, "FLOAT_VECTOR", false)),
-        "material_index" => Some((AttrDomainIr::Face, "INT", true)),
+        MATERIAL_INDEX => Some((AttrDomainIr::Face, "INT", true)),
         "sharp_face" => Some((AttrDomainIr::Face, "BOOLEAN", true)),
         "sharp_edge" => Some((AttrDomainIr::Edge, "BOOLEAN", true)),
         ".edge_verts" => Some((AttrDomainIr::Edge, "INT2", false)),
@@ -1728,29 +1720,24 @@ fn rename_point_table_attrs(
     new_name: &str,
     overwrite: bool,
 ) {
-    rename_map_attrs(
-        &mut pt.attributes,
-        mode,
-        old_name,
-        new_name,
-        overwrite,
-        !pt.is_point_cloud,
-    );
-    // Sync mesh polygon smooth/material fields when sharp_face or material_index was renamed/removed.
-    if !pt.is_point_cloud {
-        if let Some(AttrColumn::Bool(sharp)) =
-            pt.attributes.column(AttrDomainIr::Face, "sharp_face")
-        {
-            pt.face_smooth = sharp.iter().map(|&s| !s).collect();
-        }
-        if let Some(AttrColumn::Int(mats)) =
-            pt.attributes.column(AttrDomainIr::Face, "material_index")
-        {
-            pt.face_materials = mats
-                .iter()
-                .map(|&m| m.clamp(0, i32::from(u16::MAX)) as u16)
-                .collect();
-        }
+    let is_mesh = !pt.is_point_cloud;
+    let rename = |pt: &mut PointTable| {
+        rename_map_attrs(
+            &mut pt.attributes,
+            mode,
+            old_name,
+            new_name,
+            overwrite,
+            is_mesh,
+        );
+    };
+    if !is_mesh {
+        rename(pt);
+        return;
+    }
+    pt.with_named_slot_numbers(rename);
+    if let Some(AttrColumn::Bool(sharp)) = pt.attributes.column(AttrDomainIr::Face, "sharp_face") {
+        pt.face_smooth = sharp.iter().map(|&s| !s).collect();
     }
 }
 
@@ -2254,7 +2241,7 @@ impl GeoData {
                         .map(|(_, s)| s.clone())
                         .collect();
                     if !kept.is_empty() {
-                        g.curves = Some(Arc::new(super::EvaluatedCurve { splines: kept }));
+                        g.curves = Some(Arc::new(curve.with_splines(kept)));
                     }
                 }
                 g

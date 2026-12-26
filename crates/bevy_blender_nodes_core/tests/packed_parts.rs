@@ -140,7 +140,8 @@ fn drivers_pose_the_parts_of_nested_instances() -> Result<(), MissingPackedMesh>
     assert_eq!(mesh.positions, expected);
     assert_eq!(mesh.face_corners, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
     assert_eq!(mesh.edges.len(), 10);
-    assert_eq!(mesh.face_materials, [2; 4]);
+    assert_eq!(mesh.material_slots, [2]);
+    assert_eq!(mesh.face_materials, [0; 4]);
     assert_eq!(mesh.corner_uvs[..3], [[0., 0.], [1., 0.], [1., 1.]]);
     assert_eq!(mesh.face_smooth, [false; 4]);
     let names: Vec<_> = mesh.attributes.keys().cloned().collect();

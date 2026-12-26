@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "blender"))
 from bevy_blender_nodes_exporter import extractor  # noqa: E402
 
 VALUE_KEYS = {"FLOAT_VECTOR": "vector", "FLOAT2": "vector", "FLOAT_COLOR": "color"}
-# Always present, or derived from the topology that is compared by itself.
+# Always present, derived from the topology that is compared by itself, or recorded by itself.
 SKIPPED = {
     "position", "sharp_face", "material_index", "UVMap", "curve_type", "resolution", "cyclic",
 }
@@ -84,6 +84,8 @@ def snapshot(geometry):
         result["mesh"] = {
             "positions": [list(v.co) for v in mesh.vertices],
             "attributes": attributes(mesh),
+            "materials": [m.name if m else "" for m in mesh.materials],
+            "material_index": [face.material_index for face in mesh.polygons],
         }
     if geometry.pointcloud:
         cloud = geometry.pointcloud
@@ -120,6 +122,8 @@ def main():
         depsgraph = bpy.context.evaluated_depsgraph_get()
         depsgraph.update()
         references[name] = snapshot(host.evaluated_get(depsgraph).evaluated_geometry())
+        # Blender evaluates every object in the scene again for each new case.
+        bpy.data.objects.remove(host)
 
     runpy.run_path(cases_path)["cases"](case)
     (out / "ref.json").write_text(json.dumps(references))

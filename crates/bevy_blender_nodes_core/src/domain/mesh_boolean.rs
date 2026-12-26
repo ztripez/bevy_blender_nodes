@@ -13,6 +13,7 @@
 mod assemble;
 mod transfer;
 
+use super::materials::BooleanSlots;
 use super::{GeoData, InstanceSource, PointTable};
 use crate::volume::GeoBundle;
 use bevy_math::{Mat4, Vec3};
@@ -151,6 +152,11 @@ pub fn try_mesh_boolean(
             ..GeoData::default()
         });
     }
+    let has_first = params.operation == MeshBooleanOperation::Difference
+        && mesh_1
+            .and_then(GeoData::mesh_points)
+            .is_some_and(|table| !table.is_empty());
+    let slots = BooleanSlots::of(&operands, has_first);
     let offsets = MeshOffsets::new(&operands);
     let meshgls: Vec<MeshGL> = operands
         .iter()
@@ -166,8 +172,14 @@ pub fn try_mesh_boolean(
             ..GeoData::default()
         })
         .collect();
-    let joined = GeoData::join(&joined_inputs).points;
-    let points = transfer::meshgl_to_table(&result, &joined, &offsets, params.intersecting_edges);
+    let mut joined = GeoData::join(&joined_inputs).points;
+    if params.solver == MeshBooleanSolver::Float {
+        // The other solvers keep the slot numbers of the joined mesh.
+        joined.face_materials = slots.face_slots;
+    }
+    let mut points =
+        transfer::meshgl_to_table(&result, &joined, &offsets, params.intersecting_edges);
+    points.material_slots = slots.slots;
     Ok(GeoData {
         points,
         bundle,

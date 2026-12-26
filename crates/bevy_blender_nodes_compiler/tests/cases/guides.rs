@@ -43,6 +43,8 @@ fn guide_project(space: &str) -> ProjectIr {
     project.referenced_curves.insert(
         "Guide".into(),
         CurveObjectIr {
+            material_slots: vec![],
+            without_radius: false,
             name: "Guide".into(),
             splines: vec![
                 spline(vec![point([0.; 3], 0.25), point([2., 0., 0.], 0.75)]),

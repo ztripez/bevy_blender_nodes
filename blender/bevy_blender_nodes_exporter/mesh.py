@@ -1,4 +1,4 @@
-"""Convert Blender mesh and curve datablocks to schema 3 geometry and mesh packs."""
+"""Convert Blender mesh and curve datablocks to schema 4 geometry and mesh packs."""
 
 import struct
 import numpy as np
@@ -74,9 +74,10 @@ def vertex_group_attributes(mesh, group_names):
 
 
 def geometry_mesh(mesh, material_slots, vertex_groups=()):
-    """Extract indexed polygons, per-face materials and typed domain attributes.
+    """Extract indexed polygons, material slots and typed domain attributes.
 
-    `vertex_groups` names the object's vertex groups (`obj.vertex_groups`), which the mesh
+    `material_slots` holds the project material of each slot, 0 for an empty one. The faces keep
+    the slot numbers Blender stores, which may lie past the last slot. `vertex_groups` names the object's vertex groups (`obj.vertex_groups`), which the mesh
     datablock's attribute collection does not list.
     """
     offsets = [face.loop_start for face in mesh.polygons]
@@ -91,8 +92,8 @@ def geometry_mesh(mesh, material_slots, vertex_groups=()):
         "face_corners": column(mesh.loops, "vertex_index", 1, np.int32).tolist(),
         "corner_uvs": column(uv_layer.uv, "vector", 2).tolist() if uv_layer else [],
         "shade_smooth": [face.use_smooth for face in mesh.polygons],
-        "face_materials": [material_slots[face.material_index] if material_slots else 0
-                           for face in mesh.polygons],
+        "material_slots": list(material_slots),
+        "face_materials": [face.material_index for face in mesh.polygons],
         "attributes": [{"name": a.name, "domain": a.domain.title(), "values": {k: v.tolist()}}
                        for a, k, v in attributes(mesh, include_internal=True)]
         + vertex_group_attributes(mesh, list(vertex_groups)),
@@ -102,6 +103,8 @@ def geometry_mesh(mesh, material_slots, vertex_groups=()):
 def curve_object(obj):
     """Extract Bézier, poly, and NURBS splines, preserving radius, tilt, handles, and cyclic state."""
     splines = []
+    # Blender gives the splines of a Tangent curve the same normals as Z-Up (`curve_legacy_convert.cc`).
+    z_up = obj.data.twist_mode in {"Z_UP", "TANGENT"}
     for spline in obj.data.splines:
         if spline.type not in {"BEZIER", "POLY", "NURBS"}:
             raise ValueError(f"{obj.name}: unsupported spline type {spline.type}")
@@ -141,6 +144,8 @@ def curve_object(obj):
             entry["order_u"] = int(spline.order_u)
             entry["knots_mode"] = knots_mode
             entry["weights"] = weights
+        if z_up:
+            entry["normal_mode"] = "Z_UP"
         splines.append(entry)
     return {"name": obj.name, "splines": splines}
 
@@ -151,7 +156,7 @@ CURVES_HANDLE_TYPES = ("FREE", "AUTO", "VECTOR", "ALIGN")
 CURVES_KNOTS_MODES = ("NORMAL", "ENDPOINT", "BEZIER", "ENDPOINT_BEZIER")
 # Built-in layers read into the spline fields, with Blender's value when the layer is absent.
 CURVES_BUILTIN = {
-    "position": None, "radius": 0.01, "tilt": 0.0, "handle_left": None, "handle_right": None,
+    "position": None, "radius": 0.0, "tilt": 0.0, "handle_left": None, "handle_right": None,
     "handle_type_left": 0, "handle_type_right": 0, "nurbs_weight": 1.0, "curve_type": 0,
     "cyclic": False, "resolution": 12, "nurbs_order": 4, "knots_mode": 0, "normal_mode": 0,
 }
@@ -219,7 +224,10 @@ def curves_geometry(name, curves):
             entry["knots_mode"] = CURVES_KNOTS_MODES[knots]
             entry["weights"] = point["nurbs_weight"][int(offsets[i]):int(offsets[i + 1])].tolist()
         splines.append(entry)
-    return {"name": name, "splines": splines, "attributes": list(curves_attributes(name, curves))}
+    record = {"name": name, "splines": splines, "attributes": list(curves_attributes(name, curves))}
+    if "radius" not in curves.attributes:
+        record["without_radius"] = True
+    return record
 
 
 def curves_attributes(name, curves):

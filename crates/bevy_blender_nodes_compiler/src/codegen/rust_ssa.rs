@@ -1190,6 +1190,23 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
     }
 }
 
+/// Whether point `i` of `cur` is selected. Without a selection, every point is.
+fn point_selection(selection: Option<GeoReg>, kinds: &[RustValKind]) -> String {
+    selection.map_or_else(
+        || "true".to_string(),
+        |reg| {
+            call_field_as(
+                reg,
+                kinds,
+                RustValKind::Bool,
+                "cur",
+                "AttrDomainIr::Point",
+                "i",
+            )
+        },
+    )
+}
+
 /// Point merging, face shading/material and generic mesh operator expressions.
 fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Option<String> {
     match instr {
@@ -1201,19 +1218,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
             let Some(id_reg) = *merge_id else {
                 return Some(format!("Arc::clone(&reg_{})", geo.0));
             };
-            let sel = selection.map_or_else(
-                || "true".to_string(),
-                |sr| {
-                    call_field_as(
-                        sr,
-                        kinds,
-                        RustValKind::Bool,
-                        "cur",
-                        "AttrDomainIr::Point",
-                        "i",
-                    )
-                },
-            );
+            let sel = point_selection(*selection, kinds);
             let id_expr = call_field_as(
                 id_reg,
                 kinds,
@@ -1233,19 +1238,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
             mode,
             distance,
         } => {
-            let sel = selection.map_or_else(
-                || "true".to_string(),
-                |sr| {
-                    call_field_as(
-                        sr,
-                        kinds,
-                        RustValKind::Bool,
-                        "cur",
-                        "AttrDomainIr::Point",
-                        "i",
-                    )
-                },
-            );
+            let sel = point_selection(*selection, kinds);
             let mode_tok = match mode {
                 bevy_blender_nodes_core::MergeDistanceMode::All => "MergeDistanceMode::All",
                 bevy_blender_nodes_core::MergeDistanceMode::Connected => {
@@ -1270,6 +1263,17 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
                 mesh.0
             ))
         }
+        GeoInstr::SetMaterial {
+            geo,
+            selection,
+            material,
+        } => {
+            let sel = face_selection(*selection, kinds);
+            Some(format!(
+                "Arc::new((*reg_{}).clone().map_owned_real_geometry(|snap| {{ let selected: Vec<bool> = (0..{FACES}).map(|f| {sel}).collect(); snap.set_material({material}_u16, &selected) }}))",
+                geo.0
+            ))
+        }
         GeoInstr::SetMaterialIndex {
             mesh,
             selection,
@@ -1278,7 +1282,7 @@ fn emit_geo_mesh_merge_and_shading_expr(kinds: &[RustValKind], instr: &GeoInstr)
             let sel = face_selection(*selection, kinds);
             let mi = face_field(*material_index, kinds, RustValKind::Int);
             Some(format!(
-                "Arc::new((*reg_{}).clone().map_owned_real_geometry(|snap| {{ let picks: Vec<Option<u16>> = (0..{FACES}).map(|f| ({sel}).then(|| ({mi}).max(0) as u16)).collect(); set_material_index(snap, |f| picks[f].is_some(), |f| picks[f].unwrap_or_default()) }}))",
+                "Arc::new((*reg_{}).clone().map_owned_real_geometry(|snap| {{ let picks: Vec<Option<u16>> = (0..{FACES}).map(|f| ({sel}).then(|| bevy_blender_nodes::core::domain::material_slot_number({mi}))).collect(); set_material_index(snap, |f| picks[f].is_some(), |f| picks[f].unwrap_or_default()) }}))",
                 mesh.0
             ))
         }
@@ -1823,9 +1827,16 @@ fn emit_geo_curve_value_or_convert_expr(kinds: &[RustValKind], instr: &GeoInstr)
                 || "None".to_string(),
                 |pr| format!("reg_{}.curves.as_deref()", pr.0),
             );
-            let sc = call_scalar_as(*scale, kinds, RustValKind::Float);
+            let scale = call_field_as(
+                *scale,
+                kinds,
+                RustValKind::Float,
+                "g",
+                "AttrDomainIr::Point",
+                "k",
+            );
             Some(format!(
-                "Arc::new(reg_{}.curves.as_ref().map_or_else(GeoData::default, |c| curve_to_mesh(c, {prof}, {sc}, {fill_caps})))",
+                "Arc::new(reg_{}.sweep_curves({prof}, {fill_caps}, |g, k| {scale}))",
                 curves.0
             ))
         }

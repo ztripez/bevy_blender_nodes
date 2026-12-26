@@ -6,23 +6,30 @@ use crate::{
     EvaluatedCurve,
     curves::{
         EvaluatedSpline,
-        ops::{CurveType, HandleType, curve_to_points_with_fields},
+        ops::{
+            CurveType, HandleType, curve_to_points_with_fields, interpolate_point_f32_to_evaluated,
+        },
     },
-    domain::{AttrColumn, GeoData, PointTable},
+    domain::{AttrColumn, GeoData, GeometryComponent, PointTable},
     primitives::{polygon_normal, recompute_vertex_normals},
 };
 use bevy_blender_nodes_ir::AttrDomainIr;
 use bevy_math::Vec3;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
-/// Sweeps `profile` along `path` using Parallel Transport frames and per-point curve radius
-/// (`GeometryNodeCurveToMesh`).
+/// Sweeps `profile` along `path` using Parallel Transport frames (`GeometryNodeCurveToMesh`).
+///
+/// `scales` holds the size of the profile at every control point of `path`, all splines in one
+/// list; an empty slice keeps the profile's own size. As in Blender, the curve radius has no
+/// effect. Connect it to the scale to use it.
+///
+/// The mesh has the material slots of `path`.
 ///
 /// When `profile` is `None`, returns a 1D edge-chain mesh tracing `path`.
 pub fn curve_to_mesh(
     path: &EvaluatedCurve,
     profile: Option<&EvaluatedCurve>,
-    scale_mul: f32,
+    scales: &[f32],
     fill_caps: bool,
 ) -> GeoData {
     let Some(prof_curve) = profile else {
@@ -30,20 +37,34 @@ pub fn curve_to_mesh(
     };
     let mut pt = PointTable {
         face_offsets: vec![0],
+        material_slots: path.material_slots.clone(),
         ..PointTable::default()
     };
     let mut marks = SweepMarks::default();
 
+    let mut first_point = 0;
     for path_sp in &path.splines {
+        let points = first_point..first_point + path_sp.control_point_count;
+        first_point = points.end;
         if path_sp.polyline.len() < 2 {
             continue;
         }
+        let scales = scales
+            .get(points)
+            .map(|scales| interpolate_point_f32_to_evaluated(path_sp, scales));
         for prof_sp in &prof_curve.splines {
             if prof_sp.polyline.len() < 2 {
                 continue;
             }
             let start = pt.len();
-            sweep_single_spline_pair(&mut pt, &mut marks, path_sp, prof_sp, scale_mul, fill_caps);
+            sweep_single_spline_pair(
+                &mut pt,
+                &mut marks,
+                path_sp,
+                prof_sp,
+                scales.as_deref(),
+                fill_caps,
+            );
             path_sp.append_attributes(&mut pt, start);
         }
     }
@@ -83,7 +104,10 @@ pub fn curve_to_mesh(
 }
 
 fn curve_to_wire_mesh(path: &EvaluatedCurve) -> GeoData {
-    let mut pt = PointTable::default();
+    let mut pt = PointTable {
+        material_slots: path.material_slots.clone(),
+        ..PointTable::default()
+    };
     for sp in &path.splines {
         let base = pt.positions.len() as u32;
         let count = sp.evaluated_point_count();
@@ -125,7 +149,7 @@ fn sweep_single_spline_pair(
     marks: &mut SweepMarks,
     path_sp: &EvaluatedSpline,
     prof_sp: &EvaluatedSpline,
-    scale_mul: f32,
+    scales: Option<&[f32]>,
     fill_caps: bool,
 ) {
     let n_path = path_sp.evaluated_point_count();
@@ -145,12 +169,12 @@ fn sweep_single_spline_pair(
         let center = path_sp.polyline[i];
         let t = path_sp.tangents[i];
         let n = path_sp.normals[i];
-        let r = path_sp.radii[i] * scale_mul;
+        let scale = scales.map_or(1.0, |scales| scales[i]);
         // Blender's `build_point_matrix` and `math::scale`, applied by `transform_point`:
         // the axes are scaled first and summed column by column before the location.
-        let x_axis = n * r;
-        let y_axis = crate::curves::normalize_div(t.cross(n)) * r;
-        let z_axis = t * r;
+        let x_axis = n * scale;
+        let y_axis = crate::curves::normalize_div(t.cross(n)) * scale;
+        let z_axis = t * scale;
         for &pp in prof_sp.polyline.iter().take(n_prof) {
             pt.positions
                 .push(x_axis * pp.x + y_axis * pp.y + z_axis * pp.z + center);
@@ -264,7 +288,7 @@ pub fn curve_to_points(
     resample_count: Option<u32>,
     resample_length: Option<f32>,
 ) -> GeoData {
-    let geo = GeoData::from_curves(std::sync::Arc::new(curve.clone()));
+    let geo = GeoData::from_curves(Arc::new(curve.clone()));
     if let Some(c) = resample_count {
         let f = |_: &FieldCtx<'_>, _: usize| c as i32;
         curve_to_points_with_fields(&geo, Some(&f), None)
@@ -284,6 +308,32 @@ pub fn mesh_to_points(geo: &GeoData, domain: AttrDomainIr, radius: f32) -> GeoDa
 }
 
 impl GeoData {
+    /// Curve to Mesh on every real geometry, also inside instances. `scale` gives the size of
+    /// the profile at a control point of the curves. The new mesh replaces one beside the
+    /// curves, a mesh without curves stays, and other components are dropped.
+    #[must_use]
+    pub fn sweep_curves(
+        &self,
+        profile: Option<&EvaluatedCurve>,
+        fill_caps: bool,
+        scale: impl Fn(&FieldCtx<'_>, usize) -> f32,
+    ) -> Self {
+        self.map_real_geometry(|real| {
+            let Some(curves) = &real.curves else {
+                return real.component(GeometryComponent::Mesh);
+            };
+            let points = curves.splines.iter().map(|sp| sp.control_point_count).sum();
+            // Point fields of mixed geometry would read the mesh.
+            let curves_only = Self::from_curves(Arc::clone(curves));
+            let fields = curves_only.fields();
+            let scales: Vec<f32> = match profile {
+                Some(_) => (0..points).map(|i| scale(&fields, i)).collect(),
+                None => Vec::new(),
+            };
+            curve_to_mesh(curves, profile, &scales, fill_caps)
+        })
+    }
+
     /// Selects mesh elements and computes point position and radius in the source field context.
     #[must_use]
     pub fn mesh_to_points_with_fields(
@@ -488,7 +538,7 @@ mod sweep_tests {
 
     fn swept(path: &EvaluatedCurve, profile_resolution: u32) -> Vec<[f32; 3]> {
         let profile = EvaluatedCurve::circle(profile_resolution, 1.0);
-        let mesh = curve_to_mesh(path, Some(&profile), 1.0, false);
+        let mesh = curve_to_mesh(path, Some(&profile), &[], false);
         // Adding zero folds -0.0 into 0.0 so the bitwise comparison ignores the sign of zero.
         mesh.points
             .positions
@@ -511,14 +561,12 @@ mod sweep_tests {
     #[test]
     fn trimmed_sweep_matches_blender_bitwise() {
         let edge = vec![Vec3::new(0.1, 0.2, 0.3), Vec3::new(1.7, -2.3, 0.9)];
-        let path = EvaluatedCurve {
-            splines: vec![EvaluatedSpline::from_polyline(
-                edge,
-                vec![1.0; 2],
-                vec![0.0; 2],
-                false,
-            )],
-        }
+        let path = EvaluatedCurve::from(vec![EvaluatedSpline::from_polyline(
+            edge,
+            vec![1.0; 2],
+            vec![0.0; 2],
+            false,
+        )])
         .trim_factor(0.286_666_7, 0.71);
         assert_bitwise(&swept(&path, 12), &A);
     }
@@ -539,14 +587,12 @@ mod sweep_tests {
             .zip(z)
             .map(|(&(x, y), z)| Vec3::new(x, y, z))
             .collect();
-        let path = EvaluatedCurve {
-            splines: vec![EvaluatedSpline::from_polyline(
-                loop_points,
-                vec![1.0; 6],
-                vec![0.25; 6],
-                true,
-            )],
-        };
+        let path = EvaluatedCurve::from(vec![EvaluatedSpline::from_polyline(
+            loop_points,
+            vec![1.0; 6],
+            vec![0.25; 6],
+            true,
+        )]);
         assert_bitwise(&swept(&path, 4), &B1);
     }
 }
@@ -582,7 +628,7 @@ mod sharp_tests {
     fn filled_caps_are_flat_with_sharp_rims() {
         let path = EvaluatedCurve::line(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0));
         let profile = EvaluatedCurve::circle(4, 1.0);
-        let mesh = curve_to_mesh(&path, Some(&profile), 1.0, true).points;
+        let mesh = curve_to_mesh(&path, Some(&profile), &[], true).points;
         assert_eq!(
             sharp_edges(&mesh),
             [
@@ -612,8 +658,8 @@ mod sharp_tests {
             radius: 1.0,
             tilt: 0.0,
         };
-        let profile = EvaluatedCurve {
-            splines: vec![EvaluatedSpline::from_bezier_ir(&BezierSplineIr {
+        let profile =
+            EvaluatedCurve::from(vec![EvaluatedSpline::from_bezier_ir(&BezierSplineIr {
                 spline_type: Some("BEZIER".to_owned()),
                 resolution_u: 2,
                 cyclic: false,
@@ -623,10 +669,9 @@ mod sharp_tests {
                     point(2.0, "ALIGN"),
                 ],
                 ..BezierSplineIr::default()
-            })],
-        };
+            })]);
         let path = EvaluatedCurve::line(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0));
-        let mesh = curve_to_mesh(&path, Some(&profile), 1.0, false).points;
+        let mesh = curve_to_mesh(&path, Some(&profile), &[], false).points;
         assert_eq!(mesh.positions.len(), 10);
         assert_eq!(sharp_edges(&mesh), [[2, 7]]);
     }

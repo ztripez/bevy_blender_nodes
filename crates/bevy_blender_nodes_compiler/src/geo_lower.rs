@@ -1552,7 +1552,7 @@ pub enum GeoInstr {
         curves: GeoReg,
         /// Optional profile cross-section curves.
         profile_curve: Option<GeoReg>,
-        /// Profile radius scale multiplier.
+        /// Size of the profile, a field on the curve points. The curve radius has no effect.
         scale: GeoReg,
         /// Cap open ends of closed profiles.
         fill_caps: bool,
@@ -1723,13 +1723,22 @@ pub enum GeoInstr {
         /// Smooth-shading boolean field.
         shade_smooth: GeoReg,
     },
-    /// `GeometryNodeSetMaterial` / `GeometryNodeSetMaterialIndex`.
+    /// `GeometryNodeSetMaterial`.
+    SetMaterial {
+        /// Input mesh or curves.
+        geo: GeoReg,
+        /// Optional face selection mask.
+        selection: Option<GeoReg>,
+        /// Index into the project's materials.
+        material: u16,
+    },
+    /// `GeometryNodeSetMaterialIndex`.
     SetMaterialIndex {
         /// Input mesh.
         mesh: GeoReg,
         /// Optional face selection mask.
         selection: Option<GeoReg>,
-        /// Material slot index field.
+        /// Field of the slot number in the mesh's own slots.
         material_index: GeoReg,
     },
     /// Loop-carried geometry placeholder inside a [`Self::RepeatZone`] body.
@@ -2082,6 +2091,7 @@ impl GeoInstr {
                 | Self::MergeByDistance { .. }
                 | Self::MergePoints { .. }
                 | Self::SetShadeSmooth { .. }
+                | Self::SetMaterial { .. }
                 | Self::SetMaterialIndex { .. }
                 | Self::RepeatLoopGeo { .. }
                 | Self::RepeatZone { .. }
@@ -2851,7 +2861,12 @@ impl GeoInstr {
                 v
             }
             Self::SubdivideMesh { mesh, level } => vec![*mesh, *level],
-            Self::FlipFaces { mesh, selection } => {
+            Self::SetMaterial {
+                geo: mesh,
+                selection,
+                ..
+            }
+            | Self::FlipFaces { mesh, selection } => {
                 let mut v = vec![*mesh];
                 if let Some(s) = selection {
                     v.push(*s);
@@ -4193,14 +4208,13 @@ fn lower_mesh_material_or_filter_node(
             }))
         }
         "GeometryNodeSetMaterial" => {
-            let mesh = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
+            let geo = eval_geo_socket_in(node, "Geometry", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-            let idx = fields_attrs::set_material_slot(node, scope, ctx);
-            let material_index = ctx.prog.push(GeoInstr::ConstInt(idx));
-            Some(ctx.prog.push(GeoInstr::SetMaterialIndex {
-                mesh,
+            let material = fields_attrs::assigned_material(node, scope, ctx);
+            Some(ctx.prog.push(GeoInstr::SetMaterial {
+                geo,
                 selection,
-                material_index,
+                material,
             }))
         }
         "GeometryNodeSortElements" => Some(lower_sort_elements(node, scope, ctx, depth)),

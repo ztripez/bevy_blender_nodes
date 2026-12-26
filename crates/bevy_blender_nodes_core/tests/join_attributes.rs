@@ -81,9 +81,7 @@ fn line(points: usize) -> GeoData {
     let positions: Vec<_> = (0..points).map(|i| Vec3::X * i as f32).collect();
     let spline =
         EvaluatedSpline::from_polyline(positions, vec![1.; points], vec![0.; points], false);
-    GeoData::from_curves(Arc::new(EvaluatedCurve {
-        splines: vec![spline],
-    }))
+    GeoData::from_curves(Arc::new(EvaluatedCurve::from(vec![spline])))
 }
 
 fn floats<const N: usize>(values: [f32; N]) -> AttrColumn {

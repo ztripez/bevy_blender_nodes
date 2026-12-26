@@ -28,6 +28,6 @@ pub use project::{
     AlphaModeIr, AttrDomainIr, AttributeValuesIr, BLENDER_NODES_IR_VERSION, BezierPointIr,
     BezierSplineIr, CollectionChildrenIr, CompilerDiagnostic, CurveObjectIr, DiagnosticSeverity,
     DirectionalOcclusion, DisplacementMethodIr, GeoImageIr, MaterialIr, MaterialTextureSlotIr,
-    MeshIr, NamedAttributeIr, ObjectModifierIr, OutputAttributeIr, ProjectIr,
-    PrototypeCollectionIr, PrototypeEntryIr, PrototypePartIr, PrototypePivotIr,
+    MeshIr, NamedAttributeIr, OLDEST_READABLE_IR_VERSION, ObjectModifierIr, OutputAttributeIr,
+    ProjectIr, PrototypeCollectionIr, PrototypeEntryIr, PrototypePartIr, PrototypePivotIr,
 };

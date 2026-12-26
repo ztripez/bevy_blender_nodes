@@ -1,7 +1,7 @@
 //! Curve setters and curve-only field inputs. Setter callbacks see the unedited
 //! curve component alone, so their point indices match Blender's curve domain.
 
-use super::{Arc, AttrDomainIr as Domain, EvaluatedCurve, GeoData, Vec3};
+use super::{Arc, AttrDomainIr as Domain, GeoData, Vec3};
 use crate::EvaluatedSpline;
 use crate::curves::ops::{
     CurveNormalMode, CurveType, HandleType, calculate_aligned_handle, calculate_tangents,
@@ -74,7 +74,7 @@ impl GeoData {
             let context = Self::from_curves(Arc::clone(&curve));
             let mut splines = curve.splines.clone();
             edit(&context, &mut splines);
-            geo.curves = Some(Arc::new(EvaluatedCurve { splines }));
+            geo.curves = Some(Arc::new(curve.with_splines(splines)));
             geo
         })
     }

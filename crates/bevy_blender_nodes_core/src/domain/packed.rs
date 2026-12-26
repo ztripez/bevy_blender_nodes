@@ -169,7 +169,8 @@ impl GeoData {
                 .iter()
                 .filter_map(|&corner| mesh.uv0.get(corner as usize).copied())
                 .collect(),
-            face_materials: vec![material_index; mesh.triangle_count()],
+            material_slots: vec![material_index],
+            face_materials: vec![0; mesh.triangle_count()],
             // A flat face has the same normal in all its corners.
             face_smooth: mesh
                 .indices

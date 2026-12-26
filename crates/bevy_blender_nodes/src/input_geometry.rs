@@ -20,8 +20,9 @@ pub struct ProceduralInputGeometry(Option<Arc<GeoData>>);
 impl ProceduralInputGeometry {
     /// Uses `mesh`, in the units and axes of Blender: metres in object space, with Z up.
     ///
-    /// Node graphs read the attributes of `mesh` by name. `face_materials` counts the asset's
-    /// materials from 1, and 0 stands for no material. Without `shade_smooth`, faces are flat.
+    /// Node graphs read the attributes of `mesh` by name. Leave out `material_slots`, and
+    /// `face_materials` counts the asset's materials from 1, where 0 stands for no material. With
+    /// slots, it counts the slots from 0. Without `shade_smooth`, faces are flat.
     ///
     /// # Errors
     ///

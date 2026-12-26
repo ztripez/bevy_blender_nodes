@@ -1,10 +1,10 @@
 //! `GeometryNodeInterpolateCurves`: child curves blended from the nearest guide curves.
 
 use super::{AttrColumn, AttrDomainIr as Domain, AttrValue, GeoData};
+use crate::EvaluatedSpline;
 use crate::curves::ops::CurveType;
 use crate::domain::AttributeMap;
 use crate::domain::FieldCtx;
-use crate::{EvaluatedCurve, EvaluatedSpline};
 use bevy_math::{Mat3, Quat, Vec3};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -292,7 +292,7 @@ impl<'a> Child<'a> {
     }
 
     fn radius(spline: &EvaluatedSpline, i: usize) -> AttrValue {
-        AttrValue::Float(spline.control_radii.get(i).copied().unwrap_or(1.0))
+        AttrValue::Float(spline.control_radii.get(i).copied().unwrap_or(0.0))
     }
 
     fn tilt(spline: &EvaluatedSpline, i: usize) -> AttrValue {
@@ -309,6 +309,7 @@ impl<'a> Child<'a> {
             floats(self.point_values(Self::tilt, zero)),
             cyclic.as_bool(),
         );
+        spline.has_radius = names.radius;
         spline.curve_type = CurveType::CatmullRom;
         if !self.neighbors.is_empty() {
             let resolution = self.curve_value(
@@ -340,6 +341,8 @@ impl<'a> Child<'a> {
 
 /// Guide attributes to blend, with one value giving the type of each.
 struct Names {
+    /// Whether the guides have a radius.
+    radius: bool,
     guide: BTreeMap<(Domain, String), AttrValue>,
 }
 
@@ -353,7 +356,8 @@ impl Names {
             })
             .map(|(key, column)| (key.clone(), column.get(0)))
             .collect();
-        Self { guide }
+        let radius = splines.iter().any(|spline| spline.has_radius);
+        Self { radius, guide }
     }
 }
 
@@ -452,7 +456,7 @@ impl GeoData {
             })
             .collect();
         Self {
-            curves: Some(Arc::new(EvaluatedCurve { splines })),
+            curves: Some(Arc::new(curve.with_splines(splines))),
             bundle: self.bundle.clone(),
             ..Self::default()
         }

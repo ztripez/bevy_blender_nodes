@@ -128,7 +128,7 @@ For the full node-by-node inventory against upstream Blender source code, see th
 
 ## Compatibility and conformance
 
-The JSON schema and binary prototype format are versioned separately. Schema 2 and `BBNDPK02` are breaking changes from the pre-release asset-specific formats. Re-export a source object with the matching Blender extension. The CLI reports a diagnostic when it encounters a recognized unsupported construct. Collection Info accepts original-space transforms with Reset Children disabled and supports Separate Children in either state.
+The JSON schema and binary prototype format are versioned separately. Schema 4 adds the material slots of each object and records curves without a radius. The compiler still reads schema 3, and reports what an old export cannot tell: a graph that uses material indices is an error, and curve objects get a warning. It rejects schema 2. The prototype format is `BBNDPK02`. Re-export a source object with the matching Blender extension. The CLI reports a diagnostic when it encounters a recognized unsupported construct. Collection Info accepts original-space transforms with Reset Children disabled and supports Separate Children in either state.
 
 The acceptance checks cover four levels.
 

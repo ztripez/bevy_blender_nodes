@@ -17,13 +17,13 @@ pub(super) fn lower(
             // Validated in `options::validate`; an unknown material selects nothing.
             let name = super::fields_attrs::datablock_name(scope.tree, node, "Material")
                 .unwrap_or_default();
-            let slot = ctx
+            let material = ctx
                 .project
                 .materials
                 .iter()
                 .position(|m| m.name == name)
                 .map_or(-1, |i| i as i32);
-            (M::MaterialSelection(slot), T::Bool)
+            (M::MaterialSelection(material), T::Bool)
         }
         ("GeometryNodeInputShadeSmooth", _) => (M::FaceSmooth, T::Bool),
         ("GeometryNodeInputEdgeSmooth", _) => (M::EdgeSmooth, T::Bool),

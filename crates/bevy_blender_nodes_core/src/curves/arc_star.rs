@@ -3,14 +3,12 @@
 use super::{AttrColumn, AttrDomainIr, EvaluatedCurve, EvaluatedSpline, Quat, TAU, Vec3};
 
 fn poly(points: Vec<Vec3>, cyclic: bool) -> EvaluatedCurve {
-    EvaluatedCurve {
-        splines: vec![EvaluatedSpline::from_polyline(
-            points,
-            vec![],
-            vec![],
-            cyclic,
-        )],
-    }
+    EvaluatedCurve::from(vec![EvaluatedSpline::from_polyline(
+        points,
+        vec![],
+        vec![],
+        cyclic,
+    )])
 }
 
 fn sample_arc(

@@ -11,6 +11,7 @@ use bevy_math::Vec3;
 fn shared_edges_and_face_neighbors() {
     let mut m = mesh_grid(4., 2., 3, 2).points;
     m.face_materials = vec![2, 6];
+    m.material_slots = vec![0, 0, 9, 0, 0, 0, 8];
     m.face_smooth = vec![true, false];
     let read = |field: M, domain, i| field.read(&m, domain, i, |_| 0.001);
     let common = (0..m.edges.len())
@@ -29,7 +30,7 @@ fn shared_edges_and_face_neighbors() {
     assert_eq!(read(M::FaceNeighbors, Face, 0).as_i32(), 1);
     assert_eq!(read(M::MaterialIndex, Point, a as usize).as_i32(), 4);
     assert_eq!(read(M::MaterialIndex, Corner, 5).as_i32(), 6);
-    assert!(read(M::MaterialSelection(6), Point, a as usize).as_bool());
+    assert!(read(M::MaterialSelection(8), Point, a as usize).as_bool());
     assert!(read(M::FaceSmooth, Face, 0).as_bool());
     assert!(!read(M::FaceSmooth, Face, 1).as_bool());
     assert_eq!(read(M::EdgeAngle(false), Edge, common).as_f32(), 0.);

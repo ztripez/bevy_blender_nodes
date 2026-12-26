@@ -339,6 +339,57 @@ fn set_position_offsets_curves_without_a_position_input() {
     assert!(start.abs_diff_eq(Vec3::Y, 1e-6), "{start}");
 }
 
+/// Checks the side lengths of the square rings of a sweep.
+#[track_caller]
+fn assert_sides(geo: &GeoData, expected: &[f32]) {
+    let rings = geo.points.positions.chunks(4);
+    let sides: Vec<f32> = rings.map(|ring| ring[0].distance(ring[1])).collect();
+    assert_eq!(sides.len(), expected.len());
+    for (side, expected) in sides.iter().zip(expected) {
+        assert!((side - expected).abs() < 1e-6, "{sides:?}");
+    }
+}
+
+#[test]
+fn a_sweep_is_sized_by_its_scale_field_and_not_by_the_radius() {
+    assert_sides(&both("sweep_scale"), &[0.4, 1.0]);
+}
+
+#[test]
+fn the_named_radius_exists_where_it_was_stored() {
+    assert_sides(&both("sweep_named_radius"), &[2.0, 2.0, 0.4, 1.0]);
+}
+
+#[test]
+fn a_stored_tilt_is_the_tilt_of_the_curve() {
+    let geo = both("stored_tilt");
+    let Some(curves) = &geo.curves else {
+        panic!("no curves");
+    };
+    let spline = &curves.splines[0];
+    assert_eq!(spline.control_tilts, [0.2, 0.5, 0.0, 0.0]);
+    assert!(!spline.has_radius);
+}
+
+/// Recorded from Blender 5.2.
+#[test]
+fn fillet_reads_radius_and_count_at_every_corner() {
+    let geo = both("fillet_fields");
+    let blender = [
+        [1.0, 1.0],
+        [-1.0, 1.0],
+        [-1.0, -0.7],
+        [-0.7, -1.0],
+        [0.6, -1.0],
+        [0.882_842_7, -0.882_842_7],
+        [1.0, -0.6],
+    ];
+    assert_eq!(geo.points.positions.len(), blender.len());
+    for (point, [x, y]) in geo.points.positions.iter().zip(blender) {
+        assert!(point.abs_diff_eq(Vec3::new(x, y, 0.), 1e-6), "{point}");
+    }
+}
+
 #[test]
 fn splitting_curve_points_keeps_them_in_their_groups() {
     let geo = both("split_curve_points");
@@ -1062,11 +1113,49 @@ fn instance_on_points_reaches_curve_control_points() {
 }
 
 #[test]
+fn material_nodes_use_the_slots_of_the_mesh() {
+    let geo = both("material_nodes");
+    assert_eq!(geo.points.material_slots, [1, 1, 2]);
+    assert_eq!(geo.points.face_materials, [2, 0]);
+    assert_eq!(ints(&geo, Domain::Face, "slot"), [2, 0]);
+    assert_eq!(
+        columns(&geo, "shows_zinc"),
+        [(Domain::Face, &AttrColumn::Bool(vec![false, true]))]
+    );
+}
+
+#[test]
+fn a_join_makes_one_slot_list_of_all_meshes() {
+    let geo = both("material_join");
+    assert_eq!(geo.points.material_slots, [0, 3, 1]);
+    assert_eq!(geo.points.face_materials, [0, 0, 0, 0, 0, 0, 2, 1]);
+    assert_eq!(ints(&geo, Domain::Face, "slot"), [0, 0, 0, 0, 0, 0, 2, 1]);
+}
+
+#[test]
+fn a_stored_material_index_keeps_the_other_faces() {
+    let geo = both("material_index_in_part");
+    assert_eq!(geo.points.material_slots, [3, 1]);
+    assert_eq!(geo.points.face_materials, [1, 4]);
+}
+
+#[test]
+fn a_swept_mesh_has_the_material_of_its_curve() {
+    let geo = both("material_of_a_curve");
+    assert_eq!(geo.points.material_slots, [2]);
+    assert_eq!(geo.points.face_materials, [0; 4]);
+}
+
+#[test]
 fn material_index_reaches_instanced_meshes() {
     // Six cubes, each with its own face indices 0..6 as material indices.
     let geo = both("material_index_on_instances");
-    let expected: Vec<u16> = (0..6).flat_map(|_| 0..6).collect();
-    assert_eq!(geo.points.face_materials, expected);
+    assert_eq!(
+        ints(&geo, Domain::Face, "slot"),
+        [0, 1, 2, 3, 4, 5].repeat(6)
+    );
+    assert_eq!(geo.points.material_slots, [0]);
+    assert_eq!(geo.points.face_materials, [0; 36]);
 }
 
 #[test]

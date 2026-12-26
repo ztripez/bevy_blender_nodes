@@ -378,12 +378,16 @@ fn build_archetype_1_mesh_nodes() -> Vec<GraphNodeIr> {
         ),
         node(
             "SideMat",
-            "GeometryNodeSetMaterialIndex",
+            "GeometryNodeSetMaterial",
             &[],
             vec![
                 sock("Geometry", "NodeSocketGeometry", None),
                 sock("Selection", "NodeSocketBool", Some(SocketValue::Bool(true))),
-                sock("Material Index", "NodeSocketInt", Some(SocketValue::Int(1))),
+                sock(
+                    "Material",
+                    "NodeSocketMaterial",
+                    Some(SocketValue::Str("HazardTrim".into())),
+                ),
             ],
             vec![sock("Geometry", "NodeSocketGeometry", None)],
         ),

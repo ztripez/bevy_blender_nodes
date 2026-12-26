@@ -53,6 +53,8 @@ fn object_info_curves() -> Case {
     base.project.referenced_curves.insert(
         "Strands".to_string(),
         CurveObjectIr {
+            material_slots: vec![],
+            without_radius: false,
             name: "Strands".to_string(),
             splines: vec![
                 spline("POLY", false, &[[0., 0., 0.], [1., 0., 0.], [1., 1., 0.]]),

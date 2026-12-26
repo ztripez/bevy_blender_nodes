@@ -10,8 +10,12 @@ use openpbr_core::{OpenPbrSurface, WrapMode, expr::ExprGraph};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
-/// Current `.bbn.json` schema version (`3`).
-pub const BLENDER_NODES_IR_VERSION: u32 = 3;
+/// Current `.bbn.json` schema version (`4`).
+pub const BLENDER_NODES_IR_VERSION: u32 = 4;
+
+/// The oldest schema version that [`ProjectIr::load_json`] still reads. Schema 3 exports lack the
+/// material slots of objects and the twist of curve objects.
+pub const OLDEST_READABLE_IR_VERSION: u32 = 3;
 
 /// Control point of a 3D cubic Bézier spline in authoring Z-up meters.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -73,6 +77,13 @@ pub struct CurveObjectIr {
     pub name: String,
     /// All splines inside the curve datablock.
     pub splines: Vec<BezierSplineIr>,
+    /// Index into [`ProjectIr::materials`] for each material slot. `0` is an empty slot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub material_slots: Vec<u16>,
+    /// Whether the curves have no `radius` attribute, as only a `CURVES` object can. The radii
+    /// of the points then mean nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_radius: bool,
     /// Named attributes on the `Point` domain (one value per control point, splines in order)
     /// or the `Curve` domain (one value per spline).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -161,7 +172,11 @@ pub struct MeshIr {
     /// Active UV0 coordinates per polygon corner.
     #[serde(default)]
     pub corner_uvs: Vec<[f32; 2]>,
-    /// Material slot index per polygon face.
+    /// Index into [`ProjectIr::materials`] for each material slot of the mesh. `0` is an empty
+    /// slot. Without this list, `face_materials` indexes the project's materials directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_slots: Option<Vec<u16>>,
+    /// Material slot of each polygon face, which may lie past the last slot.
     #[serde(default)]
     pub face_materials: Vec<u16>,
     /// Smooth-shading flag per polygon face.
@@ -488,7 +503,8 @@ impl ProjectIr {
         }
         let bytes = fs::read(path)?;
         let header: Header = serde_json::from_slice(&bytes)?;
-        if header.schema_version != BLENDER_NODES_IR_VERSION {
+        let readable = OLDEST_READABLE_IR_VERSION..=BLENDER_NODES_IR_VERSION;
+        if !readable.contains(&header.schema_version) {
             return Err(IrIoError::UnsupportedSchema(header.schema_version));
         }
         Ok(serde_json::from_slice(&bytes)?)

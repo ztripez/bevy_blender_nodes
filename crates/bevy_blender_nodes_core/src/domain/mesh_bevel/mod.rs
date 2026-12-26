@@ -165,10 +165,6 @@ fn evaluate_input(
         eval(fields.offsets[3], ne),
     ];
     let corners = pt.face_corners.len();
-    let col_int = |d, n: &str| match pt.attributes.column(d, n) {
-        Some(AttrColumn::Int(v)) => Some(v.clone()),
-        _ => None,
-    };
     let col_bool = |d, n: &str| match pt.attributes.column(d, n) {
         Some(AttrColumn::Bool(v)) => Some(v.clone()),
         _ => None,
@@ -185,7 +181,9 @@ fn evaluate_input(
         spread: (0..corners)
             .map(|i| (fields.spread)(&g_fields, i))
             .collect(),
-        material_index: col_int(AttrDomainIr::Face, "material_index"),
+        material_index: pt
+            .has_slot_numbers()
+            .then(|| pt.face_materials.iter().map(|&m| i32::from(m)).collect()),
         uv_seam: col_bool(AttrDomainIr::Edge, "uv_seam"),
         sharp_edge: col_bool(AttrDomainIr::Edge, "sharp_edge"),
     }

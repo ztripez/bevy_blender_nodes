@@ -3,12 +3,11 @@
 
 mod edits;
 
-use super::{
-    Arc, AttrColumn, AttrDomainIr as Domain, AttrValue, EvaluatedCurve, GeoData, PointTable, Vec3,
-};
+use super::{Arc, AttrColumn, AttrDomainIr as Domain, AttrValue, GeoData, PointTable, Vec3};
+use crate::curves::ops::{CurveType, evaluate_spline_keeping_handles};
 use crate::domain::AttributeMap;
 use crate::domain::FieldCtx;
-use crate::{EvaluatedSpline, curves::ops::CurveType, hash_uint2};
+use crate::{EvaluatedSpline, hash_uint2};
 
 impl GeoData {
     /// Edits splines in their original field context, including inline instance references.
@@ -27,7 +26,7 @@ impl GeoData {
                     .enumerate()
                     .map(|(i, spline)| edit(&fields, i, spline).unwrap_or_else(|| spline.clone()))
                     .collect();
-                geo.curves = Some(Arc::new(EvaluatedCurve { splines }));
+                geo.curves = Some(Arc::new(curve.with_splines(splines)));
             }
             geo
         })
@@ -38,25 +37,13 @@ impl GeoData {
         match domain {
             Domain::Curve => self.spline_at(domain, i).map_or(Vec3::ZERO, |s| {
                 (0..s.control_point_count)
-                    .map(|j| {
-                        if s.curve_type == CurveType::Nurbs {
-                            s.control_positions.get(j).copied().unwrap_or(Vec3::ZERO)
-                        } else {
-                            s.polyline[s.control_sample(j)]
-                        }
-                    })
+                    .map(|j| s.control_position(j))
                     .sum::<Vec3>()
                     / s.control_point_count.max(1) as f32
             }),
-            Domain::Point if self.points.is_empty() && self.curves.is_some() => {
-                self.control_at(i).map_or(Vec3::ZERO, |(s, j)| {
-                    if s.curve_type == CurveType::Nurbs {
-                        s.control_positions.get(j).copied().unwrap_or(Vec3::ZERO)
-                    } else {
-                        s.polyline[s.control_sample(j)]
-                    }
-                })
-            }
+            Domain::Point if self.points.is_empty() && self.curves.is_some() => self
+                .control_at(i)
+                .map_or(Vec3::ZERO, |(s, j)| s.control_position(j)),
             _ => self.points.domain_position(domain, i),
         }
     }
@@ -64,35 +51,20 @@ impl GeoData {
     /// Radius for a cloud point or curve control, averaged on the spline domain.
     pub fn domain_radius(&self, domain: Domain, i: usize) -> f32 {
         match domain {
-            Domain::Curve => self.spline_at(domain, i).map_or(1., |s| {
-                (0..s.control_point_count)
-                    .map(|j| {
-                        if s.curve_type == CurveType::Nurbs {
-                            s.control_radii.get(j).copied().unwrap_or(1.0)
-                        } else {
-                            s.radii[s.control_sample(j)]
-                        }
-                    })
-                    .sum::<f32>()
-                    / s.control_point_count.max(1) as f32
-            }),
-            Domain::Point if self.points.is_empty() && self.curves.is_some() => {
-                self.control_at(i).map_or(1., |(s, j)| {
-                    if s.curve_type == CurveType::Nurbs {
-                        s.control_radii.get(j).copied().unwrap_or(1.0)
-                    } else {
-                        s.radii[s.control_sample(j)]
-                    }
-                })
-            }
+            Domain::Curve => self
+                .spline_at(domain, i)
+                .map_or(0., EvaluatedSpline::mean_radius),
+            Domain::Point if self.points.is_empty() && self.curves.is_some() => self
+                .control_at(i)
+                .map_or(0., |(spline, point)| spline.control_radius(point)),
             Domain::Point if self.points.is_point_cloud => {
                 if let Some(column) = self.points.attributes.column(Domain::Point, "radius") {
                     column.get(i).as_f32()
                 } else {
-                    self.points.radii.get(i).copied().unwrap_or(0.01)
+                    self.points.radii.get(i).copied().unwrap_or(0.)
                 }
             }
-            _ => self.points.radii.get(i).copied().unwrap_or(1.),
+            _ => self.points.radii.get(i).copied().unwrap_or(0.),
         }
     }
 
@@ -164,6 +136,22 @@ impl GeoData {
             if domain == Domain::Curve && name == "id" {
                 continue;
             }
+            // Other built-in attributes are written on their own domain and in their own type,
+            // or not at all.
+            if matches!(name, "radius" | "tilt") {
+                if let (Domain::Point, AttrColumn::Float(values)) = (domain, col) {
+                    let values = values[start..start + spline.control_point_count].to_vec();
+                    if name == "radius" {
+                        spline.has_radius = true;
+                        spline.control_radii = values;
+                    } else {
+                        spline.control_tilts = values;
+                    }
+                    evaluate_spline_keeping_handles(spline);
+                }
+                start += spline.control_point_count;
+                continue;
+            }
             let count = if domain == Domain::Curve {
                 1
             } else {
@@ -195,7 +183,7 @@ impl GeoData {
                 splines.push(copy);
             }
         }
-        Self::from_curves(Arc::new(EvaluatedCurve { splines }))
+        Self::from_curves(Arc::new(curve.with_splines(splines)))
     }
 
     pub(super) fn duplicate_control_points(
@@ -211,14 +199,14 @@ impl GeoData {
         let fields = self.fields();
         for spline in &curve.splines {
             for j in 0..spline.control_point_count {
-                let sample = spline.control_sample(j);
                 for member in 0..amount(&fields, start + j).unwrap_or_default() {
                     let mut copy = EvaluatedSpline::from_polyline(
-                        vec![spline.polyline[sample]],
-                        vec![spline.radii[sample]],
-                        vec![spline.tilts[sample]],
+                        vec![spline.control_position(j)],
+                        vec![spline.control_radius(j)],
+                        vec![spline.control_tilt(j)],
                         false,
                     );
+                    copy.has_radius = spline.has_radius;
                     for (key, col) in &spline.attributes {
                         let source = if key.0 == Domain::Point { j } else { 0 };
                         copy.attributes.insert(key.clone(), col.gather(&[source]));
@@ -229,7 +217,7 @@ impl GeoData {
             }
             start += spline.control_point_count;
         }
-        Self::from_curves(Arc::new(EvaluatedCurve { splines }))
+        Self::from_curves(Arc::new(curve.with_splines(splines)))
     }
 }
 
@@ -249,9 +237,10 @@ impl EvaluatedSpline {
             self.tilts[..n].to_vec(),
             self.cyclic,
         );
+        result.has_radius = self.has_radius;
         for (key, col) in &self.attributes {
-            let values = if key.0 == Domain::Point && n != self.control_point_count {
-                col.interpolate_controls(n, |i| self.control_location(i as f32))
+            let values = if key.0 == Domain::Point {
+                self.evaluated_column(col)
             } else {
                 col.clone()
             };
@@ -294,11 +283,15 @@ impl EvaluatedSpline {
             tilts.push(sample.tilt);
         }
         let mut result = Self::from_polyline(positions, radii, tilts, cyclic);
+        result.has_radius = self.has_radius;
         for (key, col) in &self.attributes {
             let values = if key.0 == Domain::Point {
-                col.interpolate_controls(n, |i| {
+                // As in Blender through the evaluated points, so integers round twice.
+                let evaluated = self.evaluated_column(col);
+                let count = evaluated.len().max(1);
+                evaluated.interpolate_controls(n, |i| {
                     let (left, t) = self.sample_segment(factor(i) * self.total_length);
-                    self.control_location(left as f32 + t)
+                    (left % count, (left + 1) % count, t)
                 })
             } else {
                 col.clone()
@@ -308,10 +301,22 @@ impl EvaluatedSpline {
         result
     }
 
-    fn control_location(&self, sample: f32) -> (usize, usize, f32) {
+    /// The control points on both sides of an evaluated point and its place between them.
+    fn control_location(&self, sample: usize) -> (usize, usize, f32) {
         let n = self.control_point_count.max(1);
+        let offsets = &self.eval_offsets;
+        // Segments between vector handles have one evaluated point, the others `resolution_u`.
+        if self.curve_type == CurveType::Bezier
+            && offsets.len() == n + 1
+            && offsets[n] == self.evaluated_point_count()
+        {
+            let segment = offsets.partition_point(|&o| o <= sample).clamp(1, n) - 1;
+            let step = 1.0 / (offsets[segment + 1] - offsets[segment]).max(1) as f32;
+            let t = (sample - offsets[segment]) as f32 * step;
+            return (segment, (segment + 1) % n, t);
+        }
         let segments = n - usize::from(!self.cyclic);
-        let position = sample * segments as f32 / (self.polyline.len() - 1).max(1) as f32;
+        let position = sample as f32 * segments as f32 / (self.polyline.len() - 1).max(1) as f32;
         let first = position.floor() as usize;
         (first % n, (first + 1) % n, position.fract())
     }
@@ -344,6 +349,38 @@ impl EvaluatedSpline {
         point * (self.polyline.len() - 1) / segments
     }
 
+    fn control_position(&self, point: usize) -> Vec3 {
+        if self.curve_type == CurveType::Nurbs {
+            let position = self.control_positions.get(point);
+            position.copied().unwrap_or(Vec3::ZERO)
+        } else {
+            self.polyline[self.control_sample(point)]
+        }
+    }
+
+    fn control_tilt(&self, point: usize) -> f32 {
+        if self.curve_type == CurveType::Nurbs {
+            self.control_tilts.get(point).copied().unwrap_or(0.0)
+        } else {
+            self.tilts[self.control_sample(point)]
+        }
+    }
+
+    /// Radius at a control point, zero without the attribute.
+    fn control_radius(&self, point: usize) -> f32 {
+        if self.curve_type == CurveType::Nurbs {
+            self.control_radii.get(point).copied().unwrap_or(0.0)
+        } else {
+            self.radii[self.control_sample(point)]
+        }
+    }
+
+    /// Radius of the control points on average, which is its value on the curve domain.
+    fn mean_radius(&self) -> f32 {
+        let radii = (0..self.control_point_count).map(|i| self.control_radius(i));
+        radii.sum::<f32>() / self.control_point_count.max(1) as f32
+    }
+
     fn attribute(&self, name: &str, point: Option<usize>) -> Option<AttrValue> {
         if let Some(col) = self.attributes.column(Domain::Curve, name) {
             return Some(col.get(0));
@@ -351,14 +388,12 @@ impl EvaluatedSpline {
         if name == "cyclic" {
             return Some(AttrValue::Bool(self.cyclic));
         }
+        if name == "radius" {
+            let radius = point.map_or_else(|| self.mean_radius(), |i| self.control_radius(i));
+            return Some(AttrValue::Float(radius));
+        }
         if name == "tilt" && !self.attributes.has_column(Domain::Point, name) {
-            let tilt = |i| {
-                if self.curve_type == CurveType::Nurbs {
-                    self.control_tilts.get(i).copied().unwrap_or(0.0)
-                } else {
-                    self.tilts[self.control_sample(i)]
-                }
-            };
+            let tilt = |i| self.control_tilt(i);
             return Some(AttrValue::Float(point.map_or_else(
                 || {
                     (0..self.control_point_count).map(tilt).sum::<f32>()
@@ -415,23 +450,12 @@ impl EvaluatedSpline {
                 .or_insert_with(|| col.zeros_like(start));
             let values = if *domain == Domain::Curve {
                 col.gather(&vec![0; count])
-            } else if count == self.control_point_count {
-                col.clone()
             } else {
+                let evaluated = self.evaluated_column(col);
                 let per_sample = (count / self.evaluated_point_count().max(1)).max(1);
-                self.evaluated_column(col).map_or_else(
-                    || {
-                        col.interpolate_controls(count, |i| {
-                            self.control_location((i / per_sample) as f32)
-                        })
-                    },
-                    |evaluated| {
-                        let last = evaluated.len().saturating_sub(1);
-                        let rows: Vec<usize> =
-                            (0..count).map(|i| (i / per_sample).min(last)).collect();
-                        evaluated.gather(&rows)
-                    },
-                )
+                let last = evaluated.len().saturating_sub(1);
+                let rows: Vec<usize> = (0..count).map(|i| (i / per_sample).min(last)).collect();
+                evaluated.gather(&rows)
             };
             column.extend_from(&values, count);
         }
@@ -445,19 +469,25 @@ impl EvaluatedSpline {
 }
 
 impl EvaluatedSpline {
-    /// Blender's `interpolate_to_evaluated` for Catmull-Rom and NURBS splines: control-point
-    /// values on the evaluated points with the spline's own basis, which can overshoot. Integers
-    /// round and booleans need half the weight, like Blender's `mix4`. Other spline types and
-    /// value types mix linearly between control points.
-    fn evaluated_column(&self, col: &AttrColumn) -> Option<AttrColumn> {
+    /// Blender's `interpolate_to_evaluated`: control-point values on the evaluated points.
+    /// Catmull-Rom and NURBS splines use their own basis, which can overshoot; integers round
+    /// and booleans need half the weight, like Blender's `mix4`. Other spline types and value
+    /// types mix linearly between control points.
+    fn evaluated_column(&self, col: &AttrColumn) -> AttrColumn {
         use crate::curves::ops::{
             interpolate_point_f32_to_evaluated, interpolate_point_vec3_to_evaluated,
         };
-        if !matches!(self.curve_type, CurveType::CatmullRom | CurveType::Nurbs) {
-            return None;
+        let count = self.evaluated_point_count();
+        let own_basis = matches!(self.curve_type, CurveType::CatmullRom | CurveType::Nurbs);
+        if !own_basis && count == self.control_point_count {
+            return col.clone();
+        }
+        let linear = || col.interpolate_controls(count, |i| self.control_location(i));
+        if !own_basis {
+            return linear();
         }
         let numbers = |values: Vec<f32>| interpolate_point_f32_to_evaluated(self, &values);
-        Some(match col {
+        match col {
             AttrColumn::Float(v) => AttrColumn::Float(numbers(v.clone())),
             AttrColumn::Int(v) => AttrColumn::Int(
                 numbers(v.iter().map(|&x| x as f32).collect())
@@ -477,8 +507,8 @@ impl EvaluatedSpline {
                 let [r, g, b, a] = [channel(0), channel(1), channel(2), channel(3)];
                 AttrColumn::Color((0..r.len()).map(|i| [r[i], g[i], b[i], a[i]]).collect())
             }
-            _ => return None,
-        })
+            AttrColumn::Quat(_) | AttrColumn::Mat4(_) => linear(),
+        }
     }
 }
 
@@ -497,8 +527,11 @@ impl AttrColumn {
                     .collect(),
             ),
             Self::Bool(v) => Self::Bool(
-                rows.map(|(a, b, t)| if t < 0.5 { v[a] } else { v[b] })
-                    .collect(),
+                rows.map(|(a, b, t)| {
+                    let number = |i: usize| f32::from(u8::from(v[i]));
+                    mix(number(a), number(b), t) >= 0.5
+                })
+                .collect(),
             ),
             Self::Vec3(v) => Self::Vec3(
                 rows.map(|(a, b, t)| crate::curves::mix_vec3(v[a], v[b], t))

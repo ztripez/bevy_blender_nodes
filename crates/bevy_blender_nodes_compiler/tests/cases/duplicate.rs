@@ -409,7 +409,7 @@ fn spline_copies_keep_source_attributes_and_hash_point_ids() -> Result<()> {
     let curve = copies
         .curves
         .ok_or_else(|| anyhow::anyhow!("missing curves"))?;
-    let wire = curve_to_mesh(&curve, None, 1., false);
+    let wire = curve_to_mesh(&curve, None, &[], false);
     assert_eq!(wire.points.edges, [[0, 1], [2, 3], [4, 5], [6, 7]]);
     for g in [wire, curve_to_points(&curve, None, None)] {
         integers(&g, Domain::Point, "member", &[0, 0, 0, 0, 1, 1, 2, 2]);
@@ -446,7 +446,7 @@ fn spline_copies_keep_source_attributes_and_hash_point_ids() -> Result<()> {
             105, 105, 105,
         ],
     );
-    let reversed = curve_to_mesh(&curve.reverse(), None, 1., false);
+    let reversed = curve_to_mesh(&curve.reverse(), None, &[], false);
     integers(
         &reversed,
         Domain::Point,
@@ -507,7 +507,7 @@ fn circular_copies_do_not_emit_the_internal_closing_sample() -> Result<()> {
     let curves = copies
         .curves
         .ok_or_else(|| anyhow::anyhow!("missing curves"))?;
-    let mesh = curve_to_mesh(&curves, None, 1., false);
+    let mesh = curve_to_mesh(&curves, None, &[], false);
     assert_eq!(
         mesh.points.edges,
         [
@@ -525,7 +525,7 @@ fn circular_copies_do_not_emit_the_internal_closing_sample() -> Result<()> {
     let points = curve_to_points(&curves, Some(5), None);
     integers(&points, Domain::Point, "k", &[0, 0, 0, 0, 0, 1, 1, 1, 1, 1]);
     let profile = EvaluatedCurve::circle(3, 0.1);
-    let swept = curve_to_mesh(&curves, Some(&profile), 1., false);
+    let swept = curve_to_mesh(&curves, Some(&profile), &[], false);
     assert_eq!(swept.points.len(), 24);
     assert_eq!(swept.points.face_count(), 24);
     assert_eq!(swept.points.attr_i32("k", 11), 0);

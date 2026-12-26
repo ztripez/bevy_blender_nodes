@@ -12,7 +12,11 @@ Keep every output (build folder, recordings, logs) outside the repository.
 
 ## 1. Record what Blender does
 
-Write a cases file and record it. [references/join_cases.py](references/join_cases.py) shows the form, and is the regression set for joins, realized instances and repeated stores.
+Write a cases file and record it. Three sets are kept as regression tests and show the form. All of their cases must match:
+
+- [references/join_cases.py](references/join_cases.py): joins, realized instances and repeated stores.
+- [references/material_cases.py](references/material_cases.py): material slots and material indices.
+- [references/radius_cases.py](references/radius_cases.py): curve and point radius, tilt, and built-in attributes that are stored, removed or read by name.
 
 ```sh
 blender -b --factory-startup --python-exit-code 3 \
@@ -26,6 +30,8 @@ Choose cases that can fail:
 - Give every element another value, and the inputs different sizes. Constant fields hide a wrong element order.
 - Include one input alone, an input that lacks the attribute, and nested instances. Blender copies a mesh that is alone in the result and skips the general rule.
 - Cover mesh, point cloud and curves. They follow different rules; for example, realized curves take instance attributes on the spline domain, and the curves inside instances come before the ones beside them.
+- Read built-in attributes three ways: with their field input, with Named Attribute, and with its Exists output. Blender's curve primitives have no `radius`, and Blender's own upgrade of old files depends on Exists.
+- Store with a selection that leaves elements out. What they keep is a rule of its own for built-in attributes.
 - Avoid primitives with a known different element order, such as Mesh Cube edges. Use grids.
 
 Run the comparison with the CLI from before the change too. It must report the cases you meant to fix.
@@ -39,7 +45,7 @@ Parity targets Blender 5.2. Record with 5.2 when a newer version gives another r
 
 ## 3. Find out what else changed
 
-Hash `eval` output of all exported fixtures with the old and the new CLI, once as it is and once with `--realize-instances`. The parity run in step 4 leaves the exports in its work folder under `geo/ir`. Explain each changed asset. One that matched Blender before must still match; the parity suite decides, not the hash.
+An old export can hide a fix or fake a regression: record or export again with the changed add-on before you judge a difference. Hash `eval` output of all exported fixtures with the old and the new CLI, once as it is and once with `--realize-instances`. The parity run in step 4 leaves the exports in its work folder under `geo/ir`. Explain each changed asset. One that matched Blender before must still match; the parity suite decides, not the hash.
 
 ## 4. Run the parity suite
 
@@ -47,6 +53,7 @@ Hash `eval` output of all exported fixtures with the old and the new CLI, once a
 
 - Split it with `--suite` and `--filter` to run parts at the same time, each with its own `--work-dir`. `--filter` is a glob over the whole test id: `'mesh*'`, not `mesh`. A pattern without matches still reports success, so check the `total=` line.
 - Put `CARGO_TARGET_DIR` on a local disk. Cargo's locks do not work on network storage, and parallel builds then delete each other's files.
+- Compare the status of every fixture with the last release's results, not only the exit code. When a pass turns into a failure, look at what the test object holds in Blender: `expected_object` is a mesh and leaves out instances and curves beside it, so an old pass can be an accident.
 - When fixtures improve, run again with `--update-baseline` and regenerate the matrix with `tools/node_matrix.py`. Both feed the numbers in `README.md`.
 
 ## 5. Decide about old plugins
