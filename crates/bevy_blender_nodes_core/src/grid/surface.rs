@@ -58,7 +58,7 @@ fn resolution_factor(
                 max = max.max(p);
             }
             let extent = (max - min).max_element() as f32;
-            (extent != 0.0).then(|| extent / amount)?
+            (extent != 0.0).then_some(extent / amount)?
         }
     };
     Some(voxel_size(transform) / desired).filter(|f| f.is_finite() && *f > 0.0)

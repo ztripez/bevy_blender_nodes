@@ -1102,10 +1102,8 @@ impl GeoData {
         };
         if domain == AttrDomainIr::Layer {
             gp.named_layer_selected(name, idx)
-        } else if gp.layers.len() == 1 {
-            gp.named_layer_selected(name, 0)
         } else {
-            false
+            gp.layers.len() == 1 && gp.named_layer_selected(name, 0)
         }
     }
 

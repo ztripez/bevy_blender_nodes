@@ -800,7 +800,7 @@ fn copy_single_attr_col(
                     .points
                     .attributes
                     .get(&(AttrDomainIr::Face, name.to_owned()))
-                    .map_or_else(|| AttrValue::Float(0.0), |c| c.get(f.src_face));
+                    .map_or(AttrValue::Float(0.0), |c| c.get(f.src_face));
                 push_attr_val(&mut col, v);
             }
         }

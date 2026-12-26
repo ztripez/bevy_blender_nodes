@@ -1120,7 +1120,7 @@ fn copy_bevel_attrs(
             AttrDomainIr::Face => {
                 let mut out_col = col.zeros_like(0);
                 for sf in face_src {
-                    let v = sf.map_or_else(|| AttrValue::Float(0.0), |f| col.get(f));
+                    let v = sf.map_or(AttrValue::Float(0.0), |f| col.get(f));
                     push_col_val(&mut out_col, v);
                 }
                 dst_pt.attributes.insert((dom, name.clone()), out_col);
