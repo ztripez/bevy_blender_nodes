@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 · unreleased
+## 0.3.0 · 2026-12-26
 
 This release turns the runtime into ordinary Bevy ECS. A graph runs as systems over components, and the parts of an asset are entities that last.
 
