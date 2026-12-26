@@ -476,21 +476,6 @@ impl MeshOpInstr {
         )
     }
 
-    /// Returns `true` if this operation guarantees only triangles or quads in its output.
-    #[must_use]
-    pub const fn is_tri_quad_only(&self) -> bool {
-        matches!(
-            self,
-            Self::MeshCube { .. }
-                | Self::MeshGrid { .. }
-                | Self::MeshUvSphere { .. }
-                | Self::MeshIcoSphere { .. }
-                | Self::Triangulate { .. }
-                | Self::SubdivideMesh { .. }
-                | Self::SubdivisionSurface { .. }
-        )
-    }
-
     /// Returns all SSA registers referenced as operands by this instruction.
     #[must_use]
     pub fn operand_regs(&self) -> Vec<GeoReg> {

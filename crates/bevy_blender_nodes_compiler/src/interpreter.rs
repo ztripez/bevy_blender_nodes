@@ -974,22 +974,6 @@ fn eval_geo_mesh_ops_only(state: &mut InterpState<'_>, instr: &GeoInstr) -> Opti
             let base = (*eval_geo_reg(state, *mesh)).clone();
             Some(subdivide_mesh(base, lvl))
         }
-        GeoInstr::TriangulateMesh {
-            mesh,
-            selection,
-            method,
-        } => {
-            let base = (*eval_geo_reg(state, *mesh)).clone();
-            let mask: Vec<_> = (0..base.points.face_count())
-                .map(|f| {
-                    selection.is_none_or(|r| {
-                        eval_field(state, r, EvalContext::on(&base, AttrDomainIr::Face, f))
-                            .as_bool()
-                    })
-                })
-                .collect();
-            Some(base.triangulate_quads(*method, |f| mask[f]))
-        }
         GeoInstr::MeshOp(op) => Some(crate::geo_lower::mesh_ops::eval_mesh_op(state, op)),
         GeoInstr::VolumeOp(op) => Some(crate::geo_lower::volume_ops::eval(state, op)),
         _ => eval_geo_mesh_face_attr_ops(state, instr),

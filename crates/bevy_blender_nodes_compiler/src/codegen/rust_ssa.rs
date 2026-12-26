@@ -1263,20 +1263,6 @@ fn emit_geo_mesh_topology_op_expr(kinds: &[RustValKind], instr: &GeoInstr) -> Op
             mesh.0,
             call_scalar_as(*level, kinds, RustValKind::Int),
         )),
-        GeoInstr::TriangulateMesh {
-            mesh,
-            selection,
-            method,
-        } => {
-            let sel = selection.map_or_else(
-                || "true".to_string(),
-                |r| face_field(r, kinds, RustValKind::Bool),
-            );
-            Some(format!(
-                "{{ let snap = Arc::clone(&reg_{}); let picks: Vec<bool> = (0..{FACES}).map(|f| {sel}).collect(); Arc::new(Arc::unwrap_or_clone(snap).triangulate_quads(bevy_blender_nodes::core::QuadSplit::{method:?}, |f| picks[f])) }}",
-                mesh.0
-            ))
-        }
         GeoInstr::FlipFaces { mesh, selection } => {
             let sel = face_selection(*selection, kinds);
             Some(format!(

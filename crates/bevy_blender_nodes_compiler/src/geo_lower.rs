@@ -1687,15 +1687,6 @@ pub enum GeoInstr {
         /// Subdivision levels (`0..=6`).
         level: GeoReg,
     },
-    /// `GeometryNodeTriangulate`.
-    TriangulateMesh {
-        /// Input mesh.
-        mesh: GeoReg,
-        /// Optional face selection.
-        selection: Option<GeoReg>,
-        /// Diagonal choice for quads.
-        method: bevy_blender_nodes_core::QuadSplit,
-    },
     /// `GeometryNodeFlipFaces`.
     FlipFaces {
         /// Input mesh.
@@ -2089,7 +2080,6 @@ impl GeoInstr {
                 | Self::ExtrudeMeshFaces { .. }
                 | Self::ScaleElements { .. }
                 | Self::SubdivideMesh { .. }
-                | Self::TriangulateMesh { .. }
                 | Self::FlipFaces { .. }
                 | Self::MergeByDistance { .. }
                 | Self::MergePoints { .. }
@@ -2166,7 +2156,6 @@ impl GeoInstr {
                 | Self::ExtrudeMeshFaces { .. }
                 | Self::ScaleElements { .. }
                 | Self::SubdivideMesh { .. }
-                | Self::TriangulateMesh { .. }
                 | Self::FlipFaces { .. }
                 | Self::MergeByDistance { .. }
                 | Self::MergePoints { .. }
@@ -2864,10 +2853,7 @@ impl GeoInstr {
                 v
             }
             Self::SubdivideMesh { mesh, level } => vec![*mesh, *level],
-            Self::TriangulateMesh {
-                mesh, selection, ..
-            }
-            | Self::FlipFaces { mesh, selection } => {
+            Self::FlipFaces { mesh, selection } => {
                 let mut v = vec![*mesh];
                 if let Some(s) = selection {
                     v.push(*s);
@@ -4149,7 +4135,6 @@ fn lower_mesh_edit_node(
             let level = eval_geo_socket_in(node, "Level", 1, scope, ctx, depth + 1);
             Some(ctx.prog.push(GeoInstr::SubdivideMesh { mesh, level }))
         }
-        "GeometryNodeTriangulate" => lower_triangulate(node, scope, ctx, depth),
         "GeometryNodeFlipFaces" => {
             let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
             let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
@@ -4167,98 +4152,6 @@ fn lower_mesh_edit_node(
         }
         _ => lower_mesh_material_or_filter_node(node, out_name, scope, ctx, depth),
     }
-}
-
-fn lower_triangulate(
-    node: &GraphNodeIr,
-    scope: &mut TreeScope<'_>,
-    ctx: &mut GeoLowerCtx<'_>,
-    depth: usize,
-) -> Option<GeoReg> {
-    use bevy_blender_nodes_core::QuadSplit;
-    let mesh = eval_geo_socket_in(node, "Mesh", 0, scope, ctx, depth + 1);
-    if !only_triangle_quad_faces(ctx, mesh) {
-        return unsupported_operation(
-            "Triangulate requires an input known to contain only triangles and quads",
-            node,
-            scope,
-            ctx,
-        );
-    }
-    let quad = sockets::input(node, "Quad Method");
-    if quad.is_some_and(|s| has_incoming_link(scope.tree, &node.name, &s.identifier)) {
-        return unsupported_operation("linked Quad Method", node, scope, ctx);
-    }
-    let method = match quad
-        .and_then(|s| s.default_value.as_ref())
-        .and_then(SocketValue::as_str)
-        .unwrap_or("Shortest Diagonal")
-    {
-        "Shortest Diagonal" => QuadSplit::Shortest,
-        "Longest Diagonal" => QuadSplit::Longest,
-        "Fixed" => QuadSplit::Fixed,
-        "Fixed Alternate" => QuadSplit::FixedAlternate,
-        other => return unsupported_operation(other, node, scope, ctx),
-    };
-    let selection = eval_geo_socket_optional(node, "Selection", scope, ctx, depth + 1);
-    Some(ctx.prog.push(GeoInstr::TriangulateMesh {
-        mesh,
-        selection,
-        method,
-    }))
-}
-
-fn only_triangle_quad_faces(ctx: &GeoLowerCtx<'_>, output: GeoReg) -> bool {
-    let small_mesh = |m: &bevy_blender_nodes_ir::MeshIr| {
-        m.face_offsets
-            .windows(2)
-            .all(|p| p[1].saturating_sub(p[0]) <= 4)
-    };
-    let mut pending = vec![output];
-    let mut visited = BTreeSet::new();
-    while let Some(reg) = pending.pop() {
-        if !visited.insert(reg) {
-            continue;
-        }
-        match &ctx.prog.instructions[reg.0 as usize] {
-            GeoInstr::MeshGrid { .. }
-            | GeoInstr::MeshCube { .. }
-            | GeoInstr::MeshIcoSphere { .. }
-            | GeoInstr::MeshUvSphere { .. }
-            | GeoInstr::TriangulateMesh { .. }
-            | GeoInstr::BoundingBoxMesh { .. } => {}
-            GeoInstr::MeshOp(op) if op.is_tri_quad_only() => {}
-            GeoInstr::InputGeometry if ctx.project.input_mesh.as_ref().is_none_or(small_mesh) => {}
-            GeoInstr::ObjectInfoGeometry { object_name, .. }
-                if ctx
-                    .project
-                    .referenced_meshes
-                    .get(object_name)
-                    .is_some_and(small_mesh) => {}
-            GeoInstr::SetPosition { geo, .. }
-            | GeoInstr::TransformGeometry { geo, .. }
-            | GeoInstr::TransformGeometryMatrix { mesh: geo, .. }
-            | GeoInstr::SortElements { geo, .. }
-            | GeoInstr::RemoveNamedAttribute { geo, .. }
-            | GeoInstr::RenameAttribute { geo, .. }
-            | GeoInstr::SetId { geo, .. }
-            | GeoInstr::ReplaceMaterial { geo, .. }
-            | GeoInstr::StoreNamedAttribute { geo, .. }
-            | GeoInstr::SetMaterialIndex { mesh: geo, .. }
-            | GeoInstr::ScaleElements { mesh: geo, .. }
-            | GeoInstr::FlipFaces { mesh: geo, .. }
-            | GeoInstr::SetShadeSmooth { mesh: geo, .. } => pending.push(*geo),
-            GeoInstr::SwitchGeometry {
-                if_false, if_true, ..
-            } => pending.extend([*if_false, *if_true]),
-            GeoInstr::JoinGeometry { inputs }
-            | GeoInstr::IndexSwitchGeometry {
-                branches: inputs, ..
-            } => pending.extend(inputs),
-            _ => return false,
-        }
-    }
-    true
 }
 
 fn lower_sort_elements(
