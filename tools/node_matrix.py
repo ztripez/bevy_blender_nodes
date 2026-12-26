@@ -72,13 +72,11 @@ SHADER_COMPILER_ALIASES: dict[str, str] = {
 }
 
 GEO_MISSING_NOTES: dict[str, str] = {
-GEO_MISSING_NOTES: dict[str, str] = {
     "GeometryNodeDeformCurvesOnSurface": "Needs a curves host object attached to a deforming surface mesh (surface_uv_map / rest_position), which is outside the export profile.",
     "GeometryNodeImportVDB": "Requires binary OpenVDB `.vdb` decoding (`zlib`/Blosc compression codecs are not bundled in locked dependencies and no `.vdb` fixtures exist in Blender 5.2 tests).",
     "GeometryNodeSampleSoundFrequencies": "Requires audio strips and FFmpeg decoding, outside the static geometry export profile.",
     "GeometryNodeViewportTransform": "Viewport/tool-context node unavailable in offline modifier evaluation.",
     "GeometryNodeXPBDSolver": "Stateful multi-constraint XPBD physics solver bundle is outside the supported runtime evaluation profile.",
-}
 }
 
 SHADER_MISSING_NOTES: dict[str, str] = {

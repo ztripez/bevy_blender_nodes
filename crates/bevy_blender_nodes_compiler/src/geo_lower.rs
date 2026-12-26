@@ -3026,17 +3026,6 @@ fn lower_tree_output(
     reg
 }
 
-fn parse_socket_storage_type(socket_type: &str) -> AttrStorageType {
-    match socket_type {
-        "NodeSocketInt" => AttrStorageType::Int,
-        "NodeSocketBool" => AttrStorageType::Bool,
-        "NodeSocketVector" | "NodeSocketColor" => AttrStorageType::Vec3,
-        "NodeSocketRotation" => AttrStorageType::Quat,
-        "NodeSocketMatrix" => AttrStorageType::Mat4,
-        _ => AttrStorageType::Float,
-    }
-}
-
 pub(super) fn find_geo_node<'a>(tree: &'a GeoTreeIr, name: &str) -> Option<&'a GraphNodeIr> {
     tree.nodes.iter().find(|n| n.name == name)
 }
