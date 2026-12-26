@@ -1,14 +1,20 @@
 //! Keep independent mesh and cloud attribute domains through joins and field evaluation.
 
+use super::attribute_kinds::{Kind, Kinds};
 use super::{
     AttrColumn, AttrDomainIr, AttrValue, EvaluatedCurve, Frame, GeoData, InstanceSource,
     PointTable, retain_points,
 };
+use crate::EvaluatedSpline;
 use crate::domain::{AttributeMap, FieldCtx};
 use bevy_blender_nodes_ir::PrototypeCollectionIr;
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
-use std::{borrow::Borrow, collections::BTreeMap, sync::Arc};
+use std::{
+    borrow::Borrow,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Output component of Blender's Separate Components node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,7 +322,9 @@ impl GeoData {
         result
     }
 
-    /// Joins corresponding components in input order, preserving local point domains.
+    /// Joins corresponding components in input order, preserving local point domains. An
+    /// attribute that the inputs store on different domains or in different types ends on one
+    /// domain, in one type, as in Blender.
     #[must_use]
     pub fn join<G: Borrow<Self>>(inputs: &[G]) -> Self {
         let members: Vec<_> = inputs
@@ -326,40 +334,62 @@ impl GeoData {
                 placement: None,
             })
             .collect();
-        Self::join_members(&members)
+        let curves: Vec<_> = (0..members.len()).collect();
+        Self::join_members(&members, &curves, &Kinds::default())
     }
 
-    /// Joins geometries, some of which are still to be placed by an instance.
-    pub(super) fn join_members(members: &[Member<'_>]) -> Self {
-        let pieces = |table: fn(&Self) -> Option<&PointTable>| -> Vec<Piece<'_>> {
+    /// Joins geometries, some of which are still to be placed by instances.
+    ///
+    /// `curves` holds the indices of the members in the order their curves are joined, and
+    /// `instances` every attribute of the instances that are realized.
+    pub(super) fn join_members(
+        members: &[Member<'_>],
+        curves: &[usize],
+        instances: &Kinds,
+    ) -> Self {
+        let pieces = |table: fn(&Self) -> Option<&PointTable>| -> Vec<Piece<'_, PointTable>> {
             members
                 .iter()
                 .filter_map(|member| {
                     Some(Piece {
-                        table: table(member.geometry)?,
+                        source: table(member.geometry)?,
                         placement: member.placement.as_ref(),
                     })
                 })
-                .filter(|piece| !piece.table.is_empty())
+                .filter(|piece| !piece.source.is_empty())
                 .collect()
         };
         let meshes = pieces(Self::mesh_points);
         let clouds = pieces(Self::cloud_points);
         let mut result = Self::default();
         if meshes.is_empty() {
-            result.points = join_tables(&clouds);
+            result.points = join_tables(&clouds, instances);
         } else {
-            result.points = join_tables(&meshes);
+            result.points = join_tables(&meshes, instances);
             if !clouds.is_empty() {
-                result.point_cloud = Some(Box::new(join_tables(&clouds)));
+                result.point_cloud = Some(Box::new(join_tables(&clouds, instances)));
             }
         }
-        let mut splines = Vec::new();
+        let curves: Vec<_> = curves
+            .iter()
+            .filter_map(|&i| {
+                let member = members.get(i)?;
+                Some(Piece {
+                    source: member.geometry.curves.as_deref()?,
+                    placement: member.placement.as_ref(),
+                })
+            })
+            .filter(|piece| !piece.source.splines.is_empty())
+            .collect();
+        if !curves.is_empty() {
+            let splines = join_splines(&curves, instances);
+            result.curves = Some(Arc::new(EvaluatedCurve { splines }));
+        }
         let mut bundles: Vec<&crate::volume::GeoBundle> = Vec::new();
-        for input in members.iter().map(|member| member.geometry) {
-            result.instances.extend_from_slice(&input.instances);
-            if let Some(curve) = &input.curves {
-                splines.extend_from_slice(&curve.splines);
+        for member in members {
+            let input = member.geometry;
+            if member.placement.is_none() {
+                result.instances.extend_from_slice(&input.instances);
             }
             for (name, grid) in &input.named_grids {
                 result
@@ -370,9 +400,6 @@ impl GeoData {
             if let Some(bundle) = &input.bundle {
                 bundles.push(bundle.as_ref());
             }
-        }
-        if !splines.is_empty() {
-            result.curves = Some(Arc::new(EvaluatedCurve { splines }));
         }
         if !bundles.is_empty() {
             result.bundle = Some(Arc::new(crate::volume::GeoBundle::join(&bundles)));
@@ -393,70 +420,86 @@ fn take_shared(shared: &mut Arc<GeoData>) -> GeoData {
 /// One input of a join.
 pub(super) struct Member<'a> {
     pub geometry: &'a GeoData,
-    /// Set for the contents of an instance. Only points and faces can be placed while joining.
+    /// Set for the contents of an instance, whose own instances are not joined.
     pub placement: Option<Placement<'a>>,
 }
 
-/// What an instance does to its contents when it is realized.
+/// A frame that realizing applies, and the frame around it.
+pub(super) struct Step {
+    pub frame: Frame,
+    pub outer: Option<usize>,
+}
+
+/// What the instances around some geometry do to it when they are realized.
 pub(super) struct Placement<'a> {
-    /// Transforms to apply in order: the frame of a packed object, then the instance's own.
-    pub frames: [Option<Frame>; 2],
-    /// Instance attributes, which fill the point attributes the contents lack.
+    pub steps: &'a [Step],
+    /// The step to apply first. The others follow from it.
+    pub innermost: usize,
+    /// Attributes of the instances, for contents that lack them.
     pub attributes: &'a BTreeMap<String, AttrValue>,
 }
 
-impl<'a> Placement<'a> {
+impl Placement<'_> {
     fn frames(&self) -> impl Iterator<Item = &Frame> {
-        self.frames.iter().flatten()
-    }
-
-    /// The instance attributes `table` does not have on any domain.
-    fn inherited(&self, table: &PointTable) -> Vec<(&'a str, AttrValue)> {
-        self.attributes
-            .iter()
-            .filter(|(name, _)| !table.attributes.keys().any(|(_, k)| k == *name))
-            .map(|(name, value)| (name.as_str(), *value))
-            .collect()
+        std::iter::successors(self.steps.get(self.innermost), |step| {
+            self.steps.get(step.outer?)
+        })
+        .map(|step| &step.frame)
     }
 }
 
-struct Piece<'a> {
-    table: &'a PointTable,
+struct Piece<'a, T> {
+    source: &'a T,
     placement: Option<&'a Placement<'a>>,
 }
 
-impl Piece<'_> {
-    /// A copy of the table where its instance puts it.
-    fn to_table(&self) -> PointTable {
-        let mut table = self.table.clone();
-        if let Some(placement) = self.placement {
-            for (name, value) in placement.inherited(self.table) {
-                table.attributes.insert(
-                    (AttrDomainIr::Point, name.to_owned()),
-                    AttrColumn::filled(value, table.positions.len()),
-                );
+impl<T> Piece<'_, T> {
+    fn frames(&self) -> impl Iterator<Item = &Frame> {
+        self.placement.into_iter().flat_map(Placement::frames)
+    }
+
+    /// The value its instances give to the attribute `name`.
+    fn instance_value(&self, name: &str) -> Option<AttrValue> {
+        self.placement?.attributes.get(name).copied()
+    }
+}
+
+impl Piece<'_, PointTable> {
+    /// The only piece of a join: a copy of the table where its instances put it. Its attributes
+    /// stay as they are, and the ones it lacks come from the instances.
+    fn alone(&self, instances: &Kinds) -> PointTable {
+        let mut table = self.source.clone();
+        for (name, kind) in instances.iter() {
+            if let Some(value) = self.instance_value(name)
+                && table.attribute(name).is_none()
+            {
+                let mut column = kind.empty.clone();
+                column.extend_value(value, table.len());
+                table
+                    .attributes
+                    .insert((AttrDomainIr::Point, name.to_owned()), column);
             }
-            for frame in placement.frames() {
-                table.place(frame);
-            }
+        }
+        for frame in self.frames() {
+            table.place(frame);
         }
         table
     }
 }
 
-fn join_tables(pieces: &[Piece<'_>]) -> PointTable {
+fn join_tables(pieces: &[Piece<'_, PointTable>], instances: &Kinds) -> PointTable {
     let Some(first) = pieces.first() else {
         return PointTable::default();
     };
     if pieces.len() == 1 {
-        return first.to_table();
+        return first.alone(instances);
     }
-    let total = |size: fn(&PointTable) -> usize| pieces.iter().map(|p| size(p.table)).sum();
+    let total = |size: fn(&PointTable) -> usize| pieces.iter().map(|p| size(p.source)).sum();
     let points: usize = total(PointTable::len);
     let faces: usize = total(PointTable::face_count);
     let corners: usize = total(|t| t.face_corners.len());
     let mut joined = PointTable {
-        is_point_cloud: first.table.is_point_cloud,
+        is_point_cloud: first.source.is_point_cloud,
         positions: Vec::with_capacity(points),
         normals: Vec::with_capacity(points),
         edges: Vec::with_capacity(total(|t| t.edges.len())),
@@ -468,44 +511,33 @@ fn join_tables(pieces: &[Piece<'_>]) -> PointTable {
     if faces > 0 {
         joined.face_offsets.reserve(faces + 1);
     }
-    let has_radii = pieces.iter().any(|p| !p.table.radii.is_empty());
-    let inherited: Vec<_> = pieces
-        .iter()
-        .map(|p| p.placement.map(|placement| placement.inherited(p.table)))
-        .collect();
-    for (piece, inherited) in pieces.iter().zip(&inherited) {
-        for (key, col) in &piece.table.attributes {
-            if !joined.attributes.contains_key(key) {
-                joined.attributes.insert(key.clone(), col.zeros_like(0));
-            }
-        }
-        for &(name, value) in inherited.iter().flatten() {
-            if !joined.attributes.has_column(AttrDomainIr::Point, name) {
-                joined.attributes.insert(
-                    (AttrDomainIr::Point, name.to_owned()),
-                    AttrColumn::filled(value, 0),
-                );
-            }
+    let has_radii = pieces.iter().any(|p| !p.source.radii.is_empty());
+    let mut kinds = Kinds::default();
+    for piece in pieces {
+        for ((domain, name), column) in &piece.source.attributes {
+            kinds.add(name, *domain, column);
         }
     }
-    for (key, col) in &mut joined.attributes {
-        col.reserve(pieces.iter().map(|p| p.table.domain_len(key.0)).sum());
+    kinds.add_realized(instances, AttrDomainIr::Point);
+    joined.attributes = kinds.into_columns();
+    for ((domain, _), col) in &mut joined.attributes {
+        col.reserve(pieces.iter().map(|p| p.source.domain_len(*domain)).sum());
     }
-    for (Piece { table, placement }, inherited) in pieces.iter().zip(&inherited) {
+    for piece in pieces {
+        let table = piece.source;
         let base = joined.len();
-        joined.append_points(table, *placement);
+        joined.append_points(piece);
         if has_radii {
             joined.radii.extend_from_slice(&table.radii);
             joined.radii.resize(joined.len(), 1.0);
         }
-        for (key, dst) in &mut joined.attributes {
-            let len = table.domain_len(key.0);
-            if let Some(src) = table.attributes.get(key) {
+        for ((domain, name), dst) in &mut joined.attributes {
+            let len = table.domain_len(*domain);
+            if let Some(src) = table.attributes.column(*domain, name) {
                 dst.extend_from(src, len);
-            } else if key.0 == AttrDomainIr::Point
-                && let Some(&(_, value)) =
-                    inherited.iter().flatten().find(|(name, _)| *name == key.1)
-            {
+            } else if let Some((stored, src)) = table.attribute(name) {
+                dst.extend_from(&table.adapted_column(stored, *domain, src), len);
+            } else if let Some(value) = piece.instance_value(name) {
                 dst.extend_value(value, len);
             } else {
                 dst.extend_zeros(len);
@@ -516,18 +548,130 @@ fn join_tables(pieces: &[Piece<'_>]) -> PointTable {
     joined
 }
 
+/// Joins the splines of several curves. Afterwards each of them stores the same attributes.
+fn join_splines(pieces: &[Piece<'_, EvaluatedCurve>], instances: &Kinds) -> Vec<EvaluatedSpline> {
+    let own: Vec<BTreeSet<&str>> = pieces
+        .iter()
+        .map(|piece| {
+            let splines = piece.source.splines.iter();
+            let keys = splines.flat_map(|spline| spline.attributes.keys());
+            keys.map(|(_, name)| name.as_str()).collect()
+        })
+        .collect();
+    let mut kinds = Kinds::default();
+    if let [alone] = pieces {
+        // Its attributes stay as they are, and the ones it lacks come from the instances.
+        for (name, kind) in instances.iter() {
+            if alone.instance_value(name).is_some() && !own[0].contains(name) {
+                kinds.add(name, AttrDomainIr::Curve, &kind.empty);
+            }
+        }
+    } else {
+        let splines = pieces.iter().flat_map(|piece| &piece.source.splines);
+        for ((domain, name), column) in splines.flat_map(|spline| &spline.attributes) {
+            kinds.add(name, *domain, column);
+        }
+        kinds.add_realized(instances, AttrDomainIr::Curve);
+    }
+    kinds.retain(|name| !is_curve_builtin(name));
+    let mut joined = Vec::with_capacity(pieces.iter().map(|p| p.source.splines.len()).sum());
+    for (piece, own) in pieces.iter().zip(&own) {
+        for spline in &piece.source.splines {
+            let mut spline = piece.frames().fold(spline.clone(), |spline, frame| {
+                spline.transformed(frame.matrix())
+            });
+            for (name, kind) in kinds.iter() {
+                // A name that other splines of the piece have is not missing from its curves.
+                spline.settle_attribute(name, kind, || {
+                    piece.instance_value(name).filter(|_| !own.contains(name))
+                });
+            }
+            joined.push(spline);
+        }
+    }
+    joined
+}
+
+/// Attributes that Blender's curves always have, which a spline holds in fields of its own or
+/// with a default other than zero.
+fn is_curve_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "position"
+            | "radius"
+            | "tilt"
+            | "id"
+            | "fill_id"
+            | "cyclic"
+            | "resolution"
+            | "curve_type"
+            | "normal_mode"
+            | "custom_normal"
+            | "handle_left"
+            | "handle_right"
+            | "handle_type_left"
+            | "handle_type_right"
+            | "nurbs_weight"
+            | "nurbs_order"
+            | "knots_mode"
+    )
+}
+
+impl EvaluatedSpline {
+    /// Stores the attribute `name` as `kind` says. A spline without it takes `missing`, or the
+    /// default of the type.
+    fn settle_attribute(
+        &mut self,
+        name: &str,
+        kind: &Kind,
+        missing: impl FnOnce() -> Option<AttrValue>,
+    ) {
+        let on_points = kind.domain == AttrDomainIr::Point;
+        let len = if on_points {
+            self.control_point_count
+        } else {
+            1
+        };
+        let stored = |domain| self.attributes.column(domain, name);
+        let mut settled = kind.empty.clone();
+        if let Some(column) = stored(kind.domain) {
+            if std::mem::discriminant(column) == std::mem::discriminant(&settled) {
+                return;
+            }
+            settled.extend_from(column, len);
+        } else if let Some(column) = stored(AttrDomainIr::Curve) {
+            settled.extend_value(column.get(0), len);
+        } else if let Some(value) = missing() {
+            settled.extend_value(value, len);
+        } else {
+            settled.extend_zeros(len);
+        }
+        self.attributes.retain(|(_, key), _| key != name);
+        self.attributes
+            .insert((kind.domain, name.to_owned()), settled);
+    }
+}
+
 impl PointTable {
-    /// Appends the positions and normals of `table`, moved to where `placement` puts them.
-    fn append_points(&mut self, table: &Self, placement: Option<&Placement<'_>>) {
+    /// The attribute `name` and its domain.
+    fn attribute(&self, name: &str) -> Option<(AttrDomainIr, &AttrColumn)> {
+        self.attributes
+            .iter()
+            .find(|((_, key), _)| key == name)
+            .map(|((domain, _), column)| (*domain, column))
+    }
+
+    /// Appends the positions and normals of `piece`, moved to where its instances put them.
+    fn append_points(&mut self, piece: &Piece<'_, Self>) {
+        let table = piece.source;
         let base = self.len();
         self.positions.extend_from_slice(&table.positions);
-        let frames = || placement.iter().flat_map(|p| p.frames());
-        for frame in frames() {
+        for frame in piece.frames() {
             for p in &mut self.positions[base..] {
                 *p = frame.point(*p);
             }
         }
-        if placement.is_some() && table.face_count() > 0 {
+        if piece.placement.is_some() && table.face_count() > 0 {
             crate::primitives::append_vertex_normals(
                 &self.positions[base..],
                 &table.face_offsets,
@@ -536,7 +680,7 @@ impl PointTable {
             );
         } else {
             self.normals.extend_from_slice(&table.normals);
-            for frame in frames() {
+            for frame in piece.frames() {
                 for n in &mut self.normals[base..] {
                     *n = frame.normal(*n);
                 }

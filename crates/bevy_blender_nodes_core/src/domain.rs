@@ -12,6 +12,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 mod adaptation;
 mod attr_key;
+mod attribute_kinds;
 mod cache_identity;
 mod components;
 pub mod convex_hull;
@@ -159,6 +160,7 @@ impl AttrValue {
         match self {
             Self::Quat(q) => q,
             Self::Vec3(v) => euler_xyz_to_quat(v),
+            Self::Float(v) => euler_xyz_to_quat(Vec3::splat(v)),
             Self::Mat4(m) => crate::matrix_ops::separate_transform(m).1,
             _ => Quat::IDENTITY,
         }
@@ -168,6 +170,7 @@ impl AttrValue {
     pub fn as_mat4(self) -> Mat4 {
         match self {
             Self::Mat4(m) => m,
+            Self::Quat(q) => Mat4::from_quat(q),
             _ => Mat4::IDENTITY,
         }
     }
@@ -326,8 +329,17 @@ impl AttrColumn {
         }
     }
 
-    /// Appends `value`, coerced to this column's type, `n` times.
+    /// Appends `value`, coerced to this column's type, `n` times. A type that Blender does not
+    /// convert to this one leaves the default.
     pub(crate) fn extend_value(&mut self, value: AttrValue, n: usize) {
+        let converts = match self {
+            Self::Color(_) => !matches!(value, AttrValue::Quat(_) | AttrValue::Mat4(_)),
+            Self::Mat4(_) => matches!(value, AttrValue::Quat(_) | AttrValue::Mat4(_)),
+            _ => true,
+        };
+        if !converts {
+            return self.extend_zeros(n);
+        }
         let len = self.len() + n;
         match self {
             Self::Float(dst) => dst.resize(len, value.as_f32()),
@@ -349,7 +361,8 @@ impl AttrColumn {
         }
     }
 
-    /// Appends the `n` elements an absent source column stands for.
+    /// Appends the `n` elements an absent source column stands for: Blender's default value of the
+    /// type, which is zero for a matrix.
     pub(crate) fn extend_zeros(&mut self, n: usize) {
         let len = self.len() + n;
         match self {
@@ -359,7 +372,7 @@ impl AttrColumn {
             Self::Vec3(dst) => dst.resize(len, Vec3::ZERO),
             Self::Color(dst) => dst.resize(len, [0.0; 4]),
             Self::Quat(dst) => dst.resize(len, Quat::IDENTITY),
-            Self::Mat4(dst) => dst.resize(len, Mat4::IDENTITY),
+            Self::Mat4(dst) => dst.resize(len, Mat4::ZERO),
         }
     }
 
@@ -467,6 +480,7 @@ pub struct PointTable {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Frame {
     translation: Vec3,
+    euler: Vec3,
     rotation: bevy_math::Mat3,
     scale: Vec3,
 }
@@ -475,6 +489,7 @@ impl Frame {
     pub(crate) fn new(translation: Vec3, rotation_euler_xyz: Vec3, scale: Vec3) -> Self {
         Self {
             translation,
+            euler: rotation_euler_xyz,
             rotation: euler_xyz_to_mat3(rotation_euler_xyz),
             scale,
         }
@@ -482,6 +497,15 @@ impl Frame {
 
     pub(crate) fn point(&self, p: Vec3) -> Vec3 {
         self.translation + self.rotation * (p * self.scale)
+    }
+
+    /// The frame as the matrix that curves are moved with.
+    pub(crate) fn matrix(&self) -> Mat4 {
+        Mat4::from_scale_rotation_translation(
+            self.scale,
+            euler_xyz_to_quat(self.euler),
+            self.translation,
+        )
     }
 
     /// Turns the normal of a loose point. Meshes derive theirs from the moved faces.
@@ -1097,16 +1121,11 @@ impl GeoData {
             table.place(&frame);
         }
         if let Some(curve) = &self.curves {
+            let matrix = frame.matrix();
             let splines = curve
                 .splines
                 .iter()
-                .map(|sp| {
-                    sp.transformed(Mat4::from_scale_rotation_translation(
-                        scale,
-                        euler_xyz_to_quat(rotation_euler_xyz),
-                        translation,
-                    ))
-                })
+                .map(|sp| sp.transformed(matrix))
                 .collect();
             self.curves = Some(Arc::new(EvaluatedCurve { splines }));
         }
@@ -1202,6 +1221,10 @@ impl GeoData {
                 crate::primitives::recompute_vertex_normals(&mut self.points);
             }
         } else {
+            // A name exists once, so storing it on another domain moves it there.
+            self.points
+                .attributes
+                .retain(|(on, key), _| *on == domain || *key != name_s);
             self.points.attributes.insert((domain, name_s), col);
         }
         self

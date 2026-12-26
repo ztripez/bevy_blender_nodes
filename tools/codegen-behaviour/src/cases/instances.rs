@@ -1,7 +1,7 @@
 //! Instance and geometry component nodes.
 
-use super::{Case, case, node, sock, store, two_quads, value};
-use bevy_blender_nodes_ir::{GraphNodeIr, SocketValue};
+use super::{Case, attribute, case, node, read, sock, store, two_quads, value};
+use bevy_blender_nodes_ir::{AttrDomainIr, AttributeValuesIr, GraphNodeIr, MeshIr, SocketValue};
 
 pub(super) fn all() -> Vec<Case> {
     vec![
@@ -16,6 +16,8 @@ pub(super) fn all() -> Vec<Case> {
         index_switch_out_of_range(),
         instance_on_curve_points(),
         material_index_on_instances(),
+        join_attribute_on_two_domains(),
+        realize_attribute_of_mesh_and_instance(),
     ]
 }
 
@@ -594,6 +596,84 @@ fn material_index_on_instances() -> Case {
             ("Place.Instances", "Material.Geometry"),
             ("Index.Index", "Material.Material Index"),
             ("Material.Geometry", "Realize.Geometry"),
+            ("Realize.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// Two quads whose faces hold the integers 2 and 4 as `mix`.
+fn face_mix() -> MeshIr {
+    let values = AttributeValuesIr::Int(vec![2, 4]);
+    two_quads(vec![attribute("mix", AttrDomainIr::Face, values)])
+}
+
+/// The input, which has `mix` on its faces, joined after a copy that stores it on the edges as
+/// a number. The points then read it as `seen`.
+fn join_attribute_on_two_domains() -> Case {
+    let mut mix = read("mix", "FLOAT", "Float");
+    mix.name = "Mix".to_string();
+    case(
+        "join_attribute_on_two_domains",
+        face_mix(),
+        vec![
+            source("Index", "GeometryNodeInputIndex", "Index", "Int"),
+            store("mix", "EDGE", "FLOAT", "Float"),
+            node(
+                "Join",
+                "GeometryNodeJoinGeometry",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Geometry", "Geometry")],
+            ),
+            mix,
+            store("seen", "POINT", "FLOAT", "Float"),
+        ],
+        &[
+            ("In.Geometry", "mix.Geometry"),
+            ("Index.Index", "mix.Value"),
+            ("mix.Geometry", "Join.Geometry"),
+            ("In.Geometry", "Join.Geometry"),
+            ("Join.Geometry", "seen.Geometry"),
+            ("Mix.Attribute", "seen.Value"),
+            ("seen.Geometry", "Out.Geometry"),
+        ],
+    )
+}
+
+/// The input on its own points, realized while the instances hold `mix` as a vector.
+fn realize_attribute_of_mesh_and_instance() -> Case {
+    case(
+        "realize_attribute_of_mesh_and_instance",
+        face_mix(),
+        vec![
+            node(
+                "Place",
+                "GeometryNodeInstanceOnPoints",
+                &[],
+                vec![sock("Points", "Geometry"), sock("Instance", "Geometry")],
+                vec![sock("Instances", "Geometry")],
+            ),
+            source(
+                "Position",
+                "GeometryNodeInputPosition",
+                "Position",
+                "Vector",
+            ),
+            store("mix", "INSTANCE", "FLOAT_VECTOR", "Vector"),
+            node(
+                "Realize",
+                "GeometryNodeRealizeInstances",
+                &[],
+                vec![sock("Geometry", "Geometry")],
+                vec![sock("Geometry", "Geometry")],
+            ),
+        ],
+        &[
+            ("In.Geometry", "Place.Points"),
+            ("In.Geometry", "Place.Instance"),
+            ("Place.Instances", "mix.Geometry"),
+            ("Position.Position", "mix.Value"),
+            ("mix.Geometry", "Realize.Geometry"),
             ("Realize.Geometry", "Out.Geometry"),
         ],
     )

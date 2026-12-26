@@ -330,7 +330,7 @@
       "detail": "Same"
     },
     "geo:closure/passed_in_anonymous_attribute": {
-      "status": "XFAIL_COMPARE",
+      "status": "PASS",
       "nodes": [
         "GeometryNodeCaptureAttribute",
         "GeometryNodeCurvePrimitiveLine",
@@ -345,7 +345,7 @@
         "NodeEvaluateClosure",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Same"
     },
     "geo:closure/recursive_closure": {
       "status": "PASS",
@@ -3192,7 +3192,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Some values of the corner attributes are different"
     },
     "geo:mesh/extrude/edge_edge_selection_propagation_2": {
       "status": "XFAIL_COMPARE",
@@ -3215,7 +3215,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Some values of the corner attributes are different"
     },
     "geo:mesh/extrude/edge_face_orientation_1": {
       "status": "PASS",
@@ -3485,7 +3485,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Some values of the corner attributes are different"
     },
     "geo:mesh/extrude/region_edge_propagation": {
       "status": "XFAIL_COMPARE",
@@ -3503,7 +3503,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some values of the point attributes are different"
+      "detail": "Some values of the corner attributes are different"
     },
     "geo:mesh/extrude/region_third_edge_type": {
       "status": "PASS",
@@ -3531,7 +3531,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Some values of the corner attributes are different"
     },
     "geo:mesh/extrude/sphere_set_material": {
       "status": "PASS",
@@ -3565,7 +3565,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Some values of the corner attributes are different"
     },
     "geo:mesh/face_area": {
       "status": "PASS",
@@ -3656,7 +3656,7 @@
         "NodeGroupInput",
         "NodeGroupOutput"
       ],
-      "detail": "Some attributes with the same name have different types"
+      "detail": "Some values of the point attributes are different"
     },
     "geo:mesh/mesh_island_random_color": {
       "status": "PASS",

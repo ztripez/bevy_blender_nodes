@@ -1,7 +1,8 @@
 //! Realize references one level at a time, keeping deeper instances and their local frames.
 
-use super::components::{Member, Placement};
-use super::{AttrColumn, AttrDomainIr, AttrValue, Frame, GeoData, InstanceSource, PlacedInstance};
+use super::attribute_kinds::Kinds;
+use super::components::{Member, Placement, Step};
+use super::{AttrValue, Frame, GeoData, InstanceSource, PlacedInstance};
 use crate::{euler_xyz_to_mat3, quat_to_euler_xyz};
 use bevy_blender_nodes_ir::{MeshIr, PrototypeCollectionIr, PrototypeEntryIr, PrototypePivotIr};
 use bevy_math::{Mat4, Vec3};
@@ -16,38 +17,27 @@ struct Sources<'a> {
     objects: RefCell<BTreeMap<&'a str, Arc<GeoData>>>,
 }
 
-/// The contents of one instance on their way into the result.
-enum Shape {
-    Owned(GeoData),
-    /// Shared points and faces that are copied straight into the join.
-    Placed {
-        source: Arc<GeoData>,
-        frames: [Option<Frame>; 2],
-        attributes: BTreeMap<String, AttrValue>,
-    },
+/// Everything that realizing some instances adds to a geometry.
+#[derive(Default)]
+struct Contents {
+    shapes: Vec<Shape>,
+    /// Indices of the shapes in the order of their curves. Blender takes the curves inside
+    /// instances before the ones beside them, but meshes and point clouds after.
+    curves: Vec<usize>,
+    steps: Vec<Step>,
+    /// The attributes of all instances on the levels that are realized.
+    attributes: Kinds,
 }
 
-impl Shape {
-    fn member(&self) -> Member<'_> {
-        match self {
-            Self::Owned(geometry) => Member {
-                geometry,
-                placement: None,
-            },
-            Self::Placed {
-                source,
-                frames,
-                attributes,
-            } => Member {
-                geometry: source,
-                placement: Some(Placement {
-                    frames: *frames,
-                    attributes,
-                }),
-            },
-        }
-    }
+/// Geometry inside an instance.
+struct Shape {
+    source: Arc<GeoData>,
+    innermost: usize,
+    attributes: BTreeMap<String, AttrValue>,
 }
+
+/// Translation, Euler rotation and scale of something inside an instance.
+type LocalFrame = (Vec3, Vec3, Vec3);
 
 // Source identity excludes the placement, edits and per-instance attributes.
 // An object and a collection may have the same Blender name.
@@ -106,41 +96,6 @@ impl GeoData {
             depth(index).map_or(usize::MAX, |v| v.max(0) as usize)
         })
     }
-
-    fn inherit(&mut self, attrs: &BTreeMap<String, AttrValue>) {
-        for child in &mut self.instances {
-            for (name, value) in attrs {
-                child.attributes.entry(name.clone()).or_insert(*value);
-            }
-        }
-        for table in self.point_tables_mut() {
-            let count = table.len();
-            if count == 0 {
-                continue;
-            }
-            for (name, value) in attrs {
-                if let Some(&(domain, _)) = table.attributes.keys().find(|(_, k)| k == name) {
-                    // The instance attribute lands on the point domain, which outranks the
-                    // edge and face domains (`attribute_domain_highest_priority`); the mesh's
-                    // own values still win, read on the point domain.
-                    if matches!(domain, AttrDomainIr::Edge | AttrDomainIr::Face)
-                        && let Some((_, col)) =
-                            table.attributes_adapted_to_points(|k| k == name).pop()
-                    {
-                        table.attributes.remove(&(domain, name.clone()));
-                        table
-                            .attributes
-                            .insert((AttrDomainIr::Point, name.clone()), col);
-                    }
-                    continue;
-                }
-                table.attributes.insert(
-                    (AttrDomainIr::Point, name.clone()),
-                    AttrColumn::filled(*value, count),
-                );
-            }
-        }
-    }
 }
 
 impl PlacedInstance {
@@ -160,7 +115,7 @@ impl PlacedInstance {
 
     // Child collections have their own offset, while a direct mesh uses the
     // object's frame. Material slots on a single mesh all share that frame.
-    fn local_frame(&self, entry: &PrototypeEntryIr) -> Option<(Vec3, Vec3, Vec3)> {
+    fn local_frame(&self, entry: &PrototypeEntryIr) -> Option<LocalFrame> {
         let (p, r, s) = match entry.pivot? {
             PrototypePivotIr::Collection(origin) => {
                 (Vec3::from_array(origin), Vec3::ZERO, Vec3::ONE)
@@ -185,7 +140,7 @@ impl PlacedInstance {
         Some((p, r, s))
     }
 
-    fn fold_local_frame(&mut self, local: (Vec3, Vec3, Vec3)) {
+    fn fold_local_frame(&mut self, local: LocalFrame) {
         let outer = (self.position_zup, self.rotation_euler_zup, self.scale_zup);
         (self.position_zup, self.rotation_euler_zup, self.scale_zup) = local;
         self.place_in(outer.0, outer.1, outer.2);
@@ -278,32 +233,22 @@ impl<'a> Sources<'a> {
         Some(Arc::clone(geometry))
     }
 
-    /// The contents of `instance` and their frame, when they can be placed while joining: points
-    /// and faces only, without an attribute that the instance would move to another domain.
-    fn direct(&self, instance: &PlacedInstance) -> Option<(Arc<GeoData>, Option<Frame>)> {
-        let (source, frame) = match &instance.source {
-            InstanceSource::InlineGeometry(geo) => (Arc::clone(geo), None),
-            InstanceSource::CollectionEntry { .. } => {
-                let entry = instance.entry(self.collections)?;
-                let (position, rotation, scale) = instance.local_frame(entry)?;
-                if entry.pivot != Some(PrototypePivotIr::Object) {
-                    return None;
-                }
-                let frame = Frame::new(position, rotation, scale);
-                (self.object(&entry.name)?, Some(frame))
+    /// What `instance` holds and its frame inside the instance. `None` when it is not available.
+    fn contents(&self, instance: &PlacedInstance) -> Option<(Arc<GeoData>, Option<LocalFrame>)> {
+        if let InstanceSource::InlineGeometry(geometry) = &instance.source {
+            return Some((Arc::clone(geometry), None));
+        }
+        let entry = instance.entry(self.collections)?;
+        let local = instance.local_frame(entry)?;
+        let geometry = match entry.pivot? {
+            PrototypePivotIr::Collection(_) => {
+                let child = self.collections.get(&entry.name)?;
+                let children = child.entries.len();
+                Arc::new(GeoData::from_collection(&entry.name, children, true))
             }
+            PrototypePivotIr::Object => self.object(&entry.name)?,
         };
-        let points_only = source.instances.is_empty()
-            && source.curves.is_none()
-            && source.named_grids.is_empty()
-            && source.bundle.is_none();
-        let keeps_domains = source.point_tables().all(|table| {
-            !table.attributes.keys().any(|(domain, name)| {
-                matches!(domain, AttrDomainIr::Edge | AttrDomainIr::Face)
-                    && instance.attributes.contains_key(name)
-            })
-        });
-        (points_only && keeps_domains).then_some((source, frame))
+        Some((geometry, Some(local)))
     }
 
     fn make_editable(&self, instance: &mut PlacedInstance, cache: &mut EditableCache<'a>) {
@@ -369,98 +314,103 @@ impl<'a> Sources<'a> {
     }
 
     fn expand(&self, mut output: GeoData, depth: &dyn Fn(usize) -> usize) -> GeoData {
-        let mut shapes = Vec::new();
+        let instances = std::mem::take(&mut output.instances);
+        let mut contents = Contents::default();
+        let kept = self.collect(instances, depth, None, &mut contents);
+        if !contents.shapes.is_empty() {
+            // All levels are joined at once: they settle on one domain and type per attribute.
+            let mut members = vec![Member {
+                geometry: &output,
+                placement: None,
+            }];
+            members.extend(contents.shapes.iter().map(|shape| Member {
+                geometry: &shape.source,
+                placement: Some(Placement {
+                    steps: &contents.steps,
+                    innermost: shape.innermost,
+                    attributes: &shape.attributes,
+                }),
+            }));
+            let mut curves: Vec<_> = contents.curves.iter().map(|i| i + 1).collect();
+            curves.push(0);
+            output = GeoData::join_members(&members, &curves, &contents.attributes);
+        }
+        output.instances = kept;
+        output
+    }
+
+    /// Adds what the instances hold to `out`, down to `depth(i)` levels for instance `i`, and
+    /// returns the instances that stay. `outer` is the step of the instance around them.
+    fn collect(
+        &self,
+        instances: Vec<PlacedInstance>,
+        depth: &dyn Fn(usize) -> usize,
+        outer: Option<usize>,
+        out: &mut Contents,
+    ) -> Vec<PlacedInstance> {
+        // Blender keeps the unselected (including depth-zero) instances first.
+        let mut kept = Vec::new();
         let mut promoted = Vec::new();
-        for (i, instance) in std::mem::take(&mut output.instances)
-            .into_iter()
-            .enumerate()
-        {
+        let count = instances.len();
+        for (i, instance) in instances.into_iter().enumerate() {
             let levels = depth(i);
-            if levels > 0
-                && let Some((source, local)) = self.direct(&instance)
-            {
-                if !source.points.is_empty() || source.point_cloud.is_some() {
-                    let placed = Frame::new(
-                        instance.position_zup,
-                        instance.rotation_euler_zup,
-                        instance.scale_zup,
-                    );
-                    shapes.push(Shape::Placed {
-                        source,
-                        frames: [local, Some(placed)],
-                        attributes: instance.attributes,
-                    });
-                }
-                continue;
-            }
-            let Some(mut contents) = levels
-                .checked_sub(1)
-                .and_then(|n| self.contents(&instance, n))
-            else {
-                output.instances.push(instance);
+            let contents = (levels > 0).then(|| self.contents(&instance)).flatten();
+            let Some((source, local)) = contents else {
+                kept.push(instance);
                 continue;
             };
-            contents = contents.transform_geometry(
+            out.attributes.add_instance(&instance);
+            let placed = (
                 instance.position_zup,
                 instance.rotation_euler_zup,
                 instance.scale_zup,
             );
-            promoted.append(&mut contents.instances);
-            if !contents.points.is_empty()
-                || contents.point_cloud.is_some()
-                || contents.curves.is_some()
-            {
-                shapes.push(Shape::Owned(contents));
+            let mut innermost = out.steps.len();
+            out.steps.push(Step {
+                frame: Frame::new(placed.0, placed.1, placed.2),
+                outer,
+            });
+            if let Some((position, rotation, scale)) = local {
+                out.steps.push(Step {
+                    frame: Frame::new(position, rotation, scale),
+                    outer: Some(innermost),
+                });
+                innermost += 1;
+            }
+            let mut children = source.instances.clone();
+            for child in &mut children {
+                for (name, value) in &instance.attributes {
+                    child.attributes.entry(name.clone()).or_insert(*value);
+                }
+            }
+            let shape = out.shapes.len();
+            let has_curves = source.curves.is_some();
+            if has_curves || source.point_cloud.is_some() || !source.points.is_empty() {
+                out.shapes.push(Shape {
+                    source,
+                    innermost,
+                    attributes: instance.attributes,
+                });
+            }
+            if levels > 1 && !children.is_empty() {
+                children = self.collect(children, &|_| levels - 1, Some(innermost), out);
+            }
+            if has_curves {
+                out.curves.push(shape);
+            }
+            for (position, rotation, scale) in local.into_iter().chain([placed]) {
+                for child in &mut children {
+                    child.place_in(position, rotation, scale);
+                }
+            }
+            promoted.append(&mut children);
+        }
+        if kept.len() < count {
+            for instance in &kept {
+                out.attributes.add_instance(instance);
             }
         }
-        // Blender keeps the unselected (including depth-zero) instances first.
-        output.instances.append(&mut promoted);
-        if shapes.is_empty() {
-            return output;
-        }
-        // A chain of single-child wrappers needs no mesh copies between levels.
-        if output.points.is_empty()
-            && output.point_cloud.is_none()
-            && output.curves.is_none()
-            && let [shape] = shapes.as_mut_slice()
-        {
-            let mut shape = match shape {
-                Shape::Owned(geometry) => std::mem::take(geometry),
-                Shape::Placed { .. } => GeoData::join_members(&[shape.member()]),
-            };
-            output.points = std::mem::take(&mut shape.points);
-            output.point_cloud = shape.point_cloud.take();
-            output.curves = shape.curves.take();
-            return output;
-        }
-        shapes.insert(0, Shape::Owned(output));
-        let members: Vec<_> = shapes.iter().map(Shape::member).collect();
-        GeoData::join_members(&members)
-    }
-
-    fn contents(&self, instance: &PlacedInstance, remaining: usize) -> Option<GeoData> {
-        let descend = |mut geo: GeoData| {
-            // Resolve inherited values before joining siblings. Otherwise one
-            // child's override would zero-fill that attribute on the others.
-            geo.inherit(&instance.attributes);
-            if remaining == 0 || geo.instances.is_empty() {
-                geo
-            } else {
-                self.expand(geo, &|_| remaining)
-            }
-        };
-        if let InstanceSource::InlineGeometry(geo) = &instance.source {
-            return Some(descend((**geo).clone()));
-        }
-        let entry = instance.entry(self.collections)?;
-        let (position, rotation, scale) = instance.local_frame(entry)?;
-        let geo = match entry.pivot? {
-            PrototypePivotIr::Collection(_) => {
-                let child = self.collections.get(&entry.name)?;
-                GeoData::from_collection(&entry.name, child.entries.len(), true)
-            }
-            PrototypePivotIr::Object => Arc::unwrap_or_clone(self.object(&entry.name)?),
-        };
-        Some(descend(geo).transform_geometry(position, rotation, scale))
+        kept.append(&mut promoted);
+        kept
     }
 }

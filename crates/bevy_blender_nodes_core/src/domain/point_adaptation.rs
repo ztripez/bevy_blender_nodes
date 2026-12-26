@@ -1,7 +1,12 @@
-//! Whole-column adaptation of mesh attributes onto the point domain, for nodes that carry
-//! every attribute of a mesh over to its points (Instance on Points).
+//! Whole-column adaptation of mesh attributes, for nodes that carry every attribute of a mesh
+//! over to its points (Instance on Points) and for joins whose inputs store a name on different
+//! domains.
 
-use super::{AttrColumn, AttrDomainIr, AttrValue, PointTable, fields_ops::adapt_bool_mesh};
+use super::{
+    AttrColumn, AttrDomainIr, AttrValue, PointTable,
+    fields_ops::{adapt_incident, build_edge_lookup, canonical_edge, corner_edge_indices},
+    mesh_topology::pairs_u32,
+};
 
 /// Mesh attributes that are builtin on meshes, which Blender does not carry to instances or
 /// point clouds (`mesh_attributes.cc`), plus the instance reference index.
@@ -43,32 +48,54 @@ fn column_like(like: &AttrColumn, values: Vec<AttrValue>) -> AttrColumn {
 }
 
 impl PointTable {
-    /// For each point, the incident elements of `domain`, in ascending order.
-    fn point_incidence(&self, domain: AttrDomainIr) -> Vec<Vec<usize>> {
-        let mut out = vec![Vec::new(); self.len()];
-        let mut add = |v: u32, e: usize| {
-            if let Some(list) = out.get_mut(v as usize) {
-                list.push(e);
+    /// For each element of `target`, the elements of `source` it reads, in ascending order.
+    fn incidence(&self, source: AttrDomainIr, target: AttrDomainIr) -> Vec<Vec<usize>> {
+        let mut out = vec![Vec::new(); self.domain_len(target)];
+        let mut add = |to: usize, from: usize| {
+            if let Some(list) = out.get_mut(to) {
+                list.push(from);
             }
         };
-        match domain {
-            AttrDomainIr::Edge => {
+        let faces = || {
+            self.face_offsets
+                .windows(2)
+                .enumerate()
+                .map(|(f, range)| (f, &self.face_corners[range[0] as usize..range[1] as usize]))
+        };
+        match (source, target) {
+            (AttrDomainIr::Edge, AttrDomainIr::Point) => {
                 for (i, &[a, b]) in self.edges.iter().enumerate() {
-                    add(a, i);
-                    add(b, i);
+                    add(a as usize, i);
+                    add(b as usize, i);
                 }
             }
-            AttrDomainIr::Face => {
-                for (f, range) in self.face_offsets.windows(2).enumerate() {
-                    for &v in &self.face_corners[range[0] as usize..range[1] as usize] {
-                        add(v, f);
+            (AttrDomainIr::Face, AttrDomainIr::Point) => {
+                for (f, corners) in faces() {
+                    for &v in corners {
+                        add(v as usize, f);
                     }
                 }
             }
-            AttrDomainIr::Corner => {
+            (AttrDomainIr::Corner, AttrDomainIr::Point) => {
                 for (c, &v) in self.face_corners.iter().enumerate() {
-                    add(v, c);
+                    add(v as usize, c);
                 }
+            }
+            (AttrDomainIr::Face, AttrDomainIr::Edge) => {
+                let edges = build_edge_lookup(self);
+                for (f, corners) in faces() {
+                    for [a, b] in pairs_u32(corners) {
+                        if let Some(&edge) = edges.get(&canonical_edge(a, b)) {
+                            add(edge, f);
+                        }
+                    }
+                }
+            }
+            (AttrDomainIr::Edge, AttrDomainIr::Corner) => {
+                let edges = build_edge_lookup(self);
+                return (0..self.face_corners.len())
+                    .map(|corner| corner_edge_indices(self, &edges, corner))
+                    .collect();
             }
             _ => {}
         }
@@ -76,6 +103,33 @@ impl PointTable {
             list.dedup();
         }
         out
+    }
+
+    /// `column` of `source` read on `target`, a domain with a higher priority in a join, as
+    /// Blender's attribute lookup reads it. The cost is linear in the mesh size.
+    pub(super) fn adapted_column(
+        &self,
+        source: AttrDomainIr,
+        target: AttrDomainIr,
+        column: &AttrColumn,
+    ) -> AttrColumn {
+        match (source, target) {
+            _ if source == target => column.clone(),
+            (AttrDomainIr::Point, AttrDomainIr::Corner) => {
+                let points: Vec<_> = self.face_corners.iter().map(|&v| v as usize).collect();
+                column.gather(&points)
+            }
+            (AttrDomainIr::Face, AttrDomainIr::Corner) => {
+                let faces: Vec<_> = self
+                    .face_offsets
+                    .windows(2)
+                    .enumerate()
+                    .flat_map(|(f, range)| std::iter::repeat_n(f, (range[1] - range[0]) as usize))
+                    .collect();
+                column.gather(&faces)
+            }
+            _ => column.adapted(source, target, &self.incidence(source, target)),
+        }
     }
 
     /// Every edge, face and corner attribute accepted by `keep`, adapted to the point domain as
@@ -100,22 +154,22 @@ impl PointTable {
             if !keep(name) {
                 continue;
             }
-            let inc = incidence[slot].get_or_insert_with(|| self.point_incidence(*domain));
-            let values = inc
-                .iter()
-                .map(|elems| {
-                    if matches!(col, AttrColumn::Bool(_)) {
-                        adapt_bool_mesh(col, *domain, AttrDomainIr::Point, elems)
-                    } else if elems.is_empty() {
-                        col.zeros_like(1).get(0)
-                    } else {
-                        col.adapted_value(AttrDomainIr::Point, elems.iter().copied())
-                    }
-                })
-                .collect();
-            out.push((name.clone(), column_like(col, values)));
+            let target = AttrDomainIr::Point;
+            let incident = incidence[slot].get_or_insert_with(|| self.incidence(*domain, target));
+            out.push((name.clone(), col.adapted(*domain, target, incident)));
         }
         out
+    }
+}
+
+impl AttrColumn {
+    /// One value per entry of `incident`, which lists the elements of this column to combine.
+    fn adapted(&self, source: AttrDomainIr, target: AttrDomainIr, incident: &[Vec<usize>]) -> Self {
+        let values = incident
+            .iter()
+            .map(|elements| adapt_incident(source, target, self, elements))
+            .collect();
+        column_like(self, values)
     }
 }
 

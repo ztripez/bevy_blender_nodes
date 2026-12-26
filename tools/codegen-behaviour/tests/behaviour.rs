@@ -47,6 +47,40 @@ fn ints(geo: &GeoData, domain: Domain, name: &str) -> Vec<i32> {
     }
 }
 
+/// Every column named `name`, with its domain.
+fn columns<'a>(geo: &'a GeoData, name: &str) -> Vec<(Domain, &'a AttrColumn)> {
+    let attributes = geo.points.attributes.iter();
+    attributes
+        .filter(|((_, key), _)| key == name)
+        .map(|((domain, _), column)| (*domain, column))
+        .collect()
+}
+
+#[test]
+fn a_join_reads_an_attribute_of_two_domains_on_one() {
+    let geo = both("join_attribute_on_two_domains");
+    let mix = [0., 1., 2., 3., 4., 5., 6., 2., 4., 2., 4., 2., 3., 4.];
+    assert_eq!(
+        columns(&geo, "mix"),
+        [(Domain::Edge, &AttrColumn::Float(mix.to_vec()))]
+    );
+    let [(Domain::Point, AttrColumn::Float(seen))] = columns(&geo, "seen")[..] else {
+        panic!("seen is not a number on the points")
+    };
+    assert_eq!(seen[6..], [2., 3., 4., 2., 3., 4.]);
+}
+
+#[test]
+fn realizing_settles_an_attribute_of_the_mesh_and_of_the_instance() {
+    let geo = both("realize_attribute_of_mesh_and_instance");
+    // The mesh has its own values. The instances still move them to points, as vectors.
+    let one = [2., 3., 4., 2., 3., 4.].map(Vec3::splat);
+    assert_eq!(
+        columns(&geo, "mix"),
+        [(Domain::Point, &AttrColumn::Vec3(one.repeat(6)))]
+    );
+}
+
 #[test]
 fn split_edges_duplicates_the_vertices_of_selected_edges() {
     let geo = both("split_edges");
