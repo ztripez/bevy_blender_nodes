@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use super::{GeoData, InstanceSource, PlacedInstance};
+use super::{GeoData, InstanceSource, LocalEdit, PlacedInstance};
 use crate::matrix_ops::separate_transform;
 use crate::rotations::quat_to_euler_xyz;
 use crate::volume::{DynType, DynamicVal, GeoList};
@@ -582,6 +582,33 @@ pub fn scale_instance_matrix(m: Mat4, scale: Vec3, center: Vec3, local_space: bo
 }
 
 impl GeoData {
+    // Evaluate fields before mutating any placement. A packed child's origin
+    // can still move when scene assembly evaluates its transform drivers.
+    fn apply_instance_edits<T>(
+        &mut self,
+        collections: &BTreeMap<String, PrototypeCollectionIr>,
+        fields: impl Fn(&Self, usize) -> Option<(T, Vec3, bool)>,
+        local_edit: fn(T) -> LocalEdit,
+        matrix_edit: fn(Mat4, T, Vec3, bool) -> Mat4,
+    ) {
+        let edits: Vec<_> = (0..self.instances.len()).map(|i| fields(self, i)).collect();
+        for (i, edit) in edits.into_iter().enumerate() {
+            let Some((value, origin, local)) = edit else {
+                continue;
+            };
+            if local
+                && origin == Vec3::ZERO
+                && let Some(edits) = self.instances[i].collection_edits_mut()
+            {
+                edits.push(local_edit(value));
+            } else {
+                let current = self.instance_transform(i, collections);
+                self.instances[i]
+                    .set_transform(matrix_edit(current, value, origin, local), collections);
+            }
+        }
+    }
+
     /// Rotates selected instances around per-instance `pivot` in local or global space
     /// (`GeometryNodeRotateInstances`).
     #[must_use]
@@ -593,24 +620,12 @@ impl GeoData {
         pivot: impl Fn(&Self, usize) -> Vec3,
         local_space: impl Fn(&Self, usize) -> bool,
     ) -> Self {
-        let edits: Vec<Option<Mat4>> = (0..self.instances.len())
-            .map(|i| {
-                selection(&self, i).then(|| {
-                    let cur = self.instance_transform(i, collections);
-                    rotate_instance_matrix(
-                        cur,
-                        rotation(&self, i),
-                        pivot(&self, i),
-                        local_space(&self, i),
-                    )
-                })
-            })
-            .collect();
-        for (inst, edit) in self.instances.iter_mut().zip(edits) {
-            if let Some(m) = edit {
-                inst.set_transform(m, collections);
-            }
-        }
+        self.apply_instance_edits(
+            collections,
+            |g, i| selection(g, i).then(|| (rotation(g, i), pivot(g, i), local_space(g, i))),
+            LocalEdit::Rotate,
+            rotate_instance_matrix,
+        );
         self
     }
 
@@ -625,24 +640,12 @@ impl GeoData {
         center: impl Fn(&Self, usize) -> Vec3,
         local_space: impl Fn(&Self, usize) -> bool,
     ) -> Self {
-        let edits: Vec<Option<Mat4>> = (0..self.instances.len())
-            .map(|i| {
-                selection(&self, i).then(|| {
-                    let cur = self.instance_transform(i, collections);
-                    scale_instance_matrix(
-                        cur,
-                        scale(&self, i),
-                        center(&self, i),
-                        local_space(&self, i),
-                    )
-                })
-            })
-            .collect();
-        for (inst, edit) in self.instances.iter_mut().zip(edits) {
-            if let Some(m) = edit {
-                inst.set_transform(m, collections);
-            }
-        }
+        self.apply_instance_edits(
+            collections,
+            |g, i| selection(g, i).then(|| (scale(g, i), center(g, i), local_space(g, i))),
+            LocalEdit::Scale,
+            scale_instance_matrix,
+        );
         self
     }
 

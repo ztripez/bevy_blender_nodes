@@ -11,7 +11,9 @@ use bevy::{
         StandardMaterial, TransformPlugin, Vec3, Visibility, World,
     },
 };
-use bevy_blender_nodes::{ComputedNodeOutput, ManagedProceduralChild};
+use bevy_blender_nodes::{
+    ComputedNodeOutput, ManagedProceduralChild, ProceduralInstance, ProceduralOverride,
+};
 use bevy_transferdeck_plugin::{
     TransferDeckCreationParams as Creation, TransferDeckDynamicParams as Weather,
     TransferDeckMaterialExt, TransferDeckPlugin, static_asset_context,
@@ -275,6 +277,51 @@ fn check(out: &Path) -> Result<()> {
         previous = Some(case.creation());
         last_bindings = bindings;
     }
+    // A host can own a pose across a resize, then release it to the generated graph.
+    let &(child, _, _) = last_bindings
+        .values()
+        .next()
+        .context("missing managed child")?;
+    let instance = app
+        .world()
+        .get::<ProceduralInstance>(child)
+        .context("missing instance")?
+        .id;
+    let override_pose = bevy::prelude::Transform::from_xyz(3.0, 4.0, 5.0);
+    app.world_mut()
+        .entity_mut(child)
+        .insert(ProceduralOverride {
+            transform: Some(override_pose),
+            visibility: Some(Visibility::Hidden),
+        });
+    app.world_mut()
+        .get_mut::<Creation>(root)
+        .context("missing creation")?
+        .roller_count = 24;
+    app.update();
+    let entity = app.world().entity(child);
+    ensure!(
+        entity
+            .get::<ProceduralInstance>()
+            .is_some_and(|p| p.id == instance)
+            && entity.get::<bevy::prelude::Transform>() == Some(&override_pose)
+            && entity.get::<Visibility>() == Some(&Visibility::Hidden),
+        "resize lost gameplay override"
+    );
+    app.world_mut()
+        .entity_mut(child)
+        .remove::<ProceduralOverride>();
+    app.update();
+    let entity = app.world().entity(child);
+    let base = entity
+        .get::<ProceduralInstance>()
+        .context("missing generated pose")?;
+    ensure!(
+        entity.get::<bevy::prelude::Transform>() == Some(&base.transform)
+            && entity.get::<Visibility>() == Some(&base.visibility),
+        "generated pose did not resume"
+    );
+    println!("Gameplay override survived resize and removal restored generated pose");
     Ok(())
 }
 
@@ -301,7 +348,7 @@ fn profile() -> Result<()> {
             .collect();
         app.update();
         for mode in ["idle", "rain", "resize"] {
-            if mode == "resize" && count > 1 {
+            if mode == "resize" && count > 8 {
                 continue;
             }
             let n = if mode == "resize" { 100 } else { 500 };

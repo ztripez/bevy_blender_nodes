@@ -11,8 +11,8 @@ use bevy::{
     asset::{Asset, Assets, Handle},
     camera::visibility::Visibility,
     image::Image,
-    mesh::{Mesh, Mesh3d, MeshTag},
-    pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin, MeshMaterial3d, StandardMaterial},
+    mesh::{Mesh, MeshTag},
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin, StandardMaterial},
     prelude::*,
     render::render_resource::AsBindGroup,
     shader::Shader,
@@ -74,6 +74,26 @@ pub trait CompiledNodeAsset:
     /// Executes the `CpuCreation` stage when creation parameters (`Self`) change.
     fn evaluate_creation(&self, ctx: &StaticAssetContext) -> Self::CreationCache;
 
+    /// Register the generated graph or use the two-stage API of existing plugins.
+    fn register_evaluator(app: &mut App) {
+        app.register_required_components_with::<Self, CreationCache<Self>>(|| CreationCache(None))
+            .add_systems(
+                Update,
+                evaluate_stages::<Self>.in_set(ProceduralSet::Evaluate),
+            );
+    }
+
+    /// Whether this material slot reads any changed inputs.
+    fn material_changed(
+        &self,
+        previous: &Self,
+        dynamic: &Self::DynamicParams,
+        old: &Self::DynamicParams,
+        _slot: u32,
+    ) -> bool {
+        self != previous || dynamic != old
+    }
+
     /// Executes downstream dynamic Geometry Nodes instructions and F-Curve drivers, returning
     /// [`EvaluatedSceneOutput`] without re-running [`Self::evaluate_creation`].
     fn evaluate_dynamic(
@@ -110,20 +130,20 @@ pub struct ComputedNodeOutput {
     pub placed_parts: Vec<EvaluatedPartInstance>,
     /// Latest raw [`GeoData`] stream produced at `NodeGroupOutput`.
     pub output_geo: GeoData,
-    /// Number of visible active child mesh entities.
+    /// Number of visible generated parts before gameplay overrides.
     pub active_part_entities: usize,
     /// Total active triangles across visible child mesh entities.
     pub active_triangles: usize,
-    /// Duration of the most recent `CpuCreation` pass in microseconds.
+    /// Summed CPU time of the most recent creation kernels in microseconds.
     pub creation_eval_us: u128,
-    /// Duration of the most recent `DynamicPose` / driver pass in microseconds.
+    /// Summed CPU time of the most recent dynamic kernels and scene assembly in microseconds.
     pub dynamic_eval_us: u128,
     /// Number of `CpuCreation` rebuilds executed on this entity.
     pub generation_count: u64,
 }
 
 /// Marker component placed on child mesh entities managed by [`CompiledNodePlugin`].
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct ManagedProceduralChild {
     /// Zero-based index into [`ComputedNodeOutput::placed_parts`].
     pub part_slot: usize,
@@ -149,24 +169,101 @@ pub struct ProceduralAssetRebuilt {
 type AssetExtendedMaterial<A> =
     ExtendedMaterial<StandardMaterial, <A as CompiledNodeAsset>::MaterialExt>;
 
-#[derive(Component)]
-struct EntityRuntimeState<A: CompiledNodeAsset> {
-    creation_cache: Option<A::CreationCache>,
-    previous_dynamic: A::DynamicParams,
-    material_buckets: BTreeMap<(u32, [u32; 4]), Handle<AssetExtendedMaterial<A>>>,
-    procedural_meshes: Vec<(Handle<Mesh>, usize)>,
-    occlusion_basis: Option<Mat3A>,
+mod instances;
+use bevy_blender_nodes_core::TriangulatedMeshPart;
+use instances::{PartEntities, reconcile, sync_overrides};
+pub use instances::{ProceduralInstance, ProceduralInstanceId, ProceduralOverride};
+
+/// Host controls run in Inputs before parallel evaluation and same-frame presentation.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ProceduralSet {
+    /// Write generated inputs here.
+    Inputs,
+    /// Compute independent roots without borrowing shared assets.
+    Evaluate,
+    /// Prepare render data and commit input snapshots after all graph readers.
+    Prepare,
+    /// Upload changed meshes and refresh material uniforms.
+    Apply,
+    /// Synchronize children and gameplay overrides.
+    Reconcile,
+    /// Update directional visibility in `PostUpdate` after propagation.
+    Occlusion,
 }
 
-impl<A: CompiledNodeAsset> Default for EntityRuntimeState<A> {
-    fn default() -> Self {
-        Self {
-            creation_cache: None,
-            previous_dynamic: A::DynamicParams::default(),
-            material_buckets: BTreeMap::new(),
-            procedural_meshes: Vec::new(),
-            occlusion_basis: None,
-        }
+struct ProceduralSchedule;
+impl Plugin for ProceduralSchedule {
+    fn build(&self, app: &mut App) {
+        use ProceduralSet::{Apply, Evaluate, Inputs, Occlusion, Prepare, Reconcile};
+        app.configure_sets(
+            Update,
+            (Inputs, Evaluate, Prepare, Apply, Reconcile).chain(),
+        )
+        .configure_sets(PostUpdate, Occlusion.after(TransformSystems::Propagate))
+        .add_systems(Update, sync_overrides.in_set(Reconcile));
+    }
+}
+
+#[derive(Component)]
+struct CreationCache<A: CompiledNodeAsset>(Option<A::CreationCache>);
+
+/// Last committed inputs, shared read-only by the generated region systems.
+#[derive(Component, Default)]
+pub struct PreviousInputs<A: CompiledNodeAsset>(Option<(A, A::DynamicParams)>);
+
+impl<A: CompiledNodeAsset> PreviousInputs<A> {
+    /// Returns both input groups, or None before the first evaluation.
+    pub fn get(&self) -> Option<&(A, A::DynamicParams)> {
+        self.0.as_ref()
+    }
+
+    /// Whether creation, pose or a driver needs a new scene.
+    pub fn needs_scene(&self, creation: &A, dynamic: &A::DynamicParams) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|(c, d)| c != creation || A::dynamic_geometry_changed(d, dynamic))
+    }
+}
+
+#[derive(Component, Default)]
+struct MaterialBindings<A: CompiledNodeAsset>(
+    BTreeMap<(u32, [u32; 4]), Handle<AssetExtendedMaterial<A>>>,
+);
+
+#[derive(Component, Default)]
+struct MeshChanges<A: CompiledNodeAsset> {
+    parts: Vec<TriangulatedMeshPart>,
+    uploads: Vec<(usize, Mesh)>,
+    asset: PhantomData<A>,
+}
+
+#[derive(Component, Default)]
+struct ProceduralMeshes {
+    handles: Vec<(Handle<Mesh>, usize)>,
+}
+
+#[derive(Component, Default)]
+struct OcclusionState {
+    basis: Option<Mat3A>,
+    tags: Vec<u32>,
+}
+
+/// Same-frame handoff from generated kernels to asset preparation.
+#[derive(Component, Default)]
+pub struct Evaluation<A: CompiledNodeAsset> {
+    scene: Option<EvaluatedSceneOutput>,
+    creation_us: Option<u128>,
+    dynamic_us: u128,
+    dirty_materials: Vec<u32>,
+    asset: PhantomData<A>,
+}
+
+impl<A: CompiledNodeAsset> Evaluation<A> {
+    /// Publish an assembled scene and the summed CPU time of executed kernels.
+    pub fn publish(&mut self, scene: EvaluatedSceneOutput, creation_us: u128, dynamic_us: u128) {
+        self.scene = Some(scene);
+        self.creation_us = Some(creation_us);
+        self.dynamic_us = dynamic_us;
     }
 }
 
@@ -228,61 +325,258 @@ impl<A: CompiledNodeAsset> Plugin for CompiledNodePlugin<A> {
             load_asset_pack_into_world::<A>(app.world_mut(), pack_dir).unwrap_or_else(|err| {
                 panic!("loading asset pack for {} failed: {err:#}", A::ASSET_NAME)
             });
-        if loaded.occlusion.is_some() {
-            app.add_systems(
-                PostUpdate,
-                update_occlusion::<A>.after(TransformSystems::Propagate),
-            );
+        if !app.is_plugin_added::<ProceduralSchedule>() {
+            app.add_plugins(ProceduralSchedule);
         }
-        app.insert_resource(loaded);
-
-        app.add_systems(
-            Update,
-            (
-                ensure_required_components::<A>,
-                rebuild_creation_stage::<A>,
-                update_dynamic_stage::<A>,
-            )
-                .chain(),
-        );
+        if loaded.occlusion.is_some() {
+            app.register_required_components::<A, OcclusionState>()
+                .add_systems(
+                    PostUpdate,
+                    (compute_occlusion::<A>, apply_occlusion::<A>)
+                        .chain()
+                        .in_set(ProceduralSet::Occlusion),
+                );
+        }
+        app.insert_resource(loaded)
+            .register_required_components::<A, Transform>()
+            .register_required_components::<A, Visibility>()
+            .register_required_components::<A, A::DynamicParams>()
+            .register_required_components::<A, ComputedNodeOutput>()
+            .register_required_components::<A, PreviousInputs<A>>()
+            .register_required_components::<A, Evaluation<A>>()
+            .register_required_components::<A, MeshChanges<A>>()
+            .register_required_components::<A, ProceduralMeshes>()
+            .register_required_components::<A, MaterialBindings<A>>()
+            .register_required_components::<A, PartEntities>()
+            .add_systems(
+                Update,
+                (
+                    prepare::<A>.in_set(ProceduralSet::Prepare),
+                    (apply_meshes::<A>, apply_materials::<A>).in_set(ProceduralSet::Apply),
+                    reconcile::<A>
+                        .before(sync_overrides)
+                        .in_set(ProceduralSet::Reconcile),
+                ),
+            );
+        A::register_evaluator(app);
     }
 }
 
 #[allow(clippy::type_complexity)]
-fn ensure_required_components<A: CompiledNodeAsset>(
-    mut commands: Commands,
-    query: Query<
+fn evaluate_stages<A: CompiledNodeAsset>(
+    mut roots: Query<
         (
-            Entity,
-            Option<&Transform>,
-            Option<&Visibility>,
-            Option<&A::DynamicParams>,
-            Option<&ComputedNodeOutput>,
-            Option<&EntityRuntimeState<A>>,
+            &A,
+            &A::DynamicParams,
+            &PreviousInputs<A>,
+            &mut CreationCache<A>,
+            &mut Evaluation<A>,
         ),
-        Added<A>,
+        Or<(Changed<A>, Changed<A::DynamicParams>)>,
     >,
 ) {
-    for (entity, tf, vis, dyn_p, comp, state) in &query {
-        let mut ecmd = commands.entity(entity);
-        if tf.is_none() {
-            ecmd.insert(Transform::default());
-        }
-        if vis.is_none() {
-            ecmd.insert(Visibility::default());
-        }
-        if dyn_p.is_none() {
-            ecmd.insert(A::DynamicParams::default());
-        }
-        if comp.is_none() {
-            ecmd.insert(ComputedNodeOutput::default());
-        }
-        if state.is_none() {
-            ecmd.insert(EntityRuntimeState::<A>::default());
+    let ctx = A::static_context();
+    roots
+        .par_iter_mut()
+        .for_each(|(creation, dynamic, previous, mut cache, mut result)| {
+            if !previous.needs_scene(creation, dynamic) {
+                return;
+            }
+            let mut creation_us = 0;
+            if previous.get().is_none_or(|(c, _)| c != creation) {
+                let start = Instant::now();
+                cache.0 = Some(creation.evaluate_creation(&ctx));
+                creation_us = start.elapsed().as_micros();
+            }
+            if let Some(cached) = &cache.0 {
+                let start = Instant::now();
+                let scene = creation.evaluate_dynamic(cached, dynamic, &ctx);
+                result.publish(scene, creation_us, start.elapsed().as_micros());
+            }
+        });
+}
+
+#[allow(clippy::type_complexity)]
+fn prepare<A: CompiledNodeAsset>(
+    mut roots: Query<
+        (
+            &A,
+            &A::DynamicParams,
+            &mut PreviousInputs<A>,
+            &MaterialBindings<A>,
+            &mut Evaluation<A>,
+            &mut MeshChanges<A>,
+        ),
+        Or<(Changed<A>, Changed<A::DynamicParams>)>,
+    >,
+) {
+    roots.par_iter_mut().for_each(
+        |(creation, dynamic, mut previous, bindings, mut result, mut changes)| {
+            if let Some((params, old)) = previous.get() {
+                if params == creation && old == dynamic {
+                    return;
+                }
+                result.dirty_materials.clear();
+                for &(slot, _) in bindings.0.keys() {
+                    if result.dirty_materials.last() != Some(&slot)
+                        && creation.material_changed(params, dynamic, old, slot)
+                    {
+                        result.dirty_materials.push(slot);
+                    }
+                }
+                if params == creation {
+                    result.creation_us = None;
+                }
+            }
+            previous.0 = Some((creation.clone(), dynamic.clone()));
+            if let Some(scene) = result.scene.as_mut() {
+                let parts = std::mem::take(&mut scene.procedural_meshes);
+                if changes.parts != parts {
+                    let changes = &mut *changes;
+                    for (i, part) in parts.iter().enumerate() {
+                        if changes.parts.get(i) != Some(part) {
+                            changes.uploads.push((
+                                i,
+                                triangulated_part_to_bevy_mesh(part, A::EXTRA_VERTEX_ATTRIBUTES),
+                            ));
+                        }
+                    }
+                    changes.parts = parts;
+                }
+            }
+        },
+    );
+}
+
+#[allow(clippy::type_complexity)]
+fn apply_meshes<A: CompiledNodeAsset>(
+    mut roots: Query<(&mut MeshChanges<A>, &mut ProceduralMeshes), Changed<MeshChanges<A>>>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+) {
+    for (mut changes, mut buffers) in &mut roots {
+        let changes = changes.bypass_change_detection();
+        buffers
+            .handles
+            .resize(changes.parts.len(), (Handle::default(), 0));
+        for (i, mesh) in changes.uploads.drain(..) {
+            let handle = meshes
+                .as_deref_mut()
+                .map_or_else(Handle::default, |assets| assets.add(mesh));
+            buffers.handles[i] = (handle, changes.parts[i].indices.len() / 3);
         }
     }
 }
 
+#[allow(clippy::type_complexity, clippy::needless_pass_by_value)]
+fn apply_materials<A: CompiledNodeAsset>(
+    mut roots: Query<
+        (
+            &A,
+            &A::DynamicParams,
+            &Evaluation<A>,
+            &mut MaterialBindings<A>,
+        ),
+        Changed<Evaluation<A>>,
+    >,
+    pack: Res<LoadedAssetPack<A>>,
+    mut materials: Option<ResMut<Assets<AssetExtendedMaterial<A>>>>,
+) {
+    let Some(assets) = materials.as_deref_mut() else {
+        return;
+    };
+    let empty = BTreeMap::new();
+    for (creation, dynamic, result, mut bindings) in &mut roots {
+        for (&(slot, morph), handle) in &bindings.0 {
+            if result.dirty_materials.contains(&slot)
+                && let Some(mut material) = assets.get_mut(handle)
+            {
+                let textures = pack.extra_textures.get(slot as usize).unwrap_or(&empty);
+                material.extension =
+                    creation.build_material_ext(dynamic, slot, dequantize_morph(morph), textures);
+            }
+        }
+        if let Some(scene) = &result.scene {
+            let used: std::collections::BTreeSet<_> = scene
+                .placed_parts
+                .iter()
+                .map(|p| (p.material_index, quantize_morph(p.morph_weights)))
+                .collect();
+            bindings.0.retain(|key, _| used.contains(key));
+            for key @ (slot, morph) in used {
+                if bindings.0.contains_key(&key) {
+                    continue;
+                }
+                let Some(base) = pack
+                    .base_materials
+                    .get(slot as usize)
+                    .or_else(|| pack.base_materials.first())
+                else {
+                    continue;
+                };
+                let textures = pack.extra_textures.get(slot as usize).unwrap_or(&empty);
+                let extension =
+                    creation.build_material_ext(dynamic, slot, dequantize_morph(morph), textures);
+                bindings.0.insert(
+                    key,
+                    assets.add(ExtendedMaterial {
+                        base: base.clone(),
+                        extension,
+                    }),
+                );
+            }
+        }
+    }
+}
+
+#[allow(clippy::type_complexity, clippy::needless_pass_by_value)]
+fn compute_occlusion<A: CompiledNodeAsset>(
+    pack: Res<LoadedAssetPack<A>>,
+    meshes: Res<Assets<Mesh>>,
+    mut roots: Query<
+        (
+            Ref<ComputedNodeOutput>,
+            &GlobalTransform,
+            &ProceduralMeshes,
+            &mut OcclusionState,
+        ),
+        (
+            With<A>,
+            Or<(Changed<ComputedNodeOutput>, Changed<GlobalTransform>)>,
+        ),
+    >,
+) {
+    let Some(data) = &pack.occlusion else { return };
+    roots
+        .par_iter_mut()
+        .for_each(|(output, transform, buffers, mut state)| {
+            let basis = transform.affine().matrix3;
+            if !output.is_changed() && state.basis == Some(basis) {
+                return;
+            }
+            state.basis = Some(basis);
+            state.tags = data.tags(
+                &output.placed_parts,
+                basis,
+                buffers.handles.iter().map(|(h, _)| meshes.get(h)),
+            );
+        });
+}
+
+#[allow(clippy::type_complexity, clippy::needless_pass_by_value)]
+fn apply_occlusion<A: CompiledNodeAsset>(
+    mut commands: Commands,
+    roots: Query<(&PartEntities, &OcclusionState), (With<A>, Changed<OcclusionState>)>,
+    children: Query<&MeshTag>,
+) {
+    for (parts, state) in &roots {
+        for &(slot, child) in parts.0.values() {
+            let tag = state.tags.get(slot).copied().unwrap_or_default();
+            if children.get(child).map_or(0, |p| p.value) != tag {
+                commands.entity(child).insert(MeshTag::with_type::<A>(tag));
+            }
+        }
+    }
+}
 fn quantize_morph(weights: [f32; 4]) -> [u32; 4] {
     weights.map(|w| (w.clamp(0.0, 1.0) * 10_000.0).round() as u32)
 }
@@ -290,430 +584,18 @@ fn quantize_morph(weights: [f32; 4]) -> [u32; 4] {
 fn dequantize_morph(q: [u32; 4]) -> [f32; 4] {
     q.map(|v| (v as f32) / 10_000.0)
 }
-
-#[allow(clippy::needless_pass_by_value, clippy::type_complexity)]
-fn rebuild_creation_stage<A: CompiledNodeAsset>(
-    mut commands: Commands,
-    mut roots: Query<
-        (
-            Entity,
-            &A,
-            Option<&A::DynamicParams>,
-            Option<&mut ComputedNodeOutput>,
-            Option<&mut EntityRuntimeState<A>>,
-            Option<&Children>,
-        ),
-        Changed<A>,
-    >,
-    managed_children: Query<&ManagedProceduralChild>,
-    pack: Option<Res<LoadedAssetPack<A>>>,
-    mut meshes: Option<ResMut<Assets<Mesh>>>,
-    mut ext_materials: Option<ResMut<Assets<AssetExtendedMaterial<A>>>>,
-) {
-    let ctx = A::static_context();
-    for (entity, creation, opt_dyn, opt_comp, opt_state, opt_children) in &mut roots {
-        let t_create = Instant::now();
-        let cache = creation.evaluate_creation(&ctx);
-        let creation_us = t_create.elapsed().as_micros();
-
-        let default_dyn = A::DynamicParams::default();
-        let dyn_params = opt_dyn.unwrap_or(&default_dyn);
-
-        let t_dyn = Instant::now();
-        let scene = creation.evaluate_dynamic(&cache, dyn_params, &ctx);
-        let dynamic_us = t_dyn.elapsed().as_micros();
-
-        if let Some(children) = opt_children {
-            for child in children.iter() {
-                if managed_children.contains(child) {
-                    commands.entity(child).despawn();
-                }
-            }
-        }
-
-        let mut runtime_state = EntityRuntimeState::<A> {
-            creation_cache: Some(cache),
-            occlusion_basis: None,
-            previous_dynamic: dyn_params.clone(),
-            material_buckets: BTreeMap::new(),
-            procedural_meshes: upload_procedural_meshes::<A>(
-                &scene.procedural_meshes,
-                meshes.as_deref_mut(),
-            ),
-        };
-
-        let (active_entities, active_tris) = spawn_scene_children::<A>(
-            &mut commands,
-            entity,
-            creation,
-            dyn_params,
-            &scene,
-            &mut runtime_state,
-            pack.as_deref(),
-            ext_materials.as_deref_mut(),
-        );
-
-        let part_count = scene.placed_parts.len();
-        if let Some(mut comp) = opt_comp {
-            comp.placed_parts = scene.placed_parts;
-            comp.output_geo = scene.output_geo;
-            comp.active_part_entities = active_entities;
-            comp.active_triangles = active_tris;
-            comp.creation_eval_us = creation_us;
-            comp.dynamic_eval_us = dynamic_us;
-            comp.generation_count += 1;
-        } else {
-            commands.entity(entity).insert(ComputedNodeOutput {
-                placed_parts: scene.placed_parts,
-                output_geo: scene.output_geo,
-                active_part_entities: active_entities,
-                active_triangles: active_tris,
-                creation_eval_us: creation_us,
-                dynamic_eval_us: dynamic_us,
-                generation_count: 1,
-            });
-        }
-
-        if let Some(mut st) = opt_state {
-            *st = runtime_state;
-        } else {
-            commands.entity(entity).insert(runtime_state);
-        }
-
-        commands.trigger(ProceduralAssetRebuilt {
-            entity,
-            part_count,
-            active_triangles: active_tris,
-            creation_eval_us: creation_us,
-        });
-    }
-}
-
-#[allow(clippy::needless_pass_by_value, clippy::type_complexity)]
-fn update_dynamic_stage<A: CompiledNodeAsset>(
-    mut commands: Commands,
-    mut roots: Query<
-        (
-            Entity,
-            &A,
-            &A::DynamicParams,
-            &mut ComputedNodeOutput,
-            &mut EntityRuntimeState<A>,
-            Option<&Children>,
-        ),
-        (Changed<A::DynamicParams>, Without<ManagedProceduralChild>),
-    >,
-    mut children_q: Query<(
-        &mut ManagedProceduralChild,
-        &mut Transform,
-        &mut Visibility,
-        Option<&mut Mesh3d>,
-        Option<&mut MeshMaterial3d<AssetExtendedMaterial<A>>>,
-    )>,
-    pack: Option<Res<LoadedAssetPack<A>>>,
-    mut meshes: Option<ResMut<Assets<Mesh>>>,
-    mut ext_materials: Option<ResMut<Assets<AssetExtendedMaterial<A>>>>,
-) {
-    let ctx = A::static_context();
-    for (entity, creation, dyn_params, mut comp, mut state, opt_children) in &mut roots {
-        if &state.previous_dynamic == dyn_params {
-            continue;
-        }
-        let geometry_changed = A::dynamic_geometry_changed(&state.previous_dynamic, dyn_params);
-        state.previous_dynamic.clone_from(dyn_params);
-
-        if let (Some(pack), Some(materials)) = (pack.as_deref(), ext_materials.as_deref_mut()) {
-            refresh_materials(creation, dyn_params, &state, pack, materials);
-        }
-
-        if !geometry_changed {
-            continue;
-        }
-        let Some(cache) = state.creation_cache.as_ref() else {
-            continue;
-        };
-        let t_dyn = Instant::now();
-        let scene = creation.evaluate_dynamic(cache, dyn_params, &ctx);
-        let dynamic_us = t_dyn.elapsed().as_micros();
-
-        state.procedural_meshes =
-            upload_procedural_meshes::<A>(&scene.procedural_meshes, meshes.as_deref_mut());
-
-        let mut existing_slots: Vec<(usize, Entity)> = Vec::new();
-        if let Some(children) = opt_children {
-            for child in children.iter() {
-                if let Ok((meta, _, _, _, _)) = children_q.get_mut(child) {
-                    existing_slots.push((meta.part_slot, child));
-                }
-            }
-        }
-        existing_slots.sort_by_key(|&(slot, _)| slot);
-
-        let mut active_entities = 0usize;
-        let mut active_tris = 0usize;
-
-        for (slot, part) in scene.placed_parts.iter().enumerate() {
-            let (mesh_handle_opt, tri_count) =
-                resolve_part_mesh::<A>(part.mesh_source, pack.as_deref(), &state.procedural_meshes);
-            let mat_handle_opt = get_or_insert_material_bucket::<A>(
-                creation,
-                dyn_params,
-                part.material_index,
-                part.morph_weights,
-                &mut state.material_buckets,
-                pack.as_deref(),
-                ext_materials.as_deref_mut(),
-            );
-
-            if part.visibility != Visibility::Hidden {
-                active_entities += 1;
-                active_tris += tri_count;
-            }
-
-            if let Some(&(_, child_entity)) = existing_slots.get(slot) {
-                if let Ok((mut meta, mut tf, mut vis, opt_m3d, opt_mat3d)) =
-                    children_q.get_mut(child_entity)
-                {
-                    meta.part_slot = slot;
-                    meta.material_index = part.material_index;
-                    meta.triangle_count = tri_count;
-                    *tf = part.transform;
-                    *vis = part.visibility;
-                    if let (Some(mh), Some(mut m3d)) = (mesh_handle_opt, opt_m3d)
-                        && m3d.0 != mh
-                    {
-                        m3d.0 = mh;
-                    }
-                    if let (Some(mat_h), Some(mut mat3d)) = (mat_handle_opt, opt_mat3d)
-                        && mat3d.0 != mat_h
-                    {
-                        mat3d.0 = mat_h;
-                    }
-                }
-            } else {
-                spawn_single_child::<A>(
-                    &mut commands,
-                    entity,
-                    slot,
-                    part,
-                    mesh_handle_opt,
-                    tri_count,
-                    mat_handle_opt,
-                );
-            }
-        }
-
-        // Hide any surplus pooled child entities beyond `scene.placed_parts.len()`:
-        for &(_, child_entity) in existing_slots.iter().skip(scene.placed_parts.len()) {
-            if let Ok((_, _, mut vis, _, _)) = children_q.get_mut(child_entity) {
-                *vis = Visibility::Hidden;
-            }
-        }
-
-        comp.placed_parts = scene.placed_parts;
-        comp.output_geo = scene.output_geo;
-        comp.active_part_entities = active_entities;
-        comp.active_triangles = active_tris;
-        comp.dynamic_eval_us = dynamic_us;
-    }
-}
-
-fn refresh_materials<A: CompiledNodeAsset>(
-    creation: &A,
-    dynamic: &A::DynamicParams,
-    state: &EntityRuntimeState<A>,
-    pack: &LoadedAssetPack<A>,
-    materials: &mut Assets<AssetExtendedMaterial<A>>,
-) {
-    let empty = BTreeMap::new();
-    for (&(slot, morph), handle) in &state.material_buckets {
-        if let Some(mut material) = materials.get_mut(handle) {
-            let textures = pack.extra_textures.get(slot as usize).unwrap_or(&empty);
-            material.extension =
-                creation.build_material_ext(dynamic, slot, dequantize_morph(morph), textures);
-        }
-    }
-}
-
-fn upload_procedural_meshes<A: CompiledNodeAsset>(
-    parts: &[bevy_blender_nodes_core::TriangulatedMeshPart],
-    mut meshes: Option<&mut Assets<Mesh>>,
-) -> Vec<(Handle<Mesh>, usize)> {
-    parts
-        .iter()
-        .map(|part| {
-            let tris = part.indices.len() / 3;
-            let handle = if let Some(ref mut m_assets) = meshes {
-                m_assets.add(triangulated_part_to_bevy_mesh(
-                    part,
-                    A::EXTRA_VERTEX_ATTRIBUTES,
-                ))
-            } else {
-                Handle::default()
-            };
-            (handle, tris)
-        })
-        .collect()
-}
-
-#[allow(clippy::needless_pass_by_value, clippy::type_complexity)]
-fn update_occlusion<A: CompiledNodeAsset>(
-    mut commands: Commands,
-    pack: Res<LoadedAssetPack<A>>,
-    meshes: Res<Assets<Mesh>>,
-    mut roots: Query<
-        (
-            &Children,
-            Ref<ComputedNodeOutput>,
-            &GlobalTransform,
-            &mut EntityRuntimeState<A>,
-        ),
-        Or<(Changed<ComputedNodeOutput>, Changed<GlobalTransform>)>,
-    >,
-    children: Query<(&ManagedProceduralChild, Option<&MeshTag>)>,
-) {
-    let Some(data) = &pack.occlusion else { return };
-    for (entities, output, transform, mut state) in &mut roots {
-        let basis = transform.affine().matrix3;
-        if !output.is_changed() && state.occlusion_basis == Some(basis) {
-            continue;
-        }
-        state.occlusion_basis = Some(basis);
-        let tags = data.tags(
-            &output.placed_parts,
-            basis,
-            state.procedural_meshes.iter().map(|(h, _)| meshes.get(h)),
-        );
-        for child in entities.iter() {
-            if let Ok((meta, previous)) = children.get(child) {
-                let tag = tags.get(meta.part_slot).copied().unwrap_or_default();
-                if previous.map_or(0, |p| p.value) != tag {
-                    commands.entity(child).insert(MeshTag::with_type::<A>(tag));
-                }
-            }
-        }
-    }
-}
-
 fn resolve_part_mesh<A: CompiledNodeAsset>(
     source: EvaluatedMeshSource,
-    pack: Option<&LoadedAssetPack<A>>,
+    pack: &LoadedAssetPack<A>,
     procedural_meshes: &[(Handle<Mesh>, usize)],
 ) -> (Option<Handle<Mesh>>, usize) {
     match source {
         EvaluatedMeshSource::PackedMesh(mesh_id) => pack
-            .and_then(|p| p.meshes_by_id.get(&mesh_id))
+            .meshes_by_id
+            .get(&mesh_id)
             .map_or((None, 0), |(h, tris)| (Some(h.clone()), *tris)),
         EvaluatedMeshSource::ProceduralMesh(idx) => procedural_meshes
             .get(idx)
             .map_or((None, 0), |(h, tris)| (Some(h.clone()), *tris)),
-    }
-}
-
-fn get_or_insert_material_bucket<A: CompiledNodeAsset>(
-    creation: &A,
-    dyn_params: &A::DynamicParams,
-    material_index: u32,
-    morph_weights: [f32; 4],
-    buckets: &mut BTreeMap<(u32, [u32; 4]), Handle<AssetExtendedMaterial<A>>>,
-    pack: Option<&LoadedAssetPack<A>>,
-    ext_materials: Option<&mut Assets<AssetExtendedMaterial<A>>>,
-) -> Option<Handle<AssetExtendedMaterial<A>>> {
-    let key = (material_index, quantize_morph(morph_weights));
-    if let Some(existing) = buckets.get(&key) {
-        return Some(existing.clone());
-    }
-    let loaded_pack = pack?;
-    let emats = ext_materials?;
-    let base_mat = loaded_pack
-        .base_materials
-        .get(material_index as usize)
-        .or_else(|| loaded_pack.base_materials.first())?
-        .clone();
-    let empty_extra = BTreeMap::new();
-    let extra = loaded_pack
-        .extra_textures
-        .get(material_index as usize)
-        .unwrap_or(&empty_extra);
-    let extension =
-        creation.build_material_ext(dyn_params, material_index, dequantize_morph(key.1), extra);
-    let handle = emats.add(ExtendedMaterial {
-        base: base_mat,
-        extension,
-    });
-    buckets.insert(key, handle.clone());
-    Some(handle)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_scene_children<A: CompiledNodeAsset>(
-    commands: &mut Commands,
-    root_entity: Entity,
-    creation: &A,
-    dyn_params: &A::DynamicParams,
-    scene: &EvaluatedSceneOutput,
-    state: &mut EntityRuntimeState<A>,
-    pack: Option<&LoadedAssetPack<A>>,
-    mut ext_materials: Option<&mut Assets<AssetExtendedMaterial<A>>>,
-) -> (usize, usize) {
-    let mut active_entities = 0usize;
-    let mut active_tris = 0usize;
-
-    for (slot, part) in scene.placed_parts.iter().enumerate() {
-        let (mesh_handle_opt, tri_count) =
-            resolve_part_mesh::<A>(part.mesh_source, pack, &state.procedural_meshes);
-        let mat_handle_opt = get_or_insert_material_bucket::<A>(
-            creation,
-            dyn_params,
-            part.material_index,
-            part.morph_weights,
-            &mut state.material_buckets,
-            pack,
-            ext_materials.as_deref_mut(),
-        );
-        if part.visibility != Visibility::Hidden {
-            active_entities += 1;
-            active_tris += tri_count;
-        }
-        spawn_single_child::<A>(
-            commands,
-            root_entity,
-            slot,
-            part,
-            mesh_handle_opt,
-            tri_count,
-            mat_handle_opt,
-        );
-    }
-
-    (active_entities, active_tris)
-}
-
-fn spawn_single_child<A: CompiledNodeAsset>(
-    commands: &mut Commands,
-    root_entity: Entity,
-    slot: usize,
-    part: &EvaluatedPartInstance,
-    mesh_handle_opt: Option<Handle<Mesh>>,
-    tri_count: usize,
-    mat_handle_opt: Option<Handle<AssetExtendedMaterial<A>>>,
-) {
-    let mut child_cmd = commands.spawn((
-        ChildOf(root_entity),
-        part.transform,
-        part.visibility,
-        ManagedProceduralChild {
-            part_slot: slot,
-            material_index: part.material_index,
-            triangle_count: tri_count,
-        },
-    ));
-    if let Some(mh) = mesh_handle_opt
-        && mh != Handle::default()
-    {
-        child_cmd.insert(Mesh3d(mh));
-        if let Some(mat_h) = mat_handle_opt {
-            child_cmd.insert(MeshMaterial3d(mat_h));
-        }
     }
 }

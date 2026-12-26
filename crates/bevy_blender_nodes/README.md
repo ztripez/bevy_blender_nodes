@@ -28,3 +28,15 @@ assert_eq!(scene.placed_parts.len(), 1);
 let bevy_mesh = triangulated_part_to_bevy_mesh(&scene.procedural_meshes[0], &[]);
 assert_eq!(bevy_mesh.count_vertices(), 24);
 ```
+
+## Scheduling and gameplay
+
+Register the generated plugin before spawning its creation component. Each root holds one procedural asset. The plugin supplies missing dynamic inputs, transform, visibility, output and private caches at insertion.
+
+Write parameters in `ProceduralSet::Inputs` during `Update`. `Evaluate` schedules independent graph regions and evaluates changed roots in parallel. `Prepare` commits input snapshots and converts changed mesh slices. `Apply` updates shared mesh and material assets. Read `ComputedNodeOutput` and managed children after `Reconcile`. For assets with directional occlusion, read the resulting mesh tags after `ProceduralSet::Occlusion` in `PostUpdate`.
+
+Query `ProceduralInstance` on a child for its prototype name, attributes, root-local identity and generated pose. Add `ProceduralOverride` to replace its local transform or visibility. Remove the override to resume the current generated pose. Output counts and occlusion describe the generated scene before gameplay edits.
+
+A unique integer instance attribute named `id` preserves identity through reordering. Repeated IDs use occurrence order within the ID. Without an integer ID, gameplay state follows the output slot. Removing a part despawns its child and any gameplay components on it.
+
+Regenerate plugins to enable per-region ECS scheduling, geometry reuse and per-material input comparisons. The creation and dynamic timers sum the work of executed kernels. They can exceed elapsed time when systems overlap. The runtime can still run the original two-stage evaluators.

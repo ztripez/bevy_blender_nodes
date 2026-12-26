@@ -45,7 +45,7 @@ impl CircleFillType {
 }
 
 /// Triangulated mesh sub-part grouped by `material_index`, ready for direct upload to Bevy `Mesh`.
-#[derive(Debug, Clone)]
+#[derive(Debug, PartialEq, Clone)]
 pub struct TriangulatedMeshPart {
     /// Material slot index (`0`-based).
     pub material_index: u16,

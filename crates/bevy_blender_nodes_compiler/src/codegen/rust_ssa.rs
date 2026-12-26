@@ -337,82 +337,71 @@ pub(crate) fn coerce_expr(expr: &str, actual: RustValKind, target: RustValKind) 
     }
 }
 
-/// Emits the `<Pascal>CreationCache` struct holding all `GeoData` registers across the
-/// `CpuCreation` -> `DynamicPose` SSA cut.
-pub fn emit_creation_cache_struct(bundle: &CompiledAssetBundle, pascal: &str) -> String {
-    let mut fields = String::new();
-    for &b_reg in &bundle.boundary_geo_regs {
-        let _ = writeln!(
-            fields,
-            "    /// Geometry carried from creation into dynamic evaluation.\n    pub reg_{}: Arc<GeoData>,",
-            b_reg.0
-        );
-    }
-    format!(
-        "/// Reusable upstream geometry for this asset instance.\n#[derive(Clone, Debug)]\npub struct {pascal}CreationCache {{\n{fields}}}\n"
-    )
-}
+mod regions;
 
-/// Emits the body of `CompiledNodeAsset::evaluate_creation(&self, ctx: &StaticAssetContext)`.
-pub fn emit_evaluate_creation_body(bundle: &CompiledAssetBundle, pascal: &str) -> String {
-    let kinds = infer_register_kinds(&bundle.geo_ssa);
-    let mut out = String::from(
-        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_geo = GeoData::default();\n",
-    );
-    emit_ssa_region(
-        &mut out,
-        bundle,
-        &kinds,
-        &bundle.creation_stage_regs,
-        &BTreeSet::new(),
-        false,
-    );
-    let _ = writeln!(out, "        {pascal}CreationCache {{");
-    for &b_reg in &bundle.boundary_geo_regs {
-        let _ = writeln!(out, "            reg_{0}: reg_{0},", b_reg.0);
-    }
-    let _ = writeln!(out, "        }}");
-    out
-}
-
-/// Emits the body of `CompiledNodeAsset::evaluate_dynamic(&self, cache, dynamic, ctx)`.
-pub fn emit_evaluate_dynamic_body(bundle: &CompiledAssetBundle) -> String {
-    let kinds = infer_register_kinds(&bundle.geo_ssa);
-    let mut out = String::from(
-        "        bevy_blender_nodes::core::domain::mesh_topology::bump_eval_epoch();\n        let empty_geo = GeoData::default();\n",
-    );
-    let mut prebound = BTreeSet::new();
-    for &b_reg in &bundle.boundary_geo_regs {
-        let _ = writeln!(
-            out,
-            "        let reg_{0} = Arc::clone(&cache.reg_{0});",
-            b_reg.0
-        );
-        prebound.insert(b_reg);
-    }
-    if !bundle.dynamic_stage_regs.is_empty() {
-        emit_ssa_region(
-            &mut out,
-            bundle,
-            &kinds,
-            &bundle.dynamic_stage_regs,
-            &prebound,
-            true,
-        );
-    }
-    let final_idx = bundle.cpu_final_output.0;
-    let _ = writeln!(
-        out,
-        "        let param_lookup = |name: &str| -> f32 {{ self.lookup_param(dynamic, name) }};"
-    );
+/// Generate a common kernel implementation for direct calls and ECS scheduling.
+pub(super) fn emit_graph(bundle: &CompiledAssetBundle, pascal: &str) -> (String, String) {
+    let (mut definitions, schedule) = regions::emit_graph(bundle, pascal);
     let tangent_mask: Vec<_> = bundle
         .materials
         .iter()
         .map(CompiledMaterialEntry::requires_tangents)
         .collect();
     let _ = writeln!(
+        definitions,
+        r"
+        impl {pascal}CreationParams {{
+            fn assemble(&self, ctx: &StaticAssetContext, dynamic: &{pascal}DynamicParams, geo: &GeoData) -> EvaluatedSceneOutput {{
+                let param_lookup = |name: &str| -> f32 {{ self.lookup_param(dynamic, name) }};
+                ctx.assemble_scene_output_with_tangent_mask(geo.clone(), &param_lookup, Self::MORPH_TARGET_NAMES, &{tangent_mask:?})
+            }}
+        }}"
+    );
+    (definitions, schedule)
+}
+
+/// Emit only the stage boundary needed by standalone evaluation.
+pub fn emit_creation_cache_struct(bundle: &CompiledAssetBundle, pascal: &str) -> String {
+    let mut fields = String::new();
+    for reg in &bundle.boundary_geo_regs {
+        let _ = writeln!(
+            fields,
+            "/// Geometry crossing a stage boundary.\npub reg_{}: Arc<GeoData>,",
+            reg.0
+        );
+    }
+    format!(
+        "/// Reusable upstream geometry.\n#[derive(Clone, Debug)]\npub struct {pascal}CreationCache {{\n{fields}}}\n"
+    )
+}
+
+/// Emit the standalone creation evaluator using the same kernels as ECS.
+pub fn emit_evaluate_creation_body(bundle: &CompiledAssetBundle, pascal: &str) -> String {
+    let mut out = String::new();
+    for region in regions::partition(bundle, false) {
+        region.direct(&mut out, false);
+    }
+    let _ = writeln!(out, "{pascal}CreationCache {{");
+    for reg in &bundle.boundary_geo_regs {
+        let _ = writeln!(out, "reg_{},", reg.0);
+    }
+    out.push('}');
+    out
+}
+
+/// Emit the standalone dynamic evaluator using the same kernels as ECS.
+pub fn emit_evaluate_dynamic_body(bundle: &CompiledAssetBundle) -> String {
+    let mut out = String::new();
+    for reg in &bundle.boundary_geo_regs {
+        let _ = writeln!(out, "let reg_{0} = Arc::clone(&cache.reg_{0});", reg.0);
+    }
+    for region in regions::partition(bundle, true) {
+        region.direct(&mut out, true);
+    }
+    let _ = writeln!(
         out,
-        "        ctx.assemble_scene_output_with_tangent_mask((*reg_{final_idx}).clone(), &param_lookup, Self::MORPH_TARGET_NAMES, &{tangent_mask:?})"
+        "self.assemble(ctx, dynamic, &reg_{})",
+        bundle.cpu_final_output.0
     );
     out
 }

@@ -20,5 +20,6 @@ pub use pack::{
 };
 pub use runtime::{
     CompiledNodeAsset, CompiledNodePlugin, ComputedNodeOutput, ManagedProceduralChild,
-    ProceduralAssetRebuilt,
+    ProceduralAssetRebuilt, ProceduralInstance, ProceduralInstanceId, ProceduralOverride,
+    ProceduralSet,
 };

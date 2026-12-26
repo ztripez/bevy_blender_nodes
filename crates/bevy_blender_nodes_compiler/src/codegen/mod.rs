@@ -558,6 +558,7 @@ const LIB_RS_PREAMBLE: &str = r#"#![allow(
 )]
 
 use bevy::prelude::*;
+use bevy_blender_nodes::{ProceduralSet, runtime::{Evaluation, PreviousInputs}};
 use bevy_blender_nodes::{
     AssetPackConfig, CompiledNodeAsset, CompiledNodePlugin, EvaluatedSceneOutput,
     ExtraVertexAttrSpec, StaticAssetContext, VertexAttrSource,
@@ -614,6 +615,39 @@ pub fn static_asset_context() -> &'static Arc<StaticAssetContext> {
     })
 }"#;
 
+fn material_comparison(bundle: &CompiledAssetBundle) -> String {
+    let common = bundle
+        .hoisted_vertex_offset
+        .map(|r| bundle.geo_ssa.param_dependencies(r))
+        .unwrap_or_default();
+    let mut arms = String::new();
+    for (slot, material) in bundle.materials.iter().enumerate() {
+        let changes: Vec<_> = bundle
+            .report
+            .inputs
+            .iter()
+            .filter(|input| {
+                let name = &input.input.name;
+                common.contains(name)
+                    || material.vertex_displacement_params.contains(name)
+                    || material.fragment_params.contains(name)
+            })
+            .map(|input| {
+                let field = &input.input.rust_ident;
+                if input.primary_stage == ExecStage::CpuCreation {
+                    format!("previous.{field} != self.{field}")
+                } else {
+                    format!("old.{field} != dynamic.{field}")
+                }
+            })
+            .collect();
+        if !changes.is_empty() {
+            let _ = writeln!(arms, "{slot} => {},", changes.join(" || "));
+        }
+    }
+    format!("match slot {{ {arms} _ => false }}")
+}
+
 fn dynamic_geometry_comparison(bundle: &CompiledAssetBundle) -> String {
     let mut geometry_changes: Vec<_> = bundle
         .report
@@ -652,6 +686,35 @@ fn emit_occlusion_queries(bundle: &CompiledAssetBundle) -> String {
     table
 }
 
+fn emit_evaluators(bundle: &CompiledAssetBundle, pascal: &str, schedule: &str) -> String {
+    let material_changes = material_comparison(bundle);
+    let eval_creation_body = emit_evaluate_creation_body(bundle, pascal);
+    let eval_dynamic_body = emit_evaluate_dynamic_body(bundle);
+    format!(
+        r"    fn evaluate_creation(&self, ctx: &StaticAssetContext) -> Self::CreationCache {{
+        {eval_creation_body}
+    }}
+
+    fn material_changed(&self, previous: &Self, dynamic: &Self::DynamicParams, old: &Self::DynamicParams, slot: u32) -> bool {{
+        {material_changes}
+    }}
+
+    fn register_evaluator(app: &mut App) {{
+        {schedule}
+    }}
+
+    fn evaluate_dynamic(
+        &self,
+        cache: &Self::CreationCache,
+        dynamic: &Self::DynamicParams,
+        ctx: &StaticAssetContext,
+    ) -> EvaluatedSceneOutput {{
+{eval_dynamic_body}    }}
+
+"
+    )
+}
+
 fn emit_plugin_lib_rs(
     bundle: &CompiledAssetBundle,
     pascal: &str,
@@ -678,8 +741,8 @@ fn emit_plugin_lib_rs(
 
     let mat_ext_defs = emit_rust_material_ext_defs(bundle, pascal, &vtx_uuid, &frag_uuid);
     let cache_def = emit_creation_cache_struct(bundle, pascal);
-    let eval_creation_body = emit_evaluate_creation_body(bundle, pascal);
-    let eval_dynamic_body = emit_evaluate_dynamic_body(bundle);
+    let (graph, schedule) = rust_ssa::emit_graph(bundle, pascal);
+    let evaluators = emit_evaluators(bundle, pascal, &schedule);
     let build_mat_ext_body = emit_build_material_ext_body(bundle, pascal);
     let asset_name = &bundle.project.asset_name;
     let geometry_changes = dynamic_geometry_comparison(bundle);
@@ -693,6 +756,7 @@ fn emit_plugin_lib_rs(
 
 {mat_ext_defs}
 {cache_def}
+{graph}
 
 /// `ExecStage::CpuCreation` parameters for `{display_name}`.
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
@@ -753,17 +817,7 @@ impl CompiledNodeAsset for {creation_struct} {{
         Arc::clone(static_asset_context())
     }}
 
-    fn evaluate_creation(&self, ctx: &StaticAssetContext) -> Self::CreationCache {{
-{eval_creation_body}    }}
-
-    fn evaluate_dynamic(
-        &self,
-        cache: &Self::CreationCache,
-        dynamic: &Self::DynamicParams,
-        ctx: &StaticAssetContext,
-    ) -> EvaluatedSceneOutput {{
-{eval_dynamic_body}    }}
-
+{evaluators}
     fn build_material_ext(
         &self,
         dynamic: &Self::DynamicParams,
