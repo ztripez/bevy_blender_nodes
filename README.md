@@ -2,7 +2,7 @@
 
 Compile Blender Geometry Nodes and Shader Nodes into native Bevy plugins. An artist exposes inputs on a Blender object. The compiler generates a Rust crate with a Bevy plugin and components for those inputs. A game can change the components to regenerate geometry or update materials without launching Blender.
 
-The 0.1.1 workspace targets Bevy 0.20.x and is tested with 0.20.1. Graph support is partial. Start with a small graph and check its evaluated output before bringing it into a game. The generic exporter and compiler use version 2 of the project format. Re-export assets created with the earlier prototype from their original Blender files.
+The 0.3.0-alpha.1 workspace targets Bevy 0.20.x and is tested with 0.20.1. Graph support is partial. Start with a small graph and check its evaluated output before bringing it into a game. The generic exporter and compiler use version 2 of the project format. Re-export assets created with the earlier prototype from their original Blender files.
 
 **Upgrading from 0.1.0.** Recompile your schema 2 exports with the new CLI. Regeneration fixes drivers on nodes with repeated socket labels and enables per-material tangent generation. Updating the runtime alone leaves the old generated expressions in place. Re-export the Blender file if an existing bundle contains ambiguous driver names or missing socket identifiers.
 
@@ -32,7 +32,7 @@ Give it a fresh empty work directory. Use `--blender /path/to/blender` for a sta
 The Linux archive contains a static CLI. Extract it to a location Blender can read. Install the matching exporter ZIP with **Edit → Preferences → Get Extensions → Install from Disk**. The following example starts Blender with the CLI on its search path for this session. Replace `$RELEASE` with the directory containing the release files.
 
 ```sh
-tar -xzf "$RELEASE/bevy-blender-nodes-0.1.1-linux-x86_64.tar.gz" -C "$WORK"
+tar -xzf "$RELEASE/bevy-blender-nodes-0.3.0-alpha.1-linux-x86_64.tar.gz" -C "$WORK"
 CLI_DIR="$WORK/bevy-blender-nodes-linux-x86_64"
 "$CLI_DIR/bevy-blender-nodes" --version
 flatpak run --filesystem="${CLI_DIR}:ro" --env=PATH="${CLI_DIR}:/app/bin:/usr/bin" org.blender.Blender
@@ -60,7 +60,7 @@ bevy-blender-nodes compile "$WORK/cable/cable.bbn.json" \
 cargo check --manifest-path "$WORK/cable-plugin/Cargo.toml"
 ```
 
-`--workspace-root` points the generated crate at the local runtime source during development. The source checkout works before registry publication. Omitting `--workspace-root` generates a dependency on `bevy_blender_nodes = "0.1.1"` and requires that crate to be available in the consumer’s Cargo registry. To install the extension in Blender, build its archive from this checkout.
+`--workspace-root` points the generated crate at the local runtime source during development. The source checkout works before registry publication. Omitting `--workspace-root` generates a dependency on `bevy_blender_nodes = "0.3.0-alpha.1"` and requires that crate to be available in the consumer’s Cargo registry. To install the extension in Blender, build its archive from this checkout.
 
 ```sh
 blender --command extension build \
@@ -73,7 +73,7 @@ For a plugin shared between artists and game developers before registry publicat
 
 ```toml
 [patch.crates-io]
-bevy_blender_nodes = { path = "../bevy_blender_nodes-0.1.1/crates/bevy_blender_nodes" }
+bevy_blender_nodes = { path = "../bevy_blender_nodes-0.3.0-alpha.1/crates/bevy_blender_nodes" }
 ```
 
 Add the output directory as a path dependency of your game. For `Cable` the default crate name is `bevy_cable_plugin`. The plugin registers the generated component types and Bevy systems. An application can create the asset like this.

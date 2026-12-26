@@ -720,21 +720,6 @@ def extract_project(root_obj, out_json_path, export_pack=True):
             for blob in blobs:
                 stream.write(blob)
     transforms, modifier_drivers = drivers.object_drivers(root_obj, root_obj, targets)
-    outputs_prop = getattr(getattr(modifier, "properties", None), "outputs", None)
-    output_attributes = []
-    if outputs_prop is not None:
-        for item in modifier.node_group.interface.items_tree:
-            if item.item_type != "SOCKET" or item.in_out != "OUTPUT" or item.socket_type == "NodeSocketGeometry":
-                continue
-            entry = outputs_prop.get(item.identifier)
-            attr_name = entry.get("attribute_name", "") if entry else ""
-            if attr_name:
-                output_attributes.append({
-                    "socket_identifier": item.identifier,
-                    "attribute_name": attr_name,
-                    "domain": getattr(item, "attribute_domain", "POINT"),
-                    "data_type": item.socket_type,
-                })
     project = {
         "schema_version": 2, "asset_name": root_obj.name, "blender_version": bpy.app.version_string,
         "inputs": inputs, "root_geo_tree": root_tree.name, "geo_trees": geo_trees,
@@ -751,7 +736,6 @@ def extract_project(root_obj, out_json_path, export_pack=True):
         "active_camera": active_camera_name,
         "referenced_fonts": referenced_fonts,
         "collections": collection_records, "root_drivers": transforms, "modifier_drivers": modifier_drivers,
-        **({"output_attributes": output_attributes} if output_attributes else {}),
         "modifier_outputs": graphs.modifier_outputs(root_tree, modifier),
     }
     out_json_path.write_text(json.dumps(project, indent=2, allow_nan=False), encoding="utf-8")

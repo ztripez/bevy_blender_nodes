@@ -3021,26 +3021,6 @@ fn lower_tree_output(
     };
     if requested_out_id.is_none() && depth == 0 && !ctx.project.modifier_outputs.is_empty() {
         reg = spatial_scene::apply_modifier_outputs(reg, sink, &mut scope, ctx, depth);
-    } else if requested_out_id.is_none() && tree.name == ctx.project.root_geo_tree {
-        for out_attr in &ctx.project.output_attributes {
-            let Some(sock) = sink
-                .inputs
-                .iter()
-                .find(|s| s.identifier == out_attr.socket_identifier)
-            else {
-                continue;
-            };
-            let val_reg = eval_geo_socket(sink, sock, &mut scope, ctx, depth);
-            let ty = parse_socket_storage_type(&out_attr.data_type);
-            reg = ctx.prog.push(GeoInstr::StoreNamedAttribute {
-                geo: reg,
-                domain: parse_domain(&out_attr.domain),
-                selection: None,
-                name: out_attr.attribute_name.clone(),
-                value: val_reg,
-                ty,
-            });
-        }
     }
     ctx.active_groups.remove(&tree.name);
     reg

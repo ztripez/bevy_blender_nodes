@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-alpha.1 · 2026-12-26
+
+This preview follows the swarm-matrix-parity branch. It does not include all changes from the stable 0.2.2 line. Use its matching compiler and runtime together.
+
+- Generated Bevy systems evaluate independent geometry regions and asset roots in parallel. Unchanged inputs reuse cached results.
+- Managed children retain gameplay components through compatible rebuilds. ProceduralOverride controls local pose and visibility.
+- Mesh and material updates run separately. Regenerate plugins to use graph scheduling.
+
+### Earlier changes on this branch
 
 - Added the Magic, Brick and Gabor textures, and White Noise in shader trees. Noise, Voronoi, Wave and Mapping now support every dimension, type and setting in both shader and Geometry Nodes, evaluated like Blender `5.2`. Geometry Noise and Wave values change, because the previous ones did not match Blender. Image Texture now reports an error for a Mapping it cannot apply.
 - Added Duplicate Elements with field-driven Selection, Amount and Duplicate Index. Copies carry named attributes. ID and Random Value use the geometry's integer ID when one exists.

@@ -506,22 +506,6 @@ pub struct ProjectIr {
     /// Named preset parameter overrides.
     #[serde(default)]
     pub variants: BTreeMap<String, BTreeMap<String, SocketValue>>,
-    /// Geometry Nodes modifier output sockets bound to named geometry attributes.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub output_attributes: Vec<ModifierOutputAttrIr>,
-}
-
-/// Geometry Nodes modifier output socket bound to a named attribute in the host modifier panel.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModifierOutputAttrIr {
-    /// Output socket identifier on `NodeGroupOutput`.
-    pub socket_identifier: String,
-    /// Target mesh/geometry attribute name.
-    pub attribute_name: String,
-    /// Attribute storage domain (`POINT`, `EDGE`, `FACE`, `CORNER`, `CURVE`, `INSTANCE`, `LAYER`).
-    pub domain: String,
-    /// Blender socket `bl_idname` or `data_type` (`NodeSocketFloat`, `NodeSocketBool`, ...).
-    pub data_type: String,
 }
 
 impl ProjectIr {
@@ -553,7 +537,6 @@ impl ProjectIr {
             modifier_drivers: Vec::new(),
             modifier_outputs: Vec::new(),
             variants: BTreeMap::new(),
-            output_attributes: Vec::new(),
         }
     }
 

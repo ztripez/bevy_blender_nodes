@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "bevy_blender_nodes_exporter"
-version = "0.1.1"
+version = "0.3.0-alpha.1"
 name = "Bevy Blender Nodes"
 tagline = "Compile Geometry and Shader Nodes into native Bevy plugins"
 maintainer = "bevy_blender_nodes"
